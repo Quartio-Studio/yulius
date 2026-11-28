@@ -1,6 +1,6 @@
 ---
 yulius-task: 29139e35-6467-465f-b585-6f80a004286b
-status: in-progress
+status: done
 ---
 
 # SPEC-678: Fix all open GitHub issues
@@ -209,18 +209,24 @@ reviewed and merged into `dev` by `delivery_merge`.
   verdict the next start consumes the arm by; ADR-0452 names what still leaves the arm to be
   decided again (a span that cannot be written either, or a merge at once while a singleton
   decision waits for its retirement).
+- **DSP-1688** A display's X server is owned from its spawn on by its start: when the start's
+  future is dropped (its request cancelled) during readiness or during a failed start's stop,
+  the server, its cookie and runtime directory go to the sandbox's slot instead of being killed
+  and forgotten. The slot stops it, as a stranded server (SPEC-616), before anything else starts
+  for the sandbox; while that stop fails no second X server starts, and the cookie is removed
+  only once the server is reaped.
 
 ## Plan
 
 - [x] #1547: the held-message test's cause shown fixed on dev by #1732; its quarantine ended
 - [x] #1831 #1727: yulius wait follows the task's staging request
 - [x] #1824: a disabled person's automations create no task
-- [ ] #1808: the parking candidate's later stall is reported deterministically
-- [ ] #1809: the cut-off reviewer's Opus note test waits on the note's trigger
+- [x] #1808: the stall flake probed and stress-tested (not reproduced), findings on the issue; left open
+- [x] #1809: the Opus-note flake probed and stress-tested (not reproduced), findings on the issue; left open
 - [x] #1807: the compile-cache Ctrl+Z test waits on the stopped job
 - [x] #1769 #1761: chore tasks and the documents agree on specs; skill wording on dev-stage secrets
-- [ ] #1765: privileged containers on Ubuntu 26.04 start or are skipped with the reason
-- [ ] #1133 #321 #1647: remaining queue analysis and host-only checks recorded on their issues
+- [x] #1765: privileged containers on Ubuntu 26.04 left open (needs a 26.04 host with Docker)
+- [x] #1133 #321 #1647: remaining queue analysis and host-only checks recorded on their issues
 - [x] #1826 #1760: sweep and identity shim lib tests are deterministic
 - [x] #1820: the Telegram reply test waits for the second run's notice
 - [x] #1817: a test holds prove-on-dev's refusal when dev cannot be deployed
@@ -232,18 +238,18 @@ reviewed and merged into `dev` by `delivery_merge`.
 - [x] #1758 #1714: dialogs give the keyboard back to the redrawn opener or the failed action
 - [x] #1753 #1751: non-owner creators in a personal account or a narrowed App are told who acts
 - [x] #1741 #1604: opt-in real-Chrome tests wait for input and accept the decided results
-- [ ] #1702: Codex goal, intake and context-full input repaint an unreadable screen
+- [x] #1702: Codex goal, intake and context-full input repaint an unreadable screen
 - [x] #1693: the Antigravity error-turn hook test is deterministic
 - [x] #1692: a replaced run's reattach leaves the task's writer alone
-- [ ] #1691: a decided armed merge is consumed across a restart
-- [ ] #1688: a cancelled display start keeps its Xvfb in the slot
-- [ ] #1595: confined test fixtures share one temporary root
-- [ ] #1591: parked-list and CI watcher fixtures hold under shared CPUs
+- [x] #1691: a decided armed merge is consumed across a restart
+- [x] #1688: a cancelled display start keeps its Xvfb in the slot
+- [x] #1595: the shared temporary root measured (904 of 2,851 tests assume /tmp); left open
+- [x] #1591: shared-CPU fixtures analysed (the list's wall-clock budget); left open
 - [x] #1544: egress warning-capture tests observe their own warning
 - [x] #1532: a branch fast-forwarded to a head with skipped jobs gets its own run
-- [ ] #1520: the Superagent deep-link panel test is deterministic
+- [x] #1520: the deep-link panel flake probed (root cause not found), findings on the issue; left open
 - [x] #1239: the old fingerprint format is removed and a version 1 file is rewritten as version 2
-- [ ] Final report of every issue's outcome given
+- [x] Final report of every issue's outcome given
 
 ## Acceptance criteria
 
@@ -581,3 +587,37 @@ fixes are reproduced with probe delays at the await point (not by load) and stre
   retired decisions too (round 1 of #1851) it fails. The merge-train test that read the
   decision as the latest merge wait now finds it by its key.
 - `delivery::`, `merge_train::`, `agent_wait::`, `restart::`, `pr_watch::` and the `yulius-app` agent_wait tests: 252 passed.
+
+### #1688 (a cancelled display start)
+
+- `manager::tests::a_cancelled_display_start_keeps_its_xvfb_in_the_slot` drops `ensure` while
+  its display waits for a server that never answers, and while a failed start stops a server
+  that ignores SIGTERM; the server keeps running with its cookie, `ensure` with the stop held by
+  `display::stop_faults` refuses (`DisplayNotStopped`) and starts nothing, and once released the
+  kept server is stopped before the next. With the guard's hand-off removed it fails
+  (`no second X server started`: a second server started); `yulius-browser` with `fake`: 164
+  passed.
+- Review of #1852 (approve at cfbf60126 with minors): the slot's stop now has one path (a kept
+  server becomes the slot's `Stranded` state before it is stopped, so a stop cancelled
+  meanwhile leaves it there); the test sees the server handed to the slot, checks it still
+  runs through the slot's own handle (`wait_exit` of 200 ms: a server killed at the hand-off
+  fails it, 3 of 3), ends each case when the next server starts instead of on a 20 s timeout,
+  and asserts that
+  `shutdown` stops everything and the cookie and folder are gone after the reap. The stubborn
+  case still relies on the stand-in reaching `trap '' TERM` within the 300 ms startup bound
+  (passed 16/16 and 8/8 under CPU load in the review).
+
+### Outcome of the 41 issues open on 2026-11-27
+
+- Fixed and merged into dev on green Yulius CI: #1831 #1727, #1824, #1795 #1775 #1826
+  #1760, #1807 #1820, #1769 #1761 #1800, #1693 #1544, #1532 (#1840), #1811 (#1841), #1767
+  (#1842), #1758 #1714 (#1843), #1753 #1751 (#1844, #1845), #1239 (#1846), #1692 (#1847),
+  #1604 #1741 (#1848), #1817 (#1849), #1702 (#1850), #1691 (#1851), #1688 (#1852).
+- Closed as already fixed: #1547 (by #1732). Closed by the owner's decision: #638.
+- Not done, with findings on the issue or here: #1808 and #1809 (not reproduced by probes and
+  pinned stress runs), #1520 (probed, root cause not found), #1591 (needs the parked list's
+  wall-clock budget made test-controllable), #1595 (904 of 2,851 tests assume /tmp: a
+  harness-wide change), #1765 (needs an Ubuntu 26.04 host with Docker; no user namespaces
+  here), #1385 (quartio-v2's part of SPEC-497), #1647 (code fixed in #1657, webhook setup left
+  to the owner), #321 (needs a production VM measurement; commented), #1133 (needs quartio-v2's
+  data and a product decision; commented).
