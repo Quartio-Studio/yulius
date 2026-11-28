@@ -57,7 +57,8 @@ for it. Issue #1855.
 - [x] Answer the remaining bypass-mode Bash questions yes, test-first
 - [x] Record the decision and the documents
 - [x] Keep a person's Bash ask rule (review round 1)
-- [ ] Answer the round-2 review
+- [x] Read the main checkout's and remote settings (review round 2)
+- [ ] Answer the round-3 review
 
 ## Acceptance criteria
 
@@ -84,7 +85,8 @@ Keep SPEC-596's retry where it applies: it needs no person either and guards emp
 Keep the empty-suggestions condition and add the ask-rule check (review round 1): Claude Code
 2.1.332 sends no list for an ask rule alone, but an empty one for a removal check that also matches
 an ask rule, so only the settings files tell them apart. The hook reads the files Claude Code
-reads (configuration folder, project and every folder above it, managed) and fails closed. The
+reads (configuration folder and its cached server-managed settings, project, a linked worktree's
+main checkout, every folder above either, managed) and fails closed (review rounds 1 and 2). The
 retry stays even with an ask rule: it approves nothing, and `yulius remove` removes only the task's
 own files.
 
@@ -117,3 +119,15 @@ own files.
 - Real Claude Code 2.1.332 with the rebuilt hook and a project `.claude/settings.json` holding
   `{"permissions":{"ask":["Bash(rm:*)"]}}`: the hook answered nothing, the dialog stayed and the
   Notification fired, nothing was removed; with `{}` it answered `allow` and the loop ran unasked.
+- Review round 2 (request changes at `69ee1983f`): in a linked worktree an ask rule in the main
+  checkout's `.claude/settings.local.json` still got `allow`; `remote-settings.json` was not read.
+  Regression tests first (`a_bash_ask_rule_in_the_main_checkout_keeps_claudes_question`, absolute and
+  relative `gitdir`, broken links, a `.git` folder; the remote settings and empty-file cases in
+  `a_persons_bash_ask_rule_keeps_claudes_question`) failed at that head, then `44c075208` made
+  them pass. Dropping the main checkout's folders fails the new test. 214 harness tests pass.
+- Real Claude Code 2.1.332 in a `git worktree add` checkout whose main checkout's
+  `.claude/settings.local.json` holds `Bash(rm:*)`: the hook answered nothing and the dialog stayed;
+  with `{}` there it answered `allow`. This sandbox's own main checkout, configuration folder and
+  remote settings hold no ask rule, so its tasks keep the automatic yes.
+- The integration tests also read the host's `/etc/claude-code` and the folders above the temporary
+  folder: a host with a Bash ask rule there fails them (red, never falsely green).
