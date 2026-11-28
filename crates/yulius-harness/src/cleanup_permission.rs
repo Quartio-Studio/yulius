@@ -299,9 +299,18 @@ fn settings_files(env: &dyn Fn(&str) -> Option<String>, managed: &Path) -> Optio
     let project = set("CLAUDE_PROJECT_DIR").filter(|dir| dir.is_absolute())?;
     let config =
         set("CLAUDE_CONFIG_DIR").or_else(|| set("HOME").map(|home| home.join(".claude")))?;
-    let mut files = vec![config.join("settings.json")];
-    // The project's own files, and those of every folder above it, to be safe.
-    for dir in project.ancestors() {
+    let mut files = vec![
+        config.join("settings.json"),
+        // The server-managed settings Claude Code caches.
+        config.join("remote-settings.json"),
+    ];
+    // The project's own files, those of a linked worktree's main checkout (a task's worktree is
+    // one), and those of every folder above either, to be safe.
+    let main = main_checkout(&project)?;
+    for dir in project
+        .ancestors()
+        .chain(main.iter().flat_map(|main| main.ancestors()))
+    {
         files.push(dir.join(".claude").join("settings.json"));
         files.push(dir.join(".claude").join("settings.local.json"));
     }
@@ -318,6 +327,38 @@ fn settings_files(env: &dyn Fn(&str) -> Option<String>, managed: &Path) -> Optio
     Some(files)
 }
 
+// The main checkout of a linked worktree `project` (`.git` a file naming its `gitdir`, whose
+// `commondir` is the main `.git`): `Some(None)` when `project` is no linked worktree, `None`
+// when the link cannot be followed.
+fn main_checkout(project: &Path) -> Option<Option<PathBuf>> {
+    let dot_git = project.join(".git");
+    match std::fs::symlink_metadata(&dot_git) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Some(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Some(None),
+        Err(_) => return None,
+    }
+    let link = read_small(&dot_git)?;
+    let gitdir = project.join(link.strip_prefix("gitdir:")?.trim());
+    let common = match read_small(&gitdir.join("commondir")) {
+        Some(common) => gitdir.join(common.trim()),
+        None if gitdir.is_dir() => gitdir,
+        None => return None,
+    };
+    let common = std::fs::canonicalize(common).ok()?;
+    Some(Some(common.parent()?.to_path_buf()))
+}
+
+fn read_small(path: &Path) -> Option<String> {
+    let mut text = String::new();
+    File::open(path)
+        .ok()?
+        .take(4097)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() <= 4096).then_some(text)
+}
+
 // `Some(false)` for a missing file or one without a Bash ask rule; `None` when it cannot be judged.
 fn has_bash_ask_rule(path: &Path) -> Option<bool> {
     let file = match File::open(path) {
@@ -331,6 +372,9 @@ fn has_bash_ask_rule(path: &Path) -> Option<bool> {
         .ok()?;
     if body.len() > MAX_SETTINGS_BYTES {
         return None;
+    }
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Some(false);
     }
     let settings: Value = serde_json::from_slice(&body).ok()?;
     match &settings["permissions"]["ask"] {
