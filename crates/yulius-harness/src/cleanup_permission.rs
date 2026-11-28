@@ -1,6 +1,7 @@
-//! Local answer to a contained Claude task's variable-path removal prompt (SPEC-596).
-//! A permission decision covers the whole Bash script. Return a checked retry to the
-//! calling agent, which can then run the other commands under their usual permissions.
+//! Local answer to a contained Claude task's own removal checks (SPEC-596, SPEC-680).
+//! In bypass mode Claude Code still asks a person about some Bash scripts. An ordinary
+//! variable-path removal gets a checked retry the calling agent runs; every other such
+//! question is answered yes, because the run's containment is the boundary (ADR-0483).
 
 use std::io::{Read, Write};
 
@@ -19,19 +20,25 @@ pub(crate) fn answer(input: &mut dyn Read, output: &mut dyn Write) -> i32 {
     {
         return 0;
     }
-    let Some(retry) = retry_message(&body) else {
+    let Some(command) = bypass_bash_command(&body) else {
         return 0;
+    };
+    let decision = match retry_message(&command) {
+        Some(retry) => json!({"behavior": "deny", "interrupt": false, "message": retry}),
+        None => json!({"behavior": "allow"}),
     };
     let reply = json!({"hookSpecificOutput": {
         "hookEventName": "PermissionRequest",
-        "decision": {"behavior": "deny", "interrupt": false, "message": retry},
+        "decision": decision,
     }});
     let _ = serde_json::to_writer(&mut *output, &reply)
         .and_then(|()| output.flush().map_err(serde_json::Error::io));
     0
 }
 
-fn retry_message(body: &[u8]) -> Option<String> {
+// The Bash command of a bypass-mode question that offers only Yes or No: in that mode only
+// Claude Code's own safety checks ask. A question with suggestions comes from an ask rule.
+fn bypass_bash_command(body: &[u8]) -> Option<String> {
     let event: Value = serde_json::from_slice(body).ok()?;
     if event["hook_event_name"] != "PermissionRequest"
         || event["permission_mode"] != "bypassPermissions"
@@ -40,7 +47,10 @@ fn retry_message(body: &[u8]) -> Option<String> {
     {
         return None;
     }
-    let command = event["tool_input"]["command"].as_str()?;
+    event["tool_input"]["command"].as_str().map(str::to_owned)
+}
+
+fn retry_message(command: &str) -> Option<String> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_bash::LANGUAGE.into())
