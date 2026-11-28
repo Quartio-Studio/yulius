@@ -828,6 +828,9 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
    page's own width (a tool panel beside it narrows it), not the window's (SPEC-679). */
 .gt-title { flex: 1 1 20rem; min-width: 0; overflow-wrap: break-word; }
 .gt-go { flex: none; }
+/* A title's buttons: they leave its row together and wrap among themselves only when alone on a line. */
+.gt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 100%; }
+.gt-fork { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 /* A phone-wide page: the title takes its own line above the buttons instead of breaking inside words. */
 @container page (max-width: 767px) { .gt-title { flex-basis: 100%; } }
 .gt-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
@@ -925,8 +928,8 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .ti-step-text { display: flex; flex-direction: column; gap: 2px; }
 .ti-step.st-done .ti-step-text > :first-child { color: var(--text-2); }
 .ti-step.st-in_progress .ti-step-text > :first-child { font-weight: 600; }
-.ti-kv { grid-template-columns: fit-content(40%) minmax(0, 1fr); row-gap: 8px; }
-.ti-kv dd { overflow-wrap: anywhere; }
+.ti-kv { grid-template-columns: max-content minmax(0, 1fr); row-gap: 8px; }
+.ti-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* A name stays on one line beside its initials, cut with an ellipsis rather than broken (SPEC-679). */
 .ti-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: top; }
 .ti-person .avatar { flex: none; }

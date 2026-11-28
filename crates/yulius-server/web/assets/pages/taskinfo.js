@@ -90,8 +90,10 @@ export function mountTaskInfoView(ctx, sandbox, task) {
   };
   const head = h('header', { class: 'gt-head' },
     h('a', { class: 'gt-back', href: href(`${base}/tasks`), dataset: { route: `${base}/tasks`, restore: 'page' } }, icon('back', { size: 14 }), 'Tasks'),
-    h('div', { class: 'gt-title-row' }, titleEl, reviewButton, forkButton, forkWhyEl,
-      h('a', { class: 'btn btn-primary gt-go', href: href(taskPath), dataset: { route: taskPath } }, 'Go to task', icon('forward', { size: 14 }))),
+    // The buttons wrap as one group, Fork with its reason (SPEC-679): never split around the title.
+    h('div', { class: 'gt-title-row' }, titleEl,
+      h('div', { class: 'gt-actions' }, reviewButton, h('span', { class: 'gt-fork' }, forkButton, forkWhyEl),
+        h('a', { class: 'btn btn-primary gt-go', href: href(taskPath), dataset: { route: taskPath } }, 'Go to task', icon('forward', { size: 14 })))),
     meta);
 
   const statusInfo = () => taskInfo(current, ctx.store.state.actionRequests, ctx.store.pullForStatus(current));

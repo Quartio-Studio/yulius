@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { eventsConnected, failOnPageErrors, firstShown, mock, openSuperagent } from './support.ts';
+import { drag, eventsConnected, failOnPageErrors, firstShown, mock, openSuperagent } from './support.ts';
 
 failOnPageErrors();
 
@@ -139,56 +139,96 @@ const headRoom = (browser: Browser) => browser.evaluate(() => {
   const titleEl = row.querySelector('.gt-title')!;
   const title = titleEl.getBoundingClientRect();
   const margins = parseFloat(getComputedStyle(titleEl).marginLeft) + parseFloat(getComputedStyle(titleEl).marginRight);
-  const buttons = [...row.children].filter((el) => !el.classList.contains('gt-title') && !(el as HTMLElement).hidden)
+  const buttons = [...row.querySelectorAll('.btn')].filter((el) => !(el as HTMLElement).closest('[hidden]'))
     .map((el) => el.getBoundingClientRect());
-  const lines = (el: Node) => new Set([...(() => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects(); })()]
-    .filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
   return {
     titleFillsRow: title.width + margins >= row.getBoundingClientRect().width - 1,
     buttonsBelow: buttons.length > 0 && buttons.every((b) => b.top >= title.bottom - 1),
-    // Each name's text on one line (not counting the avatar's initials).
-    nameLines: [...document.querySelectorAll('#main .ti-person')].map((el) => lines(el.lastChild!)),
+    // The buttons keep together: one line of them, whichever line it is.
+    buttonLines: new Set(buttons.map((b) => Math.round(b.top))).size,
   };
 });
+
+/** Each Details name: its lines of text, whether an ellipsis cuts it, and its title. */
+const names = (browser: Browser) => browser.evaluate(() => [...document.querySelectorAll('#main .ti-person-name')].map((el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+  const card = el.closest('dd')!.getBoundingClientRect();
+  return { lines, cut: el.scrollWidth > el.clientWidth, inside: el.getBoundingClientRect().right <= card.right + 0.5, title: el.getAttribute('title') };
+}));
+
+/** Whether Details sits under Plan (one column) or beside it. */
+const columns = (browser: Browser) => browser.evaluate(() => {
+  const [plan, details] = ['ti-plan', 'ti-details'].map((id) => document.querySelector(`#main section[aria-labelledby="${id}"]`)!.getBoundingClientRect());
+  if (Math.abs(plan.left - details.left) < 1 && details.top >= plan.bottom) return 'stacked';
+  return Math.abs(plan.top - details.top) < 1 && details.left >= plan.right ? 'side by side' : 'other';
+});
+
+const pageWidth = (browser: Browser) => browser.evaluate(() => Math.round(document.querySelector('#main .page')!.getBoundingClientRect().width));
+const LONG_TITLE = 'A page opens its sources’ own addresses on a person’s press, and nothing on a page looks like a link that opens nothing';
 
 test('a task overview in a narrow column of a wide window keeps its title whole above the buttons and its names on one line', async ({ app, browser, screen }) => {
   await browser.setViewport({ width: 2000, height: 1100 });
   await app.open(mock('/s/studio/tasks/12'));
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await eventsConnected(browser);
-  await touchTask(browser, 12, {
-    title: 'A page opens its sources’ own addresses on a person’s press, and nothing on a page looks like a link that opens nothing',
-    created_by: { login: 'MrFishPL' },
-  });
+  await touchTask(browser, 12, { title: LONG_TITLE, created_by: { login: 'MrFishPL' } });
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText(/^#12 A page opens/);
+  // Wide: the buttons beside the title, Plan beside Details.
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: false, buttonsBelow: false, buttonLines: 1 });
+  await expect.poll(() => columns(browser)).toBe('side by side');
+
   await openSuperagent(browser, screen);
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   // Widen the panel by its edge until the page is about 600 px, as in the report.
-  const pageWidth = () => browser.evaluate(() => Math.round(document.querySelector('#main .page')!.getBoundingClientRect().width));
-  const splitter = await screen.getByRole('separator', 'Resize panel').boundingBox();
-  if (!splitter) throw new Error('the panel splitter is not on screen');
-  const [x, y] = [splitter.x + splitter.width / 2, splitter.y + splitter.height / 2];
-  const dx = (await pageWidth()) - 600;
-  await browser.mouse.move(x, y);
-  await browser.mouse.down();
-  await browser.mouse.move(x - dx / 2, y);
-  await browser.mouse.move(x - dx, y);
-  await browser.mouse.up();
-  await expect.poll(pageWidth).toBeLessThanOrEqual(620);
-  await expect(browser.locator('#main .ti-person')).toHaveCount(2);
-  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, nameLines: [1, 1] });
+  await drag(browser, screen.getByRole('separator', 'Resize panel'), 600 - (await pageWidth(browser)));
+  await expect.poll(() => pageWidth(browser)).toBeLessThanOrEqual(620);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, buttonLines: 1 });
+  await expect.poll(() => columns(browser)).toBe('stacked');
+  const whole = { lines: 1, cut: false, inside: true, title: 'MrFishPL' };
+  await expect.poll(() => names(browser)).toEqual([whole, whole]);
   await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
 
   // The Git task review shares the header: its one button goes below a long title too.
   await screen.getByRole('link', 'Review changes').click();
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText(/^#12 A page opens/);
-  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, nameLines: [] });
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, buttonLines: 1 });
   await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
-
-  // With the panel closed the page is wide: the buttons stay beside the title.
+  // With the panel closed the page is wide: the button sits beside the title again.
   await screen.getByRole('button', 'Close panel').click();
-  await expect.poll(pageWidth).toBeGreaterThan(1500);
-  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: false, buttonsBelow: false, nameLines: [] });
+  await expect.poll(() => pageWidth(browser)).toBeGreaterThan(1500);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: false, buttonsBelow: false, buttonLines: 1 });
+
+  // A login too long for a phone's card ends in an ellipsis on its one line, whole in its title.
+  const login = 'a-very-long-login-name-of-thirty-nine-c';
+  await browser.evaluate(() => { location.hash = '#/s/studio/tasks/12'; });
+  await touchTask(browser, 12, { created_by: { login } });
+  await browser.setViewport({ width: 390, height: 844 });
+  const cut = { lines: 1, cut: true, inside: true, title: login };
+  await expect.poll(() => names(browser)).toEqual([cut, cut]);
+});
+
+// SPEC-679 review: the buttons wrapped one by one, so on a page of 768-1000 px a task whose Fork is
+// off ("Not started yet: no conversation to fork") kept two buttons beside the title and sent the
+// reason, or "Go to task" alone, to the next line, far from Fork. They now leave the row together:
+// below the title when it would get narrower than 20rem beside them (a 768 px page), else beside it.
+test('a task overview whose Fork is off keeps its buttons and the reason together, beside or under the title', async ({ app, browser, screen }) => {
+  for (const [width, below] of [[1068, true], [1150, false], [1250, false]] as const) {
+    await browser.setViewport({ width, height: 900 });
+    await app.open(mock('/s/studio/tasks/8', '&ambient=0'));
+    await firstShown(screen.getByRole('heading', { level: 1 }), /^#8 /);
+    await expect(browser.locator('#main .fork-why')).toHaveText('Not started yet: no conversation to fork');
+    await expect.poll(() => pageWidth(browser)).toBe(width - 300);
+    await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: below, buttonsBelow: below, buttonLines: 1 });
+    // The reason stays beside Fork, on its line.
+    await expect.poll(() => browser.evaluate(() => {
+      const fork = document.querySelector('#main .fork-button')!.getBoundingClientRect();
+      const why = document.querySelector('#main .fork-why')!.getBoundingClientRect();
+      return Math.round(why.top - fork.top) <= 8 && why.left >= fork.right && why.left - fork.right <= 16;
+    })).toBe(true);
+    await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+  }
 });
 
 // A task beside a tool panel: the step strip's parts gave way to nothing, so "Step 3/7" ran under the
