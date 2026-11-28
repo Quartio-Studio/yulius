@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { failOnPageErrors, firstShown, mock } from './support.ts';
+import { eventsConnected, failOnPageErrors, firstShown, mock, openSuperagent } from './support.ts';
 
 failOnPageErrors();
 
@@ -128,6 +128,65 @@ test('the Git page beside a tool panel keeps its board columns and summary cards
       expect((await gitRoom(browser)).count).toBeGreaterThan(2);
     }
   }
+});
+
+// Task #663 (SPEC-679): a task's overview in a 2000 px window with the Superagent panel widened,
+// leaving the page about 600 px. The header kept the title beside its three buttons, squeezing a
+// long title into a tower of words about 150 px wide, because the row wrapped only in a narrow
+// window; Details put the Author's and Owner's names in a column a few letters wide ("Mr / Fi / sh").
+const headRoom = (browser: Browser) => browser.evaluate(() => {
+  const row = document.querySelector('#main .gt-title-row')!;
+  const title = row.querySelector('.gt-title')!.getBoundingClientRect();
+  const buttons = [...row.children].filter((el) => !el.classList.contains('gt-title') && !(el as HTMLElement).hidden)
+    .map((el) => el.getBoundingClientRect());
+  const lines = (el: Node) => new Set([...(() => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects(); })()]
+    .filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
+  return {
+    titleFillsRow: title.width >= row.getBoundingClientRect().width - 1,
+    buttonsBelow: buttons.length > 0 && buttons.every((b) => b.top >= title.bottom - 1),
+    // Each name's text on one line (not counting the avatar's initials).
+    nameLines: [...document.querySelectorAll('#main .ti-person')].map((el) => lines(el.lastChild!)),
+  };
+});
+
+test('a task overview in a narrow column of a wide window keeps its title whole above the buttons and its names on one line', async ({ app, browser, screen }) => {
+  await browser.setViewport({ width: 2000, height: 1100 });
+  await app.open(mock('/s/studio/tasks/12'));
+  await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
+  await eventsConnected(browser);
+  await touchTask(browser, 12, {
+    title: 'A page opens its sources’ own addresses on a person’s press, and nothing on a page looks like a link that opens nothing',
+    created_by: { login: 'MrFishPL' },
+  });
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText(/^#12 A page opens/);
+  await openSuperagent(browser, screen);
+  await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
+  // Widen the panel by its edge until the page is about 600 px, as in the report.
+  const pageWidth = () => browser.evaluate(() => Math.round(document.querySelector('#main .page')!.getBoundingClientRect().width));
+  const splitter = await screen.getByRole('separator', 'Resize panel').boundingBox();
+  if (!splitter) throw new Error('the panel splitter is not on screen');
+  const [x, y] = [splitter.x + splitter.width / 2, splitter.y + splitter.height / 2];
+  const dx = (await pageWidth()) - 600;
+  await browser.mouse.move(x, y);
+  await browser.mouse.down();
+  await browser.mouse.move(x - dx / 2, y);
+  await browser.mouse.move(x - dx, y);
+  await browser.mouse.up();
+  await expect.poll(pageWidth).toBeLessThanOrEqual(620);
+  await expect(browser.locator('#main .ti-person')).toHaveCount(2);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, nameLines: [1, 1] });
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+
+  // The Git task review shares the header: its one button goes below a long title too.
+  await screen.getByRole('link', 'Review changes').click();
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText(/^#12 A page opens/);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, nameLines: [] });
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+
+  // With the panel closed the page is wide: the buttons stay beside the title.
+  await screen.getByRole('button', 'Close panel').click();
+  await expect.poll(pageWidth).toBeGreaterThan(1500);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: false, buttonsBelow: false, nameLines: [] });
 });
 
 // A task beside a tool panel: the step strip's parts gave way to nothing, so "Step 3/7" ran under the
