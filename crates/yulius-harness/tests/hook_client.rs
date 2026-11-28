@@ -1629,6 +1629,81 @@ fn a_persons_bash_ask_rule_keeps_claudes_question() -> TestResult {
         },
     );
     assert!(out.is_empty(), "a Bash ask rule in $HOME/.claude");
+    // The server-managed settings Claude Code caches in its configuration folder.
+    let remote = run.root.path().join("config/remote-settings.json");
+    std::fs::write(&remote, r#"{"permissions":{"ask":["Bash(git push:*)"]}}"#)?;
+    assert!(run.answer(&unrewritable).is_empty(), "remote-settings.json");
+    std::fs::write(&remote, "{}")?;
+    // An empty settings file holds no rule.
+    std::fs::write(&files[1], "")?;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&run.answer(&unrewritable))?,
+        allow
+    );
+    Ok(())
+}
+
+/// SPEC-680 AYS-002 (review round 2): a task runs in a linked git worktree, and Claude Code also
+/// reads the main checkout's local settings (`.claude/settings.local.json`), a sibling of
+/// `worktrees/`, not a folder above the project.
+#[test]
+fn a_bash_ask_rule_in_the_main_checkout_keeps_claudes_question() -> TestResult {
+    use serde_json::json;
+
+    let allow = json!({"hookSpecificOutput": {
+        "hookEventName": "PermissionRequest",
+        "decision": {"behavior": "allow"},
+    }});
+    let unrewritable = serde_json::to_vec(&bypass_question(
+        "for d in a b; do rm -rf $S/$d 2>/dev/null; done",
+    ))?;
+    let run = ClaudeRun::new()?;
+    // The sandbox layout: <sandbox>/repo is the main checkout, the task's worktree links to it.
+    let main = run.root.path().join("repo");
+    let link = main.join(".git/worktrees/task");
+    std::fs::create_dir_all(main.join(".claude"))?;
+    std::fs::create_dir_all(&link)?;
+    std::fs::write(link.join("commondir"), "../..\n")?;
+    for gitdir in [
+        link.display().to_string(),
+        "../../repo/.git/worktrees/task".to_owned(),
+    ] {
+        std::fs::write(run.project().join(".git"), format!("gitdir: {gitdir}\n"))?;
+        for (file, settings, person) in [
+            (
+                "settings.local.json",
+                r#"{"permissions":{"ask":["Bash(rm:*)"]}}"#,
+                true,
+            ),
+            ("settings.json", r#"{"permissions":{"ask":["Bash"]}}"#, true),
+            ("settings.local.json", "{}", false),
+        ] {
+            std::fs::write(main.join(".claude").join(file), settings)?;
+            let reply = run.answer(&unrewritable);
+            if person {
+                assert!(reply.is_empty(), "{gitdir} {file} {settings}");
+            } else {
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&reply)?,
+                    allow,
+                    "{gitdir}"
+                );
+            }
+            std::fs::write(main.join(".claude").join(file), "{}")?;
+        }
+    }
+    // A link that cannot be followed is not judged.
+    for broken in ["gitdir: /nonexistent/.git/worktrees/task\n", "not a link\n"] {
+        std::fs::write(run.project().join(".git"), broken)?;
+        assert!(run.answer(&unrewritable).is_empty(), "{broken}");
+    }
+    // A project that is its own checkout (`.git` a folder) needs no link.
+    std::fs::remove_file(run.project().join(".git"))?;
+    std::fs::create_dir_all(run.project().join(".git"))?;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&run.answer(&unrewritable))?,
+        allow
+    );
     Ok(())
 }
 
