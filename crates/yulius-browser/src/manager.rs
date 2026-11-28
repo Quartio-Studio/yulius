@@ -722,15 +722,6 @@ mod tests {
         Ok(())
     }
 
-    /// A process that runs: there and no zombie (`kill(pid, 0)` counts one before its reap).
-    fn alive(pid: i32) -> bool {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-            stat.rsplit_once(") ")
-                .and_then(|(_, rest)| rest.chars().next())
-                .is_some_and(|state| state != 'Z' && state != 'X')
-        })
-    }
-
     /// #1688: an `ensure` dropped while its display waits for the X server, or while a failed
     /// start stops it (here a server that ignores SIGTERM, so the stop waits for the kill),
     /// leaves the server in the sandbox's slot: it keeps running, nothing else starts for the
@@ -795,7 +786,14 @@ mod tests {
             }
             let first = fake.starts();
             assert_eq!(first.len(), 1, "{case}: {first:?}");
-            assert!(alive(first[0]), "{case}: the Xvfb was let go");
+            {
+                let slot = manager.slot(&sandbox);
+                let held = slot.lock().await;
+                assert!(
+                    lock(&held.cancelled).is_some(),
+                    "{case}: the Xvfb was let go"
+                );
+            }
             assert!(cookie.exists(), "{case}: the cookie outlived nothing");
 
             stop_faults::hold(&dir);
@@ -805,7 +803,18 @@ mod tests {
                 "{case}: {refused:?}"
             );
             assert_eq!(fake.starts(), first, "{case}: no second X server started");
-            assert!(alive(first[0]));
+            {
+                // Through the slot's own handle: a killed server exits at once.
+                let slot = manager.slot(&sandbox);
+                let held = slot.lock().await;
+                let BrowserState::Stranded(xvfb) = &held.state else {
+                    return Err(format!("{case}: the kept server is not the slot's").into());
+                };
+                assert!(
+                    !xvfb.exits_within(Duration::from_millis(200)).await,
+                    "{case}: the kept Xvfb does not run"
+                );
+            }
             stop_faults::release(&dir);
 
             // Once the kept server is reaped, the sandbox gets its next display.
@@ -817,20 +826,20 @@ mod tests {
             };
             tokio::select! {
                 result = manager.ensure(&sandbox, &profile) => {
-                    assert!(result.is_err(), "{case}: {result:?}");
+                    return Err(format!("{case}: the next start ended first: {result:?}").into());
                 }
                 () = second => {}
             }
             assert!(
-                !alive(first[0]),
-                "{case}: the kept Xvfb was stopped before the next one started"
+                !stop_faults::running(first[0]),
+                "{case}: the kept Xvfb was reaped before the next one started"
             );
             assert!(
                 manager.shutdown(&sandbox).await?,
                 "{case}: something was stopped"
             );
             for pid in fake.starts() {
-                assert!(!alive(pid), "{case}: {pid} still runs");
+                assert!(!stop_faults::running(pid), "{case}: {pid} still runs");
             }
             assert!(
                 !cookie.exists() && !dir.exists(),

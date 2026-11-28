@@ -429,6 +429,12 @@ pub(crate) struct StrandedXvfb {
 }
 
 impl StrandedXvfb {
+    /// Whether the kept X server exits within `wait` (a test's look through its own handle).
+    #[cfg(test)]
+    pub(crate) async fn exits_within(&self, wait: Duration) -> bool {
+        self.process.wait_exit(wait).await.is_some()
+    }
+
     fn error(&self) -> BrowserError {
         BrowserError::DisplayNotStopped {
             display: format!(":{}", self.number),
