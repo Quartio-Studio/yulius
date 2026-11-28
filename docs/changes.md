@@ -6,6 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-11-28
 
+- A task's overview, its Git review and a session's page follow the page's own width, not the window's: with a tool panel open beside them in a wide window the buttons go under a title that would get narrower than 20rem (any title on a page under 768 px), the overview's buttons move as one group with Fork's reason beside Fork, Plan stacks above Details, and the Author's and Owner's names stay on one line, ending in an ellipsis when too long.
 - "Send anyway" on a held prompt of a Codex task works after a server restart: Yulius repaints the terminal it cannot read before pressing Enter, as it does before typing a message.
 - Sessions' redaction fingerprint files are written as version 2 only: a session still running from before 2026-11-13 runs no command until it is continued (ADR-0313).
 - In an instance whose GitHub owner is a personal account, only that owner (or the superadmin) can create a project; anyone else is told why before anything is created. A created repository the App cannot reach says who must add it and import it.

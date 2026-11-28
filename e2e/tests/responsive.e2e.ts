@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { failOnPageErrors, firstShown, mock } from './support.ts';
+import { drag, eventsConnected, failOnPageErrors, firstShown, mock, openSuperagent } from './support.ts';
 
 failOnPageErrors();
 
@@ -128,6 +128,128 @@ test('the Git page beside a tool panel keeps its board columns and summary cards
       expect((await gitRoom(browser)).count).toBeGreaterThan(2);
     }
   }
+});
+
+// Task #663 (SPEC-679): a task's overview in a 2000 px window with the Superagent panel widened,
+// leaving the page about 600 px. The header kept the title beside its three buttons, squeezing a
+// long title into a tower of words about 150 px wide, because the row wrapped only in a narrow
+// window; Details put the Author's and Owner's names in a column a few letters wide ("Mr / Fi / sh").
+const headRoom = (browser: Browser) => browser.evaluate(() => {
+  const row = document.querySelector('#main .gt-title-row')!;
+  const titleEl = row.querySelector('.gt-title')!;
+  const title = titleEl.getBoundingClientRect();
+  const margins = parseFloat(getComputedStyle(titleEl).marginLeft) + parseFloat(getComputedStyle(titleEl).marginRight);
+  const buttons = [...row.querySelectorAll('.btn')].filter((el) => !(el as HTMLElement).closest('[hidden]'))
+    .map((el) => el.getBoundingClientRect());
+  return {
+    titleFillsRow: title.width + margins >= row.getBoundingClientRect().width - 1,
+    buttonsBelow: buttons.length > 0 && buttons.every((b) => b.top >= title.bottom - 1),
+    // The buttons keep together: one line of them, whichever line it is.
+    buttonLines: new Set(buttons.map((b) => Math.round(b.top))).size,
+  };
+});
+
+/** Each Details name: its lines of text, whether an ellipsis cuts it, and its title. */
+const names = (browser: Browser) => browser.evaluate(() => [...document.querySelectorAll('#main .ti-person-name')].map((el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+  const card = el.closest('dd')!.getBoundingClientRect();
+  const avatar = Math.round(el.parentElement!.querySelector('.avatar')!.getBoundingClientRect().width);
+  return { lines, cut: el.scrollWidth > el.clientWidth, inside: el.getBoundingClientRect().right <= card.right + 0.5, title: el.getAttribute('title'), avatar };
+}));
+
+/** Whether Details sits under Plan (one column) or beside it. */
+const columns = (browser: Browser) => browser.evaluate(() => {
+  const [plan, details] = ['ti-plan', 'ti-details'].map((id) => document.querySelector(`#main section[aria-labelledby="${id}"]`)!.getBoundingClientRect());
+  if (Math.abs(plan.left - details.left) < 1 && details.top >= plan.bottom) return 'stacked';
+  return Math.abs(plan.top - details.top) < 1 && details.left >= plan.right ? 'side by side' : 'other';
+});
+
+const pageWidth = (browser: Browser) => browser.evaluate(() => Math.round(document.querySelector('#main .page')!.getBoundingClientRect().width));
+const LONG_TITLE = 'A page opens its sources’ own addresses on a person’s press, and nothing on a page looks like a link that opens nothing';
+
+test('a task overview in a narrow column of a wide window keeps its title whole above the buttons and its names on one line', async ({ app, browser, screen }) => {
+  await browser.setViewport({ width: 2000, height: 1100 });
+  await app.open(mock('/s/studio/tasks/12'));
+  await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
+  await eventsConnected(browser);
+  await touchTask(browser, 12, { title: LONG_TITLE, created_by: { login: 'MrFishPL' } });
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText(/^#12 A page opens/);
+  // Wide: the buttons beside the title, Plan beside Details.
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: false, buttonsBelow: false, buttonLines: 1 });
+  await expect.poll(() => columns(browser)).toBe('side by side');
+
+  await openSuperagent(browser, screen);
+  await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
+  // Widen the panel by its edge until the page is about 600 px, as in the report.
+  await drag(browser, screen.getByRole('separator', 'Resize panel'), 600 - (await pageWidth(browser)));
+  await expect.poll(() => pageWidth(browser)).toBeLessThanOrEqual(620);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, buttonLines: 1 });
+  await expect.poll(() => columns(browser)).toBe('stacked');
+  const whole = { lines: 1, cut: false, inside: true, title: 'MrFishPL', avatar: 20 };
+  await expect.poll(() => names(browser)).toEqual([whole, whole]);
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+
+  // The Git task review shares the header: its one button goes below a long title too.
+  await screen.getByRole('link', 'Review changes').click();
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText(/^#12 A page opens/);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, buttonLines: 1 });
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+  // With the panel closed the page is wide: the button sits beside the title again.
+  await screen.getByRole('button', 'Close panel').click();
+  await expect.poll(() => pageWidth(browser)).toBeGreaterThan(1500);
+  await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: false, buttonsBelow: false, buttonLines: 1 });
+
+  // A login too long for a phone's card ends in an ellipsis on its one line, whole in its title.
+  const login = 'a-very-long-login-name-of-thirty-nine-c';
+  await browser.evaluate(() => { location.hash = '#/s/studio/tasks/12'; });
+  await touchTask(browser, 12, { created_by: { login } });
+  await browser.setViewport({ width: 390, height: 844 });
+  // The avatar keeps its 20 px beside a cut name.
+  const cut = { lines: 1, cut: true, inside: true, title: login, avatar: 20 };
+  await expect.poll(() => names(browser)).toEqual([cut, cut]);
+});
+
+// SPEC-679 review: the buttons wrapped one by one, so on a page of 768-1000 px a task whose Fork is
+// off ("Not started yet: no conversation to fork") kept two buttons beside the title and sent the
+// reason, or "Go to task" alone, to the next line, far from Fork. They now leave the row together:
+// below the title when it would get narrower than 20rem beside them (a 768 px page), else beside it.
+test('a task overview whose Fork is off keeps its buttons and the reason together, beside or under the title', async ({ app, browser, screen }) => {
+  for (const [width, below] of [[1068, true], [1150, false], [1250, false]] as const) {
+    await browser.setViewport({ width, height: 900 });
+    await app.open(mock('/s/studio/tasks/8', '&ambient=0'));
+    await firstShown(screen.getByRole('heading', { level: 1 }), /^#8 /);
+    await expect(browser.locator('#main .fork-why')).toHaveText('Not started yet: no conversation to fork');
+    await expect.poll(() => pageWidth(browser)).toBe(width - 300);
+    await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: below, buttonsBelow: below, buttonLines: 1 });
+    await expect.poll(() => forkReason(browser)).toBe('beside');
+    await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+  }
+
+  // SPEC-679 review round 2: on a phone, with "Review changes" before it, Fork leaves the line with
+  // its reason (Antigravity cannot fork), and in 320 px the reason goes under Fork, not after it.
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open(mock('/s/studio/tasks/12', '&ambient=0'));
+  await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
+  await eventsConnected(browser);
+  await touchTask(browser, 12, { harness: 'antigravity', account_label: 'Antigravity #1', account_id: 'acc_google_1' });
+  await expect(browser.locator('#main .fork-why')).toHaveText('Antigravity cannot fork a conversation');
+  await expect(screen.getByRole('link', 'Review changes')).toBeVisible();
+  await expect.poll(() => forkReason(browser)).toBe('beside');
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+  await browser.setViewport({ width: 320, height: 700 });
+  await expect.poll(() => forkReason(browser)).toBe('under');
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+});
+
+/** Where Fork's reason is: right after Fork on its line, under it at its left edge, or elsewhere. */
+const forkReason = (browser: Browser) => browser.evaluate(() => {
+  const fork = document.querySelector('#main .fork-button')!.getBoundingClientRect();
+  const why = document.querySelector('#main .fork-why')!.getBoundingClientRect();
+  if (Math.abs(why.top + why.height / 2 - (fork.top + fork.height / 2)) <= 2 && why.left >= fork.right && why.left - fork.right <= 16) return 'beside';
+  if (Math.abs(why.left - fork.left) <= 1 && why.top >= fork.bottom && why.top - fork.bottom <= 8) return 'under';
+  return `elsewhere: Fork ${Math.round(fork.left)},${Math.round(fork.top)}; reason ${Math.round(why.left)},${Math.round(why.top)}`;
 });
 
 // A task beside a tool panel: the step strip's parts gave way to nothing, so "Step 3/7" ran under the

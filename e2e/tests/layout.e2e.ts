@@ -1,25 +1,12 @@
 import { test, type Browser } from '@e2e-dev/web';
-import { expect, type Locator } from 'e2e';
-import { axeViolations, failOnPageErrors, mock } from './support.ts';
+import { expect } from 'e2e';
+import { axeViolations, drag, failOnPageErrors, mock } from './support.ts';
 
 failOnPageErrors();
 
 /** An element's rendered width in whole pixels. */
 const width = (browser: Browser, selector: string) =>
   browser.evaluate((s: string) => Math.round(document.querySelector(s)!.getBoundingClientRect().width), selector);
-
-/** Drags a splitter `dx` pixels sideways with the pointer. */
-async function drag(browser: Browser, splitter: Locator, dx: number) {
-  const box = await splitter.boundingBox();
-  if (!box) throw new Error('the splitter is not on screen');
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await browser.mouse.move(x, y);
-  await browser.mouse.down();
-  await browser.mouse.move(x + dx / 2, y);
-  await browser.mouse.move(x + dx, y);
-  await browser.mouse.up();
-}
 
 // SPEC-001 UI-044 (F 2026-10-10): "make the bars resizable horizontally".
 test('the sidebar resizes by its edge and by keyboard, keeps its width after a reload, and resets on double-click', async ({ app, browser, screen }) => {
