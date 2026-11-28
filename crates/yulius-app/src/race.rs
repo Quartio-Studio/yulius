@@ -10,6 +10,12 @@ use std::path::Path;
 /// Where the server pauses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
+    /// An armed merge's decision is ending: its verdict, when decided, is recorded and the
+    /// saved arm not yet cleared (#1691); keyed by the task id.
+    ArmedVerdictRecorded,
+    /// A refused production deploy's proof on its drill environment is registered, before that
+    /// environment's deploy starts (#1817); keyed by the sandbox id.
+    ProofRegistered,
     /// An owner requested continuation of an ended task.
     OwnerContinueRequested,
     /// The owner continuation has committed, before the supervisor prepares its launch.

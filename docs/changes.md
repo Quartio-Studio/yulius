@@ -4,6 +4,23 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-11-28
+
+- A task's overview, its Git review and a session's page follow the page's own width, not the window's: with a tool panel open beside them in a wide window the buttons go under a title that would get narrower than 20rem (any title on a page under 768 px), the overview's buttons move as one group with Fork's reason beside Fork, Plan stacks above Details, and the Author's and Owner's names stay on one line, ending in an ellipsis when too long.
+- "Send anyway" on a held prompt of a Codex task works after a server restart: Yulius repaints the terminal it cannot read before pressing Enter, as it does before typing a message.
+- Sessions' redaction fingerprint files are written as version 2 only: a session still running from before 2026-11-13 runs no command until it is continued (ADR-0313).
+- In an instance whose GitHub owner is a personal account, only that owner (or the superadmin) can create a project; anyone else is told why before anything is created. A created repository the App cannot reach says who must add it and import it.
+- A dialog closed after its page was redrawn gives the keyboard back to the same control, and a dialog whose action fails keeps the keyboard where the person had it, or on its action, not on the page body.
+- The host check's memory stopgap line says when its walk stopped at its bound or could not read an entry, in a dry run too, instead of reading "ok" or "0 of N could not be cleared".
+
+## 2026-11-27
+
+- The Security scan card reads `.config/vidoc.toml` as the scanner does: a file the scan refuses (a byte-order mark, a TOML 1.1 escape) shows as unreadable, not as on or off.
+- A branch moved straight to a pull request's head whose run skipped jobs (by their `paths`, or an after-merge full suite) gets a CI run of its own that runs every job.
+- A watch's write past its file-size bound is refused ("File too large") instead of killing the writer, the same on every host.
+- An automation whose creator is disabled creates no task; each skipped run says why, and the automation runs again once the person is enabled.
+- `yulius wait` follows a merged task's staging request: it waits while the request is tested and deployed and ends with its verdict, instead of ending at once on the merge's old checks or saying there is no staging request.
+
 ## 2026-11-26
 
 - The superadmin, who signs in with a password, can deploy production, release and merge a pull request: Yulius acts through the GitHub App, and the run and the audit say so. Every other rule still applies, GitHub's ruleset on the production branch included.

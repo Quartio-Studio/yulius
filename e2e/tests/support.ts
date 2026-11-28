@@ -371,6 +371,19 @@ export function tabNames(browser: Browser, strip: string): Promise<string[]> {
     }), strip);
 }
 
+/** Drags a splitter `dx` pixels sideways with the pointer. */
+export async function drag(browser: Browser, splitter: Locator, dx: number): Promise<void> {
+  const box = await splitter.boundingBox();
+  if (!box) throw new Error('the splitter is not on screen');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await browser.mouse.move(x, y);
+  await browser.mouse.down();
+  await browser.mouse.move(x + dx / 2, y);
+  await browser.mouse.move(x + dx, y);
+  await browser.mouse.up();
+}
+
 /**
  * Drags the tab `from` along its strip with the mouse, held by its grip, until its centre is just
  * inside the near edge of `to`: it lands before `to` coming from the right, after it from the left.

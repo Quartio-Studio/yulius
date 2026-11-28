@@ -187,7 +187,10 @@ outcome is audited as `sandbox.creator_admin` about `owner/name` when it happens
 creator outside the organization), a refusal or a failure still creates the project: the answer's
 `access` is what GitHub gives them and its `admin_grant` says `invited`, `refused` or `failed`
 (the web UI words it with what to do); without it the creator is the repository's admin, or the
-project is in a personal account, where no grant is asked.
+project is in a personal account, where no grant is asked. In a personal account only its owner
+(or the superadmin) may create: another instance administrator is refused with `403` before
+anything is created, since a repository there is the owner's alone and a collaborator gets write
+at most.
 
 ```json
 Sandbox = {
@@ -956,7 +959,9 @@ Cleanup request = {"items": [{"kind", "name"}] (empty: every safe item), "force"
 ```
 
 - **Runs.** Every open pull request into the integration branch (same repository, at most 30) and
-  every new integration and production head is tested once per commit. The integration branch's
+  every new integration and production head is tested once per commit; a run that skipped a job
+  (by its `paths`, or an `after_merge` job) is no verdict for a branch, which gets a run of its
+  own at that commit (#1532). The integration branch's
   jobs judge every commit on its way there, and a commit's own changed or added jobs run beside
   them, named `<job> (this change)`, never instead (SPEC-504 CFG-001, ADR-0360). A commit whose
   `yulius.toml`, as read after the merge, is invalid fails at once with a job `yulius.toml`
@@ -1158,7 +1163,8 @@ promotion that cannot complete now (its pull request's checks). Every run is aud
 starts (`cd.deploy`), its end (`cd.finished`), cancellations (`cd.cancel`) and refused production
 deploys (`cd.refused`). Agents use the MCP tools `cd_status`, `cd_deploy` and `cd_rollback` (dev-stage environments only;
 production-stage ones are refused whatever they pass); `yulius wait` returns when the task's CD run ends (`cd_run`, `cd_state`,
-`cd_detail` in its state).
+`cd_detail` in its state); the deploy of the task's staging request (`staging_cd_run`) ends it with
+the request's verdict instead.
 
 ### Rollback (SPEC-415, ADR-0263)
 
@@ -2301,8 +2307,12 @@ run is unknown or finished.
 body `{"head": "<sha>"|null, "since": WaitState|null, "timeout_secs": n|null}`; answers a
 `WaitState` (`{"head", "checks": "none|queued|running|passed|failed|error|cancelled",
 "checks_detail", "stage", "merge_armed", "merge_outcome", "merge_outcome_head",
-"push_problem", …}`) once it differs from `since`, or when the timeout (default 50 s, at most
-55 s) passed.
+"push_problem", "staging_request", "staging_state", "staging_outcome", "staging_cd_run", …}`) once it differs from
+`since`, or when the timeout (default 50 s, at most 55 s) passed. The `staging_*` fields are the
+task's latest staging request for its current merged revision: while it is pending the wait has
+no time limit and ends with its outcome, which replaces the merge's old checks and notice.
+`since` is compared only on the fields it carries, so a client older than a field is not answered
+at once for a change it cannot see.
 
 `POST /internal/git-credential` (the run's task token; the Git credential helper and `yulius
 gh-token`): `{"protocol", "host", "path?"}` → `{"token"}`, the App's agent token for the project's
@@ -2365,7 +2375,8 @@ task; other hooks answer as usual.
   bits of a hash of the needle's first 8 bytes and `digest` is `SHA-256(salt || needle)`
   (ADR-0313). A playground a guest joined gets only its MCP servers' own values. A request that
   does not name version 2 comes from the wrapper of a session an older Yulius launched: its
-  fingerprint file is brought up to date in the format it reads before the answer.
+  fingerprint file is rewritten as version 2 before the answer, which that wrapper cannot read,
+  so the session runs nothing until it is continued (ADR-0313, #1239).
 - `POST /internal/scrub/report` (task token) `{channel: "bash"|"tool", names}` → 204; audited
   once per run, secret and channel (`vault.agent.redacted`).
 - Egress proxy (SPEC-627): a request that would use a secret with `rules` (its placeholder, its

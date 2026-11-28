@@ -78,6 +78,11 @@ async fn request(f: &Fixture, id: &str) -> BoxResult<StagingRequestRecord> {
 
 /// Rounds of the queue until no run of `[cd.staging]` runs and no request deploys.
 async fn settle(f: &Fixture) -> TestResult {
+    settle_env(f, "staging").await
+}
+
+/// Rounds of `env`'s queue until none of its runs runs and no request deploys.
+async fn settle_env(f: &Fixture, env: &str) -> TestResult {
     let sandbox =
         f.h.store
             .sandbox(&SandboxId::parse("s1")?)
@@ -85,16 +90,16 @@ async fn settle(f: &Fixture) -> TestResult {
             .ok_or("s1")?;
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        f.h.app.staging_advance(&sandbox, "staging").await?;
+        f.h.app.staging_advance(&sandbox, env).await?;
         let running =
             f.h.store
                 .running_cd_runs()
                 .await?
                 .into_iter()
-                .any(|run| run.environment == "staging");
+                .any(|run| run.environment == env);
         let deploying =
             f.h.store
-                .pending_staging_requests(&sandbox.id, "staging")
+                .pending_staging_requests(&sandbox.id, env)
                 .await?
                 .iter()
                 .any(|r| matches!(r.state, StagingState::Deploying | StagingState::Ready));
@@ -129,6 +134,97 @@ async fn deployed(f: &Fixture) -> BoxResult<Vec<String>> {
         .collect();
     runs.reverse();
     Ok(runs.into_iter().map(|run| run.sha).collect())
+}
+
+/// #1817: production's deploy is refused only for its unproven commit (dev's last drill ran at
+/// another tree), and the dev deploy that would prove it cannot start because `[cd.dev]` is the
+/// merge-first staging target: dev's head is a new commit with the staged revision's tree. The
+/// answer names both refusals, production waits for nothing, and no CD run is added.
+#[tokio::test]
+async fn a_merge_first_dev_that_cannot_prove_production_names_both_refusals() -> TestResult {
+    let toml = [
+        "[[ci.jobs]]",
+        "name = \"quick\"",
+        "command = \"true\"",
+        "",
+        "[[ci.jobs]]",
+        "name = \"full\"",
+        "command = \"true\"",
+        "after_merge = true",
+        "",
+        "[cd.dev]",
+        "merge_first = true",
+        "deploy = \"MARKS={marks} sh scripts/cd/deploy.sh\"",
+        "verify = \"MARKS={marks} sh scripts/cd/verify.sh\"",
+        "rollback = \"true\"",
+        "migrations = \"none: the test app keeps no data\"",
+        "",
+        "[cd.prod]",
+        "promote = true",
+        "deploy = \"true\"",
+        "rollback = \"true\"",
+        "migrations = \"none: no data\"",
+        "",
+    ]
+    .join("\n");
+    let f = fixture(&toml).await?;
+    agent(&f, "t1").await?;
+    let r1 = land(&f, "t1", "one.txt").await?;
+    gate(&f, &r1, RunState::Passed).await?;
+    let asked = support::mcp_tool(
+        &f.h,
+        &token("t1"),
+        "cd_deploy",
+        json!({"environment": "dev"}),
+    )
+    .await?;
+    assert_eq!(asked["isError"], false, "{asked}");
+    settle_env(&f, "dev").await?;
+    // A passed drill of dev at another tree (the first commit).
+    f.prove("main").await?;
+    // dev's head: a new commit with the staged revision's tree.
+    support::git(&f.work, &["checkout", "-q", "-B", "dev", "origin/dev"])?;
+    support::git(
+        &f.work,
+        &["commit", "-q", "--allow-empty", "-m", "same tree"],
+    )?;
+    support::git(&f.work, &["push", "-q", "origin", "HEAD:dev"])?;
+    let runs = || async {
+        Ok::<_, Box<dyn std::error::Error>>(
+            f.get("/api/sandboxes/s1/cd").await?["runs"]
+                .as_array()
+                .map_or(0, Vec::len),
+        )
+    };
+    let before = runs().await?;
+
+    let refused = f.deploy(&f.bob, "prod", Some("app")).await?;
+    assert_eq!(refused.status.as_u16(), 409, "{}", refused.body);
+    let message = refused.body["error"]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        message.starts_with(
+            "nothing ran: rollback is not proven for this commit: the last rollback drill of dev ran at"
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "; dev could not be deployed to prove it: nothing ran: [cd.dev] is the merge-first staging target"
+        ),
+        "{message}"
+    );
+    let overview = f.get("/api/sandboxes/s1/cd").await?;
+    let prod = overview["environments"]
+        .as_array()
+        .ok_or("environments")?
+        .iter()
+        .find(|e| e["name"] == "prod")
+        .ok_or("prod")?;
+    assert_eq!(prod["rollback"]["waiting"], Value::Null, "{prod}");
+    assert_eq!(runs().await?, before, "no CD run was added");
+    Ok(())
 }
 
 /// A gate run with the same retained test blocks the CI executor records.
@@ -3330,6 +3426,98 @@ async fn delivery_status_asks_a_merged_task_for_its_staging_request() -> TestRes
     land(&plain, "t2", "two.txt").await?;
     let none = delivery_text(&plain, "t2").await?;
     assert!(!none.contains("Staging"), "{none}");
+    Ok(())
+}
+
+/// `yulius wait` follows a merged task's staging request (#1727, #1831): while the request is
+/// testing, the merged head's ended checks do not end the wait, which has no time limit; it ends
+/// on the request's outcome, which names the request instead of "has no staging request".
+#[tokio::test]
+async fn yulius_wait_follows_a_merged_tasks_staging_request() -> TestResult {
+    use yulius::wait_cli::{limit_line, settled};
+    let f = fixture(&staging_toml()).await?;
+    agent(&f, "t1").await?;
+    let r1 = land(&f, "t1", "one.txt").await?;
+    let state = |head: String| {
+        let app = f.h.app.clone();
+        async move { app.agent_wait_state(&token("t1"), Some(&head)).await }
+    };
+    // Merged, no request yet: the wait says nothing of staging.
+    let none = state(r1.clone()).await?;
+    assert_eq!(none.staging_request, None);
+    let answer = staging_answer(&f, "t1").await?;
+    let receipt = answer["text"].as_str().unwrap_or_default();
+    assert!(
+        receipt.contains(
+            "to wait for it instead, start `yulius wait` with run_in_background: it ends with \
+             the outcome"
+        ),
+        "{receipt}"
+    );
+    let id = answer["staging"]["id"].as_str().ok_or("id")?.to_owned();
+    let testing = state(r1.clone()).await?;
+    assert_eq!(testing.staging_request.as_deref(), Some(id.as_str()));
+    assert_eq!(testing.staging_state.as_deref(), Some("testing"));
+    assert_eq!(testing.staging_outcome, None);
+    // The head's checks passed before the request: they no longer end the wait.
+    let ci = gate(&f, &r1, RunState::Passed).await?;
+    let gated = state(r1.clone()).await?;
+    assert!(gated.checks_ended(), "{gated:?}");
+    assert_eq!(settled(&gated, None), None, "{gated:?}");
+    assert_eq!(limit_line(&gated, 30), None);
+    settle(&f).await?;
+    let verified = state(r1.clone()).await?;
+    assert_eq!(verified.staging_state.as_deref(), Some("verified"));
+    let deploy = request(&f, &id).await?.cd_run_id.ok_or("its deploy")?;
+    assert_eq!(verified.staging_cd_run.as_deref(), Some(deploy.as_str()));
+    let line = settled(&verified, Some(&gated)).ok_or("the outcome ends the wait")?;
+    assert!(
+        line.contains(&format!(
+            "staging request {id} for revision {} of [cd.staging] is verified",
+            &r1[..12]
+        )) && line.contains(&format!("CI run {ci}"))
+            && line.contains(&format!("CD run {deploy}")),
+        "{line}"
+    );
+    assert!(!line.contains("has no staging request"), "{line}");
+    // A wait that starts afterwards ends on the same outcome, at once.
+    assert_eq!(settled(&verified, None).as_deref(), Some(line.as_str()));
+    // A retry clears the request's run before its new run is recorded: the task's latest run,
+    // the earlier attempt, is still the request's deploy, so its end does not end the wait.
+    f.h.store
+        .execute_for_tests(&format!(
+            "UPDATE staging_requests SET cd_run_id = NULL, state = 'deploying' WHERE id = '{id}'"
+        ))
+        .await?;
+    let retrying = state(r1.clone()).await?;
+    assert_eq!(retrying.cd_run.as_deref(), Some(deploy.as_str()));
+    assert_eq!(retrying.staging_cd_run.as_deref(), Some(deploy.as_str()));
+    let unreported = yulius_app::agent_wait::WaitState {
+        cd_unreported: true,
+        ..retrying.clone()
+    };
+    assert_eq!(settled(&unreported, None), None, "{unreported:?}");
+    f.h.store
+        .execute_for_tests(&format!(
+            "UPDATE staging_requests SET cd_run_id = '{deploy}', state = 'verified' WHERE id = '{id}'"
+        ))
+        .await?;
+    // While the task's next pull request is open, its merged revision's request is not followed.
+    f.h.store
+        .execute_for_tests(
+            "INSERT INTO delivery(task_id, stage, pr_number, updated_at) VALUES ('t1','pr_open',9,1)",
+        )
+        .await?;
+    let next = state(r1.clone()).await?;
+    assert_eq!(next.staging_request, None, "{next:?}");
+    f.h.store
+        .execute_for_tests("DELETE FROM delivery WHERE task_id = 't1'")
+        .await?;
+    assert!(state(r1).await?.staging_request.is_some());
+    // A later landing has no request yet: an older revision's request is not followed.
+    let r2 = land(&f, "t1", "two.txt").await?;
+    let later = state(r2).await?;
+    assert_eq!(later.staging_request, None, "{later:?}");
     Ok(())
 }
 
