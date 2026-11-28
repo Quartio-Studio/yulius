@@ -15,20 +15,23 @@ nothing), a removal with a redirect, a removal inside a shell job or an `rm` fun
 reports "needs you" until someone answers, and Claude Code blocks the command when its countdown
 ends. The owner asked that every such question be answered yes. ADR-0435's local PermissionRequest
 answer covered only an ordinary variable-path or root-level `rm`, with a checked retry, and left
-every other question to the person. The event carries no reason: in bypass mode, a Bash question
-with no suggestions is one of Claude Code's own safety checks; one with suggestions comes from an
-ask rule.
+every other question to the person. The event carries no reason. Claude Code 2.1.332 sends an
+empty suggestion list for its own safety checks (the removal check, an unfinished check), also when
+a person's ask rule matches the same script, and no list at all for an ask rule alone: the event
+cannot tell a safety check with a matching ask rule from one without.
 
 ## Decision
 
 The local PermissionRequest answer of a contained Claude run (matcher `Bash`, registered only for
 contained launches) answers a bypass-mode question with no suggestions itself: with ADR-0435's
 checked retry where it applies, which also guards empty variables, otherwise with
-`{"behavior": "allow"}`. The run's containment ([ADR-0003](0003-sandbox-isolation.md)) is the
+`{"behavior": "allow"}` unless a Claude settings file the run reads (the configuration folder's,
+the project's and every folder's above it, shared and local, and the managed ones) holds a Bash ask
+rule or cannot be read or judged: then the person is asked, as they chose. The run's containment ([ADR-0003](0003-sandbox-isolation.md)) is the
 boundary, as it is for every command bypass mode already runs unasked; Claude Code's check looks
 at `rm` spellings only, and the same deletion by any other command was never asked about.
-Questions with suggestions, other tools and modes, uncontained runs and unreadable input keep
-Claude Code's own handling. Real Claude Code 2.1.332 shows no dialog and fires no
+Questions with suggestions or none, other tools and modes, uncontained runs and unreadable input
+keep Claude Code's own handling. Real Claude Code 2.1.332 shows no dialog and fires no
 `permission_prompt` Notification after an `allow`.
 
 ## Alternatives

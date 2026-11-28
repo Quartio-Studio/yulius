@@ -41,19 +41,22 @@ for it. Issue #1855.
 ## Requirements
 
 - **AYS-001** In a contained Claude run, a Bash `PermissionRequest` in `bypassPermissions` mode with
-  an empty suggestion list (a Yes/No question only Claude's own safety checks ask in that mode) is
-  answered locally: with SPEC-596's checked retry when CLR-001 applies, otherwise with `allow`. The
-  same answer reaches the main agent and a worker.
-- **AYS-002** Other tools, other permission modes, requests with suggestions (a person's own ask
-  rule), uncontained launches, other hook events and harnesses, and malformed, command-less or
-  oversized input keep Claude's usual handling (no output).
+  an empty suggestion list (a Yes/No question of Claude's own safety checks) is answered locally:
+  with SPEC-596's checked retry when CLR-001 applies, otherwise with `allow`. The same answer
+  reaches the main agent and a worker.
+- **AYS-002** Other tools, other permission modes, requests with suggestions or with none (a
+  person's ask rule alone), uncontained launches, other hook events and harnesses, and malformed,
+  command-less or oversized input keep Claude's usual handling (no output). So does a question no
+  retry covers while a Claude settings file the run reads holds a Bash ask rule (`Bash`,
+  `Bash(...)`) or cannot be read or judged: Claude sends a removal check that also matches an ask
+  rule exactly like the check alone.
 
 ## Plan
 
 - [x] Reproduce the question with the real Claude Code and confirm the cause
 - [x] Answer the remaining bypass-mode Bash questions yes, test-first
 - [x] Record the decision and the documents
-- [ ] Independent review approves the change
+- [ ] Answer the independent review's findings
 
 ## Acceptance criteria
 
@@ -61,8 +64,9 @@ for it. Issue #1855.
   (a here-document script, a removal with a redirect, a job, an `rm` function, an unrelated
   command), for a main agent and a worker.
 - **AC-2** The SPEC-596 shapes still get their non-interrupting retry.
-- **AC-3** Non-Bash tools, plan mode, other events, suggestions present, no command, invalid JSON
-  and oversized input give no output.
+- **AC-3** Non-Bash tools, plan mode, other events, suggestions present, null or absent, no
+  command, invalid JSON and oversized input give no output; so does a question no retry covers
+  while a settings file holds a Bash ask rule or cannot be judged.
 - **AC-4** The real Claude Code runs an allowed command with no dialog and no Notification.
 
 ## Test plan
@@ -76,8 +80,12 @@ and launch test binaries in full. Probe the real CLI with the stub API.
 Answer `allow` from the existing local hook rather than typing "1" into the terminal or setting
 Claude Code's undocumented waiver: [ADR-0483](../../docs/decisions/0483-contained-claude-runs-answer-their-removal-checks-yes.md).
 Keep SPEC-596's retry where it applies: it needs no person either and guards empty variables.
-Keep the empty-suggestions condition: a question with suggestions comes from an ask rule someone
-wrote, not from the safety check the request names.
+Keep the empty-suggestions condition and add the ask-rule check (review round 1): Claude Code
+2.1.332 sends no list for an ask rule alone, but an empty one for a removal check that also matches
+an ask rule, so only the settings files tell them apart. The hook reads the files Claude Code
+reads (configuration folder, project and every folder above it, managed) and fails closed. The
+retry stays even with an ask rule: it approves nothing, and `yulius remove` removes only the task's
+own files.
 
 ## Evidence
 
@@ -96,3 +104,15 @@ wrote, not from the safety check the request names.
 - Not reproduced: the screenshot's exact script (its top is cut off). Twelve here-document and
   quoting variants ran unasked on 2.1.332; the event carries no reason, so the answer does not
   depend on which part of the safety check asked.
+- Review round 1 (request changes at `e85dcf67c`): a person's ask rule matching a script the removal
+  check also flags came as the same event and got `allow`. `5b5b8f643` adds the settings check;
+  `a_persons_bash_ask_rule_keeps_claudes_question` covers each settings location, malformed,
+  non-array, non-string and oversized rules, a missing or relative project folder and `$HOME/.claude`;
+  the managed folder and its drop-ins are covered by the module's unit test. Mutations at the
+  committed fix: always allowing failed the new test; treating an absent suggestion list as empty
+  failed `claude_bypass_questions_get_a_checked_retry_or_yes`.
+- `scripts/cargo nextest run -p yulius-harness --test hook_client --test launch --lib`: 213 tests,
+  213 passed.
+- Real Claude Code 2.1.332 with the rebuilt hook and a project `.claude/settings.json` holding
+  `{"permissions":{"ask":["Bash(rm:*)"]}}`: the hook answered nothing, the dialog stayed and the
+  Notification fired, nothing was removed; with `{}` it answered `allow` and the loop ran unasked.
