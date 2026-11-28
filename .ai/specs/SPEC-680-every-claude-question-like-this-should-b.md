@@ -51,8 +51,8 @@ for it. Issue #1855.
 ## Plan
 
 - [x] Reproduce the question with the real Claude Code and confirm the cause
-- [ ] Answer the remaining bypass-mode Bash questions yes, test-first
-- [ ] Record the decision and the documents
+- [x] Answer the remaining bypass-mode Bash questions yes, test-first
+- [x] Record the decision and the documents
 - [ ] Independent review approves the change
 
 ## Acceptance criteria

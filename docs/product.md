@@ -379,7 +379,8 @@ compares tasks, run times and tokens per harness.
   onboarding with a hand-over. `yulius secrets import` lists every name, overwrites nothing and
   sends nothing before `yes`; plain values go to project variables (`yulius vars`).
 - Inside a session, agents use `yulius wait`, `yulius run`, `yulius tool`, `yulius remove` and
-  `yulius security-scan`.
+  `yulius security-scan`. Claude Code's own "dangerous removal" questions in a contained task are
+  answered without a person (SPEC-596, SPEC-680).
 
 ## Principles
 

@@ -438,7 +438,7 @@ out of date.
 - [0432](0432-a-browser-start-clears-chrome-profile-locks-no-live-process-holds.md): A browser start clears Chrome profile locks no live process holds
 - [0433](0433-store-each-new-task-draft-under-its-own-key.md): Store each new-task draft under its own key
 - [0434](0434-keep-a-local-compiler-cache-in-each-project-sandbox.md): Keep a local compiler cache in each project sandbox
-- [0435](0435-claude-returns-variable-path-cleanup-to-the-calling-agent.md): Claude returns variable-path cleanup to the calling agent
+- [0435](0435-claude-returns-variable-path-cleanup-to-the-calling-agent.md): Claude returns variable-path cleanup to the calling agent (partly superseded by 0483)
 - [0436](0436-yuliuss-full-suite-runs-after-the-merge-and-promotion-comes-from-verified-staging.md): Yulius's full suite runs after the merge, and promotion comes from verified staging
 - [0437](0437-the-staging-request-keeps-its-task-waiting-until-the-outcome-is-delivered.md): The staging request keeps its task waiting until the outcome is delivered
 - [0438](0438-quality-passes-have-own-jobs-and-test-partitions-share-a-build.md): Quality passes have separate CI jobs and test partitions share a build
@@ -486,3 +486,4 @@ out of date.
 - [0480](0480-the-full-gate-judges-the-newest-waiting-revision-first.md): The full gate judges the newest waiting revision first
 - [0482](0482-a-red-after-merge-gate-stops-the-merge-queue.md): A red after-merge gate stops the merge queue until the integration branch is green
 - [0481](0481-disabling-a-person-stops-their-tasks.md): Disabling a person stops their tasks, and their runs get no git credential
+- [0483](0483-contained-claude-runs-answer-their-removal-checks-yes.md): Contained Claude runs answer their own removal checks yes
