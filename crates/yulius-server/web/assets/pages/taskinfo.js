@@ -27,6 +27,11 @@ const LAUNCH_KIND = { resume: 'resumed', continue: 'continued' };
 const LIMIT_REASON = { pids: 'the sandbox hit its process limit', memory: 'the sandbox ran out of memory' };
 const exitReason = (reason) => EXIT_REASON[reason] || LIMIT_REASON[limitCause(reason)] || (String(reason).startsWith('exited') ? 'exited with an error' : null);
 
+/** A person beside their initials, on one line: a name too long for the card ends in an ellipsis, whole in its title (SPEC-679). */
+function person(login) {
+  return h('span', { class: 'ti-person' }, h('span', { class: 'avatar ti-avatar', 'aria-hidden': 'true' }, initials(login)), h('span', { class: 'ti-person-name', title: login }, login));
+}
+
 /** A fact tile: label, value, an optional line under it. */
 function tile(label, value, sub, extra) {
   return h('div', { class: 'stat ti-stat' }, h('span', { class: 'stat-label' }, label), h('span', { class: 'stat-value ti-value' }, value), sub ? h('span', { class: 'stat-sub' }, sub) : null, extra || null);
@@ -172,9 +177,9 @@ export function mountTaskInfoView(ctx, sandbox, task) {
       return h('span', null, link.task_id ? h('a', { href: href(path), dataset: { route: path } }, `#${link.number} ${link.title || ''}`.trim()) : `#${link.number} (deleted)`, suffix);
     };
     const rows = [
-      ['Author', login ? h('span', { class: 'ti-person' }, h('span', { class: 'avatar ti-avatar', 'aria-hidden': 'true' }, initials(login)), login) : '—'],
+      ['Author', login ? person(login) : '—'],
       // Who the task acts on GitHub as, and the only person who changes it (SPEC-070).
-      ['Owner', ownerLogin ? h('span', { class: 'ti-person' }, h('span', { class: 'avatar ti-avatar', 'aria-hidden': 'true' }, initials(ownerLogin)), ownerLogin) : '—'],
+      ['Owner', ownerLogin ? person(ownerLogin) : '—'],
       ['Origin', ORIGINS[current.origin] || current.origin || '—'],
       // Where it was handed off from and what it handed off (SPEC-512 HOF-005).
       ['Handoffs', handoffsInfo(ctx, current)],

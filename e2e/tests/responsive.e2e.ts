@@ -136,13 +136,15 @@ test('the Git page beside a tool panel keeps its board columns and summary cards
 // window; Details put the Author's and Owner's names in a column a few letters wide ("Mr / Fi / sh").
 const headRoom = (browser: Browser) => browser.evaluate(() => {
   const row = document.querySelector('#main .gt-title-row')!;
-  const title = row.querySelector('.gt-title')!.getBoundingClientRect();
+  const titleEl = row.querySelector('.gt-title')!;
+  const title = titleEl.getBoundingClientRect();
+  const margins = parseFloat(getComputedStyle(titleEl).marginLeft) + parseFloat(getComputedStyle(titleEl).marginRight);
   const buttons = [...row.children].filter((el) => !el.classList.contains('gt-title') && !(el as HTMLElement).hidden)
     .map((el) => el.getBoundingClientRect());
   const lines = (el: Node) => new Set([...(() => { const r = document.createRange(); r.selectNodeContents(el); return r.getClientRects(); })()]
     .filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size;
   return {
-    titleFillsRow: title.width >= row.getBoundingClientRect().width - 1,
+    titleFillsRow: title.width + margins >= row.getBoundingClientRect().width - 1,
     buttonsBelow: buttons.length > 0 && buttons.every((b) => b.top >= title.bottom - 1),
     // Each name's text on one line (not counting the avatar's initials).
     nameLines: [...document.querySelectorAll('#main .ti-person')].map((el) => lines(el.lastChild!)),
