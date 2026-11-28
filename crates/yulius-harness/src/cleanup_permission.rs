@@ -1,16 +1,28 @@
 //! Local answer to a contained Claude task's own removal checks (SPEC-596, SPEC-680).
 //! In bypass mode Claude Code still asks a person about some Bash scripts. An ordinary
 //! variable-path removal gets a checked retry the calling agent runs; every other such
-//! question is answered yes, because the run's containment is the boundary (ADR-0483).
+//! question is answered yes, because the run's containment is the boundary (ADR-0483),
+//! unless a Claude settings file of the run holds a Bash ask rule: that person is asked.
 
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tree_sitter::{Node, Parser};
 
 use crate::hook_client::MAX_INPUT_BYTES;
 
-pub(crate) fn answer(input: &mut dyn Read, output: &mut dyn Write) -> i32 {
+/// Claude Code's managed settings on Linux (`managed-settings.json`, `managed-settings.d/`).
+const MANAGED_SETTINGS_DIR: &str = "/etc/claude-code";
+/// A settings file past this size is not judged: the person is asked.
+const MAX_SETTINGS_BYTES: usize = 1 << 20;
+
+pub(crate) fn answer(
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> i32 {
     let mut body = Vec::new();
     if input
         .take(MAX_INPUT_BYTES as u64 + 1)
@@ -25,7 +37,10 @@ pub(crate) fn answer(input: &mut dyn Read, output: &mut dyn Write) -> i32 {
     };
     let decision = match retry_message(&command) {
         Some(retry) => json!({"behavior": "deny", "interrupt": false, "message": retry}),
-        None => json!({"behavior": "allow"}),
+        None if !person_may_ask(env, Path::new(MANAGED_SETTINGS_DIR)) => {
+            json!({"behavior": "allow"})
+        }
+        None => return 0,
     };
     let reply = json!({"hookSpecificOutput": {
         "hookEventName": "PermissionRequest",
@@ -36,8 +51,9 @@ pub(crate) fn answer(input: &mut dyn Read, output: &mut dyn Write) -> i32 {
     0
 }
 
-// The Bash command of a bypass-mode question that offers only Yes or No: in that mode only
-// Claude Code's own safety checks ask. A question with suggestions comes from an ask rule.
+// The Bash command of a bypass-mode question that offers only Yes or No. Claude Code 2.1.332
+// sends an empty suggestion list for its own safety checks, also when a person's ask rule
+// matches the same script, and no list at all for an ask rule alone (SPEC-680).
 fn bypass_bash_command(body: &[u8]) -> Option<String> {
     let event: Value = serde_json::from_slice(body).ok()?;
     if event["hook_event_name"] != "PermissionRequest"
@@ -260,5 +276,111 @@ fn checked_path(node: Node<'_>, source: &str) -> Option<(String, bool)> {
             (offset == node.end_byte() - quotes).then_some((path, variable))
         }
         _ => None,
+    }
+}
+
+// Whether a Claude settings file the run reads may hold a person's Bash ask rule (`Bash` or
+// `Bash(...)`): the event looks the same with and without one. A file that cannot be read or
+// judged, or a run whose settings cannot be located, counts as holding one.
+fn person_may_ask(env: &dyn Fn(&str) -> Option<String>, managed: &Path) -> bool {
+    settings_files(env, managed).is_none_or(|files| {
+        files
+            .iter()
+            .any(|file| has_bash_ask_rule(file).unwrap_or(true))
+    })
+}
+
+fn settings_files(env: &dyn Fn(&str) -> Option<String>, managed: &Path) -> Option<Vec<PathBuf>> {
+    let set = |name: &str| {
+        env(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let project = set("CLAUDE_PROJECT_DIR").filter(|dir| dir.is_absolute())?;
+    let config =
+        set("CLAUDE_CONFIG_DIR").or_else(|| set("HOME").map(|home| home.join(".claude")))?;
+    let mut files = vec![config.join("settings.json")];
+    // The project's own files, and those of every folder above it, to be safe.
+    for dir in project.ancestors() {
+        files.push(dir.join(".claude").join("settings.json"));
+        files.push(dir.join(".claude").join("settings.local.json"));
+    }
+    files.push(managed.join("managed-settings.json"));
+    match std::fs::read_dir(managed.join("managed-settings.d")) {
+        Ok(entries) => {
+            for entry in entries {
+                files.push(entry.ok()?.path());
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    Some(files)
+}
+
+// `Some(false)` for a missing file or one without a Bash ask rule; `None` when it cannot be judged.
+fn has_bash_ask_rule(path: &Path) -> Option<bool> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
+    };
+    let mut body = Vec::new();
+    file.take(MAX_SETTINGS_BYTES as u64 + 1)
+        .read_to_end(&mut body)
+        .ok()?;
+    if body.len() > MAX_SETTINGS_BYTES {
+        return None;
+    }
+    let settings: Value = serde_json::from_slice(&body).ok()?;
+    match &settings["permissions"]["ask"] {
+        Value::Null => Some(false),
+        Value::Array(rules) => Some(rules.iter().any(|rule| {
+            rule.as_str()
+                .is_none_or(|rule| rule == "Bash" || rule.starts_with("Bash("))
+        })),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::person_may_ask;
+
+    #[test]
+    fn managed_settings_with_a_bash_ask_rule_keep_the_person()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let project = root.path().join("work");
+        std::fs::create_dir_all(&project)?;
+        let managed = root.path().join("etc-claude-code");
+        let env = |name: &str| match name {
+            "CLAUDE_PROJECT_DIR" => project.to_str().map(str::to_owned),
+            "CLAUDE_CONFIG_DIR" => root.path().join("config").to_str().map(str::to_owned),
+            _ => None,
+        };
+        assert!(!person_may_ask(&env, &managed), "no managed folder");
+        std::fs::create_dir_all(managed.join("managed-settings.d"))?;
+        std::fs::write(
+            managed.join("managed-settings.json"),
+            r#"{"permissions":{"ask":["Read"]}}"#,
+        )?;
+        assert!(!person_may_ask(&env, &managed), "a rule for another tool");
+        let drop_in = managed.join("managed-settings.d").join("10-team.json");
+        std::fs::write(&drop_in, r#"{"permissions":{"ask":["Bash(git push:*)"]}}"#)?;
+        assert!(person_may_ask(&env, &managed), "a drop-in Bash rule");
+        std::fs::write(&drop_in, "{}")?;
+        std::fs::write(
+            managed.join("managed-settings.json"),
+            r#"{"permissions":{"ask":["Bash"]}}"#,
+        )?;
+        assert!(person_may_ask(&env, &managed), "a managed Bash rule");
+        assert!(
+            person_may_ask(&|_| None, Path::new("/nonexistent")),
+            "no project folder"
+        );
+        Ok(())
     }
 }

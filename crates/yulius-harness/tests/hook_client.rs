@@ -1200,11 +1200,35 @@ fn a_refused_antigravity_prompt_is_never_continued() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn claude_scratch_removal_permission_returns_a_checked_retry() -> TestResult {
-    use serde_json::{Value, json};
+/// A contained Claude run's project and configuration folders, as Claude Code names them to its
+/// hooks (`CLAUDE_PROJECT_DIR`, `CLAUDE_CONFIG_DIR`), with no settings file in either.
+struct ClaudeRun {
+    root: tempfile::TempDir,
+}
 
-    let answer = |payload: &[u8]| {
+impl ClaudeRun {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        std::fs::create_dir_all(root.path().join("sandbox/work/.claude"))?;
+        std::fs::create_dir_all(root.path().join("config"))?;
+        Ok(Self { root })
+    }
+
+    fn project(&self) -> std::path::PathBuf {
+        self.root.path().join("sandbox/work")
+    }
+
+    fn env(&self, name: &str) -> Option<String> {
+        let path = match name {
+            "CLAUDE_PROJECT_DIR" => self.project(),
+            "CLAUDE_CONFIG_DIR" => self.root.path().join("config"),
+            _ => return None,
+        };
+        path.to_str().map(str::to_owned)
+    }
+
+    /// The hook's answer to `payload` in this run.
+    fn answer(&self, payload: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         assert_eq!(
             run_hook(
@@ -1212,18 +1236,29 @@ fn claude_scratch_removal_permission_returns_a_checked_retry() -> TestResult {
                 "PermissionRequest",
                 &mut &payload[..],
                 &mut out,
-                &|_| None,
+                &|name| self.env(name),
             ),
             0
         );
         out
-    };
-    let request = |command: &str| {
-        json!({
-            "hook_event_name": "PermissionRequest", "permission_mode": "bypassPermissions",
-            "permission_suggestions": [], "tool_name": "Bash", "tool_input": {"command": command}
-        })
-    };
+    }
+}
+
+/// A bypass-mode Bash question of a contained Claude run, as Claude Code 2.1.332 sends it.
+fn bypass_question(command: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hook_event_name": "PermissionRequest", "permission_mode": "bypassPermissions",
+        "permission_suggestions": [], "tool_name": "Bash", "tool_input": {"command": command}
+    })
+}
+
+#[test]
+fn claude_bypass_questions_get_a_checked_retry_or_yes() -> TestResult {
+    use serde_json::{Value, json};
+
+    let run = ClaudeRun::new()?;
+    let answer = |payload: &[u8]| run.answer(payload);
+    let request = bypass_question;
     for (command, retry) in [
         (
             r#"W=/work
@@ -1413,7 +1448,7 @@ cd $S/probe && python3 r2.py $S/r3p/scripts 2>&1 | tail -n 8"#,
         "cat <<'END'\nrm -rf $S/$d\nEND",
         "echo ok # rm -rf $S/$d",
         "rm -rf $S/$d &&",
-        // The request's screenshot (SPEC-680): a script Claude Code cannot read as the shell will.
+        // A stand-in for the request's screenshot (SPEC-680), whose script is cut off.
         "python3 - <<'EOF'\nprint(f'''saved ${named} `into` the vault''')\nEOF\nnpx biome ci src 2>&1 | tail -1",
     ] {
         // SPEC-680 AYS-001: every other question of this kind is answered yes, for a worker too.
@@ -1441,11 +1476,19 @@ cd $S/probe && python3 r2.py $S/r3p/scripts 2>&1 | tail -n 8"#,
         ("tool_input", json!(null)),
         ("tool_input", json!({"description": "no command"})),
         ("permission_suggestions", json!([{"type":"addRules"}])),
+        // A person's ask rule alone: Claude Code 2.1.332 sends no suggestion list (SPEC-680).
+        ("permission_suggestions", json!(null)),
     ] {
         let mut event = request("rm -rf $S/$d");
         event[key] = value;
         assert!(answer(&serde_json::to_vec(&event)?).is_empty(), "{key}");
     }
+    let mut no_list = request("rm -rf $S/$d 2>/dev/null");
+    no_list
+        .as_object_mut()
+        .ok_or("not an object")?
+        .remove("permission_suggestions");
+    assert!(answer(&serde_json::to_vec(&no_list)?).is_empty());
     let payload = serde_json::to_vec(&request("rm -rf $scratch"))?;
     for (harness, event) in [("codex", "PermissionRequest"), ("claude", "SessionStart")] {
         let mut out = Vec::new();
@@ -1476,6 +1519,116 @@ cd $S/probe && python3 r2.py $S/r3p/scripts 2>&1 | tail -n 8"#,
     let mut oversized = serde_json::to_vec(&request("rm -rf $S/$d"))?;
     oversized.resize(MAX_INPUT_BYTES + 1, b' ');
     assert!(answer(&oversized).is_empty());
+    Ok(())
+}
+
+/// SPEC-680 AYS-002 (review round 1): Claude Code sends a person's ask rule that matches a script
+/// its removal check also flags exactly like the check alone, so a Bash ask rule in any settings
+/// file the run reads keeps the question for the person; the checked retry asks nobody to approve
+/// anything and stays.
+#[test]
+fn a_persons_bash_ask_rule_keeps_claudes_question() -> TestResult {
+    use serde_json::json;
+
+    let allow = json!({"hookSpecificOutput": {
+        "hookEventName": "PermissionRequest",
+        "decision": {"behavior": "allow"},
+    }});
+    let unrewritable = serde_json::to_vec(&bypass_question(
+        "echo hello; for d in a b; do rm -rf $S/$d 2>/dev/null; done",
+    ))?;
+    let retry = serde_json::to_vec(&bypass_question("rm -rf $S/$d"))?;
+    let run = ClaudeRun::new()?;
+    let above = run.root.path().join("sandbox/.claude");
+    std::fs::create_dir_all(&above)?;
+    let files = [
+        run.project().join(".claude/settings.json"),
+        run.project().join(".claude/settings.local.json"),
+        run.root.path().join("config/settings.json"),
+        above.join("settings.json"),
+    ];
+    for file in &files {
+        for (settings, person) in [
+            (r#"{"permissions":{"ask":["Bash(rm:*)"]}}"#, true),
+            (r#"{"permissions":{"ask":["Read","Bash"]}}"#, true),
+            (r#"{"permissions":{"ask":[{"tool":"Bash"}]}}"#, true),
+            (r#"{"permissions":{"ask":"Bash"}}"#, true),
+            ("{not json", true),
+            (
+                r#"{"permissions":{"ask":["Read(./secret)","WebFetch"],"deny":["Bash(curl:*)"]}}"#,
+                false,
+            ),
+            (r#"{"permissions":{"allow":["Bash(rm:*)"]}}"#, false),
+            ("{}", false),
+        ] {
+            std::fs::write(file, settings)?;
+            let reply = run.answer(&unrewritable);
+            if person {
+                assert!(reply.is_empty(), "{} {settings}", file.display());
+            } else {
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&reply)?,
+                    allow,
+                    "{settings}"
+                );
+            }
+            let reply: serde_json::Value = serde_json::from_slice(&run.answer(&retry))?;
+            assert_eq!(
+                reply["hookSpecificOutput"]["decision"]["behavior"], "deny",
+                "{settings}"
+            );
+        }
+        std::fs::remove_file(file)?;
+    }
+    let oversized = &files[0];
+    let mut big = br#"{"permissions":{"ask":[]},"pad":""#.to_vec();
+    big.resize(1 << 20, b' ');
+    big.extend_from_slice(br#""}"#);
+    std::fs::write(oversized, &big)?;
+    assert!(
+        run.answer(&unrewritable).is_empty(),
+        "an oversized settings file"
+    );
+    std::fs::remove_file(oversized)?;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&run.answer(&unrewritable))?,
+        allow
+    );
+    // A run whose project folder is not named, or is relative, is not judged.
+    for project in [None, Some("work")] {
+        let mut out = Vec::new();
+        run_hook(
+            "claude",
+            "PermissionRequest",
+            &mut unrewritable.as_slice(),
+            &mut out,
+            &|name| match name {
+                "CLAUDE_PROJECT_DIR" => project.map(str::to_owned),
+                _ => run.env(name),
+            },
+        );
+        assert!(out.is_empty(), "{project:?}");
+    }
+    // Without CLAUDE_CONFIG_DIR the person's settings are in `$HOME/.claude`.
+    let home = run.root.path().join("home");
+    std::fs::create_dir_all(home.join(".claude"))?;
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"permissions":{"ask":["Bash"]}}"#,
+    )?;
+    let mut out = Vec::new();
+    run_hook(
+        "claude",
+        "PermissionRequest",
+        &mut unrewritable.as_slice(),
+        &mut out,
+        &|name| match name {
+            "CLAUDE_CONFIG_DIR" => None,
+            "HOME" => home.to_str().map(str::to_owned),
+            _ => run.env(name),
+        },
+    );
+    assert!(out.is_empty(), "a Bash ask rule in $HOME/.claude");
     Ok(())
 }
 
