@@ -641,7 +641,12 @@ section holds the details.
   changes](archive/architecture-until-2026-11-26.md#changing-how-a-waiting-task-starts),
   [forks](archive/architecture-until-2026-11-26.md#forked-tasks)
 - **A task's own files.** `yulius remove` runs in the task's own run and removes only untracked or
-  ignored paths of its worktree or its run's tmpfs, never a mount point.
+  ignored paths of its worktree or its run's tmpfs, never a mount point. A contained Claude run's
+  local PermissionRequest hook answers Claude Code's own bypass-mode Bash safety questions: a
+  checked `yulius remove` retry for an ordinary variable-path or root-level `rm`, otherwise yes
+  unless a Claude settings file of the run holds a Bash ask rule
+  ([ADR-0435](decisions/0435-claude-returns-variable-path-cleanup-to-the-calling-agent.md),
+  [ADR-0483](decisions/0483-contained-claude-runs-answer-their-removal-checks-yes.md)).
   [details](archive/architecture-until-2026-11-26.md#a-tasks-own-files)
 - **Task status.** Activity follows the harness's own records; a `needs_attention` flag keeps its
   reason in `tasks.attention`; the server's `AttentionFacts::group` and the web UI apply one rule.

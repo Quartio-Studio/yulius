@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted for [SPEC-596](../../.ai/specs/SPEC-596-such-requests-should-be-answered-automat.md).
+Accepted for [SPEC-596](../../.ai/specs/SPEC-596-such-requests-should-be-answered-automat.md). Its fall-through to the
+person is superseded by [ADR-0483](0483-contained-claude-runs-answer-their-removal-checks-yes.md):
+every other such question is answered yes.
 
 ## Context
 
