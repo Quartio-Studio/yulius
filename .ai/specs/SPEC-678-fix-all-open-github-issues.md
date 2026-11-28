@@ -242,7 +242,7 @@ reviewed and merged into `dev` by `delivery_merge`.
 - [x] #1693: the Antigravity error-turn hook test is deterministic
 - [x] #1692: a replaced run's reattach leaves the task's writer alone
 - [x] #1691: a decided armed merge is consumed across a restart
-- [ ] #1688: a cancelled display start keeps its Xvfb in the slot
+- [x] #1688: a cancelled display start keeps its Xvfb in the slot
 - [ ] #1595: confined test fixtures share one temporary root
 - [ ] #1591: parked-list and CI watcher fixtures hold under shared CPUs
 - [x] #1544: egress warning-capture tests observe their own warning
@@ -597,3 +597,10 @@ fixes are reproduced with probe delays at the await point (not by load) and stre
   kept server is stopped before the next. With the guard's hand-off removed it fails
   (`no second X server started`: a second server started); `yulius-browser` with `fake`: 164
   passed.
+- Review of #1852 (approve at cfbf60126 with minors): the slot's stop now has one path (a kept
+  server becomes the slot's `Stranded` state before it is stopped, so a stop cancelled
+  meanwhile leaves it there); the test checks liveness as "not a zombie" (`/proc/<pid>/stat`),
+  ends each case when the next server starts instead of on a 20 s timeout, and asserts that
+  `shutdown` stops everything and the cookie and folder are gone after the reap. The stubborn
+  case still relies on the stand-in reaching `trap '' TERM` within the 300 ms startup bound
+  (passed 16/16 and 8/8 under CPU load in the review).

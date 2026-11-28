@@ -197,20 +197,28 @@ impl BrowserSlot {
     }
 
     async fn stop(&mut self, timeouts: StopTimeouts) -> Result<bool, BrowserError> {
-        let left = lock(&self.cancelled).take();
-        if let Some(xvfb) = left {
+        let mut stopped = false;
+        loop {
+            // The X server of a start that was cancelled is stopped as a stranded one, once
+            // the slot holds nothing else, from its own state: a stop cancelled meanwhile
+            // leaves it there (#1688).
             if matches!(self.state, BrowserState::Stopped) {
+                let Some(xvfb) = lock(&self.cancelled).take() else {
+                    return Ok(stopped);
+                };
                 self.state = BrowserState::Stranded(xvfb);
-            } else if let Err(error) = xvfb.stop(timeouts).await {
-                *lock(&self.cancelled) = Some(xvfb);
-                return Err(error);
             }
+            self.stop_state(timeouts).await?;
+            stopped = true;
         }
+    }
+
+    async fn stop_state(&mut self, timeouts: StopTimeouts) -> Result<(), BrowserError> {
         if let BrowserState::Ready(instance) = &self.state {
             self.state = BrowserState::Unpublished(Arc::clone(instance));
         }
         match &self.state {
-            BrowserState::Stopped => return Ok(false),
+            BrowserState::Stopped => return Ok(()),
             BrowserState::Starting { process, display } => {
                 if let Some(process) = process {
                     process
@@ -228,7 +236,7 @@ impl BrowserSlot {
             }
         }
         self.state = BrowserState::Stopped;
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -714,6 +722,15 @@ mod tests {
         Ok(())
     }
 
+    /// A process that runs: there and no zombie (`kill(pid, 0)` counts one before its reap).
+    fn alive(pid: i32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            stat.rsplit_once(") ")
+                .and_then(|(_, rest)| rest.chars().next())
+                .is_some_and(|state| state != 'Z' && state != 'X')
+        })
+    }
+
     /// #1688: an `ensure` dropped while its display waits for the X server, or while a failed
     /// start stops it (here a server that ignores SIGTERM, so the stop waits for the kill),
     /// leaves the server in the sandbox's slot: it keeps running, nothing else starts for the
@@ -778,10 +795,7 @@ mod tests {
             }
             let first = fake.starts();
             assert_eq!(first.len(), 1, "{case}: {first:?}");
-            assert!(
-                stop_faults::running(first[0]),
-                "{case}: the Xvfb was let go"
-            );
+            assert!(alive(first[0]), "{case}: the Xvfb was let go");
             assert!(cookie.exists(), "{case}: the cookie outlived nothing");
 
             stop_faults::hold(&dir);
@@ -791,20 +805,37 @@ mod tests {
                 "{case}: {refused:?}"
             );
             assert_eq!(fake.starts(), first, "{case}: no second X server started");
-            assert!(stop_faults::running(first[0]));
+            assert!(alive(first[0]));
             stop_faults::release(&dir);
 
             // Once the kept server is reaped, the sandbox gets its next display.
             fake.set_mode("silent")?;
-            let _ =
-                tokio::time::timeout(Duration::from_secs(20), manager.ensure(&sandbox, &profile))
-                    .await;
+            let second = async {
+                while fake.starts().len() < 2 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::select! {
+                result = manager.ensure(&sandbox, &profile) => {
+                    assert!(result.is_err(), "{case}: {result:?}");
+                }
+                () = second => {}
+            }
             assert!(
-                !stop_faults::running(first[0]),
-                "{case}: the kept Xvfb was stopped first"
+                !alive(first[0]),
+                "{case}: the kept Xvfb was stopped before the next one started"
             );
-            assert!(fake.starts().len() >= 2, "{case}: {:?}", fake.starts());
-            let _ = manager.shutdown(&sandbox).await;
+            assert!(
+                manager.shutdown(&sandbox).await?,
+                "{case}: something was stopped"
+            );
+            for pid in fake.starts() {
+                assert!(!alive(pid), "{case}: {pid} still runs");
+            }
+            assert!(
+                !cookie.exists() && !dir.exists(),
+                "{case}: the cookie and folder go once the servers are reaped"
+            );
         }
         Ok(())
     }
