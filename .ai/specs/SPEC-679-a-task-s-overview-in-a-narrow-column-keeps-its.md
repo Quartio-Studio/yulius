@@ -85,3 +85,27 @@ and a session's page (`sessions.js`: title and its actions). Pages are size cont
 - **Ellipsis with a title for names, not wrapping between words.** A login has no spaces; one
   line with the full text on hover reads as the avatar row it is.
 - No ADR: a layout fix, nothing someone would reverse as a build or run choice.
+
+## Evidence
+
+- Reproduced before the fix with playwright-core against the mock (`?mock=1&ambient=0`, task #12
+  given the reported title and the login `MrFishPL`) in a 2000 px window with the Superagent panel
+  widened to leave a 607 px page: the title was 156 px wide and 280 px tall beside the three
+  buttons, the Details card 187 px wide and each name 36 px high (two lines). At 1600 px with the
+  panel at its default width (627 px page) it was 176 px and 252 px.
+- After: at the same 607 px page the title is 537 px wide (the whole row less its 6 px margin),
+  84 px high, with the buttons on the line below; the Details card is 509 px wide below Plan and
+  each name is one 20 px line. The Git task review: the title spans the row with "Go to task"
+  below. 2000 px without the panel and 390 px measure the same as before (title 829 px beside the
+  buttons; title on its own line at 390 px).
+- Details at the narrowest two-column overview (1230 px window, no panel, card 322 px) and at
+  390 px: every row reads by words; only branch, spec and worktree paths break inside, as before.
+- New test `responsive.e2e.ts` › "a task overview in a narrow column of a wide window keeps its
+  title whole above the buttons and its names on one line": failed before the fix with
+  `{"titleFillsRow":false,"buttonsBelow":false,"nameLines":[3,3]}`, passes after.
+- `npx e2e run` of responsive, fork, git, sessions, times, steps, loading-shapes, phone and layout:
+  95 passed; codex, antigravity, claude-code, model-fallback, parked, ownership and handoffs:
+  181 passed.
+- `scripts/dev quick`: exit 0.
+- Not tested: real phones and Safari or Firefox (Chromium only); the security scan is disabled for
+  this project (Vidoc off), so it did not run.
