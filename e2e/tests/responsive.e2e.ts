@@ -155,7 +155,8 @@ const names = (browser: Browser) => browser.evaluate(() => [...document.querySel
   range.selectNodeContents(el);
   const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
   const card = el.closest('dd')!.getBoundingClientRect();
-  return { lines, cut: el.scrollWidth > el.clientWidth, inside: el.getBoundingClientRect().right <= card.right + 0.5, title: el.getAttribute('title') };
+  const avatar = Math.round(el.parentElement!.querySelector('.avatar')!.getBoundingClientRect().width);
+  return { lines, cut: el.scrollWidth > el.clientWidth, inside: el.getBoundingClientRect().right <= card.right + 0.5, title: el.getAttribute('title'), avatar };
 }));
 
 /** Whether Details sits under Plan (one column) or beside it. */
@@ -186,7 +187,7 @@ test('a task overview in a narrow column of a wide window keeps its title whole 
   await expect.poll(() => pageWidth(browser)).toBeLessThanOrEqual(620);
   await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: true, buttonsBelow: true, buttonLines: 1 });
   await expect.poll(() => columns(browser)).toBe('stacked');
-  const whole = { lines: 1, cut: false, inside: true, title: 'MrFishPL' };
+  const whole = { lines: 1, cut: false, inside: true, title: 'MrFishPL', avatar: 20 };
   await expect.poll(() => names(browser)).toEqual([whole, whole]);
   await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
 
@@ -205,7 +206,8 @@ test('a task overview in a narrow column of a wide window keeps its title whole 
   await browser.evaluate(() => { location.hash = '#/s/studio/tasks/12'; });
   await touchTask(browser, 12, { created_by: { login } });
   await browser.setViewport({ width: 390, height: 844 });
-  const cut = { lines: 1, cut: true, inside: true, title: login };
+  // The avatar keeps its 20 px beside a cut name.
+  const cut = { lines: 1, cut: true, inside: true, title: login, avatar: 20 };
   await expect.poll(() => names(browser)).toEqual([cut, cut]);
 });
 
@@ -221,14 +223,33 @@ test('a task overview whose Fork is off keeps its buttons and the reason togethe
     await expect(browser.locator('#main .fork-why')).toHaveText('Not started yet: no conversation to fork');
     await expect.poll(() => pageWidth(browser)).toBe(width - 300);
     await expect.poll(() => headRoom(browser)).toEqual({ titleFillsRow: below, buttonsBelow: below, buttonLines: 1 });
-    // The reason stays beside Fork, on its line.
-    await expect.poll(() => browser.evaluate(() => {
-      const fork = document.querySelector('#main .fork-button')!.getBoundingClientRect();
-      const why = document.querySelector('#main .fork-why')!.getBoundingClientRect();
-      return Math.round(why.top - fork.top) <= 8 && why.left >= fork.right && why.left - fork.right <= 16;
-    })).toBe(true);
+    await expect.poll(() => forkReason(browser)).toBe('beside');
     await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
   }
+
+  // SPEC-679 review round 2: on a phone, with "Review changes" before it, Fork leaves the line with
+  // its reason (Antigravity cannot fork), and in 320 px the reason goes under Fork, not after it.
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open(mock('/s/studio/tasks/12', '&ambient=0'));
+  await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
+  await eventsConnected(browser);
+  await touchTask(browser, 12, { harness: 'antigravity', account_label: 'Antigravity #1', account_id: 'acc_google_1' });
+  await expect(browser.locator('#main .fork-why')).toHaveText('Antigravity cannot fork a conversation');
+  await expect(screen.getByRole('link', 'Review changes')).toBeVisible();
+  await expect.poll(() => forkReason(browser)).toBe('beside');
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+  await browser.setViewport({ width: 320, height: 700 });
+  await expect.poll(() => forkReason(browser)).toBe('under');
+  await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
+});
+
+/** Where Fork's reason is: right after Fork on its line, under it at its left edge, or elsewhere. */
+const forkReason = (browser: Browser) => browser.evaluate(() => {
+  const fork = document.querySelector('#main .fork-button')!.getBoundingClientRect();
+  const why = document.querySelector('#main .fork-why')!.getBoundingClientRect();
+  if (Math.abs(why.top + why.height / 2 - (fork.top + fork.height / 2)) <= 2 && why.left >= fork.right && why.left - fork.right <= 16) return 'beside';
+  if (Math.abs(why.left - fork.left) <= 1 && why.top >= fork.bottom && why.top - fork.bottom <= 8) return 'under';
+  return `elsewhere: Fork ${Math.round(fork.left)},${Math.round(fork.top)}; reason ${Math.round(why.left)},${Math.round(why.top)}`;
 });
 
 // A task beside a tool panel: the step strip's parts gave way to nothing, so "Step 3/7" ran under the

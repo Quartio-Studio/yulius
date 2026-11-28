@@ -829,7 +829,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .gt-title { flex: 1 1 20rem; min-width: 0; overflow-wrap: break-word; }
 .gt-go { flex: none; }
 /* A title's buttons: they leave its row together and wrap among themselves only when alone on a line. */
-.gt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; max-width: 100%; }
+.gt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .gt-fork { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 /* A phone-wide page: the title takes its own line above the buttons instead of breaking inside words. */
 @container page (max-width: 767px) { .gt-title { flex-basis: 100%; } }
@@ -931,7 +931,7 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .ti-kv { grid-template-columns: max-content minmax(0, 1fr); row-gap: 8px; }
 .ti-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* A name stays on one line beside its initials, cut with an ellipsis rather than broken (SPEC-679). */
-.ti-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: top; }
+.ti-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 .ti-person .avatar { flex: none; }
 .ti-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ti-avatar.avatar { width: 20px; height: 20px; font-size: var(--fs-xs); }
