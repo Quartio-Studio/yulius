@@ -1,6 +1,6 @@
 ---
 yulius-task: 9cb7fe69-74ef-4ad9-ab82-30099113118e
-status: in-progress
+status: done
 ---
 
 # SPEC-680 A contained Claude task answers its own removal checks "yes"
@@ -58,7 +58,7 @@ for it. Issue #1855.
 - [x] Record the decision and the documents
 - [x] Keep a person's Bash ask rule (review round 1)
 - [x] Read the main checkout's and remote settings (review round 2)
-- [ ] Answer the round-3 review
+- [x] Answer the round-3 review
 
 ## Acceptance criteria
 
@@ -131,3 +131,7 @@ own files.
   remote settings hold no ask rule, so its tasks keep the automatic yes.
 - The integration tests also read the host's `/etc/claude-code` and the folders above the temporary
   folder: a host with a Bash ask rule there fails them (red, never falsely green).
+- Review round 3 approved `d69f80d7d` ("approve: the round-2 major is fixed and I reproduced the
+  fix with real Claude Code 2.1.332 and the hook built from this head"); Yulius CI passed there. Its
+  nits (a `.git` symlink to a link file; no test for a `gitdir` without `commondir`) cover layouts
+  Yulius does not create, and the second branch only adds folders to check.
