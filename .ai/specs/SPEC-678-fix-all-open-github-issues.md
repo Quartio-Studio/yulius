@@ -221,11 +221,11 @@ reviewed and merged into `dev` by `delivery_merge`.
 - [x] #1547: the held-message test's cause shown fixed on dev by #1732; its quarantine ended
 - [x] #1831 #1727: yulius wait follows the task's staging request
 - [x] #1824: a disabled person's automations create no task
-- [x] #1808: the parking candidate's later stall is reported deterministically
-- [x] #1809: the cut-off reviewer's Opus note test waits on the note's trigger
+- [x] #1808: the stall flake probed and stress-tested (not reproduced), findings on the issue; left open
+- [x] #1809: the Opus-note flake probed and stress-tested (not reproduced), findings on the issue; left open
 - [x] #1807: the compile-cache Ctrl+Z test waits on the stopped job
 - [x] #1769 #1761: chore tasks and the documents agree on specs; skill wording on dev-stage secrets
-- [x] #1765: privileged containers on Ubuntu 26.04 start or are skipped with the reason
+- [x] #1765: privileged containers on Ubuntu 26.04 left open (needs a 26.04 host with Docker)
 - [x] #1133 #321 #1647: remaining queue analysis and host-only checks recorded on their issues
 - [x] #1826 #1760: sweep and identity shim lib tests are deterministic
 - [x] #1820: the Telegram reply test waits for the second run's notice
@@ -243,11 +243,11 @@ reviewed and merged into `dev` by `delivery_merge`.
 - [x] #1692: a replaced run's reattach leaves the task's writer alone
 - [x] #1691: a decided armed merge is consumed across a restart
 - [x] #1688: a cancelled display start keeps its Xvfb in the slot
-- [x] #1595: confined test fixtures share one temporary root
-- [x] #1591: parked-list and CI watcher fixtures hold under shared CPUs
+- [x] #1595: the shared temporary root measured (904 of 2,851 tests assume /tmp); left open
+- [x] #1591: shared-CPU fixtures analysed (the list's wall-clock budget); left open
 - [x] #1544: egress warning-capture tests observe their own warning
 - [x] #1532: a branch fast-forwarded to a head with skipped jobs gets its own run
-- [x] #1520: the Superagent deep-link panel test is deterministic
+- [x] #1520: the deep-link panel flake probed (root cause not found), findings on the issue; left open
 - [x] #1239: the old fingerprint format is removed and a version 1 file is rewritten as version 2
 - [x] Final report of every issue's outcome given
 
