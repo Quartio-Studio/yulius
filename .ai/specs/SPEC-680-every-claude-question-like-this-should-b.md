@@ -80,3 +80,19 @@ Keep the empty-suggestions condition: a question with suggestions comes from an 
 wrote, not from the safety check the request names.
 
 ## Evidence
+
+- Regression first (`98eff0cb4`): `claude_scratch_removal_permission_returns_a_checked_retry`
+  failed on the dev code with `EOF while parsing a value` (the hook answered nothing) for the first
+  former fall-through command; with the fix (`87daa0c05`) it passes.
+- `scripts/cargo nextest run -p yulius-harness --test hook_client --test launch`: 58 tests run, 58
+  passed. `scripts/cargo clippy -p yulius-harness --all-targets`: no warnings. `scripts/dev quick`:
+  repository contracts and `cargo fmt --check` passed.
+- Real Claude Code 2.1.332 in a PTY against a local Messages API stub, `--dangerously-skip-permissions`,
+  `IS_SANDBOX=1` (scripts in `$HOME/.cache/t664`): with no hook answer the removal dialog showed and a
+  `permission_prompt` Notification fired; with the built `target/debug/yulius hook claude
+  PermissionRequest` a loop removing `$S/$d 2>/dev/null` (outside the retry's shapes) got
+  `{"behavior":"allow"}`, ran, removed both scratch directories, with no dialog and no Notification;
+  the SPEC-596 loop still got the checked retry, with no dialog and no Notification.
+- Not reproduced: the screenshot's exact script (its top is cut off). Twelve here-document and
+  quoting variants ran unasked on 2.1.332; the event carries no reason, so the answer does not
+  depend on which part of the safety check asked.
