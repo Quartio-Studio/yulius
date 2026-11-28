@@ -56,7 +56,8 @@ for it. Issue #1855.
 - [x] Reproduce the question with the real Claude Code and confirm the cause
 - [x] Answer the remaining bypass-mode Bash questions yes, test-first
 - [x] Record the decision and the documents
-- [ ] Answer the independent review's findings
+- [x] Keep a person's Bash ask rule (review round 1)
+- [ ] Answer the round-2 review
 
 ## Acceptance criteria
 
