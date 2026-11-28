@@ -1,0 +1,82 @@
+---
+yulius-task: 9cb7fe69-74ef-4ad9-ab82-30099113118e
+status: in-progress
+---
+
+# SPEC-680 A contained Claude task answers its own removal checks "yes"
+
+## Goal
+
+Claude Code's own "dangerous removal" question in a contained task ("Claude Code can't be sure it
+read this command the way the shell will, so it can't rule out a dangerous removal. Do you want to
+proceed? 1. Yes 2. No") is answered "yes" without a person, and the task never reports "needs you"
+for it. Issue #1855.
+
+## Context
+
+- Symptom (the request's screenshot, project quartio-ops task #21): a contained Claude task in
+  bypass-permissions mode shows the dialog above for a Python here-document followed by `npx`
+  lines; it removes nothing. The task shows "Needs your action", and Claude Code blocks the command
+  by itself when its countdown ends.
+- Claude Code 2.1.332 keeps a `dangerousRemoval` safety check in bypass mode (`bypassImmune` in its
+  circuit-breaker table). Its question reaches the `PermissionRequest` hook before the dialog.
+- Root cause: Yulius's local PermissionRequest answer
+  (`crates/yulius-harness/src/cleanup_permission.rs`, SPEC-596, ADR-0435) answers one shape only,
+  an ordinary `rm` with a variable or root-level path, with a checked `yulius remove` retry. Every
+  other request returns nothing, so Claude Code asks the person and fires its `permission_prompt`
+  Notification, which Yulius reports as "needs you". SPEC-596's tests asserted that fall-through
+  on purpose; ADR-0435 rejected approving a whole tool call.
+- Probe (real Claude Code 2.1.332 in a PTY against a local Messages API stub,
+  `--dangerously-skip-permissions`, `$HOME/.cache/t664`): the event is
+  `{"hook_event_name":"PermissionRequest","permission_mode":"bypassPermissions","tool_name":"Bash","permission_suggestions":[],"tool_input":{...}}`
+  with no reason field. Without an answer the dialog shows and a Notification fires. With
+  `{"decision":{"behavior":"allow"}}` there is no dialog and no Notification, and the command runs
+  (two scratch directories removed).
+- Claude Code's `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS` waiver turns itself off while any
+  PermissionRequest hook is registered (Yulius registers one) and in child sessions.
+- The hook is registered only for contained launches, with matcher `Bash`
+  (`crates/yulius-harness/src/launch.rs`); the run's containment is the security boundary
+  (ADR-0003).
+
+## Requirements
+
+- **AYS-001** In a contained Claude run, a Bash `PermissionRequest` in `bypassPermissions` mode with
+  an empty suggestion list (a Yes/No question only Claude's own safety checks ask in that mode) is
+  answered locally: with SPEC-596's checked retry when CLR-001 applies, otherwise with `allow`. The
+  same answer reaches the main agent and a worker.
+- **AYS-002** Other tools, other permission modes, requests with suggestions (a person's own ask
+  rule), uncontained launches, other hook events and harnesses, and malformed, command-less or
+  oversized input keep Claude's usual handling (no output).
+
+## Plan
+
+- [x] Reproduce the question with the real Claude Code and confirm the cause
+- [ ] Answer the remaining bypass-mode Bash questions yes, test-first
+- [ ] Record the decision and the documents
+- [ ] Independent review approves the change
+
+## Acceptance criteria
+
+- **AC-1** The hook answers `allow` for the bypass-mode Bash requests SPEC-596 left to the person
+  (a here-document script, a removal with a redirect, a job, an `rm` function, an unrelated
+  command), for a main agent and a worker.
+- **AC-2** The SPEC-596 shapes still get their non-interrupting retry.
+- **AC-3** Non-Bash tools, plan mode, other events, suggestions present, no command, invalid JSON
+  and oversized input give no output.
+- **AC-4** The real Claude Code runs an allowed command with no dialog and no Notification.
+
+## Test plan
+
+`crates/yulius-harness/tests/hook_client.rs`: the SPEC-596 test's fall-through list becomes an
+`allow` list; the field-variation list keeps no output and gains a missing command. Run the hook
+and launch test binaries in full. Probe the real CLI with the stub API.
+
+## Decisions
+
+Answer `allow` from the existing local hook rather than typing "1" into the terminal or setting
+Claude Code's undocumented waiver: [ADR-0483](../../docs/decisions/0483-contained-claude-runs-answer-their-removal-checks-yes.md).
+Keep SPEC-596's retry where it applies: it needs no person either and guards empty variables.
+Keep the empty-suggestions condition: a question with suggestions comes from an ask rule someone
+wrote, not from the safety check the request names.
+
+## Evidence

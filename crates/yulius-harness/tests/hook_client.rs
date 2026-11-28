@@ -1413,17 +1413,33 @@ cd $S/probe && python3 r2.py $S/r3p/scripts 2>&1 | tail -n 8"#,
         "cat <<'END'\nrm -rf $S/$d\nEND",
         "echo ok # rm -rf $S/$d",
         "rm -rf $S/$d &&",
+        // The request's screenshot (SPEC-680): a script Claude Code cannot read as the shell will.
+        "python3 - <<'EOF'\nprint(f'''saved ${named} `into` the vault''')\nEOF\nnpx biome ci src 2>&1 | tail -1",
     ] {
-        assert!(
-            answer(&serde_json::to_vec(&request(command))?).is_empty(),
-            "{command}"
-        );
+        // SPEC-680 AYS-001: every other question of this kind is answered yes, for a worker too.
+        let mut event = request(command);
+        for worker in [false, true] {
+            if worker {
+                event["agent_id"] = json!("reviewer-fixture");
+            }
+            let reply: Value = serde_json::from_slice(&answer(&serde_json::to_vec(&event)?))
+                .map_err(|e| format!("{command}: {e}"))?;
+            assert_eq!(
+                reply,
+                json!({"hookSpecificOutput": {
+                    "hookEventName": "PermissionRequest",
+                    "decision": {"behavior": "allow"},
+                }}),
+                "{command}"
+            );
+        }
     }
     for (key, value) in [
         ("tool_name", json!("Read")),
         ("permission_mode", json!("plan")),
         ("hook_event_name", json!("PreToolUse")),
         ("tool_input", json!(null)),
+        ("tool_input", json!({"description": "no command"})),
         ("permission_suggestions", json!([{"type":"addRules"}])),
     ] {
         let mut event = request("rm -rf $S/$d");
