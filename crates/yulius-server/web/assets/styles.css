@@ -823,11 +823,16 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .gt-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .gt-back { display: inline-flex; align-items: center; gap: 4px; width: max-content; color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .gt-back:hover { color: var(--text); text-decoration: none; }
-.gt-title-row { display: flex; align-items: center; gap: 12px; }
-.gt-title { flex: 1; min-width: 0; overflow-wrap: break-word; }
+.gt-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+/* The buttons go to the next line rather than squeeze the title below 20rem: what counts is the
+   page's own width (a tool panel beside it narrows it), not the window's (SPEC-679). */
+.gt-title { flex: 1 1 20rem; min-width: 0; overflow-wrap: break-word; }
 .gt-go { flex: none; }
-/* Phones: the title takes its own line above the buttons instead of breaking inside words. */
-@media (max-width: 767px) { .gt-title-row { flex-wrap: wrap; } .gt-title { flex-basis: 100%; } }
+/* A title's buttons: they leave its row together and wrap among themselves only when alone on a line. */
+.gt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.gt-fork { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+/* A phone-wide page: the title takes its own line above the buttons instead of breaking inside words. */
+@container page (max-width: 767px) { .gt-title { flex-basis: 100%; } }
 .gt-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .gt-state { display: inline-flex; align-items: flex-start; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 /* A state that wraps (a Needs you link) keeps its icon beside its first line (SPEC-449). */
@@ -924,8 +929,10 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .ti-step.st-done .ti-step-text > :first-child { color: var(--text-2); }
 .ti-step.st-in_progress .ti-step-text > :first-child { font-weight: 600; }
 .ti-kv { grid-template-columns: max-content minmax(0, 1fr); row-gap: 8px; }
-.ti-kv dd { overflow-wrap: anywhere; }
-.ti-person { display: inline-flex; align-items: center; gap: 6px; }
+.ti-kv dd { min-width: 0; overflow-wrap: anywhere; }
+/* A name stays on one line beside its initials, cut with an ellipsis rather than broken (SPEC-679). */
+.ti-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.ti-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ti-avatar.avatar { width: 20px; height: 20px; font-size: var(--fs-xs); }
 .ti-sessions { width: 100%; }
 /* A narrow overview (a phone, or a tool panel beside it) stacks each session: its cells one per line,
@@ -938,7 +945,8 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
   .ti-sessions td { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; padding: 2px 0; border-bottom: 0; overflow-wrap: anywhere; }
   .ti-sessions td::before { content: attr(data-label); color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh); font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
 }
-@media (max-width: 900px) { .ti-columns { grid-template-columns: minmax(0, 1fr); } }
+/* Plan above Details when the overview is narrow, a phone or a tool panel beside it (SPEC-679). */
+@container (max-width: 859px) { .ti-columns { grid-template-columns: minmax(0, 1fr); } }
 
 /* Spotlight-style search (UI-036): a floating panel near the top, results under the field. */
 .spot { width: min(640px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 96px)); margin: 14vh auto auto; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--surface); color: var(--text); box-shadow: var(--shadow); overflow: hidden; }
