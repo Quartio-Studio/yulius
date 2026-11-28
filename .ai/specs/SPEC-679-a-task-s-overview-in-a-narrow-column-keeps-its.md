@@ -75,8 +75,9 @@ and a session's page (`sessions.js`: title and its actions). Pages are size cont
   the mock (`touchTask`): the buttons beside the title and Plan beside Details when wide; below
   it, in one line, Plan above Details and each name on one uncut line at 600 px; the same header on
   the Git task review; a 39-character login at 390 px cut by an ellipsis with its `title`. A second
-  test opens a task whose Fork is off at pages of 768, 850 and 950 px. Each changed rule, reverted
-  alone, fails one of them.
+  test opens a task whose Fork is off at pages of 768, 850 and 950 px, and one whose Fork is off
+  after "Review changes" (an Antigravity task) at 390 and 320 px, where the reason goes beside
+  Fork and then under it. Each changed rule, reverted alone, fails one of them.
 - Run `responsive.e2e.ts`, `fork.e2e.ts`, `git.e2e.ts`, `sessions.e2e.ts` and the overview suites
   that read `.ti-kv` in full.
 - Screenshots before and after with playwright-core against the mock, attached to the pull request.
@@ -125,13 +126,24 @@ and a session's page (`sessions.js`: title and its actions). Pages are size cont
   names with their `title`, the wide layout; a new test opens task #8 (Fork off) at 768, 850 and
   950 px pages. The splitter drag is one helper, `drag` in `support.ts`, also used by
   `layout.e2e.ts`.
+- Review round 2 (Fable 5.2, request changes at `a41acc653`): the `.gt-fork` wrapper had no
+  failing test (without it the reason left Fork on a phone with "Review changes" shown), and
+  neither had `.ti-person .avatar { flex: none }`; `max-width: 100%` on `.gt-actions` and
+  `vertical-align: top` on `.ti-person` changed nothing. Answered: the Fork-off test adds task #12
+  as an Antigravity task at 390 px (reason beside Fork) and 320 px (reason under Fork); the names
+  check reads the avatar's width (20 px); the two no-op declarations are gone, and so is the avatar
+  rule, which repeats `.avatar`'s own `flex: none` (reverting it changed no width).
 - Each changed rule reverted alone fails one of the two tests (run on the committed head, restored
   after each): `.ti-columns` back to `@media (max-width: 900px)`, no `.ti-person-name` rule, no
   `min-width: 0` on the value, `.gt-title` back to `flex: 1`, `.gt-actions` as `display: contents`,
-  no 767 px page rule.
+  `.gt-fork` as `display: contents`, no 767 px page rule; the reviewer's runs add `.gt-title-row`
+  without wrap and `.ti-person` without `max-width`.
 - `npx e2e run` of responsive, layout, fork, git, sessions, phone, times, steps, loading-shapes,
   codex, antigravity, claude-code, model-fallback, parked, ownership, handoffs, places and
   navigation after round 1: 18 files, 310 passed.
+- After round 2: `npx e2e run` of responsive, layout, fork, git, sessions, phone, text-fits,
+  antigravity, codex, claude-code, model-fallback, parked, ownership, handoffs and loading-shapes:
+  15 files, 293 passed.
 - `scripts/dev quick`: exit 0.
 - Not tested: real phones and Safari or Firefox (Chromium only); the security scan is disabled for
   this project (Vidoc off), so it did not run.

@@ -932,7 +932,6 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .ti-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* A name stays on one line beside its initials, cut with an ellipsis rather than broken (SPEC-679). */
 .ti-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
-.ti-person .avatar { flex: none; }
 .ti-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ti-avatar.avatar { width: 20px; height: 20px; font-size: var(--fs-xs); }
 .ti-sessions { width: 100%; }
