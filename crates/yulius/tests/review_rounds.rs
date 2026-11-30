@@ -1516,7 +1516,18 @@ mod real {
     /// has nothing open, Waiting before its first try (SPEC-685, #1809).
     #[test]
     fn a_cut_off_reviewers_opus_note_reaches_a_task_the_stop_set_waiting() -> TestResult {
-        a_cut_off_reviewer_held(false, b"/reviewer-limit yulius-reviewer\r", true)
+        a_cut_off_reviewer_held(false, b"/reviewer-limit yulius-reviewer\r", Note::Held)
+    }
+
+    /// A note held past the Stop is not typed into a task that needs attention by then
+    /// (SPEC-685 ONR-002): its next try is refused as well.
+    #[test]
+    fn a_cut_off_reviewers_opus_note_waits_while_its_task_needs_attention() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::HeldNeedsAttention,
+        )
     }
 
     /// A reviewer refused at its first request, before any answer of
@@ -1722,15 +1733,25 @@ mod real {
     /// The RLM-002 tests: the second subscription runs Fable or does not; `command` cuts the
     /// reviewer off while the session is idle or inside a turn.
     fn a_cut_off_reviewer(second_runs_fable: bool, command: &'static [u8]) -> TestResult {
-        a_cut_off_reviewer_held(second_runs_fable, command, false)
+        a_cut_off_reviewer_held(second_runs_fable, command, Note::Free)
     }
 
-    /// [`a_cut_off_reviewer`]; with `hold_note` the Opus note's typing waits until the Stop of
-    /// the turn that decided it set the task Waiting (SPEC-685).
+    /// When a cut-off reviewer's Opus note is typed (SPEC-685).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Note {
+        /// As the server goes.
+        Free,
+        /// Only after the Stop of the turn that decided it set the task Waiting.
+        Held,
+        /// As [`Note::Held`], once the task needs attention.
+        HeldNeedsAttention,
+    }
+
+    /// [`a_cut_off_reviewer`], with the Opus note's typing held as `note` says.
     fn a_cut_off_reviewer_held(
         second_runs_fable: bool,
         command: &'static [u8],
-        hold_note: bool,
+        note: Note,
     ) -> TestResult {
         let fake =
             locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
@@ -1795,7 +1816,7 @@ mod real {
             }
             // The turn Claude Code starts with the reviewer's failed task notification; its
             // Stop hook makes the move (an in-turn cut-off ends its own turn).
-            let held = hold_note.then(|| {
+            let held = (note != Note::Free).then(|| {
                 crate::support::hold_point(yulius_app::race::Point::ReviewerNoteTyping, id.as_str())
             });
             if !command.starts_with(b"/reviewer-limit-turn ") {
@@ -1819,6 +1840,28 @@ mod real {
                     })
                 })
                 .await?;
+                if note == Note::HeldNeedsAttention {
+                    app.deps
+                        .store
+                        .set_activity(
+                            &id,
+                            Some(yulius_domain::task::Activity::NeedsAttention),
+                            app.now(),
+                        )
+                        .await?;
+                    // The second try starts once the first one ended.
+                    let (next, go_next) = crate::support::hold_point(
+                        yulius_app::race::Point::ReviewerNoteTyping,
+                        id.as_str(),
+                    );
+                    go.send(())?;
+                    crate::support::point_reached(next).await?;
+                    let seen = screen(&app, &id);
+                    assert!(!seen.contains("no Claude subscription can run"), "{seen}");
+                    go_next.send(())?;
+                    stop(&app, &id).await?;
+                    return Ok::<_, Box<dyn std::error::Error>>(());
+                }
                 go.send(())?;
             }
             if !second_runs_fable {

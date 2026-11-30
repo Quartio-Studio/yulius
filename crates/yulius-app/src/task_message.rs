@@ -191,10 +191,11 @@ pub(crate) enum Sender {
     /// Yulius itself, at the last try of a message it gives up after it (the wake after an
     /// outage): the session's person is told whatever the age of their keystroke (DRF-006).
     YuliusLastTry,
-    /// Yulius itself, with the news a finished task's own background work waits for (its
-    /// staging outcome, SPEC-631 SWK-001): typed although the task finished its work, as
-    /// [`Self::Yulius`] otherwise. Its caller passes the admission check that confirms the task
-    /// is still finished and that work still runs (`tell_staging_outcomes`, its only sender).
+    /// Yulius itself, with the news a finished task's own work waits for (its staging outcome,
+    /// SPEC-631 SWK-001; its cut-off reviewer's Opus note, SPEC-685 ONR-001): typed although the
+    /// task finished its work, as [`Self::Yulius`] otherwise. Its caller passes the admission
+    /// check that confirms the news is still due (`tell_staging_outcomes`,
+    /// `reviewer_move_target`).
     YuliusAwaited,
 }
 

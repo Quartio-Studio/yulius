@@ -654,9 +654,31 @@ impl App {
         }
         *runtime.cut_off_reviewer.lock().await = None;
         let paste = format!("\x1b[200~{}\x1b[201~", reviewer_nowhere(&reviewer));
+        let decided_run = self
+            .deps
+            .store
+            .live_attempt(&task.id)
+            .await
+            .ok()
+            .flatten()
+            .map(|run| run.id);
         let app = Arc::clone(self);
         let task = task.clone();
         tokio::spawn(async move {
+            // The note answers the session's own review round, so it is typed although the Stop
+            // that decided it set a task with nothing open Waiting (SPEC-685 ONR-001): to the run
+            // it was decided for, while it runs and needs no one (ONR-002).
+            let still_due = || async {
+                let Ok(Some(current)) = app.deps.store.task(&task.id).await else {
+                    return false;
+                };
+                current.status == yulius_domain::task::TaskStatus::Running
+                    && current.activity != Some(yulius_domain::task::Activity::NeedsAttention)
+                    && matches!(
+                        app.deps.store.live_attempt(&task.id).await,
+                        Ok(Some(live)) if decided_run.as_ref() == Some(&live.id)
+                    )
+            };
             // The session may not take typed text yet (a person's draft, text typed moments
             // ago): it is told once it does, within a bound.
             for attempt in 1..=NOWHERE_TRIES {
@@ -665,11 +687,12 @@ impl App {
                     std::path::Path::new(task.id.as_str()),
                 );
                 match app
-                    .type_into_session(
+                    .type_into_session_if(
                         &task,
                         paste.as_bytes(),
                         crate::task_message::Typed::Prompt,
-                        crate::task_message::Sender::Yulius,
+                        crate::task_message::Sender::YuliusAwaited,
+                        Some(still_due()),
                     )
                     .await
                 {
