@@ -87,8 +87,9 @@ internal loopback listener, with a token per run.
 
 ## Layers and crates
 
-Dependencies point inward: interface, composition and adapters depend on application, which depends
-on domain and contracts. `scripts/check_repository.py` enforces this.
+Dependencies point inward, by the layer rules of
+[Rust dependency boundaries](engineering/architecture.md); `scripts/check_repository.py` enforces
+them from each crate's `[package.metadata.yulius] layer`.
 
 | Layer | Crates |
 | --- | --- |
@@ -681,8 +682,9 @@ section holds the details.
   `ck_` bearer. Its person tools run the function a page's route calls with the person's rights at
   the call; actions in other sandboxes and production releases wait for the person's answer from a
   browser session. [details](archive/architecture-until-2026-11-26.md#superagent-the-cockpit)
-- **The Global Superagent.** Its `gs_` bearer reaches the remote MCP as its person, without
-  `WITHHELD_TOOLS` (the vault and variables, `cd_deploy`, project import, onboarding).
+- **The Global Superagent.** Its `gs_` bearer is served the remote MCP's tools on the internal
+  listener, as its person, without `WITHHELD_TOOLS` (secret and variable changes, `cd_deploy` and
+  `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).
   [details](archive/architecture-until-2026-11-26.md#the-global-superagent)
 - **MCP server scopes.** One server per name by rank for the run's holder; secret values reach a run
   only as `YULIUS_MCP_<SERVER>_<VAR>`; servers imported from `.mcp.json` are never started by the

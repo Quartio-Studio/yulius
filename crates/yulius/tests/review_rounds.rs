@@ -1512,6 +1512,54 @@ mod real {
         a_cut_off_reviewer(false, b"/reviewer-limit yulius-reviewer\r")
     }
 
+    /// REV-007's note reaches the session although the Stop that decided it set the task, which
+    /// has nothing open, Waiting before its first try (SPEC-685, #1809).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_reaches_a_task_the_stop_set_waiting() -> TestResult {
+        a_cut_off_reviewer_held(false, b"/reviewer-limit yulius-reviewer\r", Note::Held)
+    }
+
+    /// A note held past the Stop is not typed into a task with nothing open that needs
+    /// attention by then (SPEC-685 ONR-002): its first try is refused.
+    #[test]
+    fn a_cut_off_reviewers_opus_note_is_not_typed_while_its_task_needs_attention() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::Refused(Change::NeedsAttention),
+        )
+    }
+
+    /// Nor while it asks a person for something (ONR-002).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_is_not_typed_while_its_task_needs_you() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::Refused(Change::NeedsYou),
+        )
+    }
+
+    /// Nor while its person paused it (ONR-002).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_is_not_typed_while_its_person_paused_the_task() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::Refused(Change::Paused),
+        )
+    }
+
+    /// Nor into a later run of the task than the one whose Stop decided it (ONR-002).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_is_not_typed_into_a_later_run() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::Refused(Change::NewRun),
+        )
+    }
+
     /// A reviewer refused at its first request, before any answer of
     /// it is read, meets its round's model's limit, not the session's.
     #[test]
@@ -1715,6 +1763,39 @@ mod real {
     /// The RLM-002 tests: the second subscription runs Fable or does not; `command` cuts the
     /// reviewer off while the session is idle or inside a turn.
     fn a_cut_off_reviewer(second_runs_fable: bool, command: &'static [u8]) -> TestResult {
+        a_cut_off_reviewer_held(second_runs_fable, command, Note::Free)
+    }
+
+    /// When a cut-off reviewer's Opus note is typed (SPEC-685).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Note {
+        /// As the server goes.
+        Free,
+        /// Only after the Stop of the turn that decided it set the task Waiting.
+        Held,
+        /// As [`Note::Held`], after this change: its first try is refused.
+        Refused(Change),
+    }
+
+    /// What changes for a task while its Opus note is held (SPEC-685 ONR-002).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Change {
+        /// It needs attention.
+        NeedsAttention,
+        /// It asks a person for something.
+        NeedsYou,
+        /// Its person pauses it.
+        Paused,
+        /// Its person stops and continues it.
+        NewRun,
+    }
+
+    /// [`a_cut_off_reviewer`], with the Opus note's typing held as `note` says.
+    fn a_cut_off_reviewer_held(
+        second_runs_fable: bool,
+        command: &'static [u8],
+        note: Note,
+    ) -> TestResult {
         let fake =
             locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
         let (_dir, data) = temp()?;
@@ -1778,8 +1859,89 @@ mod real {
             }
             // The turn Claude Code starts with the reviewer's failed task notification; its
             // Stop hook makes the move (an in-turn cut-off ends its own turn).
+            let held = (note != Note::Free).then(|| {
+                crate::support::hold_point(yulius_app::race::Point::ReviewerNoteTyping, id.as_str())
+            });
             if !command.starts_with(b"/reviewer-limit-turn ") {
                 app.send_input(&id, b"carry on\r").await?;
+            }
+            if let Some((at, go)) = held {
+                // The note was decided in the Stop hook, which goes on to `clean_stop`. The
+                // prompt hook of "carry on" set the task Working before that Stop came, so the
+                // Waiting seen from here on is this Stop's.
+                crate::support::point_reached(at).await?;
+                eventually("the Stop's Waiting", Duration::from_secs(30), || async {
+                    app.deps.store.task(&id).await.is_ok_and(|task| {
+                        task.is_some_and(|task| {
+                            task.activity == Some(yulius_domain::task::Activity::Waiting)
+                        })
+                    })
+                })
+                .await?;
+                if let Note::Refused(change) = note {
+                    let ctx = yulius_app::auth::AuthContext {
+                        user: app.deps.store.user(&user).await?.ok_or("user")?,
+                        csrf_token: None,
+                        session_hash: None,
+                        token: None,
+                    };
+                    match change {
+                        Change::NeedsAttention => {
+                            app.deps
+                                .store
+                                .set_activity(
+                                    &id,
+                                    Some(yulius_domain::task::Activity::NeedsAttention),
+                                    app.now(),
+                                )
+                                .await?;
+                        }
+                        Change::NeedsYou => {
+                            let asked = yulius_app::needs_you::NeedsYouRecord {
+                                action: "Choose a release date".into(),
+                                happened: None,
+                                problem: None,
+                                decision: true,
+                                link: None,
+                                at: app.now().0,
+                                cause: None,
+                                named: Default::default(),
+                            };
+                            app.deps
+                                .store
+                                .set_task_needs_you(&id, Some(&asked), app.now())
+                                .await?;
+                        }
+                        Change::Paused => {
+                            app.pause_task_for_person(&ctx, id.as_str()).await?;
+                        }
+                        Change::NewRun => {
+                            stop(&app, &id).await?;
+                            app.continue_task(&ctx, id.as_str(), &Default::default())
+                                .await?;
+                            eventually("the next run", Duration::from_secs(60), || async {
+                                app.deps.store.attempts(&id).await.is_ok_and(|runs| {
+                                    runs.len() == 2
+                                        && runs[1].state == yulius_domain::task::AttemptState::Live
+                                })
+                            })
+                            .await?;
+                        }
+                    }
+                    // The second try starts once the first one ended.
+                    let (next, go_next) = crate::support::hold_point(
+                        yulius_app::race::Point::ReviewerNoteTyping,
+                        id.as_str(),
+                    );
+                    go.send(())?;
+                    crate::support::point_reached(next).await?;
+                    let seen = screen(&app, &id);
+                    assert!(!seen.contains("no Claude subscription can run"), "{seen}");
+                    go_next.send(())?;
+                    stop(&app, &id).await?;
+                    return Ok::<_, Box<dyn std::error::Error>>(());
+                }
+                go.send(())?;
             }
             if !second_runs_fable {
                 // Nowhere to move: the session stays and is told the round runs on Opus.

@@ -186,6 +186,19 @@ fn a_replacement_merge_is_refused_while_the_reader_settles_a_close() -> TestResu
             matches!(&request, Err(yulius_app::error::AppError::Conflict(_))),
             "merge while the reader owns Close: {request:?}"
         );
+        // The released close settles on its own; the shared cleanup's stop would meet it
+        // half-way and be refused as a closed task (#1591).
+        crate::support::eventually(
+            "the released close to settle",
+            Duration::from_secs(15),
+            || async {
+                super::status_of(app, &id)
+                    .await
+                    .0
+                    .is_some_and(|state| state.is_resting())
+            },
+        )
+        .await?;
         Ok(())
     })
 }
@@ -478,7 +491,12 @@ fn a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second() -> T
                 )),
             })
             .await?;
-        // The watch observes the moved base, so only the arm below can hold the successor.
+        // The watch observes the moved base, so only the arm below can hold the successor. It
+        // also tells the owner about its green head; the restored server hears no hook of the
+        // reattached agent, so once the session watcher reads that news' turn the owner reads
+        // Working for good and is not done (#1591). Hold the watcher there until the rule is
+        // decided: the order is fixed by the hold, not by load.
+        let (_, news_turn) = super::pause_watch_or_queue(super::Point::UserTurnRead, &id);
         let told = app.watch_prs(&WatchBounds::default()).await;
         let file = data.join(yulius_app::agent_wait::ARMED_MERGES_FILE);
         let arm = replacement_request(&owner)?;
@@ -496,18 +514,10 @@ fn a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second() -> T
             "{told:?}"
         );
         std::fs::write(data.join(yulius_app::agent_wait::ARMED_MERGES_FILE), b"[]")?;
-        // The watch typed the owner news; until the turn that news starts is over, the owner
-        // is not done and the rule rightly holds (#1591). Advance again until it is.
-        crate::support::eventually(
-            "the rule to start its successor once the arm is gone",
-            Duration::from_secs(30),
-            || async {
-                app.advance_rule_chains(&owner.sandbox_id).await;
-                super::status_of(app, &peer).await.0 != Some(TaskStatus::Chained)
-            },
-        )
-        .await
-        .map_err(|err| format!("{err}: {told:?}"))?;
+        app.advance_rule_chains(&owner.sandbox_id).await;
+        let started = super::status_of(app, &peer).await.0;
+        news_turn.notify_one();
+        assert_ne!(started, Some(TaskStatus::Chained), "{told:?}");
         app.stop_task_now(&peer).await?;
         Ok(())
     })
@@ -1290,19 +1300,12 @@ fn with_idle_case(
         }
         eprintln!("{case} case: stopping the task");
         let cleanup = within(bounds.cleanup, async {
-            let resting = async || {
-                super::status_of(&app, &id)
-                    .await
-                    .0
-                    .is_some_and(|state| state.is_resting())
-            };
-            // A close or park the check released can come to rest between the look and the
-            // stop, which then refuses a closed task (#1591): only a task still live fails.
-            if !resting().await
-                && let Err(err) = app.stop_task_now(&id).await
-                && !resting().await
+            if !super::status_of(&app, &id)
+                .await
+                .0
+                .is_some_and(|state| state.is_resting())
             {
-                return Err(err.into());
+                app.stop_task_now(&id).await?;
             }
             Ok(())
         })
@@ -3849,6 +3852,9 @@ async fn check_recorded_decision(
     if prior_notice {
         Box::pin(check_changed_owner_inputs(data, id, head, &cold, &remote)).await?;
     }
+    // The stall case holds the session watcher once it read the diagnosis turn's prompt (#1808).
+    let diagnosis_turn = matches!(case, ColdCandidate::Stall)
+        .then(|| super::pause_watch_or_queue(super::Point::UserTurnRead, id));
     let notices = Box::pin(cold.watch_prs(&bounds)).await;
     let repeated = Box::pin(cold.watch_prs(&bounds)).await;
     if matches!(case, ColdCandidate::OlderOrdinaryFailure) {
@@ -3862,38 +3868,21 @@ async fn check_recorded_decision(
         return Ok(());
     }
     if matches!(case, ColdCandidate::Stall) {
-        use yulius_domain::task::Activity;
-        // A later stall check-in requires an idle turn. The first watch returns once its
-        // diagnosis is typed, before the real PTY agent answers it, and the session watcher
-        // reads that answer on its own clock. The reattached agent's hooks name the first
-        // server, so once the answer is read the owner reads Working until something says the
-        // turn is over (#1591: a stall pass that ran first passed only by being early).
+        // A later stall check-in requires an idle agent: `decide` reads a turn in progress, and
+        // the notice's admission the task's stored Working, as the agent working. The first
+        // watch returns once its diagnosis is typed; the session watcher reads that turn on its
+        // next round, keeps it in progress until it reads its end, and leaves the task Working
+        // (the restored server listens on a new port, so no hook of the reattached agent
+        // settles it). A pass that raced that round typed nothing (#1808): this one runs once
+        // the agent answered, while the watcher holds the turn's prompt read but not applied.
+        let (read, release) = diagnosis_turn.ok_or("diagnosis turn hold")?;
+        tokio::time::timeout(Duration::from_secs(10), read.notified()).await?;
         crate::support::eventually(
             "the candidate diagnosis to be answered",
-            Duration::from_secs(30),
+            Duration::from_secs(10),
             || async {
                 super::screen(&cold, id).contains("ECHO: Yulius, about your pull request #1481")
-                    && super::status_of(&cold, id).await.1 == Some(Activity::Working)
             },
-        )
-        .await?;
-        let rounds = cold.runtime(id).transcript_rounds();
-        crate::support::eventually(
-            "the answer read to its end",
-            Duration::from_secs(30),
-            || async { cold.runtime(id).transcript_rounds() >= rounds + 2 },
-        )
-        .await?;
-        // What the answer's Stop hook would have said to this server.
-        cold.deps
-            .store
-            .set_activity(id, Some(Activity::Waiting), cold.now())
-            .await?;
-        let rounds = cold.runtime(id).transcript_rounds();
-        crate::support::eventually(
-            "a round of the owner at rest",
-            Duration::from_secs(30),
-            || async { cold.runtime(id).transcript_rounds() > rounds },
         )
         .await?;
         let bounds = WatchBounds {
@@ -3902,6 +3891,7 @@ async fn check_recorded_decision(
             ..WatchBounds::default()
         };
         let stalled = Box::pin(cold.watch_prs(&bounds)).await;
+        release.notify_one();
         assert_eq!(
             stalled.len(),
             1,

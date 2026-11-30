@@ -384,6 +384,9 @@ pub enum Point {
     /// The transcript watcher read a prompt's record (`Observation::UserTurn`); its last-Stop
     /// check has not run, nor taken the turn order (SPEC-636). The path is the task id.
     UserTurnRead,
+    /// A cut-off reviewer's Opus note (SPEC-493 REV-007) is about to be typed, at each try;
+    /// the Stop hook that decided it may still be running (SPEC-685). Keyed by the task id.
+    ReviewerNoteTyping,
 }
 
 #[cfg(feature = "test-support")]

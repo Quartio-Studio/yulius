@@ -262,7 +262,7 @@ provider or request a random draw, use `yulius remote call task_create` with a m
 | "Run #12's checks first" | `ci_prioritize` | `yulius remote call ci_prioritize '{"run_id": "…"}'` |
 | "Close out #12, it is merged" | `task_close` | `yulius remote call task_close '{"number": 12}'` |
 | "What's #12's pull request and checks?" | `task_delivery` | `yulius task delivery 12` |
-| "Why did CI fail?" | `ci_runs`, `ci_run`, `ci_rerun` | `yulius ci runs`, `yulius ci run <id>`, `yulius ci rerun <id>` |
+| "Why did CI fail?" | `ci_runs`, `ci_run` (failed jobs first; `job` for one job's output), `ci_rerun` | `yulius ci runs`, `yulius ci run <id> [--job <name>]`, `yulius ci rerun <id>` |
 | "Every night, update the docs" | `automation_create`, `automations_list`, … | `yulius remote call automation_create '{…}'` |
 | "Deploy dev" | `cd_status`, `cd_deploy` (dev-stage environments only) | `yulius remote call cd_deploy '{"environment": "dev"}'` |
 | "Set the region to ovh-ca" | `variables_list`, `variables_set`, `variable_delete` | `yulius vars list`, `yulius vars set OVH_ENDPOINT=ovh-ca` |
