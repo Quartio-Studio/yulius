@@ -496,12 +496,18 @@ fn a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second() -> T
             "{told:?}"
         );
         std::fs::write(data.join(yulius_app::agent_wait::ARMED_MERGES_FILE), b"[]")?;
-        app.advance_rule_chains(&owner.sandbox_id).await;
-        assert_ne!(
-            super::status_of(app, &peer).await.0,
-            Some(TaskStatus::Chained),
-            "{told:?}"
-        );
+        // The watch typed the owner news; until the turn that news starts is over, the owner
+        // is not done and the rule rightly holds (#1591). Advance again until it is.
+        crate::support::eventually(
+            "the rule to start its successor once the arm is gone",
+            Duration::from_secs(30),
+            || async {
+                app.advance_rule_chains(&owner.sandbox_id).await;
+                super::status_of(app, &peer).await.0 != Some(TaskStatus::Chained)
+            },
+        )
+        .await
+        .map_err(|err| format!("{err}: {told:?}"))?;
         app.stop_task_now(&peer).await?;
         Ok(())
     })
@@ -1284,12 +1290,19 @@ fn with_idle_case(
         }
         eprintln!("{case} case: stopping the task");
         let cleanup = within(bounds.cleanup, async {
-            if !super::status_of(&app, &id)
-                .await
-                .0
-                .is_some_and(|state| state.is_resting())
+            let resting = async || {
+                super::status_of(&app, &id)
+                    .await
+                    .0
+                    .is_some_and(|state| state.is_resting())
+            };
+            // A close or park the check released can come to rest between the look and the
+            // stop, which then refuses a closed task (#1591): only a task still live fails.
+            if !resting().await
+                && let Err(err) = app.stop_task_now(&id).await
+                && !resting().await
             {
-                app.stop_task_now(&id).await?;
+                return Err(err.into());
             }
             Ok(())
         })
@@ -3866,7 +3879,22 @@ async fn check_recorded_decision(
             stall_after_ms: 0,
             ..WatchBounds::default()
         };
-        let stalled = Box::pin(cold.watch_prs(&bounds)).await;
+        // The echo shows before the transcript watcher reads the diagnosis's turn. A pass that
+        // sees that turn begin types nothing ("no longer due"), so the watch passes again until
+        // the session is idle (#1591). Everything typed is kept: one check-in, no other news.
+        let stalled = std::cell::RefCell::new(Vec::new());
+        crate::support::eventually(
+            "a stall check-in once the session is idle",
+            Duration::from_secs(30),
+            || async {
+                let typed = Box::pin(cold.watch_prs(&bounds)).await;
+                let done = !typed.is_empty();
+                stalled.borrow_mut().extend(typed);
+                done
+            },
+        )
+        .await?;
+        let stalled = stalled.into_inner();
         assert_eq!(
             stalled.len(),
             1,
