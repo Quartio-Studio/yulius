@@ -90,7 +90,10 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - [x] The stall check-in test waits for the diagnosis turn to close (dev's SPEC-684 kept)
 - [x] The compound done-rule test is stable under load
 - [x] Loaded runs pass and a broken fixture ends at its bound
-- [x] Independent review approved
+- [x] Independent review approved (round 1 at `cc976ed40`; #1865 merged as `4f916c0a8`)
+- [x] Follow-up: the park helper names a cut pass only when a park pass began
+- [x] Follow-up: the chained-successor test holds the watcher for the owner's news turn
+- [x] Follow-up review approved
 
 ## Acceptance criteria
 
@@ -158,7 +161,16 @@ All runs on this sandbox (128 CPUs), `--test-threads 43`, busy loops pinned with
   - The MCP test asserts each list's share (3 s each: 6, 9, then 12 s).
   - Its lists that read no held PR now have the same 30 s real bound.
   - The `HeldReadClock` docs now say pending deadlines are counted, not reads, and that the caller bounds `pass_when_waiting`.
-  - `a_park_whose_session_has_not_ended_is_reported_as_begun`: the reviewer saw it fail 2 of 15 rounds under load B, because a 200 ms bound ran out during the status reads. Its stopped-task look now has 2 s.
+  - `a_park_whose_session_has_not_ended_is_reported_as_begun`: the reviewer saw it fail 2 of 15 rounds under load B. Its stopped-task look was given 2 s, which did not fix it (see review round 2).
 - Limit: `parked_lists_share_one_budget_for_unreadable_pr_heads` keeps its real-time 4 s bound on purpose (the task brief keeps it as the real-clock check). The reviewer saw it fail 1 of 4 rounds of load A at 64 loops on one CPU, where each thread gets about 1.5% of a CPU, and pass 3 of 3 at 32 loops. A real-time bound cannot hold at any load.
 - After the review answers (`90a9e6438`): A 3 of 3 rounds and B 5 of 5 passed; 1090 tests of
   agent_hooks, parking and yulius-app passed; `scripts/dev quick` and clippy clean.
+- Review round 2 (request changes at `8192f6ba5`, after #1865 had merged), answered in a follow-up:
+  - **Park test.** The 2 s bound did not help: the reviewer saw it fail 1 of 16 rounds, with "a pass was still running at the deadline after 0 pass(es)".
+    - Cause: `parked_within` reported any look its deadline cut as a running pass, even one that only read the status.
+    - Fix: it now says so only when the cut look was inside a park pass, and the bound is back to 200 ms. The test accepts either "no pass ran" message.
+    - Probe: a 300 ms delay per look outside a pass failed with the old helper (that exact message) and passed with the new one.
+  - **`a_chained_successor_waits_until_the_live_owners_failure_is_cleared`** (pre-existing, 1 of 16 rounds): same cause as the compound rule test, and the same `UserTurnRead` hold.
+    - Probe: waiting for the owner to read Working before the check failed with the loaded run's `left != right`.
+  - **Unit test.** The ready-read test repeats its call 64 times; with `biased;` removed it fails.
+  - **After the follow-up (`d04d465d3`):** load B passed 8 of 8 rounds; 1090 tests passed.

@@ -107,13 +107,17 @@ pub(crate) async fn parked_within(app: &Arc<App>, id: &TaskId, bound: Duration) 
     // session ends, and overwrite the last stage with where they gave up.
     let mut decided = None;
     let mut outcome = "no pass ran";
+    // Whether the look the deadline cut was inside a park pass, not just reading the status.
+    let mut in_pass = false;
     while tokio::time::Instant::now() < deadline {
         let look = async {
             if status_of(app, id).await.0 == Some(TaskStatus::Running) {
                 passes += 1;
+                in_pass = true;
                 if app.park_idle_sessions_now().await > 0 && decided.is_none() {
                     decided = Some(began.elapsed());
                 }
+                in_pass = false;
             }
             status_of(app, id).await.0 == Some(TaskStatus::Parked)
         };
@@ -121,8 +125,11 @@ pub(crate) async fn parked_within(app: &Arc<App>, id: &TaskId, bound: Duration) 
             Ok(true) => return Ok(()),
             Ok(false) if passes == 0 => outcome = "the task was not running, so no pass ran",
             Ok(false) => outcome = "the last pass ended without parking",
+            // A deadline that cut a status read keeps what the last whole look found (#1591).
             Err(_) => {
-                outcome = "a pass was still running at the deadline";
+                if in_pass {
+                    outcome = "a pass was still running at the deadline";
+                }
                 break;
             }
         }

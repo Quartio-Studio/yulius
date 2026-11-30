@@ -447,13 +447,15 @@ fn a_chained_successor_waits_until_the_live_owners_failure_is_cleared() -> TestR
         );
         remote.remote.lock().map_err(|_| "origin")?.take();
         remote.pulls.lock().map_err(|_| "PR")?[0].base_sha = "advanced-base".into();
+        // The watch also tells the owner about its green head; the restored server hears no
+        // hook of the reattached agent, so once the session watcher reads that news' turn the
+        // owner reads Working for good (#1591). Hold the watcher there until the chain advanced.
+        let (_, news_turn) = super::pause_watch_or_queue(super::Point::UserTurnRead, &id);
         let told = app.watch_prs(&WatchBounds::default()).await;
         app.advance_chains(&id).await;
-        assert_ne!(
-            super::status_of(app, &peer).await.0,
-            Some(TaskStatus::Chained),
-            "{told:?}"
-        );
+        let started = super::status_of(app, &peer).await.0;
+        news_turn.notify_one();
+        assert_ne!(started, Some(TaskStatus::Chained), "{told:?}");
         app.stop_task_now(&peer).await?;
         Ok(())
     })
@@ -1124,14 +1126,14 @@ fn a_park_whose_session_has_not_ended_is_reported_as_begun() -> TestResult {
         );
         super::parked(app, &id).await?;
         app.stop_task_now(&id).await?;
-        // Long enough for the status reads of a starved runtime (#1591): the helper says "not
-        // running" only after a whole look.
-        let idle = super::parked_within(app, &id, Duration::from_secs(2)).await;
+        let idle = super::parked_within(app, &id, Duration::from_millis(200)).await;
         let failure = idle
             .err()
             .ok_or("a stopped task counted as parked")?
             .to_string();
-        assert!(failure.contains("the task was not running"), "{failure}");
+        // "the task was not running, so no pass ran", or "no pass ran" when a starved runtime's
+        // first status read outlasted the bound (#1591): never a pass.
+        assert!(failure.contains("no pass ran"), "{failure}");
         Ok(())
     })
 }
