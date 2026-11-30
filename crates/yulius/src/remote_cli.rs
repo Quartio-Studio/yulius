@@ -224,6 +224,9 @@ pub enum CiAction {
     Run {
         /// Run id.
         run_id: String,
+        /// One job's output: the job's name or id.
+        #[arg(long)]
+        job: Option<String>,
     },
     /// Run it again.
     Rerun {
@@ -728,12 +731,16 @@ pub fn task_cmd(action: TaskAction, opts: &RemoteOpts) -> ExitCode {
 /// `yulius ci …`.
 #[must_use]
 pub fn ci_cmd(action: CiAction, opts: &RemoteOpts) -> ExitCode {
-    let (tool, args) = match action {
-        CiAction::Runs => ("ci_runs", Value::Null),
-        CiAction::Run { run_id } => ("ci_run", json!({"run_id": run_id})),
-        CiAction::Rerun { run_id } => ("ci_rerun", json!({"run_id": run_id})),
-    };
+    let (tool, args) = ci_call(action);
     run("ci", opts, tool, args, true)
+}
+
+fn ci_call(action: CiAction) -> (&'static str, Value) {
+    match action {
+        CiAction::Runs => ("ci_runs", Value::Null),
+        CiAction::Run { run_id, job } => ("ci_run", json!({"run_id": run_id, "job": job})),
+        CiAction::Rerun { run_id } => ("ci_rerun", json!({"run_id": run_id})),
+    }
 }
 
 /// `yulius secrets list`: the project's agent secrets, names and bindings only.
@@ -865,6 +872,28 @@ pub fn vars_cmd(action: VarsAction, opts: &RemoteOpts) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::came_from;
+
+    /// SPEC-686 (review): `yulius ci run <id> --job <name>` reads one job, as the hint at the end
+    /// of `ci_run`'s text says; without it the whole run.
+    #[test]
+    fn ci_run_reads_one_job_with_job() -> Result<(), clap::Error> {
+        use clap::Parser as _;
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            action: super::CiAction,
+        }
+        let call = |args: &[&str]| Cli::try_parse_from(args).map(|cli| super::ci_call(cli.action));
+        assert_eq!(
+            call(&["ci", "run", "r1", "--job", "e2e"])?,
+            ("ci_run", serde_json::json!({"run_id": "r1", "job": "e2e"}))
+        );
+        assert_eq!(
+            call(&["ci", "run", "r1"])?,
+            ("ci_run", serde_json::json!({"run_id": "r1", "job": null}))
+        );
+        Ok(())
+    }
 
     /// SPEC-466 MVC-032: the way back names the URL the sign-in came from, and no one of several
     /// as if it were the only one; the saved token is never promised to travel.

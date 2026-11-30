@@ -2204,6 +2204,19 @@ async fn a_repository_is_onboarded_end_to_end_from_a_laptop() -> TestResult {
         detail.to_string().contains("cargo test"),
         "the pull request's own job: {detail}"
     );
+    // One job by its name, as the Superagent reads why a job failed (SPEC-686 CRJ-003).
+    let job = text(&detail["jobs"][0]["name"]).to_owned();
+    let (error, said, _) = remote(
+        &w,
+        &agent,
+        "ci_run",
+        shop(json!({"run_id": run["id"], "job": job})),
+    )
+    .await?;
+    assert!(
+        !error && said.starts_with("Run ") && said.contains("  $ cargo test"),
+        "{said}"
+    );
     let (error, said, _) =
         remote(&w, &agent, "change_merge", shop(json!({"number": number}))).await?;
     assert!(error && said.contains("pending"), "{said}");
