@@ -38,7 +38,7 @@ def manifest_errors(manifest, label):
 
 
 # External crates a domain crate may use, each by a decision: `thiserror` (error types) and
-# `toml` (`yulius.toml` is read by a TOML 1.0 parser, no I/O; ADR-0360).
+# `toml` (`yulius.toml` is read by a TOML 1.1 parser, no I/O; ADR-0360).
 DOMAIN_EXTERNAL = {"thiserror", "toml"}
 
 
