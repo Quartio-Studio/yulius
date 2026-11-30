@@ -31,6 +31,16 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - A paused tokio clock does not help: the store answers from its own thread over a oneshot
   (`yulius-store` `call`), so a current-thread runtime looks idle while a read waits on SQLite and
   auto-advances to the deadline, cutting the healthy reads off at once.
+- Watcher tests reproduced under load (8 CPUs, 32 busy loops, 43 test threads):
+  `a_later_stall_reports_the_singleton_status_without_retyping_its_diagnosis` (6 of 9 rounds)
+  waited for the diagnosis's echo on screen and the task reading Waiting, but the fake agent
+  echoes before the transcript watcher reads that turn (probed: no turn closed since the spawn),
+  so the stall pass saw the turn begin between its facts and its typing and refused it as "no
+  longer due", rightly. `a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second`
+  (1 of 9) checked the rule while the owner's turn for the watch's news still ran.
+  `a_replacement_merge_is_refused_while_the_reader_settles_a_close` (1 of 9) failed in the shared
+  `with_idle_candidate` cleanup: it read the status, then stopped a task whose released close
+  came to rest in between ("task is closed").
 - What else the cause could touch: every other test that times parked reads in real time
   (`parked_lists_share_one_budget_for_unreadable_pr_heads`, 750 ms;
   `parked_needs_you_list_gives_two_stalled_rows_the_whole_remaining_window`) keeps the real clock
@@ -58,6 +68,11 @@ row order or Needs you classification regress. A broken fixture still ends withi
   (half of 10 s; all of 3 s). Each such list has a real-time bound of 30 s, so a fixture whose
   healthy read never ends fails with a message instead of hanging.
 
+- **PLD-004 The watcher tests wait for what they assume.** The stall test passes the watch
+  again until the session is idle, keeping everything typed (one check-in, no repeated
+  diagnosis); the compound rule test advances the rules again until the successor starts; the
+  shared cleanup fails a refused stop only when the task is still not at rest.
+
 ## Plan
 
 - [x] Reproduce the failures under CPU contention at 43 test threads
@@ -76,13 +91,14 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - Breaking the deadline sharing (the first batch takes the whole budget) fails both tests; a
   healthy read that never ends fails within the 30 s bound.
 - `parked_lists_share_one_budget_for_unreadable_pr_heads` still proves the 750 ms real-time bound.
+- The three watcher tests pass in the same loaded rounds.
 - The whole `yulius::main` agent_hooks file and the parking tests pass.
 
 ## Test plan
 
-- Loaded reproduction: `target/t671/repro.sh` (busy loops pinned with the tests to CPUs 64-67,
-  `--test-threads 43`, `agent_hooks::parked*` and `parking::candidate::*`), five rounds before
-  and after.
+- Loaded reproduction (scripts in the ignored `target/t671/`): A) `agent_hooks::parked*` pinned
+  with 64 busy loops to one CPU, B) those and `parking::candidate::*` with 32 loops on 8 CPUs,
+  `--test-threads 43`, built unpinned first; rounds before and after.
 - Mutations by hand: `fair_batches` giving the first batch the whole remaining time; the held
   clock passing before the healthy reads finished; a healthy head held forever.
 - `scripts/cargo nextest run -p yulius -E 'binary_id(yulius::main) & test(/^agent_hooks::/)'`
