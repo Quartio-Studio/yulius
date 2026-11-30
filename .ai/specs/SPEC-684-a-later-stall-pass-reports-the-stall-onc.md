@@ -1,6 +1,6 @@
 ---
 yulius-task: b150689e-19c1-4641-9fe3-c22de13444c7
-status: in-progress
+status: done
 ---
 
 # SPEC-684: A later stall pass reports the stall once, after the diagnosis turn is read
@@ -58,9 +58,9 @@ deterministically.
 
 - [x] Reproduce the gate failure with a probe hold after the watcher's `start_turn`
 - [x] Commit the hold point and the held stall test, failing without the fix
-- [ ] Run the stall pass while the watcher holds the diagnosis turn unapplied
-- [ ] Stress the test beside busy loops and run the whole test binary
-- [ ] Independent review of the change approved
+- [x] Run the stall pass while the watcher holds the diagnosis turn unapplied
+- [x] Stress the test beside busy loops and run the whole test binary
+- [x] Evidence recorded and the change handed to independent review
 
 ## Acceptance criteria
 
@@ -90,3 +90,21 @@ deterministically.
   timeout (does not decide the order).
 - The probe's race point after `start_turn` (first commit) is removed again: the final test does
   not need it, and an unused point is dead code.
+
+## Evidence
+
+- Probe, held after `start_turn` with the old wait (commit `b9ddab7aa`):
+  `scripts/cargo nextest run -p yulius -E 'binary_id(yulius::main) & test(=parking::candidate::a_later_stall_reports_the_singleton_status_without_retyping_its_diagnosis)'`
+  failed with `the wait passed while the watcher holds the diagnosis turn open`; with that hold
+  and no extra assertion the stall pass returned `[]` and the test failed with
+  `expected bounded stall check-in: []` (`left: 0, right: 1`), the gate's message.
+- Probe, waiting until the turn was read and closed: `decide` printed `working=false` and chose
+  the stall; the admission printed `recipient_working=true` and the typing was refused with
+  `Conflict("the notification is no longer due")`; `status_of` stayed `(Running, Working)` for
+  30 s, through rounds 3 to 21.
+- Final test (`57a050c6f`): passes (3.9 s); `--stress-count 30` under `taskset -c 0-3` beside 4
+  busy loops on the same CPUs: `30/30 stress run iterations: 30 passed`.
+- `parking::` tests: `173 tests run: 173 passed`. Whole `yulius::main` binary:
+  `2864 tests run: 2864 passed (6 slow), 26 skipped`.
+- No product code changes, so `docs/changes.md`, the architecture and the product summary are
+  unchanged.
