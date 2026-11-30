@@ -1519,14 +1519,44 @@ mod real {
         a_cut_off_reviewer_held(false, b"/reviewer-limit yulius-reviewer\r", Note::Held)
     }
 
-    /// A note held past the Stop is not typed into a task that needs attention by then
-    /// (SPEC-685 ONR-002): its next try is refused as well.
+    /// A note held past the Stop is not typed into a task with nothing open that needs
+    /// attention by then (SPEC-685 ONR-002): its first try is refused.
     #[test]
-    fn a_cut_off_reviewers_opus_note_waits_while_its_task_needs_attention() -> TestResult {
+    fn a_cut_off_reviewers_opus_note_is_not_typed_while_its_task_needs_attention() -> TestResult {
         a_cut_off_reviewer_held(
             false,
             b"/reviewer-limit yulius-reviewer\r",
-            Note::HeldNeedsAttention,
+            Note::Refused(Change::NeedsAttention),
+        )
+    }
+
+    /// Nor while it asks a person for something (ONR-002).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_is_not_typed_while_its_task_needs_you() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::Refused(Change::NeedsYou),
+        )
+    }
+
+    /// Nor while its person paused it (ONR-002).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_is_not_typed_while_its_person_paused_the_task() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::Refused(Change::Paused),
+        )
+    }
+
+    /// Nor into a later run of the task than the one whose Stop decided it (ONR-002).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_is_not_typed_into_a_later_run() -> TestResult {
+        a_cut_off_reviewer_held(
+            false,
+            b"/reviewer-limit yulius-reviewer\r",
+            Note::Refused(Change::NewRun),
         )
     }
 
@@ -1743,8 +1773,21 @@ mod real {
         Free,
         /// Only after the Stop of the turn that decided it set the task Waiting.
         Held,
-        /// As [`Note::Held`], once the task needs attention.
-        HeldNeedsAttention,
+        /// As [`Note::Held`], after this change: its first try is refused.
+        Refused(Change),
+    }
+
+    /// What changes for a task while its Opus note is held (SPEC-685 ONR-002).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Change {
+        /// It needs attention.
+        NeedsAttention,
+        /// It asks a person for something.
+        NeedsYou,
+        /// Its person pauses it.
+        Paused,
+        /// Its person stops and continues it.
+        NewRun,
     }
 
     /// [`a_cut_off_reviewer`], with the Opus note's typing held as `note` says.
@@ -1835,15 +1878,56 @@ mod real {
                     })
                 })
                 .await?;
-                if note == Note::HeldNeedsAttention {
-                    app.deps
-                        .store
-                        .set_activity(
-                            &id,
-                            Some(yulius_domain::task::Activity::NeedsAttention),
-                            app.now(),
-                        )
-                        .await?;
+                if let Note::Refused(change) = note {
+                    let ctx = yulius_app::auth::AuthContext {
+                        user: app.deps.store.user(&user).await?.ok_or("user")?,
+                        csrf_token: None,
+                        session_hash: None,
+                        token: None,
+                    };
+                    match change {
+                        Change::NeedsAttention => {
+                            app.deps
+                                .store
+                                .set_activity(
+                                    &id,
+                                    Some(yulius_domain::task::Activity::NeedsAttention),
+                                    app.now(),
+                                )
+                                .await?;
+                        }
+                        Change::NeedsYou => {
+                            let asked = yulius_app::needs_you::NeedsYouRecord {
+                                action: "Choose a release date".into(),
+                                happened: None,
+                                problem: None,
+                                decision: true,
+                                link: None,
+                                at: app.now().0,
+                                cause: None,
+                                named: Default::default(),
+                            };
+                            app.deps
+                                .store
+                                .set_task_needs_you(&id, Some(&asked), app.now())
+                                .await?;
+                        }
+                        Change::Paused => {
+                            app.pause_task_for_person(&ctx, id.as_str()).await?;
+                        }
+                        Change::NewRun => {
+                            stop(&app, &id).await?;
+                            app.continue_task(&ctx, id.as_str(), &Default::default())
+                                .await?;
+                            eventually("the next run", Duration::from_secs(60), || async {
+                                app.deps.store.attempts(&id).await.is_ok_and(|runs| {
+                                    runs.len() == 2
+                                        && runs[1].state == yulius_domain::task::AttemptState::Live
+                                })
+                            })
+                            .await?;
+                        }
+                    }
                     // The second try starts once the first one ended.
                     let (next, go_next) = crate::support::hold_point(
                         yulius_app::race::Point::ReviewerNoteTyping,

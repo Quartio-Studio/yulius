@@ -1535,7 +1535,10 @@ impl App {
                     .reviewer_move
                     .store(true, Ordering::SeqCst);
             };
-            match self.reviewer_move_target(task, current.clone()).await {
+            match self
+                .reviewer_move_target(task, current.clone(), &ctx.attempt.id)
+                .await
+            {
                 crate::review::ReviewerMove::To(account) => {
                     let prompts_before = self.prompts_passed(&task.id);
                     self.await_transcript_read(&task.id).await;

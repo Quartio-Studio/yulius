@@ -637,6 +637,7 @@ impl App {
         self: &Arc<Self>,
         task: &crate::model::TaskRecord,
         current: Option<yulius_domain::ids::AccountId>,
+        run: &yulius_domain::ids::AttemptId,
     ) -> ReviewerMove {
         let runtime = self.runtime(&task.id);
         let Some(reviewer) = runtime.cut_off_reviewer.lock().await.clone() else {
@@ -654,31 +655,10 @@ impl App {
         }
         *runtime.cut_off_reviewer.lock().await = None;
         let paste = format!("\x1b[200~{}\x1b[201~", reviewer_nowhere(&reviewer));
-        let decided_run = self
-            .deps
-            .store
-            .live_attempt(&task.id)
-            .await
-            .ok()
-            .flatten()
-            .map(|run| run.id);
         let app = Arc::clone(self);
         let task = task.clone();
+        let run = run.clone();
         tokio::spawn(async move {
-            // The note answers the session's own review round, so it is typed although the Stop
-            // that decided it set a task with nothing open Waiting (SPEC-685 ONR-001): to the run
-            // it was decided for, while it runs and needs no one (ONR-002).
-            let still_due = || async {
-                let Ok(Some(current)) = app.deps.store.task(&task.id).await else {
-                    return false;
-                };
-                current.status == yulius_domain::task::TaskStatus::Running
-                    && current.activity != Some(yulius_domain::task::Activity::NeedsAttention)
-                    && matches!(
-                        app.deps.store.live_attempt(&task.id).await,
-                        Ok(Some(live)) if decided_run.as_ref() == Some(&live.id)
-                    )
-            };
             // The session may not take typed text yet (a person's draft, text typed moments
             // ago): it is told once it does, within a bound.
             for attempt in 1..=NOWHERE_TRIES {
@@ -692,7 +672,7 @@ impl App {
                         paste.as_bytes(),
                         crate::task_message::Typed::Prompt,
                         crate::task_message::Sender::YuliusAwaited,
-                        Some(still_due()),
+                        Some(app.reviewer_note_due(&task.id, &run)),
                     )
                     .await
                 {
@@ -705,6 +685,37 @@ impl App {
             }
         });
         ReviewerMove::Nothing
+    }
+
+    /// Whether the Opus note of a cut-off reviewer decided at `run`'s Stop is still due (SPEC-685,
+    /// ADR-0346): only to that run while it is live; then as any machine notice, or, refused
+    /// only as a task that finished its work, while the task waits and nothing holds it (ONR-001,
+    /// ONR-002).
+    async fn reviewer_note_due(
+        &self,
+        task: &yulius_domain::ids::TaskId,
+        run: &yulius_domain::ids::AttemptId,
+    ) -> bool {
+        let store = &self.deps.store;
+        let Ok(Some(current)) = store.task(task).await else {
+            return false;
+        };
+        if current.status != yulius_domain::task::TaskStatus::Running
+            || !matches!(store.live_attempt(task).await, Ok(Some(live)) if live.id == *run)
+        {
+            return false;
+        }
+        if matches!(self.accepts_machine_notice(task).await, Ok(true)) {
+            return true;
+        }
+        // Still a task machine notices reach (`machine_notice_tasks`), refused only because the
+        // Stop left it waiting with nothing open (`needs_goal`): the note answers its own review
+        // round. A task that is Done or needs attention with nothing open is no such task.
+        matches!(store.accepts_machine_notice(task, true).await, Ok(true))
+            && !self.update_holds_starts()
+            && !self.is_paused(&current).await
+            && matches!(store.pending_hold(task).await, Ok(None))
+            && matches!(store.task_needs_you(task).await, Ok(None))
     }
 
     /// What a subagent's transcript says of a review round's reviewer: the model that answered
