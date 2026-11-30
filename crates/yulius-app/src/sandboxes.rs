@@ -20,27 +20,43 @@ use yulius_contracts::api::tasks::ParkedPr;
 /// Maximum concurrent reads per batch and active native Git workers per application.
 pub(crate) const PARKED_READS: usize = 8;
 
-/// Time allowed for remote verification of one parked task.
-pub(crate) fn parked_pr_deadline(budget_ms: u64) -> Instant {
-    Instant::now() + std::time::Duration::from_millis(budget_ms)
+/// Time allowed for remote verification of one parked task, from the read time `now`.
+pub(crate) fn parked_pr_deadline(now: Instant, budget_ms: u64) -> Instant {
+    now + std::time::Duration::from_millis(budget_ms)
 }
 
-/// Reserve a share of the remaining deadline for each unvisited batch.
+/// Reserve a share of the remaining deadline for each unvisited batch, on the read time `now`.
 pub(crate) fn fair_batches<T>(
     rows: &[T],
     deadline: Instant,
     concurrency: usize,
+    now: impl Fn() -> Instant,
 ) -> impl Iterator<Item = (&[T], Instant)> {
     let mut batches = rows.chunks(concurrency);
     std::iter::from_fn(move || {
         let batch = batches.next()?;
-        let now = Instant::now();
+        let now = now();
         let remaining = u32::try_from(batches.len() + 1).unwrap_or(u32::MAX);
         Some((
             batch,
             now + deadline.saturating_duration_since(now) / remaining,
         ))
     })
+}
+
+/// `future`'s output, or `None` once `clock`'s read time reaches `deadline` (SPEC-687 PLD-001).
+/// As with `tokio::time::timeout_at`, a ready future wins over a deadline that passed meanwhile.
+pub(crate) async fn read_within<F: std::future::Future>(
+    clock: &dyn crate::ports::Clock,
+    deadline: Instant,
+    future: F,
+) -> Option<F::Output> {
+    let passed = clock.read_deadline(deadline);
+    tokio::select! {
+        biased;
+        output = future => Some(output),
+        () = passed => None,
+    }
 }
 
 /// Display result of one bounded read. An early timeout may precede the plan lookup.
@@ -488,7 +504,12 @@ impl App {
     }
 
     pub(crate) fn status_deadline(&self) -> Instant {
-        parked_pr_deadline(self.config.parked_pr_read_ms)
+        parked_pr_deadline(self.read_now(), self.config.parked_pr_read_ms)
+    }
+
+    /// The read time the parked reads measure their budget on (SPEC-687 PLD-001).
+    pub(crate) fn read_now(&self) -> Instant {
+        self.deps.clock.read_instant()
     }
 
     /// Verify just the parked rows, before unrelated local work can spend their budget.
@@ -498,7 +519,10 @@ impl App {
     ) -> HashMap<TaskId, ParkedStatus> {
         parked.retain(|(task, _)| task.status == TaskStatus::Parked);
         let mut statuses = HashMap::with_capacity(parked.len());
-        for (batch, until) in fair_batches(&parked, self.status_deadline(), PARKED_READS) {
+        let batches = fair_batches(&parked, self.status_deadline(), PARKED_READS, || {
+            self.read_now()
+        });
+        for (batch, until) in batches {
             statuses.extend(self.read_parked_batch(batch, until).await);
         }
         statuses
@@ -731,13 +755,13 @@ impl App {
             }
             Ok::<_, crate::error::AppError>(())
         };
-        match tokio::time::timeout_at(deadline, check).await {
-            Ok(Ok(())) => {}
-            Ok(Err(crate::error::AppError::Internal(_))) => {
+        match read_within(&*self.deps.clock, deadline, check).await {
+            Some(Ok(())) => {}
+            Some(Err(crate::error::AppError::Internal(_))) => {
                 status.followup_unverified = true;
                 status.facts.pull = Some(PullSignal::InReview);
             }
-            Err(_) | Ok(Err(_)) => {
+            None | Some(Err(_)) => {
                 status.followup_unverified = true;
                 status.facts.pull = self.last_pull_signal(task, &observed);
             }

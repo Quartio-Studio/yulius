@@ -440,7 +440,7 @@ impl App {
             })
         };
         let (token, branch) = if let Some(read) = discovery.as_ref() {
-            let Some(found) = read.lookup(discover).await else {
+            let Some(found) = read.lookup(&*self.deps.clock, discover).await else {
                 return Ok(inconclusive(observed));
             };
             found
@@ -542,7 +542,7 @@ impl App {
             .as_mut()
             .filter(|_| verified && closed.len() == branch.len())
         {
-            let Some(current) = read.lookup(branch_pulls(&token)).await else {
+            let Some(current) = read.lookup(&*self.deps.clock, branch_pulls(&token)).await else {
                 // Publish the directly confirmed merges before consulting concurrent observations.
                 read.publish(&task.id, observed, None);
                 return Ok(inconclusive(observed));
@@ -1245,15 +1245,18 @@ impl FollowupDiscovery {
         }
     }
 
-    async fn lookup<T>(&self, read: impl std::future::Future<Output = AppResult<T>>) -> Option<T> {
+    async fn lookup<T>(
+        &self,
+        clock: &dyn crate::ports::Clock,
+        read: impl std::future::Future<Output = AppResult<T>>,
+    ) -> Option<T> {
         self.read.as_ref()?;
         // Reserve time for the local task and delivery recheck after an inconclusive list.
         let remaining = self
             .deadline
-            .saturating_duration_since(tokio::time::Instant::now());
-        tokio::time::timeout_at(self.deadline - remaining / 4, read)
-            .await
-            .ok()?
+            .saturating_duration_since(clock.read_instant());
+        crate::sandboxes::read_within(clock, self.deadline - remaining / 4, read)
+            .await?
             .ok()
     }
 

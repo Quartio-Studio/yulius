@@ -50,18 +50,22 @@ row order or Needs you classification regress. A broken fixture still ends withi
   deadlines still pending; `pass_when_waiting(n)` waits until only `n` of them remain, then moves
   the clock to the earliest. `elapsed()` says how far it moved.
 - **PLD-003 The slow-head tests on the held clock.** Both tests run each list that reads the held
-  PR with `pass_when_waiting(1)`: once every healthy read finished, the held read's deadline
-  passes, never before. They keep their assertions (row order, Needs you, `needs_attention`, the
+  PR through `past_the_held_read`: once the held read began (the fake GitHub's `checks_entered`)
+  and `pass_when_waiting(1)` sees it is the only read still waiting, its deadline passes, never
+  before. A healthy read alone in an earlier batch (the Needs you page of one) is thus not taken
+  for the held one. The later manual consume of that signal goes: the helper consumed it. They keep their assertions (row order, Needs you, `needs_attention`, the
   MCP pages) and also assert the first list's held read was cut off exactly at its batch's share
   (half of 10 s; all of 3 s). Each such list has a real-time bound of 30 s, so a fixture whose
   healthy read never ends fails with a message instead of hanging.
 
 ## Plan
 
-- [ ] Reproduce the failures under CPU contention at 43 test threads
-- [ ] Parked reads measure their budget on the injected clock's read time
-- [ ] The harness offers a held read clock a test moves past a held read's deadline
-- [ ] Both slow-head tests cut the held read off on the held clock
+- [x] Reproduce the failures under CPU contention at 43 test threads
+- [x] Parked reads measure their budget on the injected clock's read time
+- [x] The harness offers a held read clock a test moves past a held read's deadline
+- [x] Both slow-head tests cut the held read off on the held clock
+- [ ] The stall check-in test waits for the diagnosis turn to close
+- [ ] The compound done-rule test is stable under load
 - [ ] Loaded runs pass and a broken fixture ends at its bound
 - [ ] Independent review approved
 

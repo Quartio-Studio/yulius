@@ -6211,14 +6211,20 @@ async fn a_parked_external_pr_keeps_its_identity_when_the_app_has_no_installatio
     Ok(())
 }
 
-/// Runs `list` with the parked reads on `reads`: once the held PR's read is the only one still
-/// waiting, its deadline passes, never before (SPEC-687 PLD-003). So a starved runtime cannot cut
-/// off the healthy reads, and a fixture whose other reads never end fails at a bound.
+/// Runs `list` with the parked reads on `reads`: once the held PR's read began (the fake GitHub
+/// holds it) and is the only read still waiting, its deadline passes, never before (SPEC-687
+/// PLD-003). So a starved runtime cannot cut off the healthy reads, and a fixture whose held read
+/// never begins or whose other reads never end fails at a bound.
 async fn past_the_held_read<T>(
+    f: &Fixture,
     reads: &support::HeldReadClock,
     list: impl std::future::Future<Output = T>,
 ) -> Result<T, Box<dyn std::error::Error>> {
-    let both = async { tokio::join!(list, reads.pass_when_waiting(1)).0 };
+    let pass = async {
+        f.h.github.checks_entered.notified().await;
+        reads.pass_when_waiting(1).await;
+    };
+    let both = async { tokio::join!(list, pass).0 };
     tokio::time::timeout(std::time::Duration::from_secs(30), both)
         .await
         .map_err(|_| "the held PR's read was not the only parked read waiting within 30 s".into())
@@ -6301,6 +6307,7 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
     f.h.github.set_checks("abc123", ChecksState::Success);
     let hold = f.h.github.hold_checks_for("slow-head")?;
     let rows = past_the_held_read(
+        &f,
         &reads,
         f.h.app.list_tasks(&owner, f.sandbox.as_str(), false),
     )
@@ -6329,6 +6336,7 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
     );
     let project = f.h.store.sandbox(&f.sandbox).await?.ok_or("project")?;
     let view = past_the_held_read(
+        &f,
         &reads,
         f.h.app
             .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write),
@@ -7297,6 +7305,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     f.h.github.set_checks("abc123", ChecksState::Success);
     let hold = f.h.github.hold_checks_for("slow-head")?;
     let rows = past_the_held_read(
+        &f,
         &reads,
         f.h.app.list_tasks(&owner, f.sandbox.as_str(), false),
     )
@@ -7325,6 +7334,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     );
     let project = f.h.store.sandbox(&f.sandbox).await?.ok_or("project")?;
     let view = past_the_held_read(
+        &f,
         &reads,
         f.h.app
             .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write),
@@ -7342,6 +7352,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         .await?;
     let caller = crate::support::task_message::superagent(&f.sandbox, &slow.created_by, "admin");
     let all = past_the_held_read(
+        &f,
         &reads,
         f.h.app
             .tool_tasks_list(&caller, &json!({"scope":"all","limit":9})),
@@ -7361,6 +7372,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         .set_activity(&f.task, Some(Activity::Waiting), Timestamp(now.0 + 2))
         .await?;
     let listing = past_the_held_read(
+        &f,
         &reads,
         f.h.app
             .tool_tasks_list(&caller, &serde_json::json!({"scope":"needs_you","limit":1})),
@@ -7368,13 +7380,8 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     .await??;
     assert_eq!(listing["tasks"].as_array().ok_or("tasks")?.len(), 1);
     assert_eq!(listing["tasks"][0]["task_id"], slow_id.as_str());
-    // Ten newer local decisions qualify before the held PR is reached.
-    // Consume the preceding MCP lookup's signal, then catch any needless read.
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        f.h.github.checks_entered.notified(),
-    )
-    .await?;
+    // Ten newer local decisions qualify before the held PR is reached. The preceding lookups
+    // consumed their held reads' signals, so a needless read below is caught.
     for number in 20..30 {
         let mut asks = slow.clone();
         asks.id = TaskId::parse(&format!("decision-{number}"))?;
