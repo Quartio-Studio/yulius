@@ -3862,16 +3862,38 @@ async fn check_recorded_decision(
         return Ok(());
     }
     if matches!(case, ColdCandidate::Stall) {
+        use yulius_domain::task::Activity;
         // A later stall check-in requires an idle turn. The first watch returns once its
-        // diagnosis is typed, before the real PTY agent necessarily finishes answering it.
+        // diagnosis is typed, before the real PTY agent answers it, and the session watcher
+        // reads that answer on its own clock. The reattached agent's hooks name the first
+        // server, so once the answer is read the owner reads Working until something says the
+        // turn is over (#1591: a stall pass that ran first passed only by being early).
         crate::support::eventually(
             "the candidate diagnosis to be answered",
             Duration::from_secs(30),
             || async {
                 super::screen(&cold, id).contains("ECHO: Yulius, about your pull request #1481")
-                    && super::status_of(&cold, id).await.1
-                        == Some(yulius_domain::task::Activity::Waiting)
+                    && super::status_of(&cold, id).await.1 == Some(Activity::Working)
             },
+        )
+        .await?;
+        let rounds = cold.runtime(id).transcript_rounds();
+        crate::support::eventually(
+            "the answer read to its end",
+            Duration::from_secs(30),
+            || async { cold.runtime(id).transcript_rounds() >= rounds + 2 },
+        )
+        .await?;
+        // What the answer's Stop hook would have said to this server.
+        cold.deps
+            .store
+            .set_activity(id, Some(Activity::Waiting), cold.now())
+            .await?;
+        let rounds = cold.runtime(id).transcript_rounds();
+        crate::support::eventually(
+            "a round of the owner at rest",
+            Duration::from_secs(30),
+            || async { cold.runtime(id).transcript_rounds() > rounds },
         )
         .await?;
         let bounds = WatchBounds {
@@ -3879,22 +3901,7 @@ async fn check_recorded_decision(
             stall_after_ms: 0,
             ..WatchBounds::default()
         };
-        // The echo shows before the transcript watcher reads the diagnosis's turn. A pass that
-        // sees that turn begin types nothing ("no longer due"), so the watch passes again until
-        // the session is idle (#1591). Everything typed is kept: one check-in, no other news.
-        let stalled = std::cell::RefCell::new(Vec::new());
-        crate::support::eventually(
-            "a stall check-in once the session is idle",
-            Duration::from_secs(30),
-            || async {
-                let typed = Box::pin(cold.watch_prs(&bounds)).await;
-                let done = !typed.is_empty();
-                stalled.borrow_mut().extend(typed);
-                done
-            },
-        )
-        .await?;
-        let stalled = stalled.into_inner();
+        let stalled = Box::pin(cold.watch_prs(&bounds)).await;
         assert_eq!(
             stalled.len(),
             1,
