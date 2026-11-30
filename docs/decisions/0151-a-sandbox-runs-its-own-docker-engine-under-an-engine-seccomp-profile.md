@@ -10,7 +10,9 @@ socket is a Docker front's beside every holder, runs bind its directory, and liv
 Amended by [0160](0160-a-sandbox-s-engine-comes-from-its-own-system-not-the-host-s.md): `dockerd` comes from the sandbox's own system, not the host's. Amended by [0162](0162-one-host-setup-command-brings-and-keeps-docker-in-sandboxes.md):
 `yulius host setup` installs the host prerequisites; every update re-checks them. Amended by
 [0339](0339-the-engine-runs-below-the-group-that-holds-its-limits.md): the engine runs in
-`engine/inside`, below the group that holds its limits.
+`engine/inside`, below the group that holds its limits. Amended by
+[0484](0484-the-engine-s-sysfs-superblock-is-read-write-behind-read-only-mounts.md): the engine's
+sysfs is a read-only mount of a read-write superblock, so privileged containers can mount sysfs.
 
 ## Context
 
@@ -48,10 +50,10 @@ What each part of ADR-22 means for an engine:
   and its traffic leaves through `slirp4netns` with host loopback off. Containers reach no more
   than a run: not the host's loopback, not other sandboxes, not the host's Docker.
 - **sysfs and `/proc/sys`.** `runc` mounts a sysfs per container, which the kernel allows only
-  where a sysfs is already fully visible. The holder mounts a fresh read-only sysfs of the
-  sandbox's network for the engine (never the host's `/sys`, which carries the host's cgroup
-  tree). The engine uncovers `/proc/sys`, where root of a user namespace can write only that
-  namespace's own settings.
+  where a sysfs is already fully visible. The holder mounts a fresh sysfs of the sandbox's
+  network for the engine, read-only on a read-write superblock (ADR-0484), never the host's
+  `/sys`, which carries the host's cgroup tree. The engine uncovers `/proc/sys`, where root of a
+  user namespace can write only that namespace's own settings.
 
 ## Decision
 

@@ -6,6 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-11-30
 
+- `docker run --privileged` works in isolated sandboxes. It failed with "error mounting sysfs" in every sandbox. Its container gets a writable `/sys` of its own network, inside the sandbox's user namespace: host files there stay unwritable, and ordinary containers still see `/sys` read-only. Running sandboxes get it after the update, once Yulius has replaced their Docker front (when it is idle) and the engine starts again.
 - The Superagent's `ci_run` (and the remote MCP's) reads a large run: job by job, its state and exit code, and under a failed job its failing tests and the end of its output, without the passed jobs' output; with `job` (a name or id, `yulius ci run <id> --job <name>`) it shows one job's output end. A run whose first job kept a long log no longer hides why a later job failed.
 
 ## 2026-11-28
