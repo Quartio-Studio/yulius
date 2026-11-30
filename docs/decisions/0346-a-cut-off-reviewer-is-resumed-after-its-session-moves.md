@@ -7,7 +7,11 @@ Accepted (2026-11-16). Specified in
 RLM-004, fix 7); task #472. Extends [ADR-0326](0326-a-workflow-agents-usage-limit-is-the-sessions.md)
 from a dynamic workflow's agents to the session's own subagents, and
 [ADR-0341](0341-yulius-picks-the-model-of-each-review-round.md)'s move for a Fable reviewer
-(REV-007) to a reviewer cut off in the middle of its round.
+(REV-007) to a reviewer cut off in the middle of its round. Refined by
+[SPEC-685](../../.ai/specs/SPEC-685-a-cut-off-reviewer-s-opus-note-reaches-a.md) (#1809): the
+Opus note narrows [ADR-0450](0450-attribute-integration-test-failures-in-first-parent-order.md)'s
+rule that a finished task gets no machine prompt, beside
+[ADR-0466](0466-a-finished-task-whose-background-work-waits-hears-its-staging-outcome.md).
 
 ## Context
 
@@ -36,7 +40,12 @@ model, also after the process was restarted with `--resume` (measured with Claud
   Stop hook always comes. The new process's first prompt tells it to resume that reviewer with
   `SendMessage` to its id and not to start a new one; a relaunch past a limit of the session's
   own model says the same. With no such subscription the session is told to start the review
-  again, which then runs on Opus 5.5 (REV-007).
+  again, which then runs on Opus 5.5 (REV-007). That note is typed into the run whose Stop
+  decided it, while that run is live, as any machine notice. Because the same Stop may then leave
+  a task with nothing open Waiting, a task the input boundary refuses only as finished still gets
+  the note, unless it is paused, held for an update, holds a prompt or asks a person for
+  something. A task that is Done, needs attention with nothing open, or was merged with nothing
+  open gets none, as before.
 - **A round does not start about to run out** (RLM-003): when the session's subscription has
   under 5 points of room (`Tier::Tight`) in a window binding the reviewer's model and another
   has known room, the reviewer's start is refused and the session moves first, as for Fable. A
@@ -52,6 +61,9 @@ model, also after the process was restarted with `--resume` (measured with Claud
   for the reading again.
 - **Move at every cut-off at once, mid-turn.** It would end the agent's work in progress; the
   turn's end is close, and the reviewer waits.
+- **Type the Opus note inside the Stop hook, before the task goes Waiting.** A first try refused
+  for a person's draft or a starting session would leave every retry refused again, and the
+  Stop hook would wait on the typing.
 - **Refuse a tight round while work runs.** A session that always has a `yulius wait` running
   would never be reviewed; starting where it is risks only a cut-off, which RLM-002 answers.
 
