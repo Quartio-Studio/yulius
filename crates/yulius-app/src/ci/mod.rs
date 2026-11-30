@@ -54,6 +54,7 @@ mod rollback;
 mod slots;
 pub(crate) mod staging;
 mod tools;
+pub(crate) use tools::agent_output;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

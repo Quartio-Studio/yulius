@@ -5495,6 +5495,175 @@ async fn a_superagent_whose_process_cannot_be_ended_is_not_restarted() -> TestRe
     Ok(())
 }
 
+/// SPEC-686 CRJ-001 to CRJ-004 (#1857): a run whose passed first job kept a web server's access
+/// log and whose second job failed: the Superagent's `ci_run` lists the jobs, then the failed
+/// job's failing tests and the end of its output, not the access log, far under the MCP result
+/// bound; with `job` (a name or an id) it reads that one job's end, at most 16 KiB of it.
+#[tokio::test]
+async fn the_superagents_ci_run_puts_the_failed_job_first_and_reads_one_job() -> TestResult {
+    use yulius_app::ci::{CiJobRecord, CiJobUpdate, CiRunRecord};
+    use yulius_app::ports::store_ext::CiStore;
+    use yulius_domain::ci::{CiRef, GateSource, RunState};
+    use yulius_domain::ids::UserId;
+    use yulius_domain::resources::Need;
+
+    let f = fixture().await?;
+    cockpit_id(&f, &f.alice).await?;
+    let token =
+        f.h.app
+            .cockpit_mcp_token(&UserId::parse("u-alice")?, &sid())
+            .ok_or("alice's cockpit token")?;
+    let now = f.h.app.now();
+    let access_log = format!(
+        "{}ACCESS-LOG-END\n",
+        "127.0.0.1 - - \"GET /api/tasks HTTP/1.1\" 200 512\n".repeat(6_000)
+    );
+    assert!(access_log.len() > 280_000);
+    let job = |id: &str, ordinal: u32, name: &str, state: RunState, exit: i32, output: &str| {
+        CiJobRecord {
+            id: id.into(),
+            run_id: "run-big".into(),
+            ordinal,
+            name: name.into(),
+            key: name.into(),
+            command: format!("scripts/dev {name}"),
+            matrix: None,
+            state,
+            reason: None,
+            exit_code: Some(exit),
+            output: output.into(),
+            failures: None,
+            started_at: Some(now),
+            ended_at: Some(now),
+            need: Need::default(),
+            timeout_minutes: None,
+            exclusive: false,
+            waited_ms: None,
+        }
+    };
+    let quality = job(
+        "job-quality",
+        1,
+        "quality",
+        RunState::Failed,
+        1,
+        "PASS a\nerror: test run failed\n",
+    );
+    f.h.store
+        .insert_ci_run(
+            &CiRunRecord {
+                id: "run-big".into(),
+                sandbox_id: sid(),
+                reference: CiRef::PullRequest(7),
+                sha: "b".repeat(40),
+                source: GateSource::ProjectConfig,
+                state: RunState::Failed,
+                reason: None,
+                requested_by: "yulius".into(),
+                status_for: None,
+                status_note: None,
+                status_attempts: 0,
+                queued_at: now,
+                started_at: Some(now),
+                ended_at: Some(now),
+            },
+            &[
+                job("job-e2e", 0, "e2e", RunState::Passed, 0, &access_log),
+                quality,
+            ],
+        )
+        .await?;
+    // Its failing tests, kept from its whole output, are recorded with its end.
+    let failures = "FAIL [   0.2s] crate::the_failing_test\nassertion `left == right` failed\n";
+    let recorded =
+        f.h.store
+            .transition_ci_job(
+                "job-quality",
+                &[RunState::Failed],
+                RunState::Failed,
+                &CiJobUpdate {
+                    failures: Some(failures.into()),
+                    ..CiJobUpdate::default()
+                },
+            )
+            .await?;
+    assert!(recorded);
+    let text_of = |args: Value| {
+        let f = &f;
+        let token = &token;
+        async move {
+            let body = mcp(
+                f,
+                token,
+                "tools/call",
+                json!({"name": "ci_run", "arguments": args}),
+            )
+            .await?;
+            assert_eq!(body["result"]["isError"], false, "{body}");
+            Ok::<_, Box<dyn std::error::Error>>(
+                body["result"]["content"][0]["text"]
+                    .as_str()
+                    .ok_or("text")?
+                    .to_owned(),
+            )
+        }
+    };
+
+    // The run: each job's state first, the failed job's failing tests and output end, and no
+    // access log.
+    let text = text_of(json!({"run_id": "run-big"})).await?;
+    assert!(text.len() < 8 * 1024, "{} bytes: {text}", text.len());
+    let at = |what: &str| {
+        text.find(what)
+            .ok_or_else(|| format!("no {what:?} in {text}"))
+    };
+    let e2e_line = at("- e2e passed")?;
+    let quality_line = at("- quality failed (exit 1)")?;
+    let failing = at("crate::the_failing_test")?;
+    let end = at("error: test run failed")?;
+    assert!(
+        e2e_line < quality_line && quality_line < failing && failing < end,
+        "{text}"
+    );
+    assert!(!text.contains("GET /api/tasks"), "{text}");
+    assert!(
+        text.ends_with("Another job's output: ci_run with this run_id and job set to its name."),
+        "{text}"
+    );
+
+    // One job, by name and by id: the end of its output, at most 16 KiB of it.
+    for wanted in ["e2e", "job-e2e"] {
+        let text = text_of(json!({"run_id": "run-big", "job": wanted})).await?;
+        assert!(text.contains("ACCESS-LOG-END"), "{wanted}: {text}");
+        assert!(text.len() < 18 * 1024, "{wanted}: {} bytes", text.len());
+        assert!(
+            !text.contains("crate::the_failing_test"),
+            "{wanted}: {text}"
+        );
+    }
+    let text = text_of(json!({"run_id": "run-big", "job": "lint"})).await?;
+    assert!(
+        text.contains("This run has no job named \"lint\"; its jobs: e2e, quality."),
+        "{text}"
+    );
+
+    // The structured record is cut the same.
+    let (record, is_error) =
+        cockpit_tool(&f, &token, "ci_run", json!({"run_id": "run-big"})).await?;
+    assert!(!is_error, "{record}");
+    let outputs: Vec<usize> = record["jobs"]
+        .as_array()
+        .ok_or("jobs")?
+        .iter()
+        .map(|job| job["output"].as_str().map_or(0, str::len))
+        .collect();
+    assert!(
+        outputs.iter().all(|len| *len <= 16 * 1024 + 3) && outputs[0] > 16 * 1024 - 64,
+        "{outputs:?}"
+    );
+    Ok(())
+}
+
 /// SPEC-487 SAR-001, SAR-002 (walls 2 and 4): the Superagent does for its person what they do
 /// on the project's pages: continue a stopped task, pause and resume, start a waiting one now,
 /// read a task's delivery, read, run again and cancel CI, read CD and deploy a dev-stage

@@ -263,6 +263,9 @@ pub(crate) fn descriptors() -> Vec<ToolDescriptor> {
         "number": {"type": "integer", "description": "Task number within the project"}
     });
     let run = json!({"run_id": {"type": "string", "description": "A run id from ci_runs"}});
+    let mut ci_run = run.clone();
+    ci_run["job"] =
+        json!({"type": "string", "description": "A job's name or id: show only that job's output"});
     let watch_ref = json!({"watch": {"type": "string", "description": "The watch's name or id (watches_list)"}});
     let watch_fields = json!({
         "script": {"type": "string", "description": "The bash script (at most 16 KiB). It runs in the project's clone with HOME kept between runs and $YULIUS_WATCH_STATE for its own files"},
@@ -446,8 +449,8 @@ pub(crate) fn descriptors() -> Vec<ToolDescriptor> {
         ),
         tool(
             "ci_run",
-            "One CI run: its jobs with state and time, and each job's output (its end) with the failing tests' output kept from all of it.",
-            run.clone(),
+            "One CI run: each job's state, exit code and time; then, for each job that failed, errored or was skipped, its command, its failing tests' output (kept from all of its output) and the end of its output (its last 16 KiB). A passed job's output is left out. With job (a job's name or id), that one job's command, failing tests and output end, whatever its state: use it to read why a job failed or what a passed one printed. The run's page has the whole output.",
+            ci_run,
             &["run_id"],
         ),
         tool(
@@ -884,11 +887,17 @@ impl App {
                 Ok(json!({ "removed": id }))
             }
             "ci_runs" => record(&self.ci_overview(ctx, sid).await?),
-            "ci_run" => record(
-                &self
+            // Each job's end, as a task's ci_status reads it (SPEC-686); `job` picks what the
+            // text shows.
+            "ci_run" => {
+                let mut run = self
                     .ci_run_detail(ctx, sid, str_arg(args, "run_id")?)
-                    .await?,
-            ),
+                    .await?;
+                for output in run.jobs.iter_mut().filter_map(|job| job.output.as_mut()) {
+                    *output = crate::ci::agent_output(output);
+                }
+                record(&run)
+            }
             "ci_rerun" => record(
                 &self
                     .ci_rerun_run(ctx, sid, str_arg(args, "run_id")?)

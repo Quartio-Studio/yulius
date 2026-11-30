@@ -39,6 +39,12 @@ pub const CI_SETUP_STEPS: &[&str] = &[
     "Commit and let the pull request open: Yulius tests it with the CI it adds (bootstrap). Check the result with ci_status and fix failures until it passes; merging makes it the project's CI.",
 ];
 
+/// The end of a job's output an agent reads: its last [`TOOL_OUTPUT_BYTES`] (`ci_status` with
+/// `run_id`, and the person's `ci_run`, SPEC-686); its failing tests are kept apart, whole.
+pub(crate) fn agent_output(output: &str) -> String {
+    tail(output, TOOL_OUTPUT_BYTES)
+}
+
 fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
@@ -72,7 +78,7 @@ impl App {
             let run = self.ci_run_of(&sandbox, run_id).await?;
             let mut jobs = self.deps.store.ci_jobs(&run.id, true).await?;
             for job in &mut jobs {
-                job.output = tail(&job.output, TOOL_OUTPUT_BYTES);
+                job.output = agent_output(&job.output);
             }
             return serde_json::to_value(self.ci_run_view(&sandbox, &run, &jobs, true))
                 .map_err(AppError::internal);
