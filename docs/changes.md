@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-11-30
+
+- The Superagent's `ci_run` (and the remote MCP's) reads a large run: it lists each job's state and exit code, then the failed jobs' failing tests and the end of their output, without the passed jobs' output, and with `job` (a name or id) shows one job's output end. A run whose first job kept a long log no longer hides why a later job failed.
+
 ## 2026-11-28
 
 - A contained Claude task no longer waits for a person when Claude Code asks "Do you want to proceed?" about a command it cannot rule out as a dangerous removal: Yulius answers yes, and the task keeps working instead of showing "needs you". An ordinary variable-path `rm` still gets its checked `yulius remove` retry, and a Bash ask rule in the person's Claude settings still asks them.
