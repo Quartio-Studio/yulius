@@ -45,13 +45,14 @@ pub(crate) fn fair_batches<T>(
 }
 
 /// `future`'s output, or `None` once `clock`'s read time reaches `deadline` (SPEC-687 PLD-001).
-/// As with `tokio::time::timeout_at`, a ready future wins over a deadline that passed meanwhile.
+/// As with `tokio::time::timeout_at`, a ready future wins over a deadline that passed meanwhile,
+/// and the deadline is seen even when the future spent the task's cooperative budget.
 pub(crate) async fn read_within<F: std::future::Future>(
     clock: &dyn crate::ports::Clock,
     deadline: Instant,
     future: F,
 ) -> Option<F::Output> {
-    let passed = clock.read_deadline(deadline);
+    let passed = tokio::task::unconstrained(clock.read_deadline(deadline));
     tokio::select! {
         biased;
         output = future => Some(output),
@@ -1214,5 +1215,69 @@ mod overview_tests {
         }
         drop(cache.begin(&sandbox)?);
         Ok(())
+    }
+
+    /// A wall clock whose read time is tokio's (the production default, SPEC-687 PLD-001).
+    struct ReadTime;
+
+    impl crate::ports::Clock for ReadTime {
+        fn now(&self) -> yulius_domain::time::Timestamp {
+            yulius_domain::time::Timestamp(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ready_read_wins_over_a_deadline_already_passed() {
+        let past = Instant::now() - std::time::Duration::from_secs(1);
+        assert_eq!(read_within(&ReadTime, past, async { 7 }).await, Some(7));
+    }
+
+    #[tokio::test]
+    async fn a_pending_read_ends_at_its_deadline() {
+        let past = Instant::now() - std::time::Duration::from_secs(1);
+        assert_eq!(
+            read_within(&ReadTime, past, std::future::pending::<()>()).await,
+            None
+        );
+        let soon = Instant::now() + std::time::Duration::from_millis(20);
+        let bounded = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            read_within(&ReadTime, soon, std::future::pending::<()>()),
+        );
+        assert_eq!(bounded.await, Ok(None));
+    }
+
+    /// A read that spends the task's whole cooperative budget each poll still meets its
+    /// deadline, as `tokio::time::timeout_at` does (review of SPEC-687).
+    #[tokio::test]
+    async fn a_read_that_spends_its_budget_still_ends_at_its_deadline() {
+        let busy = async {
+            loop {
+                tokio::task::consume_budget().await;
+            }
+        };
+        let soon = Instant::now() + std::time::Duration::from_millis(20);
+        let bounded = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            read_within(&ReadTime, soon, busy),
+        );
+        assert_eq!(bounded.await, Ok(None));
+    }
+
+    #[test]
+    fn fair_batches_share_the_rest_of_the_deadline_on_the_read_time() {
+        let now = Instant::now();
+        let deadline = now + std::time::Duration::from_secs(10);
+        let rows = [0_u8; 9];
+        let shares: Vec<_> = fair_batches(&rows, deadline, 8, || now)
+            .map(|(batch, until)| (batch.len(), until.saturating_duration_since(now)))
+            .collect();
+        assert_eq!(
+            shares,
+            [
+                (8, std::time::Duration::from_secs(5)),
+                (1, std::time::Duration::from_secs(10))
+            ]
+        );
     }
 }

@@ -47,7 +47,9 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - What else the cause could touch: every other test that times parked reads in real time
   (`parked_lists_share_one_budget_for_unreadable_pr_heads`, 750 ms;
   `parked_needs_you_list_gives_two_stalled_rows_the_whole_remaining_window`) keeps the real clock
-  on purpose: they prove the bound in real time and do not hold healthy reads to a share.
+  on purpose: they prove the bound in real time. The second also verifies healthy rows in two
+  earlier real-time windows, so like the first it can still fail when the runtime is starved
+  far enough (see Evidence).
 
 ## Requirements
 
@@ -57,7 +59,8 @@ row order or Needs you classification regress. A broken fixture still ends withi
   is unchanged. Every parked budget site uses it: `status_deadline`, `fair_batches`,
   `list_briefs`' batch shares, the read's own timeout, the follow-up discovery's lookups and a
   parked detail's conflict check. A read whose future is ready is not cut off by a deadline that
-  passed meanwhile (the future is polled first, as `timeout_at` does).
+  passed meanwhile (the future is polled first, as `timeout_at` does), and the deadline is polled
+  outside the task's cooperative budget, so a read that spends it still ends at its deadline.
 - **PLD-002 A held read clock for tests.** The test harness can build an app whose read clock
   stands still (`HarnessOptions::read_clock`, `support::HeldReadClock`). It counts the read
   deadlines still pending; `pass_when_waiting(n)` waits until only `n` of them remain, then moves
@@ -107,7 +110,7 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - Mutations by hand: `fair_batches` giving the first batch the whole remaining time; the held
   clock passing before the healthy reads finished; a healthy head held forever.
 - `scripts/cargo nextest run -p yulius -E 'binary_id(yulius::main) & test(/^agent_hooks::/)'`
-  and the yulius-app unit tests of `fair_batches`.
+  and the yulius-app unit tests of `read_within` and `fair_batches` (`sandboxes::overview_tests`).
 
 ## Decisions
 
@@ -149,4 +152,11 @@ All runs on this sandbox (128 CPUs), `--test-threads 43`, busy loops pinned with
 - `scripts/dev quick` passed; `scripts/cargo clippy -p yulius-app -p yulius --all-targets
   --all-features -- -D warnings` clean; `cargo doc -p yulius-app` with `-D warnings` clean.
 - `parked_lists_share_one_budget_for_unreadable_pr_heads` (real 750 ms bound) passes unchanged.
-
+- Review round 1 (approve at `cc976ed40`), answered:
+  - `read_within` now polls its deadline unconstrained. `a_read_that_spends_its_budget_still_ends_at_its_deadline` failed first (`Err(Elapsed)` at its 10 s outer bound), then passed. Unit tests also cover a ready read with a passed deadline, a pending read ending at its deadline, and the `fair_batches` shares (5 s, then 10 s).
+  - `past_the_held_read` returns the list's own result when the list ends first.
+  - The MCP test asserts each list's share (3 s each: 6, 9, then 12 s).
+  - Its lists that read no held PR now have the same 30 s real bound.
+  - The `HeldReadClock` docs now say pending deadlines are counted, not reads, and that the caller bounds `pass_when_waiting`.
+  - `a_park_whose_session_has_not_ended_is_reported_as_begun`: the reviewer saw it fail 2 of 15 rounds under load B, because a 200 ms bound ran out during the status reads. Its stopped-task look now has 2 s.
+- Limit: `parked_lists_share_one_budget_for_unreadable_pr_heads` keeps its real-time 4 s bound on purpose (the task brief keeps it as the real-clock check). The reviewer saw it fail 1 of 4 rounds of load A at 64 loops on one CPU, where each thread gets about 1.5% of a CPU, and pass 3 of 3 at 32 loops. A real-time bound cannot hold at any load.

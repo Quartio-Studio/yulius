@@ -6211,10 +6211,14 @@ async fn a_parked_external_pr_keeps_its_identity_when_the_app_has_no_installatio
     Ok(())
 }
 
+/// The real-time bound of one list on the held read clock: only a broken fixture reaches it.
+const HELD_LIST_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Runs `list` with the parked reads on `reads`: once the held PR's read began (the fake GitHub
 /// holds it) and is the only read still waiting, its deadline passes, never before (SPEC-687
 /// PLD-003). So a starved runtime cannot cut off the healthy reads, and a fixture whose held read
-/// never begins or whose other reads never end fails at a bound.
+/// never begins or whose other reads never end fails at [`HELD_LIST_BOUND`]. A list that ends
+/// first gives its own result, an error included.
 async fn past_the_held_read<T>(
     f: &Fixture,
     reads: &support::HeldReadClock,
@@ -6224,8 +6228,15 @@ async fn past_the_held_read<T>(
         f.h.github.checks_entered.notified().await;
         reads.pass_when_waiting(1).await;
     };
-    let both = async { tokio::join!(list, pass).0 };
-    tokio::time::timeout(std::time::Duration::from_secs(30), both)
+    let ended = async {
+        tokio::pin!(list);
+        tokio::select! {
+            biased;
+            output = &mut list => output,
+            () = pass => list.await,
+        }
+    };
+    tokio::time::timeout(HELD_LIST_BOUND, ended)
         .await
         .map_err(|_| "the held PR's read was not the only parked read waiting within 30 s".into())
 }
@@ -7341,6 +7352,8 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     )
     .await??;
     assert_eq!(view.counts.needs_attention, 1);
+    // Each list that reads the held PR gives its batch the whole budget again.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(6));
     // MCP all orders by activity. Seven other rows and the slow PR precede
     // the healthy PR at the boundary of the second batch.
     f.h.store
@@ -7366,6 +7379,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     );
     assert_eq!(rows[8]["task_id"], f.task.as_str());
     assert_eq!(rows[8]["shows"], "done");
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(9));
     // The healthy task is newest for MCP. Apply the owner's limit only after
     // filtering Needs you, otherwise the slow task disappears from the page.
     f.h.store
@@ -7380,6 +7394,8 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     .await??;
     assert_eq!(listing["tasks"].as_array().ok_or("tasks")?.len(), 1);
     assert_eq!(listing["tasks"][0]["task_id"], slow_id.as_str());
+    // The healthy PR's batch used no read time, so the held PR's batch had all of it.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(12));
     // Ten newer local decisions qualify before the held PR is reached. The preceding lookups
     // consumed their held reads' signals, so a needless read below is caught.
     for number in 20..30 {
@@ -7391,27 +7407,39 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         asks.updated_at = Timestamp(now.0 + number);
         f.h.store.insert_task(&asks).await?;
     }
-    let empty =
+    // These lists read no held PR, so the held read clock bounds nothing: a real bound does.
+    let empty = tokio::time::timeout(
+        HELD_LIST_BOUND,
         f.h.app
-            .tool_tasks_list(&caller, &json!({"scope":"needs_you","limit":0}))
-            .await?;
+            .tool_tasks_list(&caller, &json!({"scope":"needs_you","limit":0})),
+    )
+    .await
+    .map_err(|_| "a zero-sized page did not end")??;
     assert_eq!(
         empty["tasks"],
         json!([]),
         "a zero-sized page visits no rows"
     );
     let args = serde_json::json!({"scope":"needs_you","limit":1});
-    let listing = tokio::select! {
-        result = f.h.app.tool_tasks_list(&caller, &args) => result?,
-        () = f.h.github.checks_entered.notified() => return Err("read a later parked PR after the first page was filled".into()),
-    };
+    let listing = tokio::time::timeout(HELD_LIST_BOUND, async {
+        tokio::select! {
+            result = f.h.app.tool_tasks_list(&caller, &args) => Ok(result?),
+            () = f.h.github.checks_entered.notified() => Err::<serde_json::Value, Box<dyn std::error::Error>>("read a later parked PR after the first page was filled".into()),
+        }
+    })
+    .await
+    .map_err(|_| "the first page did not end")??;
     assert_eq!(listing["tasks"][0]["task_id"], "decision-29");
     // The last slot of a nine-row page is in the second verification window.
     let args = json!({"scope":"needs_you","limit":9});
-    let listing = tokio::select! {
-        result = f.h.app.tool_tasks_list(&caller, &args) => result?,
-        () = f.h.github.checks_entered.notified() => return Err("read beyond the last slot of the second window".into()),
-    };
+    let listing = tokio::time::timeout(HELD_LIST_BOUND, async {
+        tokio::select! {
+            result = f.h.app.tool_tasks_list(&caller, &args) => Ok(result?),
+            () = f.h.github.checks_entered.notified() => Err::<serde_json::Value, Box<dyn std::error::Error>>("read beyond the last slot of the second window".into()),
+        }
+    })
+    .await
+    .map_err(|_| "the nine-row page did not end")??;
     let rows = listing["tasks"].as_array().ok_or("tasks")?;
     assert_eq!(rows.len(), 9);
     assert_eq!(rows[8]["task_id"], "decision-21");

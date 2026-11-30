@@ -21,7 +21,8 @@ pub struct HeldReadClock {
     origin: Instant,
     /// How far the read time moved from `origin`.
     moved: watch::Sender<Duration>,
-    /// The deadlines reads wait on now, one entry per waiting read.
+    /// The deadlines waited on now, one entry per pending wait: a read whose follow-up lookup
+    /// waits on a deadline of its own has two.
     pending: watch::Sender<Vec<Instant>>,
 }
 
@@ -45,9 +46,9 @@ impl HeldReadClock {
         self.origin + self.elapsed()
     }
 
-    /// Waits until exactly `waiting` reads wait on a deadline, then moves the read time to the
-    /// earliest of their deadlines. The test decides when (every other read finished); the code
-    /// under test decides where.
+    /// Waits until exactly `waiting` deadlines are pending, then moves the read time to the
+    /// earliest of them. The test decides when (every other read finished); the code under test
+    /// decides where. It waits for ever when that count never comes: the caller bounds it.
     pub async fn pass_when_waiting(&self, waiting: usize) {
         let mut pending = self.pending.subscribe();
         let earliest = match pending

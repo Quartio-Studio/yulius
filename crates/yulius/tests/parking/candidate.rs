@@ -1124,7 +1124,9 @@ fn a_park_whose_session_has_not_ended_is_reported_as_begun() -> TestResult {
         );
         super::parked(app, &id).await?;
         app.stop_task_now(&id).await?;
-        let idle = super::parked_within(app, &id, Duration::from_millis(200)).await;
+        // Long enough for the status reads of a starved runtime (#1591): the helper says "not
+        // running" only after a whole look.
+        let idle = super::parked_within(app, &id, Duration::from_secs(2)).await;
         let failure = idle
             .err()
             .ok_or("a stopped task counted as parked")?
