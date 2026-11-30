@@ -1134,10 +1134,10 @@ mod sysfs_tests {
     /// Where the kernel refuses a read-write sysfs (the holder sees only a locked read-only one),
     /// the engine keeps a read-only sysfs and starts; the warning names what is lost.
     #[test]
-    fn a_refused_read_write_sysfs_falls_back_to_a_read_only_one() {
+    fn a_refused_read_write_sysfs_falls_back_to_a_read_only_one() -> Result<(), String> {
         let (calls, result) = record(false, &[0]);
         assert_eq!(calls, [READ_WRITE, READ_ONLY, MOUNT_POINT_READ_ONLY]);
-        let warning = result.expect("the engine still starts").expect("a warning");
+        let warning = result?.ok_or("a warning")?;
         assert!(
             warning.contains("privileged containers cannot mount sysfs")
                 && warning.contains("EPERM"),
@@ -1147,25 +1147,31 @@ mod sysfs_tests {
         // An earlier sysfs that cannot be unmounted stays, read-only.
         let (calls, result) = record(true, &[0]);
         assert_eq!(calls, [SysfsCall::Detach, MOUNT_POINT_READ_ONLY]);
-        let warning = result.expect("the engine still starts").expect("a warning");
+        let warning = result?.ok_or("a warning")?;
         assert!(
             warning.contains("privileged containers") && warning.contains("EPERM"),
             "{warning}"
         );
+        Ok(())
     }
 
     /// Without any sysfs, or without a read-only mount point, the engine does not start.
     #[test]
     fn no_sysfs_or_no_read_only_mount_point_stops_the_start() {
         let (_, result) = record(false, &[0, 1]);
-        let error = result.expect_err("no sysfs at all");
-        assert!(error.contains("cannot mount the engine's sysfs"), "{error}");
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|e| e.contains("cannot mount the engine's sysfs")),
+            "no sysfs at all: {result:?}"
+        );
 
         let (_, result) = record(false, &[1]);
-        let error = result.expect_err("a read-write mount point");
         assert!(
-            error.contains("cannot make the engine's sysfs read-only"),
-            "{error}"
+            result
+                .as_ref()
+                .is_err_and(|e| e.contains("cannot make the engine's sysfs read-only")),
+            "a read-write mount point: {result:?}"
         );
     }
 }

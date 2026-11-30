@@ -33,6 +33,10 @@ permitted`. This fixes GitHub issue #1765.
 - **Probes (task #667, in a container with `CAP_SYS_ADMIN` in a fresh network namespace, with a
   read-only-superblock sysfs as the only one visible).** A read-only sysfs mounts and a read-write
   one is refused. A sysfs mounted that way also inherits the lock, so `remount,rw` is refused too.
+- **A sysfs superblock cannot be remounted read-write from the sandbox.** A plain `MS_REMOUNT` of
+  even a fresh read-write sysfs gets `EPERM` in the guest. sysfs is a "global" file system
+  (`fc->global`), so its superblock belongs to the initial user namespace. An earlier read-only
+  mount must therefore be replaced, not remounted (probe: the guest, as the service user).
 - **Not the cause.** runc has no EPERM fallback for sysfs in any version from 1.1.15 to 1.5.3
   (only cgroup2 falls back), so no fallback went missing. The engine's `--ro-bind` is not it
   either: a mount-level read-only flag that bwrap sets in the sandbox's own user namespace is not
@@ -51,20 +55,23 @@ permitted`. This fixes GitHub issue #1765.
 - PSY-002: The engine's sysfs stays read-only at every place it is mounted. The holder's mount
   point is made read-only with a bind remount, and the engine sees it through `--ro-bind`. An
   ordinary container still gets a read-only `/sys`.
-- PSY-003: A holder whose sysfs an earlier version mounted with a read-only superblock gets a
-  read-write superblock at its next engine start, with no holder restart.
-- PSY-004: If the kernel refuses a read-write sysfs or remount, the engine still starts with the
-  read-only sysfs as before. The front's log (`docker-front.log`) then says that privileged
-  containers cannot mount sysfs, and why.
-- PSY-005: `isolation_docker` passes on Ubuntu 26.04. It also checks that an ordinary container's
-  `/sys` is read-only.
+- PSY-003: Each engine start replaces the holder's sysfs (unmount with `MNT_DETACH`, then mount
+  fresh). A holder whose sysfs an earlier version mounted with a read-only superblock gets a
+  read-write one at its next engine start, with no holder restart.
+- PSY-004: If the kernel refuses a read-write sysfs, the engine still starts with the read-only
+  sysfs as before. If an earlier sysfs cannot be unmounted, it is kept. Either way the front's log
+  (`docker-front.log`) says that privileged containers cannot (or may not) mount sysfs, and why.
+- PSY-005: `isolation_docker` passes on Ubuntu 26.04. It also checks the privileged container's
+  writable `/sys`, a host-root-owned file in it that stays unwritable, an ordinary container's
+  read-only `/sys`, a privileged container after an engine restart, and no sysfs warning in
+  `docker-front.log`.
 
 ## Plan
 
 - [x] Root cause reproduced on an Ubuntu 26.04 guest and in a production sandbox
 - [x] Unit test of the engine's sysfs mounts, failing first
 - [x] The holder mounts the engine's sysfs read-write behind a read-only mount point
-- [ ] isolation_docker passes on the Ubuntu 26.04 guest, with an upgraded holder too
+- [x] isolation_docker passes on the Ubuntu 26.04 guest, with an upgraded holder too
 - [ ] ADR-0484, ADR-0151 and changes say why the superblock is read-write
 - [ ] Independent review approved
 
@@ -73,34 +80,43 @@ permitted`. This fixes GitHub issue #1765.
 - On an Ubuntu 26.04 guest prepared by `yulius host setup`, `isolation::isolation_docker` passes
   as the service user in a delegated transient unit, with `TMPDIR` = `YULIUS_TEST_TMP`. With dev's
   code it fails at the `--privileged` step (recorded in Evidence).
-- In the privileged container: no host ids, `userns-refused`, not `cgroup-wide`. An ordinary
-  container's `/sys` is mounted `ro`.
-- A holder that already holds a read-only-superblock sysfs serves a privileged container after the
-  engine restarts.
-- Unit tests in `yulius-sandbox` cover the mount sequence: a fresh mount, an earlier holder's
-  mount, and the fallback when the kernel refuses read-write.
+- In the privileged container: no host ids, `userns-refused`, not `cgroup-wide`, `/sys` read-write,
+  and the host's KSM switch (owner 65534) refuses a write. An ordinary container's `/sys` is `ro`.
+- After the engine is killed, its next start replaces the sysfs with no warning, and a privileged
+  container starts again. With a read-only-superblock sysfs in place (an earlier version), the
+  replacement gives a read-write superblock (kernel probe as the service user).
+- Unit tests in `yulius-sandbox` cover the calls: a fresh mount, the replacement of an earlier
+  one, the fallback when the kernel refuses read-write or the unmount, and the failures that stop
+  the start.
 
 ## Test plan
 
-- Unit (`crates/yulius-sandbox/src/docker_front.rs`): `engine_sysfs` runs on a recorded mount
-  function. A fresh mount is read-write, then the mount point is made read-only. An existing mount
-  is remounted read-write, then made read-only. An `EPERM` on the read-write step falls back to
-  today's read-only mount (fresh) or leaves the existing one alone, and returns the warning. It
-  fails before the fix, which mounts `MS_RDONLY` first.
+- Unit (`crates/yulius-sandbox/src/docker_front.rs`, `sysfs_tests`): `engine_sysfs` runs on
+  recorded calls. A fresh sysfs is mounted read-write, then its mount point made read-only. An
+  earlier one is detached first. An `EPERM` on the read-write mount falls back to a read-only one,
+  and a refused unmount keeps the earlier mount; both return the warning. No sysfs at all, or no
+  read-only mount point, stops the start. The tests fail before the fix, which mounts `MS_RDONLY`
+  and never replaces a mount.
 - Host-level (opt-in, Linux): `isolation::isolation_docker` on an Ubuntu 26.04 QEMU guest, before
-  and after the fix. The ordinary-container `ro` check is added to it.
-- Upgrade: on the guest, a holder of dev's build serves a sandbox, then the new build's front
-  restarts its engine and a privileged container starts.
+  and after the fix, with the checks of PSY-005 added. Mutation: an unmount that always fails must
+  fail the front-log check.
+- Upgrade: a kernel probe on the guest as the service user mirrors the holder and the engine (own
+  user and network namespace, then a bwrap root whose only sysfs is the holder's). It covers the
+  old read-only superblock, a fresh mount, and a replaced old mount.
 - Whole test binary of `yulius-sandbox`; `isolation::` compiles in the `yulius` main binary.
 
 ## Decisions
 
 - **Superblock read-write, mount points read-only** ([ADR-0484](../../docs/decisions/0484-the-engine-s-sysfs-superblock-is-read-write-behind-read-only-mounts.md)).
-  The sandbox's root owns the superblock: a network namespace's sysfs belongs to that network's
-  user namespace. Root of the sandbox could therefore already remount it read-write from the
-  engine, whose binds are unlocked (ADR-0151). So the change gives no new power. Host-root-owned
-  sysfs files stay unwritable, and the net-device files the sandbox's root owns describe its own
-  network, which it already controls with `CAP_NET_ADMIN`.
+  A privileged container then gets a read-write sysfs of its own network, as on any Docker host,
+  still inside the sandbox's user namespace. Files owned by the host's root show as uid 65534 and
+  refuse writes (checked on the guest, in the test). Writable are only the files the sandbox's root
+  owns, its own network's device attributes, which it already controls with `CAP_NET_ADMIN`. The
+  first version of this spec also argued that the sandbox's root could remount the superblock
+  anyway. The guest disproved that (see Context), so the argument rests on file ownership alone.
+- **Replace, not remount.** Each engine start detaches the earlier sysfs and mounts a fresh one,
+  because the superblock cannot be remounted read-write from the sandbox. An outdated front is
+  replaced once quiet (`replace_outdated_front`), so running sandboxes get it after an update.
 - Rejected: recording privileged containers as a limit (Docker-in-Docker, kind and systemd need
   them), and giving the engine the host's `/sys` (it carries the host's cgroup tree; ADR-0151).
 - The fallback (PSY-004) keeps the engine working on a host whose own sysfs is read-only, such as a

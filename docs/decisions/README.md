@@ -487,3 +487,4 @@ out of date.
 - [0482](0482-a-red-after-merge-gate-stops-the-merge-queue.md): A red after-merge gate stops the merge queue until the integration branch is green
 - [0481](0481-disabling-a-person-stops-their-tasks.md): Disabling a person stops their tasks, and their runs get no git credential
 - [0483](0483-contained-claude-runs-answer-their-removal-checks-yes.md): Contained Claude runs answer their own removal checks yes
+- [0484](0484-the-engine-s-sysfs-superblock-is-read-write-behind-read-only-mounts.md): The engine's sysfs superblock is read-write, behind read-only mounts

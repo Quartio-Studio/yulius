@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-11-30
+
+- `docker run --privileged` works in isolated sandboxes. It failed with "error mounting sysfs" in every sandbox. Its container gets a writable `/sys` of its own network, inside the sandbox's user namespace: host files there stay unwritable, and ordinary containers still see `/sys` read-only. Running sandboxes get it after the update, once their Docker engine starts again.
+
 ## 2026-11-28
 
 - A contained Claude task no longer waits for a person when Claude Code asks "Do you want to proceed?" about a command it cannot rule out as a dangerous removal: Yulius answers yes, and the task keeps working instead of showing "needs you". An ordinary variable-path `rm` still gets its checked `yulius remove` retry, and a Bash ask rule in the person's Claude settings still asks them.
