@@ -1229,7 +1229,10 @@ mod overview_tests {
     #[tokio::test]
     async fn a_ready_read_wins_over_a_deadline_already_passed() {
         let past = Instant::now() - std::time::Duration::from_secs(1);
-        assert_eq!(read_within(&ReadTime, past, async { 7 }).await, Some(7));
+        // Many times: an unbiased choice would take the deadline about every second time.
+        for _ in 0..64 {
+            assert_eq!(read_within(&ReadTime, past, async { 7 }).await, Some(7));
+        }
     }
 
     #[tokio::test]

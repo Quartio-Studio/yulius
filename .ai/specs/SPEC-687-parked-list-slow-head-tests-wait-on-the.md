@@ -1,6 +1,6 @@
 ---
 yulius-task: 7faec099-b265-4725-ad5e-8751df9f8c56
-status: done
+status: in-progress
 ---
 
 # SPEC-687: Parked-list slow-head tests wait on the deadline, not the wall clock
@@ -90,7 +90,10 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - [x] The stall check-in test waits for the diagnosis turn to close (dev's SPEC-684 kept)
 - [x] The compound done-rule test is stable under load
 - [x] Loaded runs pass and a broken fixture ends at its bound
-- [x] Independent review approved
+- [x] Independent review approved (round 1 at `cc976ed40`; #1865 merged as `4f916c0a8`)
+- [ ] Follow-up: the park helper names a cut pass only when a park pass began
+- [ ] Follow-up: the chained-successor test holds the watcher for the owner's news turn
+- [ ] Follow-up review approved
 
 ## Acceptance criteria
 
