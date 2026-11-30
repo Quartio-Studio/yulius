@@ -6,6 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-11-28
 
+- A message typed into a task after its run was replaced reaches the new run, never the old one whose terminal host still answered.
 - A contained Claude task no longer waits for a person when Claude Code asks "Do you want to proceed?" about a command it cannot rule out as a dangerous removal: Yulius answers yes, and the task keeps working instead of showing "needs you". An ordinary variable-path `rm` still gets its checked `yulius remove` retry, and a Bash ask rule in the person's Claude settings still asks them.
 - A task's overview, its Git review and a session's page follow the page's own width, not the window's: with a tool panel open beside them in a wide window the buttons go under a title that would get narrower than 20rem (any title on a page under 768 px), the overview's buttons move as one group with Fork's reason beside Fork, Plan stacks above Details, and the Author's and Owner's names stay on one line, ending in an ellipsis when too long.
 - "Send anyway" on a held prompt of a Codex task works after a server restart: Yulius repaints the terminal it cannot read before pressing Enter, as it does before typing a message.
@@ -16,7 +17,6 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-11-27
 
-- A message typed into a task after its run was replaced reaches the new run, never the old one whose terminal host still answered.
 - The Security scan card reads `.config/vidoc.toml` as the scanner does: a file the scan refuses (a byte-order mark, a TOML 1.1 escape) shows as unreadable, not as on or off.
 - A branch moved straight to a pull request's head whose run skipped jobs (by their `paths`, or an after-merge full suite) gets a CI run of its own that runs every job.
 - A watch's write past its file-size bound is refused ("File too large") instead of killing the writer, the same on every host.

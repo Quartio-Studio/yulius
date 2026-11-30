@@ -1670,14 +1670,15 @@ resolves to nothing, the run gets the server without that variable or token.
     task's agent is served too (`PROJECT_TOOLS`: tasks, automations, workflows, sessions,
     `secrets_list`); the person's project tools (SPEC-487, ADR-0330; `person_tools::PERSON_TOOLS`:
     what the person does on the project's pages, which the remote MCP serves with `project` except
-    `instance_update` and `docker_restart`); and its own (`COCKPIT_OTHER_TOOLS`): `task_message`
-    (SPEC-230), `commands_list`, the vault tools, `sandboxes_list` and the cross-sandbox `sandbox_*`
-    tools (SPEC-335, SPEC-442), `person_ask`, the project browser's `browser_*` tools, `promote` and
-    `onboarding_start`, its scheduled checks (`superagent_check*`), `secret_request_value` and
-    `ability_report`. Each tool's description is served by `tools/list`. It acts for its owner
-    (SPEC-066); on an uncontained server Claude Code asks the person before every tool that is not
-    read-only, on a contained one it bypasses approvals (SPEC-208). A conversation it could not
-    resume (an error exit within 10 s) is skipped next time.
+    `instance_update` and `docker_restart`); and the rest (`COCKPIT_OTHER_TOOLS`; a task's agent has
+    some of them too): `task_message` (SPEC-230), `commands_list`, the vault tools, `sandboxes_list`
+    and the cross-sandbox `sandbox_*` tools (SPEC-335, SPEC-442), `person_ask`, the project
+    browser's `browser_*` tools, `promote` and `onboarding_start`, its scheduled checks
+    (`superagent_check*`), `secret_request_value` and `ability_report`. Each tool's description is
+    served by `tools/list`. It acts for its owner (SPEC-066); on an uncontained server Claude Code
+    asks the person before every tool that is not read-only, on a contained one it bypasses
+    approvals (SPEC-208). A conversation it could not resume (an error exit within 10 s) is skipped
+    next time.
   - `GET /api/sandboxes/{sid}/cockpit/link` (write) → 200 `{"state","lost_at"}`: the caller's
     Superagent's link to Yulius, tested from its sandbox every minute through the holder's forward
     (SPEC-355): `lost` (the last two tests failed), `recovered` (it failed since this Superagent
