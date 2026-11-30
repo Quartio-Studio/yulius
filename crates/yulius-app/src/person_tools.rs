@@ -449,7 +449,7 @@ pub(crate) fn descriptors() -> Vec<ToolDescriptor> {
         ),
         tool(
             "ci_run",
-            "One CI run: each job's state, exit code and time; then, for each job that failed, errored or was skipped, its command, its failing tests' output (kept from all of its output) and the end of its output (its last 16 KiB). A passed job's output is left out. With job (a job's name or id), that one job's command, failing tests and output end, whatever its state: use it to read why a job failed or what a passed one printed. The run's page has the whole output.",
+            "One CI run, job by job in its order: each job's state, exit code and time, and under a job that failed, errored or was skipped its command, its failing tests' output (kept from all of its output) and the end of its output (its last 16 KiB). A passed job's output is left out. With job (a job's name or id), that one job's command, failing tests and output end, whatever its state: use it to read why a job failed or what a passed one printed. The run's page has the whole output.",
             ci_run,
             &["run_id"],
         ),
@@ -894,7 +894,7 @@ impl App {
                     .ci_run_detail(ctx, sid, str_arg(args, "run_id")?)
                     .await?;
                 for output in run.jobs.iter_mut().filter_map(|job| job.output.as_mut()) {
-                    *output = crate::ci::agent_output(output);
+                    *output = self.agent_output(&sandbox.id, output).await;
                 }
                 record(&run)
             }

@@ -5514,9 +5514,33 @@ async fn the_superagents_ci_run_puts_the_failed_job_first_and_reads_one_job() ->
             .cockpit_mcp_token(&UserId::parse("u-alice")?, &sid())
             .ok_or("alice's cockpit token")?;
     let now = f.h.app.now();
+    // An agent secret the job printed where its last 16 KiB begin (review of SPEC-686): the
+    // value is redacted before the cut, so no part of it comes back.
+    let value = "ci-deploy-token-0123456789-tailsuffixq";
+    {
+        use yulius_app::ports::store::UserStore as _;
+        let ctx = yulius_app::auth::AuthContext {
+            user: f
+                .h
+                .store
+                .user(&UserId::parse("u-alice")?)
+                .await?
+                .ok_or("alice")?,
+            csrf_token: Some("csrf".into()),
+            session_hash: None,
+            token: None,
+        };
+        let input: yulius_contracts::api::secrets::AgentSecretInput =
+            serde_json::from_value(json!({"name": "CI_TOKEN", "value": value}))?;
+        f.h.app
+            .create_agent_secret(&ctx, sid().as_str(), &input)
+            .await?;
+    }
+    let end = "ACCESS-LOG-END\n";
     let access_log = format!(
-        "{}ACCESS-LOG-END\n",
-        "127.0.0.1 - - \"GET /api/tasks HTTP/1.1\" 200 512\n".repeat(6_000)
+        "{}{value}{}{end}",
+        "127.0.0.1 - - \"GET /api/tasks HTTP/1.1\" 200 512\n".repeat(6_000),
+        "-".repeat(16 * 1024 - 12 - end.len()),
     );
     assert!(access_log.len() > 280_000);
     let job = |id: &str, ordinal: u32, name: &str, state: RunState, exit: i32, output: &str| {
@@ -5635,6 +5659,10 @@ async fn the_superagents_ci_run_puts_the_failed_job_first_and_reads_one_job() ->
     for wanted in ["e2e", "job-e2e"] {
         let text = text_of(json!({"run_id": "run-big", "job": wanted})).await?;
         assert!(text.contains("ACCESS-LOG-END"), "{wanted}: {text}");
+        assert!(
+            !text.contains("tailsuffixq"),
+            "{wanted}: a part of the secret"
+        );
         assert!(text.len() < 18 * 1024, "{wanted}: {} bytes", text.len());
         assert!(
             !text.contains("crate::the_failing_test"),
@@ -5660,6 +5688,10 @@ async fn the_superagents_ci_run_puts_the_failed_job_first_and_reads_one_job() ->
     assert!(
         outputs.iter().all(|len| *len <= 16 * 1024 + 3) && outputs[0] > 16 * 1024 - 64,
         "{outputs:?}"
+    );
+    assert!(
+        !record.to_string().contains("tailsuffixq"),
+        "a part of the secret"
     );
     Ok(())
 }

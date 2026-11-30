@@ -6,7 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-11-30
 
-- The Superagent's `ci_run` (and the remote MCP's) reads a large run: it lists each job's state and exit code, then the failed jobs' failing tests and the end of their output, without the passed jobs' output, and with `job` (a name or id) shows one job's output end. A run whose first job kept a long log no longer hides why a later job failed.
+- The Superagent's `ci_run` (and the remote MCP's) reads a large run: job by job, its state and exit code, and under a failed job its failing tests and the end of its output, without the passed jobs' output; with `job` (a name or id, `yulius ci run <id> --job <name>`) it shows one job's output end. A run whose first job kept a long log no longer hides why a later job failed.
 
 ## 2026-11-28
 
