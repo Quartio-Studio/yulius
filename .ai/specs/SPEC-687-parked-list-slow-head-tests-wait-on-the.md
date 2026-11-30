@@ -71,11 +71,12 @@ row order or Needs you classification regress. A broken fixture still ends withi
   (half of 10 s; all of 3 s). Each such list has a real-time bound of 30 s, so a fixture whose
   healthy read never ends fails with a message instead of hanging.
 
-- **PLD-004 The watcher tests wait for what they assume.** The stall test waits, as its sibling
-  does, for the answer to be read (Working) and read to its end (two transcript rounds), sets
-  the owner at rest as the lost Stop hook would, waits a round, then types the stall check-in in
-  one pass (one check-in, no repeated diagnosis); the compound rule test advances the rules again until the successor starts; the
-  shared cleanup fails a refused stop only when the task is still not at rest.
+- **PLD-004 The watcher tests wait for what they assume.** The stall test is SPEC-684's (task
+  #668, merged into dev meanwhile, same cause: it holds the session watcher at
+  `race::Point::UserTurnRead`); this change keeps dev's version. The compound rule test holds
+  the session watcher at `UserTurnRead` for the owner's news turn until the rule is decided (the
+  owner would otherwise read Working for good, as above). The replacement-merge test waits for
+  the close it released to settle before the shared cleanup looks at the task.
 
 ## Plan
 
@@ -83,7 +84,7 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - [x] Parked reads measure their budget on the injected clock's read time
 - [x] The harness offers a held read clock a test moves past a held read's deadline
 - [x] Both slow-head tests cut the held read off on the held clock
-- [x] The stall check-in test waits for the diagnosis turn to close
+- [x] The stall check-in test waits for the diagnosis turn to close (dev's SPEC-684 kept)
 - [x] The compound done-rule test is stable under load
 - [x] Loaded runs pass and a broken fixture ends at its bound
 - [ ] Independent review approved
@@ -120,3 +121,32 @@ row order or Needs you classification regress. A broken fixture still ends withi
   advancing by a computed amount: the test decides when (the healthy reads are done), the code
   under test decides where, and `elapsed()` then asserts the share.
 - **`parking::candidate`**: fixed only if the loaded rounds reproduce a failure (task brief).
+
+## Evidence
+
+All runs on this sandbox (128 CPUs), `--test-threads 43`, busy loops pinned with the tests by
+`taskset`, the test binary built unpinned first.
+
+- Before, dev `e61c2eb7e`: A) `agent_hooks::parked*` on 1 CPU with 64 loops:
+  `parked_list_and_home_classify_a_green_head_while_the_first_is_slow` failed 3 of 3 at
+  `agent_hooks.rs:6288` (`left: Some(true)`, `right: Some(false)`: the healthy task read Needs
+  you). Loads of 16, 6 or 3 CPUs with loops passed. B) `agent_hooks::parked*` and
+  `parking::candidate::*` on 8 CPUs with 32 loops, 9 rounds: the stall test failed 6, the
+  compound rule test 1 (`left != right`, peer `Chained`), the replacement-merge test 1
+  (`stopping the task: task is closed`).
+- Test-first: the slow-head tests on the held clock failed at their 30 s bound before the parked
+  reads used it (`the held PR's read was not the only parked read waiting within 30 s`), passed
+  after (about 1 s each instead of 10.8 s and 12.4 s).
+- Mutations: `fair_batches` giving the first batch the whole remaining time → the first test fails
+  (`left: 10s`, `right: 5s`); `list_briefs` share zero → the MCP test fails at its 30 s bound; all
+  heads held (`hold_checks()`, a broken fixture) → fails at the 30 s bound. The compound test
+  without the hold, waiting for the owner to read Working first (what load did) → fails with the
+  loaded run's `left != right`.
+- After, merged head: A 3 of 3 rounds passed, B 5 of 5 (94 of 94 tests each); before the dev
+  merge, B 6 of 6 with this branch's own stall fix.
+- `scripts/cargo nextest run -p yulius -p yulius-app -E '(binary_id(yulius::main) &
+  (test(/^agent_hooks::/) | test(/^parking/))) | package(yulius-app)'`: 1086 passed.
+- `scripts/dev quick` passed; `scripts/cargo clippy -p yulius-app -p yulius --all-targets
+  --all-features -- -D warnings` clean; `cargo doc -p yulius-app` with `-D warnings` clean.
+- `parked_lists_share_one_budget_for_unreadable_pr_heads` (real 750 ms bound) passes unchanged.
+
