@@ -200,8 +200,3 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 ## 2026-11-02
 
 - The egress proxy stops adding agent secrets the moment a run ends.
-
-## 2026-11-01
-
-- `[docs] changes` may name a folder of change notes, one new file per change, so parallel pull requests no longer collide on one log.
-- "Review changes" appears only when the task's worktree exists, and the Changes tile says "No worktree yet" or "Worktree gone".

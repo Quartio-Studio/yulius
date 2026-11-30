@@ -87,11 +87,9 @@ internal loopback listener, with a token per run.
 
 ## Layers and crates
 
-Dependencies point inward: domain and contracts depend on no other crate of the workspace;
-application may use them; adapters may use those and other adapters (`yulius-ptyhost` and
-`yulius-egress` use `yulius-sandbox`); interface only contracts and application; composition
-everything. `scripts/check_repository.py` enforces this from each crate's
-`[package.metadata.yulius] layer`.
+Dependencies point inward, by the layer rules of
+[Rust dependency boundaries](engineering/architecture.md); `scripts/check_repository.py` enforces
+them from each crate's `[package.metadata.yulius] layer`.
 
 | Layer | Crates |
 | --- | --- |

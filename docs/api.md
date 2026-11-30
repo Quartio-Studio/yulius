@@ -1655,29 +1655,29 @@ resolves to nothing, the run gets the server without that variable or token.
   of kind `cockpit`; the web UI calls it the Superagent (SPEC-074, formerly the Agent) and shows
   it in the right panel (SPEC-035).
   - `POST /api/sandboxes/{sid}/cockpit` (write) → 200 `Shell` (`name` "Cockpit"): the caller's
-    running Cockpit, or a new one started (concurrent calls start one) as `claude [--resume
-    <newest conversation>] --model claude-opus-5-5 --effort high [--dangerously-skip-permissions]`
+    running Cockpit, or a new one started (concurrent calls start one) as `claude [--resume <newest
+    conversation>] --model claude-opus-5-5 --effort high [--dangerously-skip-permissions]`
     (SPEC-023; the bypass with `IS_SANDBOX=1` on a contained server, SPEC-208) in the sandbox
     repository, as the caller's sandbox identity, with the token of the pool's best subscription
-    (for the default model: the weekly Opus window binds it too) and `CLAUDE_CONFIG_DIR=~/.claude`, otherwise a
-    terminal's environment (Git as the caller); no Yulius lifecycle hooks, status line or briefing:
-    its `--settings` hold only the `PostToolUse` redaction hook and `disabledMcpjsonServers`
-    (SPEC-147, SPEC-095). It
-    gets the Yulius MCP server (SPEC-037, ADR-0029): `--mcp-config` inline JSON for
-    `<internal URL>/mcp` with `Authorization: Bearer ${YULIUS_COCKPIT_TOKEN}` (the `ck_…` bearer
-    in the secret environment, valid while that Cockpit is live and its owner may work), and
-    `--allowedTools` for the read-only tools. It is served `COCKPIT_TOOLS`
-    (`crates/yulius-app/src/mcp.rs`, one list per origin): the project tools every Yulius MCP serves (`PROJECT_TOOLS`: tasks,
-    automations, workflows, sessions, `secrets_list`); the person's project tools (SPEC-487,
-    ADR-0330; `person_tools::PERSON_TOOLS`: what the person does on the project's pages, which the
-    remote MCP serves with `project` except `instance_update` and `docker_restart`); and its own
-    (`COCKPIT_OTHER_TOOLS`): `task_message` (SPEC-230), `commands_list`, the vault tools (SPEC-440),
-    the cross-sandbox `sandbox_*` tools (SPEC-335, SPEC-442), `person_ask`, the project browser's
-    `browser_*` tools, `promote` and `onboarding_start`, its scheduled checks (`superagent_check*`),
-    `secret_request_value` and `ability_report`. Each tool's description is served by `tools/list`.
-    It acts for its owner (SPEC-066); on an uncontained server Claude Code asks the person before every
-    tool that is not read-only, on a contained one it bypasses approvals (SPEC-208).
-    A conversation it could not resume (an error exit within 10 s) is skipped next time.
+    (for the default model: the weekly Opus window binds it too) and `CLAUDE_CONFIG_DIR=~/.claude`,
+    otherwise a terminal's environment (Git as the caller); no Yulius lifecycle hooks, status line
+    or briefing: its `--settings` hold only the `PostToolUse` redaction hook and
+    `disabledMcpjsonServers` (SPEC-147, SPEC-095). It gets the Yulius MCP server (SPEC-037,
+    ADR-0029): `--mcp-config` inline JSON for `<internal URL>/mcp` with `Authorization: Bearer
+    ${YULIUS_COCKPIT_TOKEN}` (the `ck_…` bearer in the secret environment, valid while that Cockpit
+    is live and its owner may work), and `--allowedTools` for the read-only tools. It is served
+    `COCKPIT_TOOLS` (`crates/yulius-app/src/mcp.rs`, one list per origin): the project tools a
+    task's agent is served too (`PROJECT_TOOLS`: tasks, automations, workflows, sessions,
+    `secrets_list`); the person's project tools (SPEC-487, ADR-0330; `person_tools::PERSON_TOOLS`:
+    what the person does on the project's pages, which the remote MCP serves with `project` except
+    `instance_update` and `docker_restart`); and its own (`COCKPIT_OTHER_TOOLS`): `task_message`
+    (SPEC-230), `commands_list`, the vault tools, `sandboxes_list` and the cross-sandbox `sandbox_*`
+    tools (SPEC-335, SPEC-442), `person_ask`, the project browser's `browser_*` tools, `promote` and
+    `onboarding_start`, its scheduled checks (`superagent_check*`), `secret_request_value` and
+    `ability_report`. Each tool's description is served by `tools/list`. It acts for its owner
+    (SPEC-066); on an uncontained server Claude Code asks the person before every tool that is not
+    read-only, on a contained one it bypasses approvals (SPEC-208). A conversation it could not
+    resume (an error exit within 10 s) is skipped next time.
   - `GET /api/sandboxes/{sid}/cockpit/link` (write) → 200 `{"state","lost_at"}`: the caller's
     Superagent's link to Yulius, tested from its sandbox every minute through the holder's forward
     (SPEC-355): `lost` (the last two tests failed), `recovered` (it failed since this Superagent
@@ -1741,7 +1741,7 @@ resolves to nothing, the run gets the server without that variable or token.
     409 when there is none (read-only access everywhere), else as `POST …/cockpit` (409 without a
     Claude subscription, 429 while none has capacity). Its terminal is
     `WS /api/shells/{id}/terminal`, written by the caller alone (SPEC-430); it is never in a
-    sandbox's `GET …/shells`. `change_merge` is withheld too, and so is `task_merge` (SPEC-487 MRG-005); `instance_update` and `docker_restart` (SPEC-494: restart the sandbox's Docker front and engine now; running containers stop, volumes stay; 409 with why on a server without sandbox Docker or without a running holder) are the sandbox Superagent's only (INS-004).
+    sandbox's `GET …/shells`. `task_merge` is withheld by SPEC-487 MRG-005; `instance_update` and `docker_restart` (SPEC-494: restart the sandbox's Docker front and engine now; running containers stop, volumes stay; 409 with why on a server without sandbox Docker or without a running holder) are the sandbox Superagent's only (INS-004).
   - `POST /api/superagent/attachments?name` (signed in), raw body → 201 `UploadedFile`: an image
     pasted into (or dropped on) the caller's running Global Superagent (SPEC-433, ADR-0277), stored
     as other attachments (streamed, the upload limit, a free safe name) in its own folder,
@@ -2287,15 +2287,16 @@ not pushed: clients refetch them (the web UI does so once after a burst of `task
 
 ## Agent hooks (internal listener)
 
-`POST /hooks/{harness}/{event}` (`claude` or `codex`) on the loopback listener (`YULIUS_URL`),
-called by `yulius hook` with the run's task token (SPEC-002 §7.5). `200` carries the hook output (an
-empty body is no decision). `Stop` and `UserPromptSubmit` may answer **`202 Accepted` with
-`Retry-After: 10`** and no body while no Claude subscription has capacity (ROT-010, SPEC-002
-ADR-17): the agent waits at that boundary and the client sends the same request again after
-`Retry-After` seconds (1–60), until a `200`, a 4xx (it fails open) or 8 days. While held it retries
-a refused connection or a 5xx every 2 s, so a server restart does not release the agent; a hold
-nobody asks about for 45 s was given up by the CLI (an interrupt, its own hook timeout) and ends:
-the task runs again. `401` means the run is unknown or finished.
+`POST /hooks/{harness}/{event}` (`claude`, `codex` or `antigravity`; another name is 404) on the
+loopback listener (`YULIUS_URL`), called by `yulius hook` with the run's task token (SPEC-002 §7.5).
+`200` carries the hook output (an empty body is no decision). `Stop` and `UserPromptSubmit` may
+answer **`202 Accepted` with `Retry-After: 10`** and no body while no Claude subscription has
+capacity (ROT-010, SPEC-002 ADR-17): the agent waits at that boundary and the client sends the same
+request again after `Retry-After` seconds (1–60), until a `200`, a 4xx (it fails open) or 8 days.
+While held it retries a refused connection or a 5xx every 2 s, so a server restart does not release
+the agent; a hold nobody asks about for 45 s was given up by the CLI (an interrupt, its own hook
+timeout) and ends: the task runs again. `401` means the run is unknown or finished, or runs another
+harness.
 
 `POST /internal/agent/wait` (the run's task token), what `yulius wait` blocks on (SPEC-011):
 body `{"head": "<sha>"|null, "since": WaitState|null, "timeout_secs": n|null}`; answers a
@@ -2347,7 +2348,8 @@ background round asks Claude for the other (SPEC-473).
 
 While an instance update pauses the tasks (SPEC-002 ADR-18) every `Stop` and `UserPromptSubmit`
 answers `202` with `Retry-After: 3` until the server that runs after the update releases the
-task; other hooks answer as usual.
+task; so does a run a person paused that could not be frozen, until it is resumed (SPEC-191
+PER-001). Other hooks answer as usual.
 
 `PostToolUse` is not forwarded: the hook client redacts the tool result inside the sandbox
 (below).

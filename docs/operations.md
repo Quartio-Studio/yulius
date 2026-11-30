@@ -1177,12 +1177,13 @@ yulius secrets import --to agent                           # type each name and 
   `#` lines directly above a key become its description or notes. A malformed file is refused by
   line number before anything is asked.
 - **Review.** Every name is listed as `new`, `exists` (skipped; nothing is overwritten) or skipped
-  with the reason (agent names are `[A-Z][A-Z0-9_]*`, values at least 8 characters on one line; a
-  PEM or OpenSSH key is kept as a key file). Values that are ordinary text (`production`, a region,
-  a host name, a URL without credentials, …) go to the project's variables for one project's agent
-  secrets (`--no-vars` keeps them out and checks them as secrets) and are skipped otherwise. Nothing
-  is sent until `yes` is typed, except with `--yes` and the `operate` token of
-  `yulius remote login`.
+  with the reason (agent names are `[A-Z][A-Z0-9_]*`, values on one line; a PEM or OpenSSH key is
+  kept as a key file). An agent secret is never ordinary text (`production`, a region, a host name,
+  a URL without credentials, …) nor shorter than 8 characters; where such values go instead (one
+  project's variables, `--no-vars`) is in
+  [remote control](remote-control.md#3-onboard-this-folder-one-request-nothing-else-from-you).
+  Team secrets take them as they are. Nothing is sent until `yes` is typed, except with `--yes` and
+  the `operate` token of `yulius remote login`.
 - **Options.** `--from-file NAME=PATH` imports a whole file as one secret; `--env-files` creates
   agent secrets allowed into `.env` files ([remote-control.md](remote-control.md#secrets));
   `--sandbox` names the target (else the checkout's GitHub repository); `--instance` makes team
