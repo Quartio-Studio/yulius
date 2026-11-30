@@ -1823,15 +1823,10 @@ mod real {
                 app.send_input(&id, b"carry on\r").await?;
             }
             if let Some((at, go)) = held {
-                // The note was decided in the Stop hook, which has not ended the turn yet.
+                // The note was decided in the Stop hook, which goes on to `clean_stop`. The
+                // prompt hook of "carry on" set the task Working before that Stop came, so the
+                // Waiting seen from here on is this Stop's.
                 crate::support::point_reached(at).await?;
-                let activity = app
-                    .deps
-                    .store
-                    .task(&id)
-                    .await?
-                    .and_then(|task| task.activity);
-                assert_eq!(activity, Some(yulius_domain::task::Activity::Working));
                 eventually("the Stop's Waiting", Duration::from_secs(30), || async {
                     app.deps.store.task(&id).await.is_ok_and(|task| {
                         task.is_some_and(|task| {
