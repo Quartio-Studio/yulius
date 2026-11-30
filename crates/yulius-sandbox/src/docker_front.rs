@@ -385,26 +385,53 @@ fn setup(spec_path: &Path) -> Result<Setup, String> {
     Ok((spec, runtime, proc))
 }
 
-/// Before each engine start: a fresh read-only sysfs of the sandbox's network at `sysfs` (the
-/// engine's `/sys`; `runc` may mount a sysfs only where one is fully visible, and the host's
-/// carries the host's cgroup tree), and IPv4 forwarding in the sandbox's network, which
+/// Before each engine start: a sysfs of the sandbox's network at `sysfs`, read-only behind a
+/// read-write superblock ([`engine_sysfs`]; the engine's `/sys`: `runc` may mount a sysfs only
+/// where one is fully visible, and the host's carries the host's cgroup tree), and IPv4 forwarding in the sandbox's network, which
 /// containers' traffic crosses.
 #[cfg(target_os = "linux")]
 fn prepare_engine(state: &Path, sysfs: &Path) -> Result<(), String> {
-    use nix::mount::{MsFlags, mount};
+    use nix::mount::{MntFlags, mount, umount2};
     let device = |path: &Path| std::fs::metadata(path).map(|m| m.dev()).ok();
-    if device(sysfs).is_none() || device(sysfs) == device(state) {
-        mount(
-            Some("sysfs"),
-            sysfs,
-            Some("sysfs"),
-            MsFlags::MS_RDONLY | MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC,
-            None::<&str>,
-        )
-        .map_err(|e| format!("cannot mount the engine's sysfs: {e}"))?;
+    let mounted = device(sysfs).is_some() && device(sysfs) != device(state);
+    let mut call = |call| match call {
+        SysfsCall::Detach => umount2(sysfs, MntFlags::MNT_DETACH),
+        SysfsCall::Mount(flags) => mount(Some("sysfs"), sysfs, Some("sysfs"), flags, None::<&str>),
+        SysfsCall::Remount(flags) => mount(None::<&str>, sysfs, None::<&str>, flags, None::<&str>),
+    };
+    if let Some(warning) = engine_sysfs(mounted, &mut call)? {
+        eprintln!("yulius: {warning}");
     }
     std::fs::write("/proc/sys/net/ipv4/ip_forward", "1")
         .map_err(|e| format!("cannot turn on forwarding in the sandbox's network: {e}"))
+}
+
+/// One call at the engine's sysfs (the holder's `<state>/sys`).
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SysfsCall {
+    /// `umount2(MNT_DETACH)` of the mount there.
+    Detach,
+    /// A new sysfs of the sandbox's network there, with these flags.
+    Mount(nix::mount::MsFlags),
+    /// A remount of the mount there with these flags.
+    Remount(nix::mount::MsFlags),
+}
+
+#[cfg(target_os = "linux")]
+type SysfsCalls<'a> = dyn FnMut(SysfsCall) -> nix::Result<()> + 'a;
+
+/// Mounts the engine's sysfs unless it is `mounted` already.
+#[cfg(target_os = "linux")]
+fn engine_sysfs(mounted: bool, call: &mut SysfsCalls<'_>) -> Result<Option<String>, String> {
+    use nix::mount::MsFlags as M;
+    if !mounted {
+        call(SysfsCall::Mount(
+            M::MS_RDONLY | M::MS_NOSUID | M::MS_NODEV | M::MS_NOEXEC,
+        ))
+        .map_err(|e| format!("cannot mount the engine's sysfs: {e}"))?;
+    }
+    Ok(None)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1019,5 +1046,99 @@ mod real_engine {
             }
         );
         Ok(())
+    }
+}
+
+/// The engine's sysfs (#1765, ADR-0484): a read-write superblock behind read-only mount points.
+#[cfg(all(test, target_os = "linux"))]
+mod sysfs_tests {
+    use super::{SysfsCall, engine_sysfs};
+    use nix::errno::Errno;
+    use nix::mount::MsFlags as M;
+
+    const HARDENED: M = M::MS_NOSUID.union(M::MS_NODEV).union(M::MS_NOEXEC);
+    const READ_WRITE: SysfsCall = SysfsCall::Mount(HARDENED);
+    const READ_ONLY: SysfsCall = SysfsCall::Mount(M::MS_RDONLY.union(HARDENED));
+    const MOUNT_POINT_READ_ONLY: SysfsCall = SysfsCall::Remount(
+        M::MS_REMOUNT
+            .union(M::MS_BIND)
+            .union(M::MS_RDONLY)
+            .union(HARDENED),
+    );
+
+    /// Runs [`engine_sysfs`] on recorded calls, those numbered in `refuse` failing with `EPERM`;
+    /// returns the calls and the result.
+    fn record(mounted: bool, refuse: &[usize]) -> (Vec<SysfsCall>, Result<Option<String>, String>) {
+        let mut calls = Vec::new();
+        let result = engine_sysfs(mounted, &mut |call| {
+            calls.push(call);
+            if refuse.contains(&(calls.len() - 1)) {
+                Err(Errno::EPERM)
+            } else {
+                Ok(())
+            }
+        });
+        (calls, result)
+    }
+
+    /// runc mounts a privileged container's read-write sysfs only where the visible one's
+    /// superblock is not read-only: the sysfs is mounted read-write, then the holder's mount
+    /// point made read-only (the engine sees it through `--ro-bind` as well).
+    #[test]
+    fn a_fresh_sysfs_has_a_read_write_superblock_behind_a_read_only_mount_point() {
+        let (calls, result) = record(false, &[]);
+        assert_eq!(result, Ok(None));
+        assert_eq!(calls, [READ_WRITE, MOUNT_POINT_READ_ONLY]);
+    }
+
+    /// A sysfs superblock belongs to the initial user namespace, so the holder cannot remount an
+    /// earlier read-only one read-write: each engine start replaces the mount, and a holder an
+    /// earlier version prepared serves privileged containers after its next engine start.
+    #[test]
+    fn each_engine_start_replaces_the_earlier_sysfs() {
+        let (calls, result) = record(true, &[]);
+        assert_eq!(result, Ok(None));
+        assert_eq!(
+            calls,
+            [SysfsCall::Detach, READ_WRITE, MOUNT_POINT_READ_ONLY]
+        );
+    }
+
+    /// Where the kernel refuses a read-write sysfs (the holder sees only a locked read-only one),
+    /// the engine keeps a read-only sysfs and starts; the warning names what is lost.
+    #[test]
+    fn a_refused_read_write_sysfs_falls_back_to_a_read_only_one() {
+        let (calls, result) = record(false, &[0]);
+        assert_eq!(calls, [READ_WRITE, READ_ONLY, MOUNT_POINT_READ_ONLY]);
+        let warning = result.expect("the engine still starts").expect("a warning");
+        assert!(
+            warning.contains("privileged containers cannot mount sysfs")
+                && warning.contains("EPERM"),
+            "{warning}"
+        );
+
+        // An earlier sysfs that cannot be unmounted stays, read-only.
+        let (calls, result) = record(true, &[0]);
+        assert_eq!(calls, [SysfsCall::Detach, MOUNT_POINT_READ_ONLY]);
+        let warning = result.expect("the engine still starts").expect("a warning");
+        assert!(
+            warning.contains("privileged containers") && warning.contains("EPERM"),
+            "{warning}"
+        );
+    }
+
+    /// Without any sysfs, or without a read-only mount point, the engine does not start.
+    #[test]
+    fn no_sysfs_or_no_read_only_mount_point_stops_the_start() {
+        let (_, result) = record(false, &[0, 1]);
+        let error = result.expect_err("no sysfs at all");
+        assert!(error.contains("cannot mount the engine's sysfs"), "{error}");
+
+        let (_, result) = record(false, &[1]);
+        let error = result.expect_err("a read-write mount point");
+        assert!(
+            error.contains("cannot make the engine's sysfs read-only"),
+            "{error}"
+        );
     }
 }
