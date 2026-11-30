@@ -384,6 +384,9 @@ pub enum Point {
     /// The transcript watcher read a prompt's record (`Observation::UserTurn`); its last-Stop
     /// check has not run, nor taken the turn order (SPEC-636). The path is the task id.
     UserTurnRead,
+    /// The transcript watcher started a prompt's turn (`turn_in_progress`); it has not set
+    /// Working yet, nor read the turn's end. The path is the task id.
+    UserTurnStarted,
 }
 
 #[cfg(feature = "test-support")]

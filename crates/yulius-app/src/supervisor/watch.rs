@@ -928,6 +928,10 @@ impl App {
                     .turn_began_ms
                     .store(at.map_or(now.0, |at| at.0), Ordering::SeqCst);
                 runtime.start_turn(now);
+                crate::race::reached(
+                    crate::race::Point::UserTurnStarted,
+                    Path::new(task_id.as_str()),
+                );
                 // Claude Code's own wake-up goes on with the stretch (SPEC-309 WSW-001), also when
                 // its prompt hook never reached Yulius.
                 let stretch = if wake {

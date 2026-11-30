@@ -3836,6 +3836,9 @@ async fn check_recorded_decision(
     if prior_notice {
         Box::pin(check_changed_owner_inputs(data, id, head, &cold, &remote)).await?;
     }
+    // The stall case holds the session watcher once it started the diagnosis turn (#1808).
+    let diagnosis_turn = matches!(case, ColdCandidate::Stall)
+        .then(|| super::pause_watch_or_queue(super::Point::UserTurnStarted, id));
     let notices = Box::pin(cold.watch_prs(&bounds)).await;
     let repeated = Box::pin(cold.watch_prs(&bounds)).await;
     if matches!(case, ColdCandidate::OlderOrdinaryFailure) {
@@ -3851,14 +3854,33 @@ async fn check_recorded_decision(
     if matches!(case, ColdCandidate::Stall) {
         // A later stall check-in requires an idle turn. The first watch returns once its
         // diagnosis is typed, before the real PTY agent necessarily finishes answering it.
+        // The session watcher reads that turn on its next round and keeps it in progress until
+        // it reads its end, while the task still shows the Waiting from before it (#1808): held
+        // there, the wait is not met.
+        let (started, release) = diagnosis_turn.ok_or("diagnosis turn hold")?;
+        tokio::time::timeout(Duration::from_secs(10), started.notified()).await?;
+        let answered = || async {
+            super::screen(&cold, id).contains("ECHO: Yulius, about your pull request #1481")
+                && super::status_of(&cold, id).await.1
+                    == Some(yulius_domain::task::Activity::Waiting)
+        };
         crate::support::eventually(
-            "the candidate diagnosis to be answered",
+            "the candidate diagnosis to be echoed",
             Duration::from_secs(30),
             || async {
                 super::screen(&cold, id).contains("ECHO: Yulius, about your pull request #1481")
-                    && super::status_of(&cold, id).await.1
-                        == Some(yulius_domain::task::Activity::Waiting)
             },
+        )
+        .await?;
+        assert!(
+            !answered().await,
+            "the wait passed while the watcher holds the diagnosis turn open"
+        );
+        release.notify_one();
+        crate::support::eventually(
+            "the candidate diagnosis to be answered",
+            Duration::from_secs(30),
+            answered,
         )
         .await?;
         let bounds = WatchBounds {
