@@ -51,9 +51,9 @@ What each part of ADR-22 means for an engine:
   than a run: not the host's loopback, not other sandboxes, not the host's Docker.
 - **sysfs and `/proc/sys`.** `runc` mounts a sysfs per container, which the kernel allows only
   where a sysfs is already fully visible. The holder mounts a fresh sysfs of the sandbox's
-  network for the engine, read-only on a read-write superblock (ADR-0484), never the host's `/sys`,
-  which carries the host's cgroup tree. The engine uncovers `/proc/sys`, where root of a user namespace can write only that
-  namespace's own settings.
+  network for the engine, read-only on a read-write superblock (ADR-0484), never the host's
+  `/sys`, which carries the host's cgroup tree. The engine uncovers `/proc/sys`, where root of a
+  user namespace can write only that namespace's own settings.
 
 ## Decision
 

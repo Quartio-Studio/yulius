@@ -1,6 +1,6 @@
 ---
 yulius-task: 2152bdf7-471b-4e4f-b3da-982d7e19d584
-status: in-progress
+status: done
 ---
 
 # SPEC-683: A privileged container mounts sysfs in a sandbox's engine (#1765)
@@ -73,7 +73,7 @@ permitted`. This fixes GitHub issue #1765.
 - [x] The holder mounts the engine's sysfs read-write behind a read-only mount point
 - [x] isolation_docker passes on the Ubuntu 26.04 guest, with an upgraded holder too
 - [x] ADR-0484, ADR-0151 and changes say why the superblock is read-write
-- [ ] Independent review approved
+- [x] Independent review approved
 
 ## Acceptance criteria
 
@@ -122,3 +122,49 @@ permitted`. This fixes GitHub issue #1765.
 - The fallback (PSY-004) keeps the engine working on a host whose own sysfs is read-only, such as a
   server in a container. Without it, such a host would lose Docker entirely, not just privileged
   containers.
+
+## Evidence
+
+- **Reproduction on dev `e61c2eb7e`.** A fresh Ubuntu 26.04.1 QEMU guest (kernel 7.0.0-43,
+  bubblewrap 0.11.1, Docker 29.10.1) was prepared by `yulius host setup --data-dir /srv/yd
+  --no-smoke`. `isolation::isolation_docker` ran as `yulius` in `systemd-run -p Delegate=yes -p
+  DelegateSubgroup=server`, with `TMPDIR` = `YULIUS_TEST_TMP`. It fails at the `--privileged`
+  step: `mount src=sysfs, dst=/sys, … flags=MS_NOSUID|MS_NODEV|MS_NOEXEC: operation not
+  permitted`. The same error comes from `docker run --rm --privileged busybox true` in task #667's
+  own sandbox on the production host (Docker 29.10.0, runc 1.5.3).
+- **Unit tests first.** `docker_front::sysfs_tests` (4 tests) failed on the old sequence (commit
+  `7adc91394`: `left: [Mount(MS_RDONLY | …)]`) and pass after the fix. `scripts/cargo nextest run -p
+  yulius-sandbox`: 302 passed, 2 skipped. Clippy `-p yulius-sandbox -p yulius --all-targets -D
+  warnings`, `cargo doc -p yulius-sandbox` and `scripts/dev quick` are clean.
+- **The fix on the guest.** `isolation::isolation_docker` passed: 1 passed in 96.6 s. Its output:
+  `sys-writable`, `owner=65534`, `host-file-refused`; an ordinary container shows `sys-read-only`;
+  after `cgroup.kill` of the engine a privileged container started again, and `docker-front.log`
+  has no sysfs warning.
+- **Mutation.** An unmount that always fails fails the test at the front-log assertion (line
+  1263), and `docker-front.log` holds the warning "the engine keeps an earlier sysfs, so privileged
+  containers may not mount sysfs".
+- **Kernel probe as the service user** (`target/evidence-667/sysfs-probe2.sh`). The holder-like
+  user and network namespace, then a bwrap root whose only sysfs is the holder's:
+
+  | Holder's sysfs | Read-write sysfs in a fresh network | Host KSM switch |
+  | --- | --- | --- |
+  | old read-only superblock | refused | n/a |
+  | fresh | mounted | refused, owner 65534 |
+  | old one detached, then fresh | mounted | refused, owner 65534 |
+
+  A plain `MS_REMOUNT` of a sysfs superblock gets `EPERM`.
+- **Review.** `yulius-reviewer` (Fable 5.2) approved `7d498f19a` with no blocker, major or minor
+  finding, and four nits, answered on PR #1864:
+  - a reused live superblock after a successful read-write mount goes unreported (no realistic
+    trigger: the engine's PID namespace dies with its front's child before the next start);
+  - the detach comes before the new mount;
+  - the test matches the per-mount flag;
+  - two doc wordings, fixed.
+- **Yulius CI** at `7d498f19a`: quality, lint, macos, docs, deps and file-contracts passed.
+  Security is skipped, because Vidoc is turned off for this project (not run, not passed).
+- **Not tested:**
+  - Yulius CI and task sandboxes cannot run the host-level test, so it ran on the guest only.
+  - The upgrade from a running older holder was proven at kernel level and through the engine
+    restart, not with an earlier build's front.
+  - `isolation::isolation_docker_live` fails on a stale `checks.len() == 8` (the smoke has 17
+    checks, all pass). That predates this change (#602) and is reported on #1765.
