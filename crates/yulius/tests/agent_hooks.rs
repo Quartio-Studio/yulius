@@ -72,6 +72,17 @@ async fn fixture_with_read_budget(
     agent: Agent,
     read_budget_ms: u64,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
+    fixture_with_read_clock(workflow, tweak, agent, read_budget_ms, None).await
+}
+
+/// [`fixture_with_read_budget`] whose parked reads run on `reads` (SPEC-687).
+async fn fixture_with_read_clock(
+    workflow: Option<(&str, bool)>,
+    tweak: impl FnOnce(&mut TaskRecord),
+    agent: Agent,
+    read_budget_ms: u64,
+    reads: Option<Arc<support::HeldReadClock>>,
+) -> Result<Fixture, Box<dyn std::error::Error>> {
     let h = support::harness_with(support::HarnessOptions {
         git: Some(Arc::new(support::confined_git())),
         // The fixtures seed a live attempt: the host only reattaches it, starting no CLI.
@@ -96,6 +107,7 @@ async fn fixture_with_read_budget(
         configure: Some(Box::new(move |config| {
             config.parked_pr_read_ms = read_budget_ms
         })),
+        read_clock: reads,
         ..Default::default()
     })?;
     let repo = tempfile::tempdir()?;
@@ -6199,13 +6211,45 @@ async fn a_parked_external_pr_keeps_its_identity_when_the_app_has_no_installatio
     Ok(())
 }
 
+/// The real-time bound of one list on the held read clock: only a broken fixture reaches it.
+const HELD_LIST_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Runs `list` with the parked reads on `reads`: once the held PR's read began (the fake GitHub
+/// holds it) and is the only read still waiting, its deadline passes, never before (SPEC-687
+/// PLD-003). So a starved runtime cannot cut off the healthy reads, and a fixture whose held read
+/// never begins or whose other reads never end fails at [`HELD_LIST_BOUND`]. A list that ends
+/// first gives its own result, an error included.
+async fn past_the_held_read<T>(
+    f: &Fixture,
+    reads: &support::HeldReadClock,
+    list: impl std::future::Future<Output = T>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let pass = async {
+        f.h.github.checks_entered.notified().await;
+        reads.pass_when_waiting(1).await;
+    };
+    let ended = async {
+        tokio::pin!(list);
+        tokio::select! {
+            biased;
+            output = &mut list => output,
+            () = pass => list.await,
+        }
+    };
+    tokio::time::timeout(HELD_LIST_BOUND, ended)
+        .await
+        .map_err(|_| "the held PR's read was not the only parked read waiting within 30 s".into())
+}
+
 #[tokio::test]
 async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() -> TestResult {
     use yulius_app::ports::github::ChecksState;
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let f = fixture().await?;
+    let reads = support::HeldReadClock::new();
+    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone()))
+        .await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -6273,10 +6317,14 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
     f.h.app.git_overview(&owner, f.sandbox.as_str()).await?;
     f.h.github.set_checks("abc123", ChecksState::Success);
     let hold = f.h.github.hold_checks_for("slow-head")?;
-    let rows =
-        f.h.app
-            .list_tasks(&owner, f.sandbox.as_str(), false)
-            .await?;
+    let rows = past_the_held_read(
+        &f,
+        &reads,
+        f.h.app.list_tasks(&owner, f.sandbox.as_str(), false),
+    )
+    .await??;
+    // The held PR's batch had half of the budget; the healthy PR's batch has the rest.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(5));
     assert_eq!(
         rows.get(7).map(|row| row.id.as_str()),
         Some(slow_id.as_str())
@@ -6298,14 +6346,14 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
         Some(true)
     );
     let project = f.h.store.sandbox(&f.sandbox).await?.ok_or("project")?;
-    assert_eq!(
+    let view = past_the_held_read(
+        &f,
+        &reads,
         f.h.app
-            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write)
-            .await?
-            .counts
-            .needs_attention,
-        1
-    );
+            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write),
+    )
+    .await??;
+    assert_eq!(view.counts.needs_attention, 1);
     f.h.github.release_checks(&hold);
     Ok(())
 }
@@ -7203,7 +7251,9 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let f = fixture_with_read_budget(None, |_| {}, Agent::ClaudeCode, 3_000).await?;
+    let reads = support::HeldReadClock::new();
+    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone()))
+        .await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -7265,10 +7315,14 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     f.h.app.git_overview(&owner, f.sandbox.as_str()).await?;
     f.h.github.set_checks("abc123", ChecksState::Success);
     let hold = f.h.github.hold_checks_for("slow-head")?;
-    let rows =
-        f.h.app
-            .list_tasks(&owner, f.sandbox.as_str(), false)
-            .await?;
+    let rows = past_the_held_read(
+        &f,
+        &reads,
+        f.h.app.list_tasks(&owner, f.sandbox.as_str(), false),
+    )
+    .await??;
+    // Both parked PRs share one batch, which has the whole budget.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(3));
     assert_eq!(
         rows.get(6).map(|row| row.id.as_str()),
         Some(slow_id.as_str())
@@ -7290,14 +7344,16 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         Some(true)
     );
     let project = f.h.store.sandbox(&f.sandbox).await?.ok_or("project")?;
-    assert_eq!(
+    let view = past_the_held_read(
+        &f,
+        &reads,
         f.h.app
-            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write)
-            .await?
-            .counts
-            .needs_attention,
-        1
-    );
+            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write),
+    )
+    .await??;
+    assert_eq!(view.counts.needs_attention, 1);
+    // Each list that reads the held PR gives its batch the whole budget again.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(6));
     // MCP all orders by activity. Seven other rows and the slow PR precede
     // the healthy PR at the boundary of the second batch.
     f.h.store
@@ -7308,10 +7364,13 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         )
         .await?;
     let caller = crate::support::task_message::superagent(&f.sandbox, &slow.created_by, "admin");
-    let all =
+    let all = past_the_held_read(
+        &f,
+        &reads,
         f.h.app
-            .tool_tasks_list(&caller, &json!({"scope":"all","limit":9}))
-            .await?;
+            .tool_tasks_list(&caller, &json!({"scope":"all","limit":9})),
+    )
+    .await??;
     let rows = all["tasks"].as_array().ok_or("rows")?;
     assert!(
         rows[..8]
@@ -7320,24 +7379,25 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     );
     assert_eq!(rows[8]["task_id"], f.task.as_str());
     assert_eq!(rows[8]["shows"], "done");
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(9));
     // The healthy task is newest for MCP. Apply the owner's limit only after
     // filtering Needs you, otherwise the slow task disappears from the page.
     f.h.store
         .set_activity(&f.task, Some(Activity::Waiting), Timestamp(now.0 + 2))
         .await?;
-    let listing =
+    let listing = past_the_held_read(
+        &f,
+        &reads,
         f.h.app
-            .tool_tasks_list(&caller, &serde_json::json!({"scope":"needs_you","limit":1}))
-            .await?;
+            .tool_tasks_list(&caller, &serde_json::json!({"scope":"needs_you","limit":1})),
+    )
+    .await??;
     assert_eq!(listing["tasks"].as_array().ok_or("tasks")?.len(), 1);
     assert_eq!(listing["tasks"][0]["task_id"], slow_id.as_str());
-    // Ten newer local decisions qualify before the held PR is reached.
-    // Consume the preceding MCP lookup's signal, then catch any needless read.
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        f.h.github.checks_entered.notified(),
-    )
-    .await?;
+    // The healthy PR's batch used no read time, so the held PR's batch had all of it.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(12));
+    // Ten newer local decisions qualify before the held PR is reached. The preceding lookups
+    // consumed their held reads' signals, so a needless read below is caught.
     for number in 20..30 {
         let mut asks = slow.clone();
         asks.id = TaskId::parse(&format!("decision-{number}"))?;
@@ -7347,27 +7407,39 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         asks.updated_at = Timestamp(now.0 + number);
         f.h.store.insert_task(&asks).await?;
     }
-    let empty =
+    // These lists read no held PR, so the held read clock bounds nothing: a real bound does.
+    let empty = tokio::time::timeout(
+        HELD_LIST_BOUND,
         f.h.app
-            .tool_tasks_list(&caller, &json!({"scope":"needs_you","limit":0}))
-            .await?;
+            .tool_tasks_list(&caller, &json!({"scope":"needs_you","limit":0})),
+    )
+    .await
+    .map_err(|_| "a zero-sized page did not end")??;
     assert_eq!(
         empty["tasks"],
         json!([]),
         "a zero-sized page visits no rows"
     );
     let args = serde_json::json!({"scope":"needs_you","limit":1});
-    let listing = tokio::select! {
-        result = f.h.app.tool_tasks_list(&caller, &args) => result?,
-        () = f.h.github.checks_entered.notified() => return Err("read a later parked PR after the first page was filled".into()),
-    };
+    let listing = tokio::time::timeout(HELD_LIST_BOUND, async {
+        tokio::select! {
+            result = f.h.app.tool_tasks_list(&caller, &args) => Ok(result?),
+            () = f.h.github.checks_entered.notified() => Err::<serde_json::Value, Box<dyn std::error::Error>>("read a later parked PR after the first page was filled".into()),
+        }
+    })
+    .await
+    .map_err(|_| "the first page did not end")??;
     assert_eq!(listing["tasks"][0]["task_id"], "decision-29");
     // The last slot of a nine-row page is in the second verification window.
     let args = json!({"scope":"needs_you","limit":9});
-    let listing = tokio::select! {
-        result = f.h.app.tool_tasks_list(&caller, &args) => result?,
-        () = f.h.github.checks_entered.notified() => return Err("read beyond the last slot of the second window".into()),
-    };
+    let listing = tokio::time::timeout(HELD_LIST_BOUND, async {
+        tokio::select! {
+            result = f.h.app.tool_tasks_list(&caller, &args) => Ok(result?),
+            () = f.h.github.checks_entered.notified() => Err::<serde_json::Value, Box<dyn std::error::Error>>("read beyond the last slot of the second window".into()),
+        }
+    })
+    .await
+    .map_err(|_| "the nine-row page did not end")??;
     let rows = listing["tasks"].as_array().ok_or("tasks")?;
     assert_eq!(rows.len(), 9);
     assert_eq!(rows[8]["task_id"], "decision-21");

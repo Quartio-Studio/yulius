@@ -409,14 +409,14 @@ impl App {
         {
             pr.conflicts = if task.status == yulius_domain::task::TaskStatus::Parked {
                 let (task, sandbox, pull_owned) = (task.clone(), sandbox.clone(), pull.clone());
-                tokio::time::timeout_at(
+                crate::sandboxes::read_within(
+                    &*self.deps.clock,
                     self.status_deadline(),
                     self.verification_git(PrVerification::Display, move |app| async move {
                         Ok(app.pull_conflicts(&task, &sandbox, &pull_owned).await)
                     }),
                 )
                 .await
-                .ok()
                 .and_then(Result::ok)
                 .unwrap_or(pull.mergeable == Some(false))
             } else {

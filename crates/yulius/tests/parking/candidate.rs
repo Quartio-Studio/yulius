@@ -186,6 +186,19 @@ fn a_replacement_merge_is_refused_while_the_reader_settles_a_close() -> TestResu
             matches!(&request, Err(yulius_app::error::AppError::Conflict(_))),
             "merge while the reader owns Close: {request:?}"
         );
+        // The released close settles on its own; the shared cleanup's stop would meet it
+        // half-way and be refused as a closed task (#1591).
+        crate::support::eventually(
+            "the released close to settle",
+            Duration::from_secs(15),
+            || async {
+                super::status_of(app, &id)
+                    .await
+                    .0
+                    .is_some_and(|state| state.is_resting())
+            },
+        )
+        .await?;
         Ok(())
     })
 }
@@ -478,7 +491,12 @@ fn a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second() -> T
                 )),
             })
             .await?;
-        // The watch observes the moved base, so only the arm below can hold the successor.
+        // The watch observes the moved base, so only the arm below can hold the successor. It
+        // also tells the owner about its green head; the restored server hears no hook of the
+        // reattached agent, so once the session watcher reads that news' turn the owner reads
+        // Working for good and is not done (#1591). Hold the watcher there until the rule is
+        // decided: the order is fixed by the hold, not by load.
+        let (_, news_turn) = super::pause_watch_or_queue(super::Point::UserTurnRead, &id);
         let told = app.watch_prs(&WatchBounds::default()).await;
         let file = data.join(yulius_app::agent_wait::ARMED_MERGES_FILE);
         let arm = replacement_request(&owner)?;
@@ -497,11 +515,9 @@ fn a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second() -> T
         );
         std::fs::write(data.join(yulius_app::agent_wait::ARMED_MERGES_FILE), b"[]")?;
         app.advance_rule_chains(&owner.sandbox_id).await;
-        assert_ne!(
-            super::status_of(app, &peer).await.0,
-            Some(TaskStatus::Chained),
-            "{told:?}"
-        );
+        let started = super::status_of(app, &peer).await.0;
+        news_turn.notify_one();
+        assert_ne!(started, Some(TaskStatus::Chained), "{told:?}");
         app.stop_task_now(&peer).await?;
         Ok(())
     })
@@ -1108,7 +1124,9 @@ fn a_park_whose_session_has_not_ended_is_reported_as_begun() -> TestResult {
         );
         super::parked(app, &id).await?;
         app.stop_task_now(&id).await?;
-        let idle = super::parked_within(app, &id, Duration::from_millis(200)).await;
+        // Long enough for the status reads of a starved runtime (#1591): the helper says "not
+        // running" only after a whole look.
+        let idle = super::parked_within(app, &id, Duration::from_secs(2)).await;
         let failure = idle
             .err()
             .ok_or("a stopped task counted as parked")?
