@@ -72,6 +72,17 @@ async fn fixture_with_read_budget(
     agent: Agent,
     read_budget_ms: u64,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
+    fixture_with_read_clock(workflow, tweak, agent, read_budget_ms, None).await
+}
+
+/// [`fixture_with_read_budget`] whose parked reads run on `reads` (SPEC-687).
+async fn fixture_with_read_clock(
+    workflow: Option<(&str, bool)>,
+    tweak: impl FnOnce(&mut TaskRecord),
+    agent: Agent,
+    read_budget_ms: u64,
+    reads: Option<Arc<support::HeldReadClock>>,
+) -> Result<Fixture, Box<dyn std::error::Error>> {
     let h = support::harness_with(support::HarnessOptions {
         git: Some(Arc::new(support::confined_git())),
         // The fixtures seed a live attempt: the host only reattaches it, starting no CLI.
@@ -96,6 +107,7 @@ async fn fixture_with_read_budget(
         configure: Some(Box::new(move |config| {
             config.parked_pr_read_ms = read_budget_ms
         })),
+        read_clock: reads,
         ..Default::default()
     })?;
     let repo = tempfile::tempdir()?;
@@ -6199,13 +6211,28 @@ async fn a_parked_external_pr_keeps_its_identity_when_the_app_has_no_installatio
     Ok(())
 }
 
+/// Runs `list` with the parked reads on `reads`: once the held PR's read is the only one still
+/// waiting, its deadline passes, never before (SPEC-687 PLD-003). So a starved runtime cannot cut
+/// off the healthy reads, and a fixture whose other reads never end fails at a bound.
+async fn past_the_held_read<T>(
+    reads: &support::HeldReadClock,
+    list: impl std::future::Future<Output = T>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    let both = async { tokio::join!(list, reads.pass_when_waiting(1)).0 };
+    tokio::time::timeout(std::time::Duration::from_secs(30), both)
+        .await
+        .map_err(|_| "the held PR's read was not the only parked read waiting within 30 s".into())
+}
+
 #[tokio::test]
 async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() -> TestResult {
     use yulius_app::ports::github::ChecksState;
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let f = fixture().await?;
+    let reads = support::HeldReadClock::new();
+    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone()))
+        .await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -6273,10 +6300,13 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
     f.h.app.git_overview(&owner, f.sandbox.as_str()).await?;
     f.h.github.set_checks("abc123", ChecksState::Success);
     let hold = f.h.github.hold_checks_for("slow-head")?;
-    let rows =
-        f.h.app
-            .list_tasks(&owner, f.sandbox.as_str(), false)
-            .await?;
+    let rows = past_the_held_read(
+        &reads,
+        f.h.app.list_tasks(&owner, f.sandbox.as_str(), false),
+    )
+    .await??;
+    // The held PR's batch had half of the budget; the healthy PR's batch has the rest.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(5));
     assert_eq!(
         rows.get(7).map(|row| row.id.as_str()),
         Some(slow_id.as_str())
@@ -6298,14 +6328,13 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
         Some(true)
     );
     let project = f.h.store.sandbox(&f.sandbox).await?.ok_or("project")?;
-    assert_eq!(
+    let view = past_the_held_read(
+        &reads,
         f.h.app
-            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write)
-            .await?
-            .counts
-            .needs_attention,
-        1
-    );
+            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write),
+    )
+    .await??;
+    assert_eq!(view.counts.needs_attention, 1);
     f.h.github.release_checks(&hold);
     Ok(())
 }
@@ -7203,7 +7232,9 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let f = fixture_with_read_budget(None, |_| {}, Agent::ClaudeCode, 3_000).await?;
+    let reads = support::HeldReadClock::new();
+    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone()))
+        .await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -7265,10 +7296,13 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     f.h.app.git_overview(&owner, f.sandbox.as_str()).await?;
     f.h.github.set_checks("abc123", ChecksState::Success);
     let hold = f.h.github.hold_checks_for("slow-head")?;
-    let rows =
-        f.h.app
-            .list_tasks(&owner, f.sandbox.as_str(), false)
-            .await?;
+    let rows = past_the_held_read(
+        &reads,
+        f.h.app.list_tasks(&owner, f.sandbox.as_str(), false),
+    )
+    .await??;
+    // Both parked PRs share one batch, which has the whole budget.
+    assert_eq!(reads.elapsed(), std::time::Duration::from_secs(3));
     assert_eq!(
         rows.get(6).map(|row| row.id.as_str()),
         Some(slow_id.as_str())
@@ -7290,14 +7324,13 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         Some(true)
     );
     let project = f.h.store.sandbox(&f.sandbox).await?.ok_or("project")?;
-    assert_eq!(
+    let view = past_the_held_read(
+        &reads,
         f.h.app
-            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write)
-            .await?
-            .counts
-            .needs_attention,
-        1
-    );
+            .sandbox_view(&project, yulius_domain::permission::AccessLevel::Write),
+    )
+    .await??;
+    assert_eq!(view.counts.needs_attention, 1);
     // MCP all orders by activity. Seven other rows and the slow PR precede
     // the healthy PR at the boundary of the second batch.
     f.h.store
@@ -7308,10 +7341,12 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         )
         .await?;
     let caller = crate::support::task_message::superagent(&f.sandbox, &slow.created_by, "admin");
-    let all =
+    let all = past_the_held_read(
+        &reads,
         f.h.app
-            .tool_tasks_list(&caller, &json!({"scope":"all","limit":9}))
-            .await?;
+            .tool_tasks_list(&caller, &json!({"scope":"all","limit":9})),
+    )
+    .await??;
     let rows = all["tasks"].as_array().ok_or("rows")?;
     assert!(
         rows[..8]
@@ -7325,10 +7360,12 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     f.h.store
         .set_activity(&f.task, Some(Activity::Waiting), Timestamp(now.0 + 2))
         .await?;
-    let listing =
+    let listing = past_the_held_read(
+        &reads,
         f.h.app
-            .tool_tasks_list(&caller, &serde_json::json!({"scope":"needs_you","limit":1}))
-            .await?;
+            .tool_tasks_list(&caller, &serde_json::json!({"scope":"needs_you","limit":1})),
+    )
+    .await??;
     assert_eq!(listing["tasks"].as_array().ok_or("tasks")?.len(), 1);
     assert_eq!(listing["tasks"][0]["task_id"], slow_id.as_str());
     // Ten newer local decisions qualify before the held PR is reached.
