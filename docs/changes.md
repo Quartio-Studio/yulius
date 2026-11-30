@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-11-30
+
+- The Superagent's `ci_run` (and the remote MCP's) reads a large run: job by job, its state and exit code, and under a failed job its failing tests and the end of its output, without the passed jobs' output; with `job` (a name or id, `yulius ci run <id> --job <name>`) it shows one job's output end. A run whose first job kept a long log no longer hides why a later job failed.
+
 ## 2026-11-28
 
 - A message typed into a task after its run was replaced reaches the new run, never the old one whose terminal host still answered.
