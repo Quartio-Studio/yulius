@@ -1512,6 +1512,13 @@ mod real {
         a_cut_off_reviewer(false, b"/reviewer-limit yulius-reviewer\r")
     }
 
+    /// REV-007's note reaches the session although the Stop that decided it set the task, which
+    /// has nothing open, Waiting before its first try (SPEC-685, #1809).
+    #[test]
+    fn a_cut_off_reviewers_opus_note_reaches_a_task_the_stop_set_waiting() -> TestResult {
+        a_cut_off_reviewer_held(false, b"/reviewer-limit yulius-reviewer\r", true)
+    }
+
     /// A reviewer refused at its first request, before any answer of
     /// it is read, meets its round's model's limit, not the session's.
     #[test]
@@ -1715,6 +1722,16 @@ mod real {
     /// The RLM-002 tests: the second subscription runs Fable or does not; `command` cuts the
     /// reviewer off while the session is idle or inside a turn.
     fn a_cut_off_reviewer(second_runs_fable: bool, command: &'static [u8]) -> TestResult {
+        a_cut_off_reviewer_held(second_runs_fable, command, false)
+    }
+
+    /// [`a_cut_off_reviewer`]; with `hold_note` the Opus note's typing waits until the Stop of
+    /// the turn that decided it set the task Waiting (SPEC-685).
+    fn a_cut_off_reviewer_held(
+        second_runs_fable: bool,
+        command: &'static [u8],
+        hold_note: bool,
+    ) -> TestResult {
         let fake =
             locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
         let (_dir, data) = temp()?;
@@ -1778,8 +1795,31 @@ mod real {
             }
             // The turn Claude Code starts with the reviewer's failed task notification; its
             // Stop hook makes the move (an in-turn cut-off ends its own turn).
+            let held = hold_note.then(|| {
+                crate::support::hold_point(yulius_app::race::Point::ReviewerNoteTyping, id.as_str())
+            });
             if !command.starts_with(b"/reviewer-limit-turn ") {
                 app.send_input(&id, b"carry on\r").await?;
+            }
+            if let Some((at, go)) = held {
+                // The note was decided in the Stop hook, which has not ended the turn yet.
+                crate::support::point_reached(at).await?;
+                let activity = app
+                    .deps
+                    .store
+                    .task(&id)
+                    .await?
+                    .and_then(|task| task.activity);
+                assert_eq!(activity, Some(yulius_domain::task::Activity::Working));
+                eventually("the Stop's Waiting", Duration::from_secs(30), || async {
+                    app.deps.store.task(&id).await.is_ok_and(|task| {
+                        task.is_some_and(|task| {
+                            task.activity == Some(yulius_domain::task::Activity::Waiting)
+                        })
+                    })
+                })
+                .await?;
+                go.send(())?;
             }
             if !second_runs_fable {
                 // Nowhere to move: the session stays and is told the round runs on Opus.

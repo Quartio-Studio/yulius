@@ -660,6 +660,10 @@ impl App {
             // The session may not take typed text yet (a person's draft, text typed moments
             // ago): it is told once it does, within a bound.
             for attempt in 1..=NOWHERE_TRIES {
+                crate::race::reached(
+                    crate::race::Point::ReviewerNoteTyping,
+                    std::path::Path::new(task.id.as_str()),
+                );
                 match app
                     .type_into_session(
                         &task,
