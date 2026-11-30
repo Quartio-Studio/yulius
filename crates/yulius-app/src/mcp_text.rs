@@ -3,9 +3,9 @@
 //!
 //! The text says what changed and what is next and carries what the agent acts on: numbers,
 //! states, reasons and the ids it passes back. Bulky detail stays behind an explicit request
-//! (`steps_get` for the whole plan, `ci_status` with `run_id` and `job` for a job's output). A
-//! tool without its own rendering is printed as an outline of its record. A record whose shape
-//! a rendering does not recognise is printed as an outline too, so nothing is lost.
+//! (`steps_get` for the whole plan, `ci_status` or `ci_run` with `run_id` and `job` for a job's
+//! output). A tool without its own rendering is printed as an outline of its record. A record
+//! whose shape a rendering does not recognise is printed as an outline too, so nothing is lost.
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -24,7 +24,10 @@ pub fn render(tool: &str, args: &Value, value: &Value) -> String {
         "steps_set" => plan_record(value).map(|record| plan(&record, true)),
         "steps_get" => plan_record(value).map(|record| plan(&record, false)),
         "step_update" => plan_record(value).and_then(|record| step_update(&record)),
-        "ci_status" if arg(args, "run_id").is_some() => ci_run(value, arg(args, "job")),
+        "ci_status" if arg(args, "run_id").is_some() => ci_run(value, arg(args, "job"), tool),
+        // The person's ci_run (the Superagent, the remote MCP): the same failure-first text
+        // (SPEC-686).
+        "ci_run" => ci_run(value, arg(args, "job"), tool),
         "ci_status" => ci_status(value),
         "ci_rerun" => run_head(value).map(|head| {
             let mut out = format!("Queued again: {head}\n");
@@ -578,11 +581,12 @@ fn ci_status(value: &Value) -> Option<String> {
     Some(out)
 }
 
-/// `ci_status` with `run_id`: the run, each job's state and, for the jobs that failed, errored or
+/// `ci_status` with `run_id`, and the person's `ci_run` (`tool`, which the hints name): the run,
+/// each job's state and, for the jobs that failed, errored or
 /// were skipped (or the job asked for by `job` whatever its state), its failing tests' output
 /// kept from all of its output, then the end of its output. A failed run also shows the partial
 /// failure blocks retained by siblings stopped by fail-fast.
-fn ci_run(value: &Value, wanted: Option<&str>) -> Option<String> {
+fn ci_run(value: &Value, wanted: Option<&str>, tool: &str) -> Option<String> {
     let jobs = value.get("jobs")?.as_array()?;
     let reason = text(value, "reason");
     let mut out = format!("Run {}\n", run_head(value)?);
@@ -651,7 +655,7 @@ fn ci_run(value: &Value, wanted: Option<&str>) -> Option<String> {
                 push_line(
                     &mut out,
                     &format!(
-                        "  {label} of {}: not shown here; ci_status with this run_id and job set to its name.",
+                        "  {label} of {}: not shown here; {tool} with this run_id and job set to its name.",
                         job_name(job)
                     ),
                 );
@@ -679,7 +683,7 @@ fn ci_run(value: &Value, wanted: Option<&str>) -> Option<String> {
     if hidden {
         push_line(
             &mut out,
-            "Another job's output: ci_status with this run_id and job set to its name.",
+            &format!("Another job's output: {tool} with this run_id and job set to its name."),
         );
     }
     Some(out)
@@ -1683,6 +1687,39 @@ mod tests {
             text.contains("This run has no job named \"lint\"; its jobs: quality, e2e."),
             "{text}"
         );
+
+        // SPEC-686 CRJ-002 to CRJ-004: the person's ci_run (the Superagent's, the remote MCP's)
+        // says the same, failures first, and its hint names ci_run; a job by name or by id.
+        let args = json!({"run_id": "89154695-bd84-4359-8fdc-8c72fcbb6f38"});
+        let by_status = render("ci_status", &args, &value);
+        let by_run = render("ci_run", &args, &value);
+        assert_eq!(
+            by_run,
+            by_status.replace(
+                "Another job's output: ci_status",
+                "Another job's output: ci_run"
+            ),
+            "{by_run}"
+        );
+        assert!(
+            by_run.ends_with(
+                "Another job's output: ci_run with this run_id and job set to its name."
+            ),
+            "{by_run}"
+        );
+        for wanted in ["e2e", "e2e-id"] {
+            let args = json!({"run_id": "89154695-bd84-4359-8fdc-8c72fcbb6f38", "job": wanted});
+            let text = render("ci_run", &args, &value);
+            assert!(text.contains("  $ scripts/e2e --all\n"), "{wanted}: {text}");
+            assert!(text.contains("PASS a\nPASS b"), "{wanted}: {text}");
+            assert!(!text.contains("1 test failed"), "{wanted}: {text}");
+        }
+        let args = json!({"run_id": "89154695-bd84-4359-8fdc-8c72fcbb6f38", "job": "lint"});
+        let text = render("ci_run", &args, &value);
+        assert!(
+            text.contains("This run has no job named \"lint\"; its jobs: quality, e2e."),
+            "{text}"
+        );
         Ok(())
     }
 
@@ -1742,6 +1779,12 @@ mod tests {
         );
         let text = render("ci_status", &json!({"run_id": "r3", "job": "two"}), &value);
         assert!(text.contains("FAIL [ 1.0s] two"), "{text}");
+        // The person's ci_run names itself (SPEC-686 CRJ-004).
+        let text = render("ci_run", &json!({"run_id": "r3"}), &value);
+        assert!(
+            text.contains("  Failing tests of two: not shown here; ci_run with this run_id and job set to its name."),
+            "{text}"
+        );
         Ok(())
     }
 

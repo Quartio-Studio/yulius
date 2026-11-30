@@ -231,7 +231,8 @@ impl App {
         input: &HookInput,
         sent_ms: Option<i64>,
     ) -> AppResult<HookReply> {
-        // Claude Code's and Codex's hooks (SPEC-503 CDX-007); each from a run of its own harness.
+        // Claude Code's, Codex's and Antigravity's hooks (SPEC-503 CDX-007); each from a run of its
+        // own harness.
         let Ok(harness) = yulius_domain::harness::Harness::parse(harness) else {
             return Err(AppError::NotFound);
         };

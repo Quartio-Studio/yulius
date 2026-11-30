@@ -10,7 +10,8 @@ Node at runtime (SPEC-002 ADR-01).
 
 ## Run
 
-Node 24.8+ (`.node-version` pins the version CI uses) and Python 3:
+Node 22.22.3+ or 24.8+ (`package.json` `engines`; `.node-version` is for local version managers,
+Yulius CI runs the sandbox's Node) and Python 3:
 
 ```sh
 cd e2e

@@ -65,12 +65,13 @@ one file's tests with `cargo nextest run -p yulius -E 'binary_id(yulius::main) &
 Test fixtures there hold no credential in a provider's shape: put one that needs it together
 from the prefix and a synthetic body (`concat!("sk_test_", "…")`); `fixture_hygiene` fails on
 a provider prefix followed by a token body ([ADR-0258](../decisions/0258-test-fixtures-hold-no-provider-shaped-credential-literal.md)).
-`scripts/dev ci` is the whole gate, which Yulius CI runs (ADR-0342).
+`scripts/dev ci` runs the whole Rust gate locally; Yulius CI runs the gates as the separate
+`[[ci.jobs]]` of [`yulius.toml`](../../yulius.toml) (ADR-0342).
 
 The web UI has end-to-end tests in [`e2e/`](../../e2e/README.md): flows, accessibility (axe-core)
-and page errors, run in a browser against the UI's mock mode. They need Node 24.8+ (test-only;
-the UI has no Node at runtime) and are not part of `scripts/dev ci`: Yulius CI runs them as its
-`e2e` job. Run them after UI changes:
+and page errors, run in a browser against the UI's mock mode. They need Node
+([version](../../e2e/README.md#run); test-only; the UI has no Node at runtime) and are not part of
+`scripts/dev ci`: Yulius CI runs them as its `e2e` job. Run them after UI changes:
 `cd e2e && npm ci --ignore-scripts && npx e2e run`.
 No provider login, database, Docker daemon or paid model call is part of ordinary CI.
 The gate runs the doctests of every library crate.

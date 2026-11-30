@@ -119,8 +119,8 @@ fn effort_property() -> Value {
 /// What the Yulius MCP tells a task's agent at `initialize`.
 const AGENT_INSTRUCTIONS: &str = "Yulius coordinates this project's tasks. Use tasks_list, task_get and sessions_search before starting: they show what the other tasks do (plan, PR, claims, screen), read-only, so never ask a person to relay it. Use steps_set/step_update to keep a plan of similar-effort steps that holds all the work you know of and whose progress arrives steadily.";
 
-/// The project tools every MCP of Yulius serves the same way ([`App::project_tool`]): a task's
-/// agent's, the Superagent's and the remote MCP's.
+/// The project tools a task's agent and the Superagent are served the same way
+/// ([`App::project_tool`]); the remote MCP serves them too, except `task_fork`.
 pub(crate) const PROJECT_TOOLS: &[&str] = &[
     "tasks_list",
     "task_get",
@@ -215,7 +215,7 @@ impl McpCaller {
 #[must_use]
 pub fn cockpit_tool_descriptors() -> Vec<ToolDescriptor> {
     // A task's agent has tools of its own under some of the person's names (`ci_rerun`,
-    // `cd_status`, `cd_deploy`, about its own work): the Superagent is served the person's.
+    // `cd_status`, `cd_deploy`, `cd_rollback`, about its own work): the Superagent is served the person's.
     tool_descriptors()
         .into_iter()
         .filter(|tool| crate::person_tools::action(&tool.name).is_none())
