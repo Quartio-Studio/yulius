@@ -1,6 +1,6 @@
 ---
 yulius-task: 7faec099-b265-4725-ad5e-8751df9f8c56
-status: in-progress
+status: done
 ---
 
 # SPEC-687: Parked-list slow-head tests wait on the deadline, not the wall clock
@@ -90,7 +90,7 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - [x] The stall check-in test waits for the diagnosis turn to close (dev's SPEC-684 kept)
 - [x] The compound done-rule test is stable under load
 - [x] Loaded runs pass and a broken fixture ends at its bound
-- [ ] Independent review approved
+- [x] Independent review approved
 
 ## Acceptance criteria
 
@@ -160,3 +160,5 @@ All runs on this sandbox (128 CPUs), `--test-threads 43`, busy loops pinned with
   - The `HeldReadClock` docs now say pending deadlines are counted, not reads, and that the caller bounds `pass_when_waiting`.
   - `a_park_whose_session_has_not_ended_is_reported_as_begun`: the reviewer saw it fail 2 of 15 rounds under load B, because a 200 ms bound ran out during the status reads. Its stopped-task look now has 2 s.
 - Limit: `parked_lists_share_one_budget_for_unreadable_pr_heads` keeps its real-time 4 s bound on purpose (the task brief keeps it as the real-clock check). The reviewer saw it fail 1 of 4 rounds of load A at 64 loops on one CPU, where each thread gets about 1.5% of a CPU, and pass 3 of 3 at 32 loops. A real-time bound cannot hold at any load.
+- After the review answers (`90a9e6438`): A 3 of 3 rounds and B 5 of 5 passed; 1090 tests of
+  agent_hooks, parking and yulius-app passed; `scripts/dev quick` and clippy clean.
