@@ -385,10 +385,10 @@ fn setup(spec_path: &Path) -> Result<Setup, String> {
     Ok((spec, runtime, proc))
 }
 
-/// Before each engine start: a sysfs of the sandbox's network at `sysfs`, read-only behind a
+/// Before each engine start: a fresh sysfs of the sandbox's network at `sysfs`, read-only on a
 /// read-write superblock ([`engine_sysfs`]; the engine's `/sys`: `runc` may mount a sysfs only
-/// where one is fully visible, and the host's carries the host's cgroup tree), and IPv4 forwarding in the sandbox's network, which
-/// containers' traffic crosses.
+/// where one is fully visible, and the host's carries the host's cgroup tree), and IPv4
+/// forwarding in the sandbox's network, which containers' traffic crosses.
 #[cfg(target_os = "linux")]
 fn prepare_engine(state: &Path, sysfs: &Path) -> Result<(), String> {
     use nix::mount::{MntFlags, mount, umount2};
@@ -421,17 +421,44 @@ enum SysfsCall {
 #[cfg(target_os = "linux")]
 type SysfsCalls<'a> = dyn FnMut(SysfsCall) -> nix::Result<()> + 'a;
 
-/// Mounts the engine's sysfs unless it is `mounted` already.
+/// Makes the engine's sysfs (#1765, ADR-0484): a new sysfs of the sandbox's network with a
+/// read-write superblock, behind a read-only mount point. An earlier start's sysfs is unmounted
+/// first (`mounted`).
+///
+/// For a container's new sysfs, the kernel wants a visible sysfs that is no less permissive, and
+/// it counts a read-only superblock as locked read-only. Only a read-write superblock lets `runc`
+/// mount a privileged container's read-write `/sys`. Mount points stay read-only: this one, the
+/// engine's `--ro-bind` and an ordinary container's `/sys`. A sysfs superblock belongs to the
+/// initial user namespace, so an earlier read-only one cannot be remounted read-write; it is
+/// replaced.
+///
+/// When the kernel refuses read-write (a holder that sees only a locked read-only sysfs), the
+/// engine keeps a read-only sysfs, and the returned warning says what is lost.
+///
+/// # Errors
+/// No sysfs could be mounted, or the mount point could not be made read-only.
 #[cfg(target_os = "linux")]
 fn engine_sysfs(mounted: bool, call: &mut SysfsCalls<'_>) -> Result<Option<String>, String> {
     use nix::mount::MsFlags as M;
-    if !mounted {
-        call(SysfsCall::Mount(
-            M::MS_RDONLY | M::MS_NOSUID | M::MS_NODEV | M::MS_NOEXEC,
+    let hardened = M::MS_NOSUID | M::MS_NODEV | M::MS_NOEXEC;
+    let read_only = SysfsCall::Remount(M::MS_REMOUNT | M::MS_BIND | M::MS_RDONLY | hardened);
+    let warning = if mounted && let Err(error) = call(SysfsCall::Detach) {
+        Some(format!(
+            "the engine keeps an earlier sysfs, so privileged containers may not mount sysfs: \
+             it cannot be unmounted ({error})"
         ))
-        .map_err(|e| format!("cannot mount the engine's sysfs: {e}"))?;
-    }
-    Ok(None)
+    } else if let Err(error) = call(SysfsCall::Mount(hardened)) {
+        call(SysfsCall::Mount(M::MS_RDONLY | hardened))
+            .map_err(|e| format!("cannot mount the engine's sysfs: {e}"))?;
+        Some(format!(
+            "the engine's sysfs is read-only, so privileged containers cannot mount sysfs: \
+             the kernel refused it read-write ({error})"
+        ))
+    } else {
+        None
+    };
+    call(read_only).map_err(|e| format!("cannot make the engine's sysfs read-only: {e}"))?;
+    Ok(warning)
 }
 
 #[cfg(not(target_os = "linux"))]

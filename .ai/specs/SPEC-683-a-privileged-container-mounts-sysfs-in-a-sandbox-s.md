@@ -62,8 +62,8 @@ permitted`. This fixes GitHub issue #1765.
 ## Plan
 
 - [x] Root cause reproduced on an Ubuntu 26.04 guest and in a production sandbox
-- [ ] Unit test of the engine's sysfs mounts, failing first
-- [ ] The holder mounts the engine's sysfs read-write behind a read-only mount point
+- [x] Unit test of the engine's sysfs mounts, failing first
+- [x] The holder mounts the engine's sysfs read-write behind a read-only mount point
 - [ ] isolation_docker passes on the Ubuntu 26.04 guest, with an upgraded holder too
 - [ ] ADR-0484, ADR-0151 and changes say why the superblock is read-write
 - [ ] Independent review approved
