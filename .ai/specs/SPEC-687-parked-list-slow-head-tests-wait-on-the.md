@@ -33,10 +33,13 @@ row order or Needs you classification regress. A broken fixture still ends withi
   auto-advances to the deadline, cutting the healthy reads off at once.
 - Watcher tests reproduced under load (8 CPUs, 32 busy loops, 43 test threads):
   `a_later_stall_reports_the_singleton_status_without_retyping_its_diagnosis` (6 of 9 rounds)
-  waited for the diagnosis's echo on screen and the task reading Waiting, but the fake agent
-  echoes before the transcript watcher reads that turn (probed: no turn closed since the spawn),
-  so the stall pass saw the turn begin between its facts and its typing and refused it as "no
-  longer due", rightly. `a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second`
+  waited for the diagnosis's echo on screen and the task reading Waiting. Waiting was the
+  activity from before the diagnosis: the fake agent echoes before the session watcher reads
+  that turn, and the reattached agent's hooks name the first (stopped) server, so once the
+  watcher reads the answer the owner reads Working for good (as `candidate.rs` already notes
+  for a sibling test). Probed: unloaded, the stall pass ran before the watcher read the turn and
+  passed by being early; loaded, the watcher read it first, the pass met the turn beginning
+  ("no longer due") and every later pass met an owner still Working, with no hook arriving. `a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second`
   (1 of 9) checked the rule while the owner's turn for the watch's news still ran.
   `a_replacement_merge_is_refused_while_the_reader_settles_a_close` (1 of 9) failed in the shared
   `with_idle_candidate` cleanup: it read the status, then stopped a task whose released close
@@ -68,9 +71,10 @@ row order or Needs you classification regress. A broken fixture still ends withi
   (half of 10 s; all of 3 s). Each such list has a real-time bound of 30 s, so a fixture whose
   healthy read never ends fails with a message instead of hanging.
 
-- **PLD-004 The watcher tests wait for what they assume.** The stall test passes the watch
-  again until the session is idle, keeping everything typed (one check-in, no repeated
-  diagnosis); the compound rule test advances the rules again until the successor starts; the
+- **PLD-004 The watcher tests wait for what they assume.** The stall test waits, as its sibling
+  does, for the answer to be read (Working) and read to its end (two transcript rounds), sets
+  the owner at rest as the lost Stop hook would, waits a round, then types the stall check-in in
+  one pass (one check-in, no repeated diagnosis); the compound rule test advances the rules again until the successor starts; the
   shared cleanup fails a refused stop only when the task is still not at rest.
 
 ## Plan
@@ -79,9 +83,9 @@ row order or Needs you classification regress. A broken fixture still ends withi
 - [x] Parked reads measure their budget on the injected clock's read time
 - [x] The harness offers a held read clock a test moves past a held read's deadline
 - [x] Both slow-head tests cut the held read off on the held clock
-- [ ] The stall check-in test waits for the diagnosis turn to close
-- [ ] The compound done-rule test is stable under load
-- [ ] Loaded runs pass and a broken fixture ends at its bound
+- [x] The stall check-in test waits for the diagnosis turn to close
+- [x] The compound done-rule test is stable under load
+- [x] Loaded runs pass and a broken fixture ends at its bound
 - [ ] Independent review approved
 
 ## Acceptance criteria
