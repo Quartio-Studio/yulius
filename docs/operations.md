@@ -849,7 +849,9 @@ The key is managed like the Jev key (setup's step after Jev, or Settings → Ins
    [the App after the public URL changes](#the-app-after-the-public-url-changes)).
 4. User menu → Administration → Users: admit GitHub logins; they sign in with GitHub, and their
    repository access mirrors GitHub (read / write / admin). The superadmin sees every sandbox with
-   admin access without GitHub; merging or releasing as a person needs GitHub sign-in.
+   admin access without GitHub, and merges, releases and deploys production through the GitHub App
+   (audited so; a protected production branch refuses it: [CD on this
+   machine](#cd-on-this-machine)).
 5. User menu → Administration → Subscriptions: add Claude subscriptions (Claude's own sign-in in a
    browser terminal); they form one pool, and the capacity panel says when to add more. After buying
    credits for a "Limit reached" one, press **Refresh**. **Do this before importing**: without a
@@ -1047,7 +1049,9 @@ days, 50 per environment, and each environment's last passed run always.
   mounted). Without `dockerd` in the base, run `sudo yulius host setup`.
 - **SSH.** Runs reach Internet hosts (port 22 too), not host loopback; pin keys in the project
   (`StrictHostKeyChecking=yes`, own `UserKnownHostsFile`). `YULIUS_SANDBOX_EGRESS=none`: no network.
-- **Production.** Only an administrator deploys it, on the CD page, typing the project's slug. With
+- **Production.** Only an administrator deploys it, on the CD page, typing the project's slug. A
+  deploy that lacks only its rollback drill may deploy dev at that commit first
+  ([product](product.md#cd-staging-and-production), ADR-0282). With
   `promote = true` it first promotes under that person's GitHub identity; the superadmin, who has
   none, promotes through the GitHub App, and the run says so. The ruleset that keeps agents off the
   production branch keeps the App out too (never add the App to its bypass list: agents' tokens are
@@ -1175,8 +1179,10 @@ yulius secrets import --to agent                           # type each name and 
 - **Review.** Every name is listed as `new`, `exists` (skipped; nothing is overwritten) or skipped
   with the reason (agent names are `[A-Z][A-Z0-9_]*`, values at least 8 characters on one line; a
   PEM or OpenSSH key is kept as a key file). Values that are ordinary text (`production`, a region,
-  a host name, a URL without credentials, …) are skipped. Nothing is sent until `yes` is typed,
-  except with `--yes` and the `operate` token of `yulius remote login`.
+  a host name, a URL without credentials, …) go to the project's variables for one project's agent
+  secrets (`--no-vars` keeps them out and checks them as secrets) and are skipped otherwise. Nothing
+  is sent until `yes` is typed, except with `--yes` and the `operate` token of
+  `yulius remote login`.
 - **Options.** `--from-file NAME=PATH` imports a whole file as one secret; `--env-files` creates
   agent secrets allowed into `.env` files ([remote-control.md](remote-control.md#secrets));
   `--sandbox` names the target (else the checkout's GitHub repository); `--instance` makes team
@@ -1354,9 +1360,10 @@ signal. After a SIGKILL thaw by hand: `sudo systemctl thaw yulius-sandboxes.serv
 `--move` keeps the old instance frozen and disables its unit, so it never runs beside the new one;
 undo with `sudo systemctl thaw yulius.service yulius-sandboxes.service && sudo systemctl enable
 yulius.service`. Left out (the new host makes its own): `system/`, `runtime/`, `update/`,
-`claude-code/`, `yulius.db-shm`, sockets, FIFOs and `.yulius-limits-adapt`. Refused (exit 2, nothing
-frozen) while the update helper runs, from a Yulius terminal, or while the service is stopped but its
-agents run. `--service` and `--update-service` name other units.
+`migrate/`, `claude-code/`, `codex-cli/`, `antigravity-cli/`, `lost+found`, `yulius.db-shm`,
+sockets, FIFOs and `.yulius-limits-adapt`. Refused (exit 2, nothing frozen) while the update helper
+runs, from a Yulius terminal, or while the service is stopped but its agents run. `--service` and
+`--update-service` name other units.
 
 **Import** (the same or a newer `yulius` installed, §2, before `host setup`) refuses (exit 2, nothing
 written) a newer database schema, a copy from another path than `--data-dir` (default
@@ -1733,7 +1740,7 @@ UMask=0022
 
 | Setting (flag / environment) | Default | Meaning |
 | --- | --- | --- |
-| `--migrate-state-dir` / `YULIUS_MIGRATE_STATE` (server and helper) | `/var/lib/yulius-migrate` | Where the helper and the command report, and where a move to this host left its checklist. |
+| `--migrate-state-dir` (server), `--state-dir` (helper, `yulius instance migrate`) / `YULIUS_MIGRATE_STATE` (server and helper) | `/var/lib/yulius-migrate` | Where the helper and the command report, and where a move to this host left its checklist. |
 | `YULIUS_MIGRATE_TARGETS` (helper's unit) | unset | The only hosts a request may name, separated by commas; unset or empty: any host. |
 | `YULIUS_MIGRATE_SERVICE`, `YULIUS_MIGRATE_UPDATE_SERVICE` (helper's unit) | `yulius.service`, `yulius-update.service` | The server's unit and the update helper's, as the command takes them. |
 

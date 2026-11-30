@@ -219,9 +219,10 @@ login.
 
 ### ☐ 7. 👤 Write your first task 🎉
 
-Open the project, type what you want in plain words and start it. Follow its plan, terminal and
-pull request in the task view; answer when it asks you something. When CI is green it merges
-into `dev` by itself. Promoting `dev` to `main` (production) is always a person's decision.
+Open the project, type what you want in plain words and start it. Follow its plan, terminal and pull
+request in the task view; answer when it asks you something. When CI is green it merges into `dev`
+by itself. Deploying production is always a person's decision, and so is promoting `dev` to `main`
+unless the project's delivery profile promotes by itself (`auto_promote`).
 
 ## Words you will meet
 

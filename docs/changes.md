@@ -16,6 +16,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-11-27
 
+- A message typed into a task after its run was replaced reaches the new run, never the old one whose terminal host still answered.
 - The Security scan card reads `.config/vidoc.toml` as the scanner does: a file the scan refuses (a byte-order mark, a TOML 1.1 escape) shows as unreadable, not as on or off.
 - A branch moved straight to a pull request's head whose run skipped jobs (by their `paths`, or an after-merge full suite) gets a CI run of its own that runs every job.
 - A watch's write past its file-size bound is refused ("File too large") instead of killing the writer, the same on every host.
@@ -204,13 +205,3 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 - `[docs] changes` may name a folder of change notes, one new file per change, so parallel pull requests no longer collide on one log.
 - "Review changes" appears only when the task's worktree exists, and the Changes tile says "No worktree yet" or "Worktree gone".
-
-## 2026-10-31
-
-- Sandbox admins and superadmins can switch Vidoc security scans off and on without removing the key.
-- A Yulius restart is invisible to a task's session, and one busy run no longer locks the egress proxy for its sandbox.
-
-## 2026-10-30
-
-- Leftover processes no longer pile up in a sandbox, and the Superagent's commands keep running while Yulius restarts.
-- `reference_repo` refuses repositories over 1 GiB instead of filling the server's disk.

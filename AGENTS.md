@@ -60,8 +60,8 @@ python3 scripts/bootstrap.py
 scripts/dev quick
 ```
 
-The other gates are `scripts/dev doctor`, `check`, `lint`, `macos`, `test`, `deps`, `ci`, `checks`
-and `security` ([Development](docs/engineering/development.md)).
+The other gates are `scripts/dev doctor`, `quality`, `check`, `fmt`, `lint`, `macos`, `docs`,
+`test`, `deps`, `ci`, `checks` and `security` ([Development](docs/engineering/development.md)).
 
 - Before each commit you publish: `scripts/dev quick` (the repository contracts and
   `cargo fmt --check`, about 20 s); `ci` and `checks` run it first.
@@ -70,7 +70,7 @@ and `security` ([Development](docs/engineering/development.md)).
 - Mutation checks are by hand (bundled skill `test-driven-development`); `scripts/dev mutants` only
   when a request asks for it by name ([Mutation testing](docs/engineering/development.md#mutation-testing)).
 - Web UI changes: also run the end-to-end suite, `cd e2e && npm ci --ignore-scripts && npx e2e run`
-  (Node 24.8+, test-only; see [e2e/README.md](e2e/README.md)).
+  (Node, test-only; version and setup in [e2e/README.md](e2e/README.md)).
 - `scripts/dev` selects the pinned Rust even if Homebrew Cargo is first in PATH; on the instance,
   `scripts/dev` and `scripts/cargo` share compiled Rust across this sandbox's worktrees and CI
   lanes. `scripts/cargo --scratch-target <cargo arguments>` builds in a disposable target.

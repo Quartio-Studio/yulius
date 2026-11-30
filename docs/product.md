@@ -380,8 +380,9 @@ compares tasks, run times and tokens per harness.
   sends nothing before `yes`; plain values go to project variables (`yulius vars`).
 - Inside a session, agents use `yulius wait`, `yulius run`, `yulius tool`, `yulius remove` and
   `yulius security-scan`. Claude Code's own bypass-mode safety questions about a Bash command in a
-  contained task (such as "dangerous removal") are answered without a person, unless the person's
-  Claude settings hold a Bash ask rule (SPEC-596, SPEC-680).
+  contained task (such as "dangerous removal") are answered without a person, unless a Claude
+  settings file the run reads (user, project or managed) holds a Bash ask rule or cannot be read
+  (SPEC-596, [ADR-0483](decisions/0483-contained-claude-runs-answer-their-removal-checks-yes.md)).
 
 ## Principles
 
