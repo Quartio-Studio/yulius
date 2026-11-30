@@ -3836,9 +3836,9 @@ async fn check_recorded_decision(
     if prior_notice {
         Box::pin(check_changed_owner_inputs(data, id, head, &cold, &remote)).await?;
     }
-    // The stall case holds the session watcher once it started the diagnosis turn (#1808).
+    // The stall case holds the session watcher once it read the diagnosis turn's prompt (#1808).
     let diagnosis_turn = matches!(case, ColdCandidate::Stall)
-        .then(|| super::pause_watch_or_queue(super::Point::UserTurnStarted, id));
+        .then(|| super::pause_watch_or_queue(super::Point::UserTurnRead, id));
     let notices = Box::pin(cold.watch_prs(&bounds)).await;
     let repeated = Box::pin(cold.watch_prs(&bounds)).await;
     if matches!(case, ColdCandidate::OlderOrdinaryFailure) {
@@ -3852,35 +3852,21 @@ async fn check_recorded_decision(
         return Ok(());
     }
     if matches!(case, ColdCandidate::Stall) {
-        // A later stall check-in requires an idle turn. The first watch returns once its
-        // diagnosis is typed, before the real PTY agent necessarily finishes answering it.
-        // The session watcher reads that turn on its next round and keeps it in progress until
-        // it reads its end, while the task still shows the Waiting from before it (#1808): held
-        // there, the wait is not met.
-        let (started, release) = diagnosis_turn.ok_or("diagnosis turn hold")?;
-        tokio::time::timeout(Duration::from_secs(10), started.notified()).await?;
-        let answered = || async {
-            super::screen(&cold, id).contains("ECHO: Yulius, about your pull request #1481")
-                && super::status_of(&cold, id).await.1
-                    == Some(yulius_domain::task::Activity::Waiting)
-        };
+        // A later stall check-in requires an idle agent: `decide` reads a turn in progress, and
+        // the notice's admission the task's stored Working, as the agent working. The first
+        // watch returns once its diagnosis is typed; the session watcher reads that turn on its
+        // next round, keeps it in progress until it reads its end, and leaves the task Working
+        // (the restored server listens on a new port, so no hook of the reattached agent
+        // settles it). A pass that raced that round typed nothing (#1808): this one runs once
+        // the agent answered, while the watcher holds the turn's prompt read but not applied.
+        let (read, release) = diagnosis_turn.ok_or("diagnosis turn hold")?;
+        tokio::time::timeout(Duration::from_secs(10), read.notified()).await?;
         crate::support::eventually(
-            "the candidate diagnosis to be echoed",
-            Duration::from_secs(30),
+            "the candidate diagnosis to be answered",
+            Duration::from_secs(10),
             || async {
                 super::screen(&cold, id).contains("ECHO: Yulius, about your pull request #1481")
             },
-        )
-        .await?;
-        assert!(
-            !answered().await,
-            "the wait passed while the watcher holds the diagnosis turn open"
-        );
-        release.notify_one();
-        crate::support::eventually(
-            "the candidate diagnosis to be answered",
-            Duration::from_secs(30),
-            answered,
         )
         .await?;
         let bounds = WatchBounds {
@@ -3889,6 +3875,7 @@ async fn check_recorded_decision(
             ..WatchBounds::default()
         };
         let stalled = Box::pin(cold.watch_prs(&bounds)).await;
+        release.notify_one();
         assert_eq!(
             stalled.len(),
             1,

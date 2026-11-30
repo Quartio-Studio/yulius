@@ -16,61 +16,77 @@ deterministically.
 
 - Symptom: after the candidate diagnosis is echoed and the task reads `Waiting`, a `watch_prs`
   pass with `stall_quiet_ms: 0, stall_after_ms: 0` returns no notice.
-- `decide` (`crates/yulius-app/src/pr_watch.rs`) types a stall only when `!facts.working`, and
-  `refresh_notice_activity` sets `working = runtime.turn_in_progress()`.
-- The reattached fake agent writes the turn's user record, prints `ECHO:` and writes the answer
-  at once; no prompt or Stop hook reaches Yulius in this fixture. The session watcher
-  (`supervisor/watch.rs`) reads the records on its next 1 s round: `Observation::UserTurn` runs
-  `start_turn`, awaits store writes (Working, publishing), then `Observation::TurnComplete` runs
-  `end_turn` and the task goes back to `Waiting`.
-- The test waited for `ECHO:` on the screen and `Activity::Waiting`. Both already hold before the
-  watcher reads the turn (the `Waiting` is from the turn before), so the wait can pass while the
-  watcher is between `start_turn` and `end_turn`; a stall pass reading activity there sees
-  `working = true` and returns `[]`.
-- Probe (task #668, 2026-11-29): a test-only `race::Point::UserTurnStarted` reached right after
-  `start_turn`, held by the test. With the hold, the old wait passed, the stall pass printed `[]`
-  and the test failed at `candidate.rs` with `expected bounded stall check-in: [] (left 0,
-  right 1)`, the gate's message, on every run. Task #662's load runs never hit the window
-  because the stall pass usually reads activity before the watcher's next round.
-- The product is right: a stall check-in is not typed while the agent's turn runs. Only the
-  test's wait is wrong. Non-goals: no change to `decide`, `pr_facts` or the session watcher's
-  behavior.
+- Two checks read the agent as working and suppress the stall: `decide`
+  (`crates/yulius-app/src/pr_watch.rs`) needs `!facts.working`, which `refresh_notice_activity`
+  sets from `runtime.turn_in_progress()`; and the notice's admission rereads the task through
+  `armed_notice_recipient`, whose `working` is the stored activity `Working`.
+- The test restarts the server between seeding and the check (`restore_owner`), and the restored
+  app listens on a new port (`Live::start(data, 0, …)`). The reattached fake agent's hooks still
+  address the first server, so no prompt or Stop hook reaches the restored app. The agent writes
+  the diagnosis turn's user record, prints `ECHO:` and writes the turn's end at once. The session
+  watcher (`supervisor/watch.rs`) reads them on its next 1 s round: `Observation::UserTurn` runs
+  `start_turn` and writes `Working`; `Observation::TurnComplete` runs `end_turn`. With no hook
+  seen, nothing settles the task back to `Waiting`: it stays `Working` for good.
+- So the stall pass could only report while the watcher had not applied the diagnosis turn yet.
+  The test waited for `ECHO:` and `Waiting`; that `Waiting` was always the one from before the
+  diagnosis turn. A pass that raced the watcher's round returned `[]`.
+- Probes (task #668, 2026-11-29):
+  - A test-only race point held right after `start_turn`: the old wait passed and the stall pass
+    returned `[]` with `expected bounded stall check-in: [] (left 0, right 1)`, the gate's
+    message, on every run (`decide` saw `working = true`).
+  - Waiting instead until the turn was read and closed (two more transcript rounds after the
+    echo, `!turn_in_progress()`): `decide` chose the stall (`working=false`), but the admission
+    saw `recipient_working=true` and refused it (`Conflict("the notification is no longer
+    due")`); the task's status stayed `(Running, Working)` for 30 s.
+  - Task #662's load runs never hit the window because the stall pass usually finishes before
+    the watcher's next round.
+- The product is right: a stall check-in is not typed while the agent's turn runs or the task
+  reads Working. Non-goals: no change to `decide`, `pr_facts`, the session watcher, or the
+  restart fixture's port (all `ColdCandidate` cases share it).
 
 ## Requirements
 
-- **STL-001** The stall case waits until the diagnosis turn was read and closed: `ECHO:` on the
-  screen, then two more transcript rounds begun (`transcript_rounds`, BGW-004: the lines written
-  before were read and applied) and the task `Waiting` again.
-- **STL-002** The test holds the watcher at `UserTurnStarted` for the diagnosis turn and asserts
-  that its wait is not met there, so the race is exercised on every run instead of by load.
-- **STL-003** `race::Point::UserTurnStarted` is reached by the session watcher right after a
-  prompt's `start_turn`, keyed by the task id; it does nothing without `test-support`.
+- **STL-001** The stall case runs its stall pass while the agent is idle by both checks: it holds
+  the session watcher at the existing `race::Point::UserTurnRead` for the diagnosis turn (its
+  prompt read, nothing of the turn applied), waits for the agent's `ECHO:` of the diagnosis,
+  runs the stall pass, then releases the watcher. The order is fixed by the hold, not by load.
+- **STL-002** The case still asserts exactly one stall notice naming the candidate, without the
+  diagnosis' failing job or duration.
+- **STL-003** No product code changes; the other `ColdCandidate` cases are unchanged.
 
 ## Plan
 
 - [x] Reproduce the gate failure with a probe hold after the watcher's `start_turn`
-- [ ] Commit the hold point and the held stall test, failing without the fix
-- [ ] Make the stall test wait for the diagnosis turn to be read and closed
-- [ ] Stress the test beside busy loops and run the whole parking test file
+- [x] Commit the hold point and the held stall test, failing without the fix
+- [ ] Run the stall pass while the watcher holds the diagnosis turn unapplied
+- [ ] Stress the test beside busy loops and run the whole test binary
 - [ ] Independent review of the change approved
 
 ## Acceptance criteria
 
-- The test fails with the old wait and the hold (`[]`), passes with the new wait.
-- It passes under `--stress-count` pinned to 4 CPUs beside busy loops.
-- All `parking::` tests pass.
+- With the watcher held after `start_turn` the old test fails with the gate's message (probe,
+  first commit); with the final test it passes.
+- It passes under `--stress-count 30` pinned to 4 CPUs beside 4 busy loops.
+- All `parking::` tests and the whole `yulius::main` binary pass.
 
 ## Test plan
 
-- Regression: the stall case of `cold_candidate_case`, held at `UserTurnStarted`.
-- `scripts/cargo nextest run -p yulius -E 'binary_id(yulius::main) & test(/^parking::/)'`.
+- Regression: the stall case of `cold_candidate_case`
+  (`parking::candidate::a_later_stall_reports_the_singleton_status_without_retyping_its_diagnosis`).
+- `scripts/cargo nextest run -p yulius -E 'binary_id(yulius::main) & test(/^parking::/)'`, then
+  the whole `yulius::main` binary.
 - `--stress-count 30` of the test under `taskset -c 0-3` beside 4 busy loops.
 
 ## Decisions
 
-- Fix the test, not the product: suppressing the stall check-in during a running turn is the
-  intended behavior (the agent is answering), so typing it anyway would be the regression.
-  Rejected: waiting for `turn_closed_ms` (not public, and its source is the agent's record
-  clock); a fixed sleep or a longer timeout (does not wait on the condition).
-- Keep the hold in the test permanently: the window is a few store writes wide and only load
-  opens it, so without the hold the test would not guard its own wait.
+- Fix the test, not the product: suppressing a stall check-in while the agent's turn runs, or
+  while the task reads Working, is the intended behavior; typing it anyway would be the
+  regression.
+- Pin the pass before the watcher applies the diagnosis turn, the state every passing run of
+  this test already had. Rejected: waiting until the turn is read and closed (the task never
+  leaves Working in this fixture, so the admission refuses the stall; shown by probe); restarting
+  the fixture on the first server's port so the Stop hook settles the turn (changes every
+  `ColdCandidate` case and can collide with another test's ephemeral port); a sleep or a longer
+  timeout (does not decide the order).
+- The probe's race point after `start_turn` (first commit) is removed again: the final test does
+  not need it, and an unused point is dead code.
