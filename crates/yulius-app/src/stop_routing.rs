@@ -2,7 +2,7 @@
 //! refining ADR-0482): while the queue is stopped, the repair is the breaker's or a person's,
 //! never another working task's.
 //!
-//! Contract, per project and staging tick ([`App::route_merge_stop`]):
+//! Contract, per project and staging tick (`App::route_merge_stop`):
 //! - each task the stop attributes a failure to (a breaker) gets one message in its running
 //!   session, also when its own work is finished; told once per task and failing revisions,
 //!   kept in [`ROUTES_FILE`] beside the database across restarts;
@@ -13,7 +13,7 @@
 //!   no pull request of the repair open, once it was told;
 //! - a failure no task is named for asks the project's owner the same way, after the same
 //!   grace (the attribution may still be narrowing);
-//! - when the stop ends, [`App::end_stop_routing`] removes every such notice and forgets what
+//! - when the stop ends, `App::end_stop_routing` removes every such notice and forgets what
 //!   was told, so a later stop is routed afresh.
 
 use std::collections::{BTreeMap, HashMap};
@@ -70,7 +70,7 @@ pub struct StopRoutes {
 /// Whether a breaker can take the repair message now.
 enum Breaker {
     /// Its session runs and nothing of a person's holds it.
-    Able(TaskRecord, AttemptRecord),
+    Able(TaskRecord, Box<AttemptRecord>),
     /// Not now, but it may by itself: after the grace its person is asked.
     Later(TaskRecord, &'static str),
     /// Only a person changes that (SPEC-612 GF-006): asked at once. No task when it is gone.
@@ -216,7 +216,7 @@ impl App {
         }
         match store.live_attempt(&task.id).await? {
             Some(attempt) if self.existing_runtime(&task.id).is_some() => {
-                Ok(Breaker::Able(task, attempt))
+                Ok(Breaker::Able(task, Box::new(attempt)))
             }
             _ => Ok(Breaker::Later(task, "has no live session")),
         }
@@ -346,7 +346,7 @@ impl App {
                 }
                 Breaker::Able(task, attempt) => {
                     if self
-                        .tell_breaker(sandbox, stop, (&task, &attempt), &waiting)
+                        .tell_breaker(sandbox, stop, (&task, &*attempt), &waiting)
                         .await
                     {
                         self.with_routes(|routes| {

@@ -497,7 +497,7 @@ async fn a_stopped_queue_asks_the_person_who_can_act_once() -> TestResult {
     let detail = detail[0].detail.clone().unwrap_or_default();
     assert!(
         detail.contains("`flaky::result`")
-            && detail.contains("No armed pull request waits on it yet")
+            && detail.contains("no armed pull request waits on it yet")
             && detail.contains("ends by itself when the gate is green"),
         "{detail}"
     );

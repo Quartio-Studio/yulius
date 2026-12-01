@@ -447,7 +447,7 @@ fn waiting_text(waiting: &[(u32, Option<u64>)]) -> String {
         more => format!("{} and {more} more", named.join(", ")),
     };
     match waiting.len() {
-        0 => "No armed pull request waits on it yet".to_owned(),
+        0 => "no armed pull request waits on it yet".to_owned(),
         1 => format!("1 armed pull request waits on it ({listed})"),
         count => format!("{count} armed pull requests wait on it ({listed})"),
     }
@@ -952,7 +952,7 @@ mod tests {
         );
         assert!(
             stop.breaker_message(412, "dev", &[])
-                .contains("No armed pull request waits on it yet")
+                .contains("no armed pull request waits on it yet")
         );
         let many: Vec<(u32, Option<u64>)> =
             (1..=8).map(|n| (n, Some(u64::from(n) + 100))).collect();
@@ -999,7 +999,7 @@ mod tests {
         );
         assert!(
             detail.contains("`e2e` (first at 0123456789ab); run ci_9")
-                && detail.contains("No armed pull request waits on it yet")
+                && detail.contains("no armed pull request waits on it yet")
                 && detail.contains("rerun it when the failure is not the code's")
                 && !detail.contains("`store::writes`"),
             "{detail}"
