@@ -229,7 +229,8 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
 
 ## Evidence
 
-Slice 1 (QWT-001 to QWT-005, QWT-008 for it), at the head merged with `dev` (`ea6a70b3b`).
+Slice 1 (QWT-001 to QWT-005, QWT-008 for it), at the head merged with `dev` (`ea6a70b3b`), after
+review rounds 1 and 2.
 
 - **The reported state, before any fix** (2026-12-01, code of `e6b87c063`, in-memory instance with
   the Superagent's tools): a session of another person that waits for them, a supertask of theirs,
@@ -244,18 +245,34 @@ Slice 1 (QWT-001 to QWT-005, QWT-008 for it), at the head merged with `dev` (`ea
   out waiting for the supertask to start" after the clock moved eight hours. The in-memory
   `a_supertask_stops_waiting_…` and `the_hold_ends_after_thirty_minutes_…` failed with
   `held_by` still `[1]`.
-- **Green**: `scripts/cargo nextest run -p yulius -p yulius-app --no-fail-fast` → 4370 passed, 26
-  skipped (the whole integration binary and the app's unit tests). `queue_wait::` has 10 tests:
-  the rule (idle past the grace period, everything that works, parking off, a keystroke, a
-  background shell with real processes), the supertask's own hold, the sentences in the summary
-  and the list, the publish on a holder's change, and the tools as records and as text.
-- **Mutation checks by hand** (10, each restored): the rule, the grace period with parking off,
-  background shells, a keystroke, the hold's sentence in the summary, `held_by` in the brief, the
-  supertask mark, the list's text line, the publish on a state change, the supertask's own hold.
-  All killed by a `queue_wait::` or `supertask::tests::` test.
+- **Green**: `scripts/cargo nextest run -p yulius -p yulius-app --no-fail-fast` → 4382 passed, 26
+  skipped (the whole integration binary and the app's unit tests). `queue_wait::` has 19 tests,
+  6 of them with real sessions:
+  - the rule: idle past the grace period, everything that works, parking off, a keystroke;
+  - what an ended turn left going on: a background shell and an unfinished workflow (real
+    sessions), a `yulius wait`, a staging outcome and pull request news still to be told;
+  - what is not counted yet: a restart whose look at the session gives no answer (a Done session
+    holds until a look answers), lines that stay unread (a minute from the watch's start), a look
+    that stops answering (a minute from the last answer), a run and a Done supertask the server
+    has not reattached yet;
+  - the supertask's own hold; the sentences in the summary and the list, with no end promised
+    for an earlier supertask; the publish on a holder's change; the tools as records and as text.
+- **Mutation checks by hand**, each restored: round 1, 10 of 10 killed; after review round 1, 17
+  of 18 killed, the survivor being the Done session's hold after a restart, whose test depended
+  on whether the first probe had answered; that test now silences the probe. The round for this
+  head (`target/evidence-673/mutants3.py`: the bound for unread lines, the recorded answer and
+  watch start, the Done session and the Done supertask, the workflow, the promise's names, the
+  reattaching) is recorded below once it ended.
 - **Web**: `cd e2e && E2E_TELEMETRY_DISABLED=1 npx e2e run` → 104 files passed, 1 skipped; 1391
   tests passed, 1 skipped. `supertask.e2e.ts` reads the server's sentence on the held task's bar
   and in its row; `parked.e2e.ts` the sentence as `activityLine` and the status detail.
-- `scripts/dev quick` → repository contracts and `cargo fmt --check` passed.
+- `scripts/dev quick`, `scripts/dev lint` and `scripts/cargo doc --locked --workspace
+  --all-features --no-deps` passed (the first push failed the `docs` job on a private rustdoc
+  link, fixed in `5708f419d`).
+- **Reviews**: round 1 (head `971929a4f`) and round 2 (head `01c17669b`) asked for changes; their
+  findings and the answers are in the commits `7f2337ad2`, `01c17669b` and `40e23e593`.
+- **Outside this change**: `brokered_commands::a_restart_loses_a_running_run_and_removes_its_files`
+  failed once in a full run ("failed" instead of "lost") and passed 15 of 15 alone: a race of a
+  brokered run's own executor, filed as issue #1871.
 - Not run here: `scripts/dev ci` as a whole (Yulius CI's) and the Vidoc scan (turned off for this
   project: disabled, not passed).
