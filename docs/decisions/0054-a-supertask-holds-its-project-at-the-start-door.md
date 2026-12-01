@@ -32,7 +32,10 @@ resumed by the capacity loop after a pause before they started. All of them end 
     ended and in which nothing goes on waits for a person: it holds a supertask for the grace
     period of parking ([ADR-0367](0367-an-idle-session-is-parked-and-resumed-by-a-message.md),
     `YULIUS_PARK_AFTER_MINUTES`, 30 minutes when parking is off) and no longer, whether or not
-    Yulius can park it (SPEC-689 QWT-001).
+    Yulius can park it (SPEC-689 QWT-001). What is not known reads as work: after a start or a
+    restart a session's background work is not counted until Yulius's first look at it answers,
+    and it holds a supertask meanwhile, a Done session too; a look that gives no answer for a
+    minute counts as none, as the task list counts it.
   A held task stays, or becomes, `queued`; nothing new in the state machine. Live runs are never
   stopped, paused or refused input. A task paused for capacity before it ran keeps its pause
   (kind, continuation) while held; the queue wakes the resume loop when it may go.
