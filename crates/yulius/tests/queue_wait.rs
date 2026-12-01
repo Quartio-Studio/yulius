@@ -363,7 +363,7 @@ async fn a_held_task_is_published_when_its_holder_does_something_else() -> TestR
             assert!(
                 task.queue_reason
                     .as_deref()
-                    .is_some_and(|reason| reason.contains("waits for its person, @carol")),
+                    .is_some_and(|reason| reason.contains("needs its person, @carol")),
                 "{:?}",
                 task.queue_reason
             );

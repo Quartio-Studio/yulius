@@ -122,7 +122,9 @@ pub(crate) enum HolderState {
     Moving,
     /// Paused: no subscription has capacity.
     WaitsCapacity,
-    /// Its turn ended, or it asks in its terminal: it waits for its person, by login.
+    /// It asks in its terminal (a turn is open): it needs its person, by login.
+    NeedsPerson(String),
+    /// Its turn ended and nothing of it goes on: it waits for its person, by login.
     WaitsPerson(String),
     /// A person paused it.
     Paused,
@@ -153,6 +155,7 @@ impl Holder {
             HolderState::WaitsCapacity => {
                 format!("#{n} waits for a subscription with capacity")
             }
+            HolderState::NeedsPerson(login) => format!("#{n} needs its person, @{login}"),
             HolderState::WaitsPerson(login) => format!("#{n} waits for its person, @{login}"),
             HolderState::Paused => format!("#{n} is paused by a person"),
             HolderState::WaitsSession => format!("#{n} waits for a free session"),
@@ -505,7 +508,7 @@ impl App {
                     HolderState::WaitsPerson(self.login_of(&holder.owner).await)
                 }
                 Some(Activity::NeedsAttention) => {
-                    HolderState::WaitsPerson(self.login_of(&holder.owner).await)
+                    HolderState::NeedsPerson(self.login_of(&holder.owner).await)
                 }
                 _ => HolderState::Working,
             },
@@ -762,6 +765,19 @@ mod tests {
             hold_reason(true, &[holder(3, HolderState::Working)], 1_800_000).as_deref(),
             Some("Supertask: it starts once #3 finishes, then runs alone. #3 is working.")
         );
+        // One that asks in its terminal holds it until it is answered: no time is promised.
+        assert_eq!(
+            hold_reason(
+                true,
+                &[holder(3, HolderState::NeedsPerson("bob".into()))],
+                1_800_000
+            )
+            .as_deref(),
+            Some(
+                "Supertask: it starts once #3 finishes, then runs alone. #3 needs its person, \
+                 @bob."
+            )
+        );
         assert_eq!(
             hold_reason(
                 true,
@@ -789,6 +805,7 @@ mod tests {
             HolderState::Stopping,
             HolderState::Moving,
             HolderState::WaitsCapacity,
+            HolderState::NeedsPerson("carol".into()),
             HolderState::WaitsPerson("carol".into()),
             HolderState::Paused,
             HolderState::WaitsSession,
@@ -805,6 +822,7 @@ mod tests {
                 "#7 is being stopped",
                 "#7 is moving to another subscription",
                 "#7 waits for a subscription with capacity",
+                "#7 needs its person, @carol",
                 "#7 waits for its person, @carol",
                 "#7 is paused by a person",
                 "#7 waits for a free session",
