@@ -614,14 +614,19 @@ function mockHeldBy(db, task) {
   const done = (t) => t.status === 'running' && t.activity === 'done';
   const pending = (t) => t.supertask && ['queued', 'starting', 'running', 'switching', 'waiting_capacity'].includes(t.status) && !done(t);
   // A session whose turn ended half an hour ago, with nothing left going on, waits for a person:
-  // it is no work a supertask waits for (SPEC-689 QWT-001).
-  const waitsForPerson = (t) => t.status === 'running' && t.activity === 'waiting' && !t.background_shells && Date.now() - Date.parse(t.state_since) >= 30 * MIN;
+  // it is no work a supertask waits for (SPEC-689 QWT-001). (The mock keeps no keystrokes.)
+  const waitsForPerson = (t) => t.activity === 'waiting' && mockTurnEnded(t) && Date.now() - Date.parse(t.state_since) >= 30 * MIN;
   const working = (t) => ['starting', 'running', 'switching', 'stopping'].includes(t.status) && !done(t) && !waitsForPerson(t);
   return db.tasks
     .filter((t) => t.sandbox_id === task.sandbox_id && t.id !== task.id && !t.archived)
     .filter((t) => (pending(t) && (!task.supertask || t.number < task.number)) || (task.supertask && working(t)))
     .map((t) => t.number)
     .sort((a, b) => a - b);
+}
+
+/** Whether a running task's turn ended with nothing left going on by itself (the server's `GoesOn`): no background shell, no `yulius wait`, no armed merge. */
+function mockTurnEnded(t) {
+  return t.status === 'running' && (t.activity === 'waiting' || t.activity === 'done') && !t.background_shells && !t.yulius_wait && !t.merge_armed;
 }
 
 /** "#3", "#3 and #5", "#3, #5 and #8"; past four, "#3, #5, #8 and 2 more" (the server's `numbers_text`). */
@@ -636,28 +641,32 @@ function mockNumbers(list) {
 function mockHoldReason(db, task) {
   const held = task.heldBy || [];
   if (!held.length) return null;
+  // What each holder is doing, and whether that hold ends by itself after the grace period: a
+  // working task that only waits for its person does, an earlier supertask does not (QWT-002).
   const says = (n) => {
     const t = db && db.tasks.find((x) => x.sandbox_id === task.sandbox_id && x.number === n);
-    if (!t) return `#${n} is working`;
-    if (t.status === 'starting') return `#${n} is starting`;
-    if (t.status === 'stopping') return `#${n} is being stopped`;
-    if (t.status === 'switching') return `#${n} is moving to another subscription`;
-    if (t.status === 'waiting_capacity') return `#${n} waits for a subscription with capacity`;
-    if (t.status === 'queued') return (t.heldBy || []).length ? `#${n} itself waits for ${mockNumbers(t.heldBy)}` : `#${n} waits for a free session`;
+    if (!t) return { text: `#${n} is working` };
+    if (t.status === 'starting') return { text: `#${n} is starting` };
+    if (t.status === 'stopping') return { text: `#${n} is being stopped` };
+    if (t.status === 'switching') return { text: `#${n} is moving to another subscription` };
+    if (t.status === 'waiting_capacity') return { text: `#${n} waits for a subscription with capacity` };
+    if (t.status === 'queued') return { text: (t.heldBy || []).length ? `#${n} itself waits for ${mockNumbers(t.heldBy)}` : `#${n} waits for a free session` };
     const who = (t.owner || t.created_by).login;
-    if (t.activity === 'needs_attention') return `#${n} needs its person, @${who}`;
-    return (t.activity === 'waiting' || t.activity === 'done') && !t.background_shells ? `#${n} waits for its person, @${who}` : `#${n} is working`;
+    if (mockTurnEnded(t)) return { text: `#${n} waits for its person, @${who}`, ends: !(t.supertask && (!task.supertask || t.number < task.number)) };
+    if (t.pause && t.pause.by === 'person') return { text: `#${n} is paused by a person` };
+    return { text: t.activity === 'needs_attention' ? `#${n} needs its person, @${who}` : `#${n} is working` };
   };
   const states = held.slice(0, held.length > 4 ? 3 : 4).map(says);
-  if (held.length > states.length) states.push(`${held.length - states.length} more hold it too`);
+  const said = states.map((state) => state.text);
+  if (held.length > said.length) said.push(`${held.length - said.length} more hold it too`);
   const named = mockNumbers(held);
   if (task.supertask) {
-    const grace = states.some((state) => state.includes('waits for its person')) ? ' A task that only waits for its person stops holding it 30 min after its turn ended.' : '';
-    return `Supertask: it starts once ${named} ${held.length === 1 ? 'finishes' : 'finish'}, then runs alone. ${states.join('; ')}.${grace}`;
+    const grace = states.some((state) => state.ends) ? ' A task that only waits for its person stops holding it 30 min after its turn ended, or after the last keystroke in it.' : '';
+    return `Supertask: it starts once ${named} ${held.length === 1 ? 'finishes' : 'finish'}, then runs alone. ${said.join('; ')}.${grace}`;
   }
   return held.length === 1
-    ? `Queued after supertask ${named}, which runs alone in this project. ${states.join('; ')}. It starts when ${named} is done, stopped or closed.`
-    : `Queued after supertasks ${named}, which run alone in this project, one after the other. ${states.join('; ')}. It starts when they are done, stopped or closed.`;
+    ? `Queued after supertask ${named}, which runs alone in this project. ${said.join('; ')}. It starts when ${named} is done, stopped or closed.`
+    : `Queued after supertasks ${named}, which run alone in this project, one after the other. ${said.join('; ')}. It starts when they are done, stopped or closed.`;
 }
 
 /** Links `task` to run after `before` (TSK-012); both summaries show the chain. */
