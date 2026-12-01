@@ -1,0 +1,352 @@
+---
+yulius-task: 2f41ec7c-3482-4c04-a00a-7b59d4b9543d
+status: in-progress
+---
+
+# SPEC-688: No "Needs you" for an armed pull request held only by a red integration gate; and Superagent checks that really fire
+
+## Goal
+
+A request reaches whoever can act on it. A task whose armed pull request waits only for the
+repair of the integration branch's red after-merge gate asks nobody: it shows as waiting for
+that repair, its agent is told once to keep its hands off, and it merges by itself. The task
+Yulius attributes the red gate to is told at once, or its person when it cannot act; a gate no
+task is named for goes to the project's owner once. Such requests end by themselves when the
+gate is green. A Superagent's scheduled check runs when its session is idle, and
+`superagent_checks` says when one did not and why.
+
+## Context
+
+The owner asked for this on 2026-12-01, after a night in a project with many parallel tasks:
+
+- One task's merge turned the after-merge gate of `dev` red. The merge queue held five armed,
+  green pull requests, as [SPEC-676](SPEC-676-a-red-after-merge-gate-stops-the-project.md)
+  says it should. After 20 minutes each of the five raised a "Needs you" ("Open task #N to
+  inspect PR #M, check why it has not entered the merge queue, or nudge the agent"), whose own
+  Problem field already named the red gate. Neither those tasks nor their person could act.
+- The task the failures were attributed to heard nothing from Yulius. The Superagent told it by
+  hand, and its repair merged about an hour later.
+- The person's Superagent held a check every 30 minutes for such requests. It never ran:
+  `next_at` stayed at its first due time, with no `last_run_at`, while the session was idle. An
+  older check of the same session had a `next_at` days in the past. Nothing said so.
+
+What the code does today:
+
+- **The armed-merge stall** (`crates/yulius-app/src/pr_watch.rs` `decide_armed_stall`, SPEC-580
+  AWM-004). An armed, green pull request that no merge candidate tests gets a check-in after 10
+  minutes and a "Needs you" after 20, whatever the reason. A merge the stopped queue holds
+  (`MergeStop`, `crates/yulius-app/src/merge_stop.rs`) is such a pull request: its queue note
+  is the stop's waiting note, which became the request's Problem. The generic check-in
+  (PRN-008, 45 minutes) and the stall (PRN-009, 60 minutes) apply to it as well.
+- **The repair assignment** (`crates/yulius-app/src/ci/gate_history.rs` `tell_gate_repairs`,
+  SPEC-612 GF-004, SPEC-676 RGS-009). One repair owner is chosen among the project's *working*
+  tasks (the `gate_workers` view of migration 0086: a live run with an open delivery, open
+  steps or unfinished work), preferring the breaker. A task whose pull request just merged has
+  none of these: the breaker is no worker, and Yulius refuses to type a machine notice into it
+  ("the task finished its work", `task_message.rs`). So the lowest-numbered working task is
+  told "You own this repair", which here is one of the tasks told to wait.
+- **Superagent checks** (`crates/yulius-app/src/superagent_checks.rs`, SPEC-487 CHK-001 to
+  CHK-005, [ADR-0335](../../docs/decisions/0335-the-superagents-standing-jobs-are-held-by-yulius.md)).
+  The Cockpit's watch (`cockpit.rs` `watch_cockpit`) types a due check only when its
+  `TurnState` reads idle and no restart is pending. `TurnState` reads the conversation's
+  transcript from its start: a turn is open from a prompt or agent work until a closing
+  record, and background work (a Monitor, a background agent, a workflow) counts from its
+  launch until a `<task-notification>` ends it.
+
+Why the check did not fire (the instance's own state cannot be read from a task's sandbox;
+these are the paths the code and real transcripts show, each reproduced by a test):
+
+- A background agent or workflow whose end was never recorded holds `TurnState` busy for
+  ever: it has no bound. Claude Code 2.1.3xx launches every sub-agent in the background. In
+  this project's 251 task transcripts 819 of 821 such launches have their end record; the two
+  without one are in a session that was cut. A Superagent is cut often (a usage limit moves it
+  to another subscription, an update, a reboot, its person's restart), and its next process
+  replays the same transcript from its start.
+- A turn the earlier process left open reads open until a later turn closes: a Superagent
+  started again for a due check (CHK-004) never types it.
+- A check waits while a restart for new tools is pending. A restart that cannot start (no
+  subscription with capacity, access lost) is tried again every minute, so the check waits as
+  long as that lasts.
+- Background work holds a check although typing a prompt disturbs none of it. Only a restart
+  of the process does.
+- `superagent_checks` shows `next_at` and `last_run_at` only, so none of this was visible.
+
+In scope: the pull request watch, the repair routing while the queue is stopped, the
+Superagent's checks, their views (task list, task page, `tasks_list`, `merge_queue`,
+`superagent_checks`) and the documents. Out of scope: what the merge queue checks before a
+merge (unchanged: an armed pull request merges only on a green gate), the gate history and its
+attribution, and the repair assignment of projects whose queue a red gate does not stop
+(SPEC-612 stays as it is there).
+
+## Requirements
+
+### A merge the stopped queue holds (slice 1)
+
+- **GHW-001 The state.** An armed pull request is *held by the gate* when the project's merge
+  queue is stopped (SPEC-676 RGS-002), the stop does not let its task through (it is neither a
+  marked repair nor a breaker's), the armed head's own run passed (or the project requires no
+  checks), and that head does not conflict with the integration branch. The pull request watch
+  reads it at each pass from the stop the queue keeps. Before its own run passed, the pull
+  request waits for that run as before; a conflicting one is told of the conflict, and the
+  merge pass drops its arm. A stop that cannot be read holds nothing, as for the queue.
+- **GHW-002 Nobody is nagged.** While a merge is held by the gate, its task gets no armed-merge
+  check-in and no "Needs you" (SPEC-580 AWM-004), no check-in (PRN-008) and no stall (PRN-009).
+  The hold's start and its end are progress: the stall clock and the armed-merge clock start
+  afresh when the hold ends.
+- **GHW-003 Its agent is told once.** At the first pass that sees the hold, the watch types one
+  notice into the task's session: the gate is red, which failures, from which revisions and
+  tasks, which run, that the merge stays armed and merges by itself, and "Hands off": no
+  re-arming, no merge of the integration branch into it, no push. It is typed once per armed
+  head while the hold lasts, also across a restart of Yulius; a later hold of the same head
+  (the gate was green in between) is told again. The "armed, not merged yet" notice (PRN-006) is
+  not typed for a held merge. A person's prompt on screen or an open request still keeps
+  everything from being typed (review M1 of SPEC-444).
+- **GHW-004 It shows as waiting for the repair.** The task's summary has `gate_wait` while the
+  hold lasts: the tasks Yulius attributes the failures to and the note. The task list and the
+  task page show "Waiting for the gate repair by #N" (or without a task, when none is named) in
+  place of "Waiting on Yulius"; `tasks_list` says it on the task's line; `merge_queue` has the
+  stop (failures, run, attributed tasks) and marks each held merge. The waiting note
+  (`delivery_merge`'s answer, `yulius wait`, the task page) carries the same hands-off words.
+- **GHW-005 An open request ends.** A "Needs you" the armed-merge stall opened ends at the first
+  pass that sees its merge held by the gate, without a person. (It also ends, as before, when
+  the pull request moves, merges or is disarmed.)
+- **GHW-006 A waiting task repairs nothing.** While the queue is stopped, a task with an armed
+  merge the stop does not let through is no repair worker, whether its own run passed yet or
+  not: it is neither assigned the repair nor told who owns it by `tell_gate_repairs`. The
+  watch's notice, once its run passed, is its one message. The task that already owns the
+  repair stays its owner when it arms without the mark. When every worker waits so, the
+  project's people hear that nobody repairs, after the grace of 10 ticks (the notices of
+  SPEC-624 NTC-010).
+
+### The repair goes to whoever can act (slice 2)
+
+- **GRR-001 The breaker is told at once.** While the queue is stopped, each task the stop
+  attributes a failure to gets one message in its session, in the staging tick that first sees
+  the stop: its failing tests, the revision that first showed them, the run to read, how many
+  armed pull requests wait (with their numbers), and "repair it first, in a small pull request
+  of its own", delivered with `repairs_gate: true`. It is typed also when the task's own work is
+  finished (a merged delivery, every step done), into its running session; the usual holds of a
+  session (a person typing or a draft, a starting session) defer it to the next tick. Told once
+  per task and failing revisions, kept across restarts.
+- **GRR-002 No second owner.** While the queue is stopped, no other task is assigned the repair
+  (SPEC-612 GF-004 and SPEC-676 RGS-009 apply where no stop is in force), and the project's
+  people get no per-test "nobody repairs" notices (SPEC-624 NTC-010): the stop's routing says it
+  once.
+- **GRR-003 A breaker that cannot act asks its person.** When the attributed task is parked,
+  closed, stopped, failed, archived or deleted, at once; when it runs but cannot take the
+  message (paused by a person, waiting for a person, a draft that stays) or is not running yet,
+  after 10 ticks: one notice of kind Needs you that waits for a decision, for the task's owner
+  (the project's owner when the task is gone), with the failures, the run, the number of
+  waiting merges and what to do (continue the task and tell it to repair first, or start a
+  repair task). It is removed when the breaker is told, is no longer named, or the stop ends.
+- **GRR-004 A gate no task is named for goes to the project's owner once.** When the stop has a
+  failure with no attributed task for 10 ticks (attribution may still be narrowing, SPEC-653),
+  one such notice goes to the project's owner (the person who added the project; the project's
+  people when that person is gone or disabled): the failures, the run, the number of waiting
+  merges, and what to do (rerun the run when it is not the code; start a task for the repair).
+  One per project, not one per waiting task.
+- **GRR-005 It ends by itself.** When the stop ends (a later revision's gate or a rerun passed,
+  or the setting is off), every notice of this routing is removed for everyone and what was told
+  is forgotten, so a later stop is routed afresh.
+- **GRR-006 The Superagent sees it.** `merge_queue`'s stop says who repairs: the tasks told, the
+  people asked. The notices are in `notices_list`.
+
+### Superagent checks fire (slice 3)
+
+- **SCF-001 Only the running process counts.** The Cockpit's watch reads a turn or background
+  work as open only from records written since its process started; a record without a time
+  counts once the transcript's history is read. What an earlier process left open is history.
+- **SCF-002 Background work is bounded.** For the restart for new tools (SPEC-186 SAV-006),
+  background agents and workflows count until their end record, until a turn's closing record
+  says Claude Code waits for none (`turn_duration` without a pending count), or 60 minutes after
+  their launch, whichever comes first; Monitors until their expiry, as before.
+- **SCF-003 A due check needs a closed turn and a quiet prompt box.** A due check is typed
+  when no turn of the running process is open, its prompt box holds no draft, nobody typed in
+  the last minute, the process is past its first 20 seconds and 30 seconds passed since the
+  last check typed. Background work does not hold it, nor does a restart that is pending or
+  could not start. A restart is not begun within 30 seconds of a check typed.
+- **SCF-004 The watch is kept alive.** Every minute, a running Superagent with checks whose
+  watch has ended gets its watch started again (logged as a warning).
+- **SCF-005 `superagent_checks` says what happened.** Each check shows `next_at`, `last_run_at`,
+  and, while it is due and not run, `due_since` and `waiting_for` (why: its turn is open and
+  since when, its person holds the prompt box, the session is starting, it is not running and
+  why it was not started, it could not be typed); `missed_runs` counts the whole intervals that
+  passed without a run since the check was set, kept with the check.
+- **SCF-006 An overdue check is told once.** A check due for more than one interval posts one
+  notice for its person (kind Needs you, with the check's name, since when and why). It is
+  removed when the check runs or is deleted, and posted again only for a later overdue stretch.
+- **SCF-007 Recovery.** The new fields are optional in `superagent-checks.json`: a file written
+  before this change reads as before, and a restart of Yulius keeps what was counted and told.
+
+## Plan
+
+- [x] Spec: requirements for the three slices and their decisions
+- [x] Slice 1: the pull request watch reads a merge held by the gate; no check-in, stall or Needs you; an open request ends
+- [x] Slice 1: the held task is told once with hands off, and a waiting task is no repair worker
+- [x] Slice 1: the task shows as waiting for the gate repair (summary, tasks_list, merge_queue, web list and page)
+- [ ] Slice 1: documents and the independent review of slice 1, answered
+- [ ] Slice 2: the breaker is told at once, also when its work is finished; no second owner while the queue is stopped
+- [ ] Slice 2: a breaker that cannot act asks its person, an unnamed gate the project's owner, once; both end when the gate is green
+- [ ] Slice 2: the reproduction (a red merge, two armed pull requests, the repair, both merge, no Needs you) and merge_queue's routing
+- [ ] Slice 2: documents and the independent review of slice 2, answered
+- [ ] Slice 3: the check that never fired reproduced (tests, and the real Claude Code on a resumed session)
+- [ ] Slice 3: a due check is typed at a closed turn of the running process; background work is bounded; the watch is kept alive
+- [ ] Slice 3: superagent_checks shows missed runs and why; an overdue check is told once
+- [ ] Slice 3: checks across an idle session and a restart, documents and the independent review of slice 3, answered
+
+## Acceptance criteria
+
+- **AC-1** (GHW-001, GHW-002, GHW-005) On a merge-first project whose gate is red, an armed,
+  green pull request that is no repair gets no check-in, no stall and no "Needs you" however
+  long the gate stays red; a "Needs you" the stall opened before ends at the next pass. With
+  the stop off, or for a marked repair, the armed-merge stall works as before.
+- **AC-2** (GHW-003) Its agent gets exactly one notice for the hold, with the failures, the
+  attributed task and the hands-off words; after a restart of Yulius none again; after the
+  gate was green and red again, one more.
+- **AC-3** (GHW-004, GHW-006) The task's summary has `gate_wait` with the attributed task; the
+  list shows "Waiting for the gate repair by #N"; `tasks_list` and `merge_queue` say it; the
+  held task gets no repair assignment.
+- **AC-4** (GRR-001, GRR-002) The attributed task, finished and idle, gets one message with its
+  tests, the run and the waiting pull requests; no other task is told it owns the repair.
+- **AC-5** (GRR-003, GRR-004, GRR-005) A parked or closed breaker's owner gets one notice; an
+  unnamed failure's goes to the project's owner after the grace; both are gone at the first
+  tick after the gate is green.
+- **AC-6** (reproduction) In a test project, a merge turns the gate red, two armed pull requests
+  wait behind it, the breaker's repair merges, the gate turns green and both merge by
+  themselves; no task ever shows "Needs you".
+- **AC-7** (SCF-001 to SCF-003) A Superagent started again with a transcript that ends in an
+  open turn, or in a background agent with no end record, types its due check; so does one
+  with a Monitor running, and one whose restart cannot start. A turn of the running process
+  that is open holds the check.
+- **AC-8** (SCF-005, SCF-006, SCF-007) A check held by an open turn shows `waiting_for` and, once
+  overdue by more than an interval, one notice; when it runs, `missed_runs` has grown, the
+  notice is gone; a second server on the same data reads the same.
+- **AC-9** A check fires on time across an idle session and across a restart of Yulius and of
+  the Superagent.
+
+## Test plan
+
+- Unit tests in `pr_watch` (`decide` with a held merge; the armed-merge stall sees a held
+  merge only as "not waiting", so it is proven by the integration tests), in `merge_queue` (the
+  note's words, who is named, at most five failures) and in `mcp_text` (the `tasks_list`
+  line).
+- Integration tests in `crates/yulius/tests/merge_train.rs` and `staging.rs` (real
+  repositories, fake GitHub, recorded verdicts): AC-1 to AC-6, with the watch's bounds set to
+  minutes so that every bound passes.
+- `crates/yulius/tests/cockpit.rs` and unit tests in `cockpit` and `superagent_checks`: AC-7 to
+  AC-9, with synthetic transcripts and the test clock.
+- e2e (`e2e/tests`): the task list and the task page show the gate wait (mock data).
+- A probe with the real Claude Code against a local stub API: a session with a background
+  agent, ended and resumed, to read what its transcript holds (evidence, not a repository
+  test).
+- Mutation checks by hand for each rule (the hold ignored; the notice typed twice; the breaker
+  not told; pre-start records counted).
+
+## Decisions
+
+- **The hold is read from the queue's own stop** (`App::merge_stop`), not from the queue note's
+  text: one meaning of "stopped" for the queue, the page and the watch. `App::gate_holds` is
+  the one meaning of "held" for the watch, the task's views and `merge_queue` (review round 1).
+- **A stop that cannot be read forgets the notice's key.** The watch then sees no hold, as the
+  queue does, and types the notice once more when the stop reads again. Accepted: it is a
+  failed read of Git or the store, it opens no request, and telling it apart would add a third
+  state to every reader of the stop.
+- **A note and a notice name at most five failures** and count the rest: the run has them all,
+  and a merge that breaks hundreds of tests is not pasted whole into every waiting session.
+- **A held merge is told by the watch, not by the repair broadcast.** The watch knows the pull
+  request and its head; the broadcast would be a second message. So a waiting task is no
+  repair worker (GHW-006).
+- **The notice's key is the armed head, forgotten when a pass sees no hold.** So it is typed
+  once per head and hold, a restart types nothing again (the key is kept in `pr-notices.json`),
+  and a later hold is told again. A pass that could not look (deferred) forgets nothing.
+- **The gate's queue note is marked as such** (`QueueNote.held_by_gate`). The armed-merge pass
+  writes it, and the next pass replaces it up to three minutes after the gate turned green;
+  until then the watch does not repeat it as "armed, not merged yet", in a check-in or as the
+  reason of a stall.
+- **The hold's end restarts the clocks**: the progress string carries the hold, and the check-in
+  clock starts as after a message. A pull request held for hours is not stalled or checked in on
+  in the minute the gate turns green.
+- **A task's brief carries the attributed task numbers only** (`gate_wait.tasks`): the note with
+  the project's test names is in the summary for its readers and in `merge_queue`.
+- **While the queue is stopped, the breaker or a person repairs, never another working task.**
+  The owner's rule of 2026-12-01 ("a request goes to whoever can act"), and SPEC-676's context:
+  tasks repairing `dev` for one another is what the stop was made to end. SPEC-612's assignment
+  among working tasks stays where no stop is in force. Rejected: making the breaker a
+  `gate_workers` row (a migration and a second meaning of "worker" for one message); keeping a
+  fallback worker beside the person's request (two repairs of one failure).
+- **A finished breaker is typed into with `Sender::YuliusAwaited`**, as a finished task's own
+  staging outcome is (SPEC-631): the news is about its own merged work. Only a person resumes a
+  parked or closed task (SPEC-612 GF-006 stays): those ask their person.
+- **Requests to people are keyed notices of kind Needs you that wait for a decision**
+  (SPEC-624): one per cause, replaced and removed by key, reaching the bell, Telegram, the
+  digest and the Superagent's `notices_list`. A task-level `needs_you` would need a task that
+  shows it, and an ended task shows none.
+- **What was told is kept in `gate-routes.json` beside the database**, as the watch keeps
+  `pr-notices.json`: small, rewritten whole, and forgotten when the stop ends.
+- **A check does not wait for background work or a pending restart.** Typing a prompt cuts
+  neither; only the restart itself must not cut a check just typed (30 seconds).
+- **An open turn of the running process always holds a check.** Typing there could answer a
+  permission prompt on screen. The bound for that wait is the person: the overdue notice.
+- No new ADR: ADR-0482 (the stop), ADR-0450 (the repair owner) and ADR-0335 (the checks) are
+  refined in place with these rules.
+
+## Evidence
+
+### Slice 1 (a merge the stopped queue holds)
+
+- Tests added, and what each proves:
+  - `merge_train::a_merge_the_red_gate_holds_asks_nobody` (AC-1, AC-3): a request the stall
+    opened ends when the gate turns red, and none follows over 12 hours of red gate;
+    `gate_wait`, `tasks_list`, `task_get` and `merge_queue` say it; it merges by itself once
+    green.
+  - `merge_train::the_gate_holds_only_a_green_merge_that_is_no_repair` (GHW-001, AC-1): of five
+    armed merges under a red gate, only the green one that is no repair is held; the breaker's
+    own, a marked repair, one whose run still runs and one that conflicts are not, the two
+    repairs reach the stall's request as before, `merge_queue` marks the same merge, and the
+    fourth is held once its run passed.
+  - `antigravity_armed_merge::a_merge_the_red_gate_holds_is_told_once_in_its_live_session`
+    (AC-2, GHW-002, GHW-006), a real PTY session: one notice with the hands-off words, then
+    nothing in ten passes past every bound of the watch (armed-merge check-in and request,
+    check-in, stall), no repair assignment, the people's notice at the tenth tick, the key kept
+    in `pr-notices.json`; after a merge pass left the gate's note and the gate turned green,
+    nothing typed names the red gate; red again, told again.
+  - `antigravity_armed_merge::the_repairs_owner_stays_its_owner_when_it_arms_unmarked`.
+  - `pr_watch::tests::a_merge_the_gate_holds_is_told_once_and_never_nagged`,
+    `pr_watch::tests::a_hold_never_told_restarts_the_check_in_clock_at_its_end`,
+    `merge_queue::tests::a_held_merge_is_told_why_it_waits`,
+    `merge_queue::tests::a_note_names_five_failures_and_counts_the_rest`, and the cases added to
+    `mcp_text::tests::every_reason_a_task_gives_is_in_its_line` and
+    `peer_status::tests::waits_are_yuliuss_own_sentences`.
+  - e2e `task-done.e2e.ts`: "a task whose merge the red gate holds shows that it waits for the
+    repair" and "a held merge reads as a wait with its pull request open or its goal achieved".
+- Mutation checks by hand, each restored (a script kept outside the repository); every mutant
+  fails the named test:
+  - the hold forced off: `a_merge_the_red_gate_holds_asks_nobody` (the stall's request stays);
+  - the repair and breaker exception dropped, the own-run condition dropped, the conflict rule
+    dropped: `the_gate_holds_only_a_green_merge_that_is_no_repair`;
+  - the gate's stale note repeated, `decide` without its early return for a held merge, a held
+    task kept as a repair worker: the live session test;
+  - the incumbent owner excluded: `the_repairs_owner_stays_its_owner_when_it_arms_unmarked`;
+  - the check-in clock not restarted for an untold hold, the failures not capped: their unit
+    tests;
+  - the status rule switched off: both e2e specs.
+- The independent review (`yulius-reviewer`), round 1 at 9553cbce5: request changes. One major
+  (no test failed without the repair exception or the own-run condition) and minors: the
+  gate's queue note untested; a stall assertion that could not fail; two meanings of "held";
+  an incumbent repair owner replaced when it armed unmarked; the people's notice after the
+  grace untested and undocumented; an unbounded failure list in the notice and the summary.
+  Nits: the check-in clock after an untold hold, a second notice after an unreadable stop, a
+  conflict and "hands off" in one paste, a Git read per held task, the `merge_queue` tool's
+  description, a Test plan line. All are answered in the commits after 9553cbce5: the tests
+  above, `App::gate_holds` as the one meaning of "held", the incumbent kept, five failures
+  named, one stop read per pass; the unreadable stop is recorded under Decisions.
+- Commands on the head given to round 2:
+  - `scripts/cargo nextest run -p yulius-domain -p yulius-app -p yulius-contracts -p yulius-store
+    -p yulius-server`: 1709 passed.
+  - `scripts/cargo nextest run -p yulius --no-fail-fast` (the whole integration binary):
+    3592 passed, 26 skipped.
+  - `scripts/dev quick`, `scripts/dev lint`, `scripts/dev docs`: passed.
+  - `python3 scripts/repository_tests.py`: 102 passed.
+  - `cd e2e && npx e2e run tests/task-done.e2e.ts`: 34 passed (the web files are unchanged
+    since).
+- The security scan (Vidoc) is turned off for this project: not run, and not counted as passed.

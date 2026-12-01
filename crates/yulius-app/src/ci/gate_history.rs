@@ -492,11 +492,25 @@ impl App {
         ))
     }
 
-    async fn available_gate_workers(&self, sandbox: &SandboxRecord) -> AppResult<Vec<TaskId>> {
+    /// The project's workers that can take the repair now. While `stop` holds the merge queue,
+    /// a task with an armed merge the stop does not let through is none of them (SPEC-688
+    /// GHW-006), whether its own run passed yet or not: it has delivered and waits with its
+    /// hands off, and the pull request watch tells it so once its run passed. The task that
+    /// already owns the repair stays: an owner that armed its repair without marking it is not
+    /// replaced by a second one.
+    async fn available_gate_workers(
+        &self,
+        sandbox: &SandboxRecord,
+        stop: Option<&yulius_domain::merge_queue::MergeStop>,
+    ) -> AppResult<Vec<TaskId>> {
         let candidates = self.deps.store.gate_workers(&sandbox.id).await?;
         if candidates.is_empty() {
             return Ok(candidates);
         }
+        let incumbent = match stop {
+            Some(_) => self.deps.store.gate_repair_owner(&sandbox.id).await?,
+            None => None,
+        };
         let held = tokio::time::timeout(
             super::staging::TASK_VIEW_BUDGET,
             self.browser_tab_requests(&sandbox.id),
@@ -524,6 +538,14 @@ impl App {
             let Some(task) = self.deps.store.task(&id).await? else {
                 continue;
             };
+            if let Some(stop) = stop
+                && incumbent.as_ref() != Some(&id)
+                && self
+                    .armed_or_deciding(&id)
+                    .is_some_and(|merge| !stop.lets_through(task.number, merge.repair))
+            {
+                continue;
+            }
             if self.accepts_machine_notice(&id).await?
                 && self.check_session_input_ready(&task, &runtime).is_ok()
                 && !self.is_paused(&task).await
@@ -542,7 +564,15 @@ impl App {
         sandbox: &SandboxRecord,
     ) -> AppResult<Vec<GateNotice>> {
         let failures = self.integration_failures(sandbox).await?;
-        if failures.is_empty() || self.available_gate_workers(sandbox).await?.is_empty() {
+        if failures.is_empty() {
+            return Ok(failures);
+        }
+        let stop = self.merge_stop(sandbox).await;
+        if self
+            .available_gate_workers(sandbox, stop.as_ref())
+            .await?
+            .is_empty()
+        {
             Ok(failures)
         } else {
             Ok(Vec::new())
@@ -571,10 +601,17 @@ impl App {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        // While the red gate stops the merge queue, every worker hears that merges wait: read
+        // now, not as kept for the queue (review round 1 of SPEC-676).
+        let stop = if failures.is_empty() {
+            None
+        } else {
+            self.read_merge_stop(sandbox).await
+        };
         let available = if failures.is_empty() {
             Vec::new()
         } else {
-            self.available_gate_workers(sandbox).await?
+            self.available_gate_workers(sandbox, stop.as_ref()).await?
         };
         // The project's people are told of what nobody repairs, one keyed notice per failure,
         // removed once it is repaired or owned (SPEC-624 NTC-010). "Nobody" is the stored state:
@@ -627,9 +664,7 @@ impl App {
         if recipients.is_empty() || self.update_holds_starts() {
             return Ok(0);
         }
-        // While the red gate stops the merge queue, every worker hears that merges wait: read
-        // now, not as kept for the queue (review round 1).
-        let stopped = self.read_merge_stop(sandbox).await.is_some();
+        let stopped = stop.is_some();
         let mut told = 0;
         for recipient in recipients {
             let Some(task) = store.task(&recipient.task).await? else {

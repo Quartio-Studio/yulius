@@ -138,13 +138,17 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   green again. Armed merges wait in their places, and only the repair merges: one marked with
   `repairs_gate`, or one from the task whose merge broke the gate. A quarantined flaky test stops
   nothing, and `[merge_queue] stop_on_red_gate = false` turns the stop off (SPEC-676). The CI tab
-  shows the stop: which failures hold it, which merges wait, and the run to read or rerun.
+  shows the stop: which failures hold it, which merges wait, and the run to read or rerun. A task
+  whose merge waits so shows "Waiting for the gate repair by #N", naming the task the failure is
+  attributed to; its agent is told once to keep its hands off, and nobody is asked to do anything
+  about it (SPEC-688).
   [Delivery and the merge queue](architecture.md#delivery-and-the-merge-queue)
 - **Pull request notices.** Yulius types what happens to a task's open pull request into its
   session with the next step: a red run (failing jobs and tests), a conflict, a dropped or refused
   merge, the merge, why a green head is not merging. A quiet session gets a check-in, and a stalled
-  pull request is shown as stalled. Agents wait with `yulius wait` and read `ci_status` and
-  `delivery_status`; merging by hand is refused with the reason.
+  pull request is shown as stalled; an armed, green pull request that nothing merges asks its
+  person after 20 minutes, except while the red gate holds it. Agents wait with `yulius wait` and
+  read `ci_status` and `delivery_status`; merging by hand is refused with the reason.
 - **After the merge**, a task's delivery links the CI verdicts and deployments of its landed commit,
   and a machine-verification step can close by citing them.
 - **Changes log.** Each task notes a user-visible change in the project's changes log, or in a new

@@ -113,6 +113,18 @@ export const WAITS_LINE = 'Waits for its checks or merge; goes on by itself';
  */
 const WAITING_ON_YULIUS = { glyph: '⧗', icon: 'branch', tone: 'queued', label: 'Waiting for checks or merge', group: 'working', waits: true, detail: WAITS_LINE };
 
+/** What a merge held by the integration branch's red gate waits for, in words (SPEC-688 GHW-004). */
+export const GATE_WAIT_LINE = 'Its merge stays armed and merges by itself once the gate is green';
+
+/**
+ * "Waiting for the gate repair by #450": the tasks the red gate's failures are attributed to
+ * (SPEC-688 GHW-004); without them when Yulius names none.
+ */
+export function gateWaitLabel(wait) {
+  const tasks = (wait && wait.tasks) || [];
+  return tasks.length ? `Waiting for the gate repair by ${tasks.map((n) => `#${n}`).join(', ')}` : 'Waiting for the gate repair';
+}
+
 /**
  * Whether the idle agent goes on by itself (SPEC-085 STT-003): its background work wakes it, or
  * Yulius does when its `yulius wait` returns.
@@ -191,6 +203,11 @@ export function statusInfo(task) {
     if (task.staging_wait && (activity === 'waiting' || activity === 'done')) {
       return { ...WAITING_ON_YULIUS, label: task.staging_wait, detail: task.staging_wait, staging: true };
     }
+    // Its armed merge waits only for the repair of the integration branch's red gate (SPEC-688
+    // GHW-004): nobody is asked, and Yulius merges it once the gate is green.
+    if (task.gate_wait && (activity === 'waiting' || activity === 'done')) {
+      return { ...WAITING_ON_YULIUS, label: gateWaitLabel(task.gate_wait), detail: task.gate_wait.text || GATE_WAIT_LINE, gate: true };
+    }
     if (activity === 'done') {
       const shells = backgroundShells(task);
       if (shells) return stillWorking(shells, task.background_shells_since);
@@ -262,7 +279,7 @@ export function statusInfo(task) {
 
 /** A parked task as the idle running task it was, with no live overlay (SPEC-512 PRK-004). */
 function asIdleRun(task) {
-  return { ...task, status: 'running', staging_wait: null, background_shells: 0, yulius_wait: false, merge_armed: false, candidate_pending: false, pause: null };
+  return { ...task, status: 'running', staging_wait: null, gate_wait: null, background_shells: 0, yulius_wait: false, merge_armed: false, candidate_pending: false, pause: null };
 }
 
 // Keep the more specific reason already shown for a person's decision or failing PR.
@@ -330,6 +347,7 @@ export function activityLine(task, info = statusInfo(task)) {
     return [notice.happened, notice.action].filter(Boolean).join(' · ').replaceAll('`', '');
   }
   if (info.staging && info.group === 'working' && !info.paused) return task.staging_wait;
+  if (info.gate && info.group === 'working' && !info.paused) return GATE_WAIT_LINE;
   if (task.status === 'parked') return PARKED_LINE;
   if (info.paused) return pauseLine(info.paused);
   if (info.request) return info.request.reason || 'Do something in the sandbox browser';
@@ -462,6 +480,9 @@ function taskInfoOf(task, actionRequests, pr) {
   // yulius-domain).
   const finished = task.status === 'running' && (task.activity === 'waiting' || task.activity === 'done');
   if (finished && info.staging) return { ...info, pr };
+  // A merge the red gate holds waits for the gate's repair, whatever its own checks say
+  // (SPEC-688 GHW-004).
+  if (finished && info.gate) return { ...info, pr };
   // Yulius settles an achieved goal's integration failure first, whatever its checks say, as
   // `AttentionFacts::group` does (SPEC-621 FIN-004).
   if (finished && task.activity === 'done' && task.candidate_pending === true) return { ...info, pr };

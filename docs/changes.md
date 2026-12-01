@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-01
+
+- A task whose armed pull request waits only because the integration branch's after-merge gate is red no longer shows "Needs you" after 20 minutes, and gets no check-in or "stalled" mark for it: it shows "Waiting for the gate repair by #N" (the task the failure is attributed to), its agent is told once to keep its hands off (no re-arming, no merge of the integration branch, no push), and it merges by itself when the gate is green. A request already open for it ends at the watch's next pass. `tasks_list`, `task_get` and `merge_queue` say the same, and a task that waits so is not asked to repair the gate.
+
 ## 2026-11-30
 
 - A session whose reviewer a usage limit cut off, with no Claude subscription able to run its model, is told to start the review again on Opus 5.5 even when that turn's end left a task with nothing open waiting: the note was refused as "the task finished its work" whenever the turn's end came first.

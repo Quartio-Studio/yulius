@@ -102,6 +102,66 @@ impl App {
         MergeStop::of(failures, &names, &run)
     }
 
+    /// Whether the own run of pull request `pr` at `head` passed, or the project requires no
+    /// checks: what an armed merge needs before the gate, and not its own run, is what it waits
+    /// for (SPEC-688 GHW-001).
+    pub(crate) async fn armed_head_passed(
+        &self,
+        sandbox: &SandboxRecord,
+        pr: u64,
+        head: &str,
+    ) -> bool {
+        use yulius_domain::ci::{GateResult, RunState};
+        match self.ci_gate_for_pull(sandbox, pr, head).await {
+            GateResult::Run(Some(RunState::Passed | RunState::Skipped)) => true,
+            GateResult::NotConfigured => !delivery_profile(sandbox).require_checks,
+            _ => false,
+        }
+    }
+
+    /// Whether `stop` holds `merge`, the armed merge of `task`'s pull request `pr` (SPEC-688
+    /// GHW-001): the stop does not let it through (it is no marked repair and not a breaker's),
+    /// its own run passed, and its head does not conflict with the integration branch (a
+    /// conflict is its agent's to resolve, and the merge pass drops the arm). The one meaning
+    /// of "held by the gate" for the pull request watch, the task's views and `merge_queue`.
+    pub(crate) async fn gate_holds(
+        &self,
+        sandbox: &SandboxRecord,
+        task: &crate::model::TaskRecord,
+        pr: u64,
+        merge: &crate::agent_wait::ArmedMerge,
+        stop: &MergeStop,
+    ) -> bool {
+        !stop.lets_through(task.number, merge.repair)
+            && self.armed_head_passed(sandbox, pr, &merge.head).await
+            && self.local_conflict(task, sandbox, &merge.head).await != Some(true)
+    }
+
+    /// [`Self::gate_holds`] for the merge `task` has armed now (also while a pass decides it).
+    pub(crate) async fn held_by_gate(
+        &self,
+        sandbox: &SandboxRecord,
+        task: &crate::model::TaskRecord,
+        stop: &MergeStop,
+    ) -> bool {
+        let Some(merge) = self.armed_or_deciding(&task.id) else {
+            return false;
+        };
+        let pull_request = self
+            .deps
+            .store
+            .delivery(&task.id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|record| record.stage == yulius_domain::delivery::DeliveryStage::PrOpen)
+            .and_then(|record| record.pr_number);
+        match pull_request {
+            Some(pr) => self.gate_holds(sandbox, task, pr, &merge, stop).await,
+            None => false,
+        }
+    }
+
     /// The stop as the CI/CD page shows it (SPEC-676 RGS-010): the failures, the run, and the
     /// armed merges it holds.
     pub(crate) async fn merge_stop_view(
