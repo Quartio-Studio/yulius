@@ -346,7 +346,7 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   - `scripts/cargo nextest run -p yulius --no-fail-fast` (the whole integration binary):
     3592 passed, 26 skipped.
   - `scripts/dev quick`, `scripts/dev lint`, `scripts/dev docs`: passed.
-  - `python3 scripts/repository_tests.py`: 23 passed.
+  - `python3 scripts/repository_tests.py`: 102 passed.
   - `cd e2e && npx e2e run tests/task-done.e2e.ts`: 34 passed (the web files are unchanged
     since).
 - The security scan (Vidoc) is turned off for this project: not run, and not counted as passed.
