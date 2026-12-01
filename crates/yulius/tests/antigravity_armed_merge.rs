@@ -1282,6 +1282,282 @@ fn stalled_armed_green_pr_delivers_live_pty_check_in_then_escalates() -> TestRes
     })
 }
 
+/// SPEC-688 GHW-002, GHW-003, GHW-006, live PTY: an armed green pull request the red after-merge
+/// gate holds gets one notice typed into its session, with the hands-off words, and nothing
+/// after it: no armed-merge check-in and no "Needs you" although both bounds pass, and no repair
+/// assignment (a waiting task is no repair worker). What was told is kept for a restart. Once
+/// the gate is green the task shows no wait; red again at the same armed head, it is told
+/// again.
+#[test]
+fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
+    use crate::support::eventually;
+    use crate::support::live::first_message::ShiftedClock;
+    use crate::support::live::pool::{new_task, runtime, screen, seed, stop, temp};
+    use yulius_app::delivery::DeliveryRecord;
+    use yulius_app::model::Secret;
+    use yulius_app::ports::github::{GitHubPort, NewPull};
+    use yulius_domain::delivery::DeliveryStage;
+    use yulius_ptyhost::test_support::locate_fake_agent;
+
+    const MERGE_FIRST: &str = "\n[cd.dev]\nmerge_first = true\ndeploy = \"d\"\nverify = \"v\"\n\
+        rollback = \"r\"\nmigrations = \"none\"\n[cd.prod]\n";
+    const BROKEN: &str = "---- tests::broken stdout ----\nassertion failed\n";
+
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let github = Arc::new(crate::support::FakeGitHub::default());
+    github.set_remote(Arc::new(BareRemote(data.join("origin.git"))));
+    github.add_user("code-admin", 1, "admin");
+    github.set_perm("admin", "acme/pool", perms("write"));
+    let agent = crate::support::agents::FakeAgentOptions {
+        transcript: true,
+        answers_first_message: true,
+        ..crate::support::agents::FakeAgentOptions::default()
+    };
+    let clock = Arc::new(ShiftedClock::new(0));
+    let rt = runtime()?;
+    rt.block_on(async {
+        let live = Live {
+            github: github.clone(),
+            clock: clock.clone(),
+            ..pool_live(&fake, agent)
+        };
+        let app = pool(live, &data, UNSERVED, |config| config.goal_ready_ms = 500)?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        app.deps
+            .store
+            .init_instance("https://yulius.test", "hash")
+            .await?;
+        let cfg = json!({"app_id": 1, "slug": "yulius-test", "client_id": "c",
+            "client_secret": "s", "private_key_pem": "k", "webhook_secret": null});
+        let sealed = app.deps.crypto.seal(cfg.to_string().as_bytes())?;
+        app.deps
+            .store
+            .set_github_app(&sealed, "acme", "org")
+            .await?;
+        // A merge-first project: a red after-merge gate stops its merge queue (SPEC-676).
+        let seed_dir = data.join("seed");
+        std::fs::write(
+            seed_dir.join("yulius.toml"),
+            format!("{YULIUS_TOML}{MERGE_FIRST}"),
+        )?;
+        git(&seed_dir, &["add", "yulius.toml"])?;
+        git(&seed_dir, &["commit", "-q", "-m", "ci config"])?;
+        git(&seed_dir, &["push", "-q", "origin", "HEAD:dev"])?;
+        let repo = data.join("sandboxes").join(sandbox.as_str()).join("repo");
+        git(&repo, &["fetch", "-q", "origin"])?;
+        let dev = git(&repo, &["rev-parse", "origin/dev"])?;
+
+        let id = new_task(&app, &sandbox, &user, "GateHold").await?;
+        eventually("first answer", Duration::from_secs(30), || {
+            let shown = screen(&app, &id);
+            async move { shown.contains("ECHO: GateHold: answer with an echo") }
+        })
+        .await?;
+        let task = app.deps.store.task(&id).await?.ok_or("task")?;
+        let branch = task.branch.clone().ok_or("branch")?;
+        let worktree = PathBuf::from(task.worktree_path.as_deref().ok_or("worktree")?);
+        std::fs::write(worktree.join("README.md"), "# gate hold line\n")?;
+        git(&worktree, &["commit", "-q", "-am", "task"])?;
+        git(&worktree, &["push", "-q", "origin", &branch])?;
+        let head = git(&worktree, &["rev-parse", "HEAD"])?;
+        let pr = github
+            .create_pull(
+                &Secret::new("token-admin".into()),
+                "acme",
+                "pool",
+                &NewPull {
+                    title: "feat: gate hold".into(),
+                    body: "test".into(),
+                    head: branch,
+                    base: "dev".into(),
+                },
+            )
+            .await?
+            .number;
+        let open = DeliveryRecord {
+            task_id: id.clone(),
+            stage: DeliveryStage::PrOpen,
+            pr_number: Some(pr),
+            updated_at: app.now(),
+        };
+        app.deps
+            .store
+            .transition_delivery(&DeliveryStage::None, &open)
+            .await?;
+        // Its own run passed at `head`, and its merge is armed.
+        let at = app.now();
+        let run = CiRunRecord {
+            id: "r-green".into(),
+            sandbox_id: sandbox.clone(),
+            reference: CiRef::PullRequest(pr),
+            sha: head.clone(),
+            source: GateSource::ProjectConfig,
+            state: RunState::Passed,
+            reason: None,
+            requested_by: "test".into(),
+            status_for: Some(RunState::Passed),
+            status_note: None,
+            status_attempts: 1,
+            queued_at: at,
+            started_at: Some(at),
+            ended_at: Some(at),
+        };
+        let job = CiJobRecord {
+            id: "r-green-check".into(),
+            run_id: "r-green".into(),
+            ordinal: 0,
+            name: "check".into(),
+            key: "check".into(),
+            command: "echo ok".into(),
+            matrix: None,
+            state: RunState::Passed,
+            reason: None,
+            exit_code: Some(0),
+            output: "ok\n".into(),
+            failures: None,
+            started_at: Some(at),
+            ended_at: Some(at),
+            need: Need::default(),
+            timeout_minutes: None,
+            exclusive: false,
+            waited_ms: None,
+        };
+        app.deps.store.insert_ci_run(&run, &[job]).await?;
+        std::fs::write(
+            app.config.data_dir.join("armed-merges.json"),
+            serde_json::to_vec(&json!([{
+                "task": id.as_str(),
+                "head": head,
+                "summary": "approve",
+                "armed_at": at.0,
+            }]))?,
+        )?;
+        app.restore_armed_merges().await;
+        // The integration head's after-merge gate is red: the queue is stopped.
+        crate::support::staging::recorded_gate(
+            &app,
+            &sandbox,
+            &dev,
+            RunState::Failed,
+            Some(BROKEN),
+        )
+        .await?;
+        let project = app.deps.store.sandbox(&sandbox).await?.ok_or("project")?;
+        assert!(app.merge_stop(&project).await.is_some(), "the queue stops");
+
+        // Both armed-merge bounds pass within a second: without the hold they would fire.
+        let bounds = WatchBounds {
+            check_in_after_ms: 60 * 60 * 1000,
+            stall_after_ms: 60 * 60 * 1000,
+            stall_quiet_ms: 5 * 60 * 1000,
+            armed_check_in_after_ms: 300,
+            armed_needs_you_after_ms: 400,
+        };
+        let told = |what: &'static str| {
+            let (app, id) = (app.clone(), id.clone());
+            async move {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+                loop {
+                    let typed = app.watch_prs(&bounds).await;
+                    if let Some((_, text)) = typed.into_iter().find(|(t, _)| *t == id) {
+                        return BoxResult::Ok(text);
+                    }
+                    if tokio::time::Instant::now() > deadline {
+                        let notices =
+                            std::fs::read_to_string(app.config.data_dir.join("pr-notices.json"))
+                                .unwrap_or_default();
+                        return Err(format!("{what} was not typed (notices={notices})").into());
+                    }
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            }
+        };
+        let notice = told("the gate notice").await?;
+        for said in [
+            &format!("Yulius, about your pull request #{pr}: The after-merge gate of `dev` is red"),
+            "`tests::broken`",
+            "Your merge stays armed and keeps its place: it merges by itself then",
+            "Hands off meanwhile: do not re-arm it, merge `dev` into it or push to its branch.",
+        ] {
+            assert!(notice.contains(said), "{said}: {notice}");
+        }
+        eventually("the notice on screen", Duration::from_secs(15), || {
+            let shown = screen(&app, &id);
+            async move { shown.contains("Hands off meanwhile") }
+        })
+        .await?;
+
+        // Past both bounds, pass after pass: nothing more is typed, nobody is asked, and the
+        // task shows what it waits for.
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let typed = app.watch_prs(&bounds).await;
+            assert!(typed.is_empty(), "told once: {typed:?}");
+        }
+        let task = app.deps.store.task(&id).await?.ok_or("task")?;
+        let summary = app.task_summary(&task).await?;
+        assert!(
+            summary.needs_you.is_none() && summary.needs_you_notice.is_none(),
+            "{summary:?}"
+        );
+        assert_eq!(
+            summary.gate_wait.as_ref().map(|wait| wait.tasks.clone()),
+            Some(Vec::new()),
+            "no task is named for this failure: {summary:?}"
+        );
+        // A waiting task is no repair worker (GHW-006): it is the project's only task with work
+        // left, and it is not assigned the repair.
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let shown = screen(&app, &id);
+        assert!(!shown.contains("own this repair"), "{shown}");
+        // Kept for a restart of Yulius: the watch reads back what it told.
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(app.config.data_dir.join("pr-notices.json"))?)?;
+        assert_eq!(saved[id.as_str()]["keys"]["gate"], head.as_str(), "{saved}");
+
+        // A rerun passes: the queue goes on, the hold is over, nothing is typed for it.
+        crate::support::staging::recorded_gate_as(
+            &app,
+            &sandbox,
+            &dev,
+            RunState::Passed,
+            None,
+            "ci-rerun".into(),
+        )
+        .await?;
+        clock.advance(i64::from(16_000));
+        assert!(app.merge_stop(&project).await.is_none(), "green again");
+        let typed = app.watch_prs(&bounds).await;
+        assert!(
+            typed.iter().all(|(_, text)| !text.contains("gate")),
+            "{typed:?}"
+        );
+        let summary = app.task_summary(&task).await?;
+        assert_eq!(summary.gate_wait, None, "{summary:?}");
+
+        // Red again while the same head is still armed: a new hold, told again.
+        clock.advance(1_000);
+        crate::support::staging::recorded_gate_as(
+            &app,
+            &sandbox,
+            &dev,
+            RunState::Failed,
+            Some(BROKEN),
+            "ci-rerun-2".into(),
+        )
+        .await?;
+        clock.advance(16_000);
+        assert!(app.merge_stop(&project).await.is_some(), "red again");
+        let again = told("the second hold's notice").await?;
+        assert!(again.contains("Hands off meanwhile"), "{again}");
+
+        let _ = stop(&app, &id).await;
+        Ok(())
+    })
+}
+
 /// An active `/internal/agent/wait` long-poll alone (even when `host.background_probe` reports
 /// `waits = 0, shells = 0`, e.g. on platforms or wrapper trees without `/proc` visibility) lets
 /// Antigravity `Stop { fullyIdle: false }` settle cleanly (`activity = Waiting`, `yulius_wait =
