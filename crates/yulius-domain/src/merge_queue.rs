@@ -308,6 +308,151 @@ impl MergeStop {
     }
 }
 
+impl MergeStop {
+    /// The revisions that first showed the failures task `number`'s merges brought in, each
+    /// once and sorted: what that task is told of once (SPEC-688 GRR-001). Empty when none of
+    /// the failures is its.
+    #[must_use]
+    pub fn breaker_key(&self, number: u32) -> String {
+        let mut revisions: Vec<&str> = self
+            .failures
+            .iter()
+            .filter(|failure| failure.merge_task == Some(number))
+            .map(|failure| failure.revision.as_str())
+            .collect();
+        revisions.sort_unstable();
+        revisions.dedup();
+        revisions.join(",")
+    }
+
+    /// The failures attributed to `task` (`None`: to no task) in words, by the revision that
+    /// first showed them: the first [`NAMED_FAILURES`] tests, then how many more.
+    fn failures_of(&self, task: Option<u32>) -> String {
+        let own: Vec<&OpenFailure> = self
+            .failures
+            .iter()
+            .filter(|failure| failure.merge_task == task)
+            .collect();
+        let mut by_revision: Vec<(&str, Vec<&str>)> = Vec::new();
+        for failure in own.iter().take(NAMED_FAILURES) {
+            match by_revision
+                .iter_mut()
+                .find(|(revision, _)| *revision == failure.revision)
+            {
+                Some((_, tests)) => tests.push(&failure.test),
+                None => by_revision.push((&failure.revision, vec![&failure.test])),
+            }
+        }
+        let named = by_revision
+            .iter()
+            .map(|(revision, tests)| {
+                let tests: Vec<String> = tests.iter().map(|test| format!("`{test}`")).collect();
+                let revision: String = revision.chars().take(12).collect();
+                format!("{} (first at {revision})", tests.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        match own.len().saturating_sub(NAMED_FAILURES) {
+            0 => named,
+            more => format!("{named} and {more} more"),
+        }
+    }
+
+    /// What the task whose merge brought failures in is told, once (SPEC-688 GRR-001): its
+    /// failures, the run, the armed merges `waiting` on the repair (task number and pull
+    /// request), and to repair first in a small pull request of its own.
+    #[must_use]
+    pub fn breaker_message(
+        &self,
+        number: u32,
+        integration: &str,
+        waiting: &[(u32, Option<u64>)],
+    ) -> String {
+        format!(
+            "your merge turned the after-merge gate of `{integration}` red: {}; run {} (read it \
+             with `ci_status`). The merge queue merges only the repair until the gate is green: \
+             {}. Repair it first, before any other work, in a small pull request of its own: fix \
+             it test-first, get the review of that head and call `delivery_merge` with \
+             `repairs_gate: true`. If the failure is not your change's (a flaky test, the host), \
+             say so and end your turn: your person is asked to rerun the run.",
+            self.failures_of(Some(number)),
+            self.run,
+            waiting_text(waiting)
+        )
+    }
+
+    /// The request to the person of breaker `number`, which `why` cannot repair now (SPEC-688
+    /// GRR-003): its title and its detail.
+    #[must_use]
+    pub fn breaker_request(
+        &self,
+        number: u32,
+        why: &str,
+        integration: &str,
+        waiting: &[(u32, Option<u64>)],
+    ) -> (String, String) {
+        (
+            format!(
+                "Task #{number}'s merge turned the gate of `{integration}` red, and the task {why}"
+            ),
+            format!(
+                "{}; run {}. The merge queue merges only the repair: {}. Continue task #{number} \
+                 and tell it to repair this first, in a small pull request of its own; or start \
+                 a task for the repair (its `delivery_merge` passes `repairs_gate: true`); or \
+                 rerun the run on the CI page when the failure is not the code's. This request \
+                 ends by itself when the gate is green.",
+                self.failures_of(Some(number)),
+                self.run,
+                waiting_text(waiting)
+            ),
+        )
+    }
+
+    /// The request to the project's owner for the failures no task is named for (SPEC-688
+    /// GRR-004): its title and its detail.
+    #[must_use]
+    pub fn unnamed_request(
+        &self,
+        integration: &str,
+        waiting: &[(u32, Option<u64>)],
+    ) -> (String, String) {
+        (
+            format!("The gate of `{integration}` is red and no task is named for it"),
+            format!(
+                "{}; run {}. The merge queue merges only the repair: {}. Read the run on the CI \
+                 page: rerun it when the failure is not the code's, or start a task for the \
+                 repair (its `delivery_merge` passes `repairs_gate: true`). This request ends by \
+                 itself when the gate is green.",
+                self.failures_of(None),
+                self.run,
+                waiting_text(waiting)
+            ),
+        )
+    }
+}
+
+/// The armed merges that wait on a repair, in words: how many, and the first
+/// [`NAMED_FAILURES`] by pull request and task.
+fn waiting_text(waiting: &[(u32, Option<u64>)]) -> String {
+    let named: Vec<String> = waiting
+        .iter()
+        .take(NAMED_FAILURES)
+        .map(|(task, pull)| match pull {
+            Some(pull) => format!("#{pull} of task #{task}"),
+            None => format!("task #{task}"),
+        })
+        .collect();
+    let listed = match waiting.len().saturating_sub(NAMED_FAILURES) {
+        0 => named.join(", "),
+        more => format!("{} and {more} more", named.join(", ")),
+    };
+    match waiting.len() {
+        0 => "No armed pull request waits on it yet".to_owned(),
+        1 => format!("1 armed pull request waits on it ({listed})"),
+        count => format!("{count} armed pull requests wait on it ({listed})"),
+    }
+}
+
 /// The words that keep a waiting task's hands off its armed pull request while the gate is red
 /// (SPEC-688 GHW-003), and the one exception: the pull request that repairs the gate.
 fn hands_off(integration: &str) -> String {
@@ -769,6 +914,96 @@ mod tests {
             assert!(!said.contains("`t6`"), "{said}");
         }
         assert_eq!(NAMED_FAILURES, 5);
+    }
+
+    /// SPEC-688 GRR-001: the breaker's message names its own failures with the revision that
+    /// first showed them, the run, how many armed pull requests wait and which, and says to
+    /// repair first in a small pull request of its own, marked as the repair.
+    #[test]
+    fn the_breaker_is_told_what_it_broke_and_who_waits() {
+        let stop = MergeStop {
+            failures: vec![
+                open("store::writes", Some(412)),
+                open("store::reads", Some(412)),
+                open("e2e", None),
+                open("other", Some(9)),
+            ],
+            run: "ci_9".to_owned(),
+        };
+        let message = stop.breaker_message(412, "dev", &[(415, Some(1867)), (416, None)]);
+        for said in [
+            "your merge turned the after-merge gate of `dev` red",
+            "`store::writes`, `store::reads` (first at 0123456789ab)",
+            "run ci_9",
+            "2 armed pull requests wait on it (#1867 of task #415, task #416)",
+            "Repair it first, before any other work, in a small pull request of its own",
+            "`repairs_gate: true`",
+            "say so and end your turn",
+        ] {
+            assert!(message.contains(said), "{said}: {message}");
+        }
+        assert!(
+            !message.contains("`e2e`") && !message.contains("`other`"),
+            "only its own failures: {message}"
+        );
+        assert!(
+            stop.breaker_message(412, "dev", &[(415, Some(1867))])
+                .contains("1 armed pull request waits on it (#1867 of task #415)")
+        );
+        assert!(
+            stop.breaker_message(412, "dev", &[])
+                .contains("No armed pull request waits on it yet")
+        );
+        let many: Vec<(u32, Option<u64>)> =
+            (1..=8).map(|n| (n, Some(u64::from(n) + 100))).collect();
+        assert!(
+            stop.breaker_message(412, "dev", &many)
+                .contains("#105 of task #5 and 3 more)"),
+            "at most five are named"
+        );
+        // Told once per task and failing revisions.
+        assert_eq!(stop.breaker_key(412), "0123456789abcdef");
+        assert_eq!(stop.breaker_key(9), "0123456789abcdef");
+        assert_eq!(stop.breaker_key(3), "", "no failure of its own");
+    }
+
+    /// SPEC-688 GRR-003, GRR-004: a person is asked with the failures, the run, the merges that
+    /// wait and what to do; the request says that it ends by itself.
+    #[test]
+    fn a_person_is_asked_with_the_failures_and_what_to_do() {
+        let stop = MergeStop {
+            failures: vec![open("store::writes", Some(412)), open("e2e", None)],
+            run: "ci_9".to_owned(),
+        };
+        let waiting = [(415, Some(1867))];
+        let (title, detail) = stop.breaker_request(412, "is parked", "dev", &waiting);
+        assert_eq!(
+            title,
+            "Task #412's merge turned the gate of `dev` red, and the task is parked"
+        );
+        for said in [
+            "`store::writes` (first at 0123456789ab); run ci_9",
+            "1 armed pull request waits on it (#1867 of task #415)",
+            "Continue task #412 and tell it to repair this first",
+            "start a task for the repair",
+            "rerun the run on the CI page when the failure is not the code's",
+            "This request ends by itself when the gate is green.",
+        ] {
+            assert!(detail.contains(said), "{said}: {detail}");
+        }
+        assert!(!detail.contains("`e2e`"), "{detail}");
+        let (title, detail) = stop.unnamed_request("dev", &[]);
+        assert_eq!(
+            title,
+            "The gate of `dev` is red and no task is named for it"
+        );
+        assert!(
+            detail.contains("`e2e` (first at 0123456789ab); run ci_9")
+                && detail.contains("No armed pull request waits on it yet")
+                && detail.contains("rerun it when the failure is not the code's")
+                && !detail.contains("`store::writes`"),
+            "{detail}"
+        );
     }
 
     #[test]

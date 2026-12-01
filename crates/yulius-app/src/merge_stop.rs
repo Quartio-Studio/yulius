@@ -132,8 +132,19 @@ impl App {
         merge: &crate::agent_wait::ArmedMerge,
         stop: &MergeStop,
     ) -> bool {
+        self.armed_head_passed(sandbox, pr, &merge.head).await
+            && self.gate_holds_passed(sandbox, task, merge, stop).await
+    }
+
+    /// [`Self::gate_holds`] for a merge whose own run the caller already read as passed.
+    pub(crate) async fn gate_holds_passed(
+        &self,
+        sandbox: &SandboxRecord,
+        task: &crate::model::TaskRecord,
+        merge: &crate::agent_wait::ArmedMerge,
+        stop: &MergeStop,
+    ) -> bool {
         !stop.lets_through(task.number, merge.repair)
-            && self.armed_head_passed(sandbox, pr, &merge.head).await
             && self.local_conflict(task, sandbox, &merge.head).await != Some(true)
     }
 

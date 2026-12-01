@@ -36,6 +36,16 @@ fn staging_toml() -> String {
         .to_owned()
 }
 
+/// [`staging_toml`] for a project whose merge queue a red gate does not stop: there its people
+/// get the "nobody repairs" notices of SPEC-624 NTC-010 (a stopped queue routes the repair
+/// instead, SPEC-688 GRR-002).
+fn unstopped_toml() -> String {
+    format!(
+        "{}\n[merge_queue]\nstop_on_red_gate = false\n",
+        staging_toml()
+    )
+}
+
 /// A task with a live agent.
 async fn agent(f: &Fixture, task: &str) -> TestResult {
     support::seed_task(&f.h, task, "s1", "u-alice", TaskStatus::Running, None).await?;
@@ -373,7 +383,7 @@ async fn a_closed_merge_owners_failed_test_reaches_the_project_without_a_staging
 #[tokio::test]
 async fn an_unrepaired_failure_is_one_keyed_notice_until_it_passes() -> TestResult {
     use yulius_app::ports::store::UserStore as _;
-    let f = fixture(&staging_toml()).await?;
+    let f = fixture(&unstopped_toml()).await?;
     support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
     let revision = land(&f, "closed", "closed").await?;
     named_gate(&f, &revision, &["flaky::result"]).await?;
@@ -421,13 +431,164 @@ async fn an_unrepaired_failure_is_one_keyed_notice_until_it_passes() -> TestResu
     Ok(())
 }
 
+/// SPEC-688 GRR-002 to GRR-006: while a red gate stops the merge queue, the people get no
+/// notice per failing test and no working task is the repair's. The person of a breaker that
+/// has ended is asked at once, and once; for a breaker with no session to take the message and
+/// for a failure no task is named for, the person and the project's owner are asked after the
+/// grace of ten ticks; `merge_queue` says who is asked; every request is gone at the first tick
+/// after the gate passed, and nothing stays routed.
+#[tokio::test]
+async fn a_stopped_queue_asks_the_person_who_can_act_once() -> TestResult {
+    use yulius_app::ports::store::UserStore as _;
+    let f = fixture(&staging_toml()).await?;
+    let repo = f.h.app.config.data_dir.join("sandboxes/s1/repo");
+    let sandbox = sandbox(&f).await?;
+    let alice =
+        f.h.store
+            .user(&yulius_domain::ids::UserId::parse("u-alice")?)
+            .await?
+            .ok_or("alice")?;
+    let number = |task: &'static str| {
+        let store = &f.h.store;
+        async move {
+            use yulius_app::ports::store::TaskStore as _;
+            Ok::<_, Box<dyn std::error::Error>>(
+                store
+                    .task(&yulius_domain::ids::TaskId::parse(task)?)
+                    .await?
+                    .ok_or("task")?
+                    .number,
+            )
+        }
+    };
+    let notices = |prefix: &'static str| {
+        let (store, sandbox, now) = (&f.h.app.deps.store, &sandbox.id, f.h.app.now());
+        async move {
+            Ok::<_, Box<dyn std::error::Error>>(
+                store
+                    .notices_by_prefix(Some(sandbox), prefix, now)
+                    .await?
+                    .into_iter()
+                    .map(|n| (n.key.to_string(), n.title, n.user, n.decision, n.category))
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    // A closed task's merge broke one test: its person is asked at once.
+    support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
+    let first = land(&f, "closed", "closed").await?;
+    named_gate(&f, &first, &["flaky::result"]).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    let closed = number("closed").await?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    let asked = notices("merge-stop:").await?;
+    assert_eq!(
+        asked,
+        [(
+            format!("merge-stop:task-{closed}"),
+            format!("Task #{closed}'s merge turned the gate of `dev` red, and the task has ended"),
+            Some(alice.id.clone()),
+            true,
+            yulius_domain::notify::NoticeKind::NeedsYou,
+        )]
+    );
+    assert!(notices("gate:").await?.is_empty(), "no notice per test");
+    let detail = f.h.app.notices_for(&alice, Some(&sandbox.id)).await?;
+    let detail = detail[0].detail.clone().unwrap_or_default();
+    assert!(
+        detail.contains("`flaky::result`")
+            && detail.contains("No armed pull request waits on it yet")
+            && detail.contains("ends by itself when the gate is green"),
+        "{detail}"
+    );
+    // The CI and Status pages still show the failure: nobody was told to repair it.
+    let status = f.get("/api/status").await?;
+    assert_eq!(
+        status["sandboxes"][0]["gate_notices"][0]["key"], "gate:flaky::result",
+        "{status}"
+    );
+
+    // A later merge of a running task without a session breaks a second test, and a revision
+    // nobody's merge made a third: asked after the grace, each once.
+    agent(&f, "live").await?;
+    let second = land(&f, "live", "live").await?;
+    named_gate(&f, &second, &["flaky::result", "live::broke"]).await?;
+    let third = f.push("dev", &[("untracked", Some("by hand"))])?;
+    named_gate(
+        &f,
+        &third,
+        &["flaky::result", "live::broke", "nobody::broke"],
+    )
+    .await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    let live = number("live").await?;
+    for _ in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
+        assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+        assert_eq!(notices("merge-stop:").await?, asked, "within the grace");
+    }
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    let all = notices("merge-stop:").await?;
+    let mut titles: Vec<&str> = all.iter().map(|n| n.1.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(
+        titles,
+        [
+            format!("Task #{closed}'s merge turned the gate of `dev` red, and the task has ended"),
+            format!(
+                "Task #{live}'s merge turned the gate of `dev` red, and the task has no live \
+                 session"
+            ),
+            "The gate of `dev` is red and no task is named for it".to_owned(),
+        ]
+    );
+    assert!(
+        all.iter().all(|n| n.2 == Some(alice.id.clone()) && n.3),
+        "each to its person, here the project's owner too: {all:?}"
+    );
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(notices("merge-stop:").await?, all, "asked once");
+    assert!(notices("gate:").await?.is_empty());
+    // What the Superagent reads in `merge_queue`.
+    let ctx = yulius_app::auth::AuthContext {
+        user: alice.clone(),
+        csrf_token: None,
+        session_hash: None,
+        token: None,
+    };
+    let queue = f.h.app.merge_queue_for_person(&ctx, &sandbox.id).await?;
+    let routing = &queue["stop"]["routing"];
+    assert_eq!(routing["told"], json!([]), "{queue}");
+    assert_eq!(
+        routing["asked"].as_array().map(Vec::len),
+        Some(3),
+        "{queue}"
+    );
+    assert_eq!(routing["asked"][0]["person"], "alice", "{queue}");
+    assert!(
+        std::fs::read_to_string(f.h.app.config.data_dir.join("gate-routes.json"))?.contains("s1"),
+        "the stop is routed"
+    );
+
+    // A fix passes: every request ends by itself.
+    let fix = f.push("dev", &[("fixed", Some("yes"))])?;
+    gate(&f, &fix, RunState::Passed).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert!(notices("merge-stop:").await?.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(f.h.app.config.data_dir.join("gate-routes.json"))?,
+        "{}"
+    );
+    Ok(())
+}
+
 /// A project with a working task does not tell its people
 /// "nobody repairs it" while that task is only momentarily unable to take the notice (no
 /// session to type into, a draft, typing); a test name posting changes is posted once.
 #[tokio::test]
 async fn a_momentarily_busy_worker_raises_no_gate_notice() -> TestResult {
     use yulius_app::ports::store::UserStore as _;
-    let f = fixture(&staging_toml()).await?;
+    let f = fixture(&unstopped_toml()).await?;
     support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
     let revision = land(&f, "closed", "closed").await?;
     let long = format!("suite::a  spaced {}", "x".repeat(300));
@@ -473,7 +634,7 @@ async fn a_momentarily_busy_worker_raises_no_gate_notice() -> TestResult {
 #[tokio::test]
 async fn a_green_branch_starts_the_grace_period_again() -> TestResult {
     use yulius_app::ports::store::UserStore as _;
-    let f = fixture(&staging_toml()).await?;
+    let f = fixture(&unstopped_toml()).await?;
     support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
     let revision = land(&f, "closed", "closed").await?;
     named_gate(&f, &revision, &["flaky::result"]).await?;
@@ -522,7 +683,7 @@ async fn a_green_branch_starts_the_grace_period_again() -> TestResult {
 #[tokio::test]
 async fn a_worker_unavailable_past_the_grace_period_raises_the_gate_notice() -> TestResult {
     use yulius_app::ports::store::UserStore as _;
-    let f = fixture(&staging_toml()).await?;
+    let f = fixture(&unstopped_toml()).await?;
     support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
     let revision = land(&f, "closed", "closed").await?;
     named_gate(&f, &revision, &["flaky::result"]).await?;
@@ -559,7 +720,7 @@ async fn a_worker_unavailable_past_the_grace_period_raises_the_gate_notice() -> 
 #[tokio::test]
 async fn many_unrepaired_failures_are_bounded_notices() -> TestResult {
     use yulius_app::ports::store::UserStore as _;
-    let f = fixture(&staging_toml()).await?;
+    let f = fixture(&unstopped_toml()).await?;
     support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
     let revision = land(&f, "closed", "closed").await?;
     let names: Vec<String> = (0..25).map(|n| format!("suite::t{n:02}")).collect();

@@ -382,6 +382,8 @@ pub struct App {
     /// (SPEC-335).
     pub(crate) cross_requests: crate::cross_sandbox::CrossRequests,
     /// The Superagents' scheduled checks (SPEC-487 CHK-001).
+    /// Who repairs each project's stopped merge queue (SPEC-688 GRR-001).
+    pub(crate) stop_routes: crate::stop_routing::StopRoutes,
     pub(crate) superagent_checks: crate::superagent_checks::SuperagentChecks,
     /// Script watches' scheduler state (SPEC-630).
     pub(crate) watches: crate::watches::WatchRuntime,
@@ -493,6 +495,7 @@ impl App {
             armed_restored: std::sync::atomic::AtomicBool::new(false),
             tool_tasks: crate::manage::ToolTaskWindow::default(),
             cross_requests: crate::cross_sandbox::CrossRequests::default(),
+            stop_routes: crate::stop_routing::StopRoutes::default(),
             superagent_checks: crate::superagent_checks::SuperagentChecks::default(),
             watches: crate::watches::WatchRuntime::new(watch_runs),
             ability_reports: crate::ability_reports::AbilityReports::default(),

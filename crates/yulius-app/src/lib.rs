@@ -121,6 +121,7 @@ pub mod skills;
 pub mod stages;
 pub mod start_change;
 pub mod status;
+pub mod stop_routing;
 pub mod superagent_checks;
 mod supertask;
 pub mod supervisor;
