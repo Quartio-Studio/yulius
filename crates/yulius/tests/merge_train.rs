@@ -6010,6 +6010,142 @@ async fn a_red_after_merge_gate_holds_merges_until_it_is_green() -> TestResult {
     Ok(())
 }
 
+/// SPEC-688 GHW-001, GHW-002, GHW-004, GHW-005 (the night of 2026-12-01: five tasks showed "Needs
+/// you" for a gate another task had to repair): a green armed pull request the stopped queue
+/// holds asks nobody, however long the gate stays red. A "Needs you" the armed-merge stall
+/// opened before ends at the next pass; no check-in bound, stall bound or request follows; the
+/// task shows that it waits for the gate's repair and names the task the failure is attributed
+/// to (its summary, `tasks_list`, `task_get`, `merge_queue`); once the gate is green it merges
+/// by itself and shows no wait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_the_red_gate_holds_asks_nobody() -> TestResult {
+    let f = fixture().await?;
+    let app = f.h.app.clone();
+    f.advance_dev_with("yulius.toml", &merge_first_toml(""))?;
+    let worktree = f.task(1, &[("a.txt", "x\n")]).await?;
+    f.task(2, &[("b.txt", "x\n")]).await?;
+    let id = TaskId::parse("t1")?;
+    let store = &f.h.store;
+    let number_of = |id: &'static str| async move {
+        BoxResult::Ok(store.task(&TaskId::parse(id)?).await?.ok_or("task")?.number)
+    };
+    let (waiting, breaker) = (number_of("t1").await?, number_of("t2").await?);
+    let summary = || async {
+        let task = f.h.store.task(&id).await?.ok_or("t1")?;
+        BoxResult::Ok(app.task_summary(&task).await?)
+    };
+    let bounds = yulius_app::pr_watch::WatchBounds::default();
+    let minutes = |n: i64| f.h.clock.0.fetch_add(n * 60_000, Ordering::SeqCst);
+
+    // Armed and green with nothing merging it: after 20 minutes the stall asks a person.
+    f.arm(1, &worktree).await?;
+    f.record_passed(&app, 1, &git(&worktree, &["rev-parse", "HEAD"])?)
+        .await?;
+    app.watch_prs(&bounds).await;
+    minutes(21);
+    app.watch_prs(&bounds).await;
+    assert!(
+        summary().await?.needs_you.is_some(),
+        "the armed-merge stall asked: {:?}",
+        summary().await?
+    );
+
+    // The gate turns red for task #2's merge: the request ends, and none follows.
+    let red = red_gate(&f, "tests::broken", Some("t2")).await?;
+    later(&f);
+    app.watch_prs(&bounds).await;
+    for waited in [0, 11, 11, 25, 70, 600] {
+        minutes(waited);
+        app.watch_prs(&bounds).await;
+        let shown = summary().await?;
+        assert!(
+            shown.needs_you.is_none() && shown.needs_you_notice.is_none(),
+            "after {waited} more minutes: {shown:?}"
+        );
+        assert_eq!(shown.pr_stalled, None, "after {waited} more minutes");
+        let wait = shown.gate_wait.ok_or("the task shows the gate's hold")?;
+        assert_eq!(wait.tasks, [breaker], "{wait:?}");
+        assert!(
+            wait.text
+                .contains(&format!("(first at {}, task #{breaker})", &red[..12]))
+                && wait.text.contains("Hands off meanwhile"),
+            "{wait:?}"
+        );
+    }
+    app.merge_armed(&f.sandbox).await;
+    assert!(f.merges().is_empty(), "held: {:?}", f.merges());
+
+    // What the Superagent reads: nobody is asked, the task's line and the queue say why.
+    let task = f.h.store.task(&id).await?.ok_or("t1")?;
+    let caller = yulius_app::coordination::ProjectCaller {
+        sandbox: f.sandbox.clone(),
+        user: task.owner.clone(),
+        task: None,
+        channel: yulius_app::coordination::Channel::Superagent,
+        actor: "cockpit:alice".into(),
+        detail: json!({}),
+    };
+    let asked = app
+        .tool_tasks_list(&caller, &json!({"scope": "needs_you"}))
+        .await?;
+    assert_eq!(asked["tasks"], json!([]), "{asked}");
+    let got = app
+        .tool_task_get(&caller, &json!({"number": waiting}))
+        .await?;
+    assert_eq!(got["gate_wait"], json!({"tasks": [breaker]}), "{got}");
+    assert_ne!(got["shows"], "needs_you", "{got}");
+    assert!(
+        got["waits_for"][0]
+            .as_str()
+            .is_some_and(|said| said.contains(&format!("red after-merge gate (task #{breaker})"))),
+        "{got}"
+    );
+    let ctx = yulius_app::auth::AuthContext {
+        user: UserStore::user(&f.h.store, &task.owner)
+            .await?
+            .ok_or("alice")?,
+        csrf_token: None,
+        session_hash: None,
+        token: None,
+    };
+    let queue = app.merge_queue_for_person(&ctx, &f.sandbox).await?;
+    assert_eq!(queue["stop"]["attributed_to"], json!([breaker]), "{queue}");
+    assert_eq!(queue["stop"]["failures"][0]["test"], "tests::broken");
+    assert_eq!(
+        queue["stop"]["run"],
+        format!("ci-{}", &red[..12]),
+        "{queue}"
+    );
+    assert_eq!(queue["armed"][0]["number"], waiting, "{queue}");
+    assert_eq!(queue["armed"][0]["held_by_gate"], true, "{queue}");
+
+    // Green again: it merges by itself, and shows no wait.
+    crate::support::staging::recorded_gate_as(
+        &app,
+        &f.sandbox,
+        &red,
+        RunState::Passed,
+        None,
+        "ci-rerun".into(),
+    )
+    .await?;
+    later(&f);
+    app.watch_prs(&bounds).await;
+    let shown = summary().await?;
+    assert!(
+        shown.gate_wait.is_none() && shown.needs_you.is_none() && shown.pr_stalled.is_none(),
+        "{shown:?}"
+    );
+    let queue = app.merge_queue_for_person(&ctx, &f.sandbox).await?;
+    assert!(
+        queue["stop"].is_null() && queue["armed"][0]["held_by_gate"].is_null(),
+        "{queue}"
+    );
+    app.merge_armed(&f.sandbox).await;
+    assert_eq!(f.merges(), ["merge_pull #1 squash"]);
+    Ok(())
+}
+
 /// SPEC-676 RGS-004, RGS-005, RGS-006: while the queue is stopped, `delivery_merge` of a green
 /// head arms it and says why; one marked `repairs_gate` merges at once; the held one, behind
 /// now, joins no candidate, and the breaker's own pull request forms one alone and merges.

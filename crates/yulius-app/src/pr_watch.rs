@@ -90,12 +90,25 @@ impl Default for WatchBounds {
 /// One thing that happened to the pull request, for the task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// What kind (`run`, `candidate`, `conflict`, `outcome`, `green`, `merged`): one key each.
+    /// What kind (`run`, `candidate`, `conflict`, `outcome`, `green`, `gate`, `merged`): one key
+    /// each.
     pub kind: &'static str,
     /// Which one: typed once per key.
     pub key: String,
     /// What happened and what to do.
     pub text: String,
+}
+
+/// An armed, green merge the stopped queue holds (SPEC-688 GHW-001): it waits for the repair of
+/// the integration branch's red after-merge gate and for nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateHold {
+    /// The tasks Yulius attributes the open failures to, by number; none when no task is named.
+    pub tasks: Vec<u32>,
+    /// The waiting note (`MergeStop::waiting_note`), as the task's views show it.
+    pub note: String,
+    /// The one notice typed into the task's session (`MergeStop::held_notice`).
+    pub notice: String,
 }
 
 /// Durable activity and current attention from the same read that admits an armed notice.
@@ -149,6 +162,9 @@ pub struct PrFacts {
     pub armed_wait_reason: String,
     /// Pass deferred while an armed merge decision is in progress: leave stall clocks unchanged.
     pub deferred: bool,
+    /// The armed, green merge is held only by the red after-merge gate (SPEC-688 GHW-001): no
+    /// check-in, stall or request is due for it, and its agent is told once.
+    pub gate_hold: Option<GateHold>,
 }
 
 /// First watcher observation of an ordinary rerun holding a recorded queue decision.
@@ -359,6 +375,12 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
         next.progress_ms = facts.now_ms;
         next.stalled = None;
     }
+    // SPEC-688 GHW-003: a hold that ended is told again when the gate turns red again. A
+    // deferred pass saw nothing either way.
+    if !facts.deferred && facts.gate_hold.is_none() && next.keys.remove("gate").is_some() {
+        // The check-in clock starts afresh at the hold's end, as after a message (GHW-002).
+        next.typed_ms = facts.now_ms;
+    }
     if facts.person_must_act {
         return (None, next);
     }
@@ -376,6 +398,11 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
         next.stalled = None;
         let texts: Vec<&str> = new.iter().map(|event| event.text.as_str()).collect();
         return (Some(message(facts.pr, &texts)), next);
+    }
+    // SPEC-688 GHW-002: a merge the red gate holds is neither stalled nor checked in on: it
+    // waits for the repair, which is not its agent's.
+    if facts.gate_hold.is_some() {
+        return (None, next);
     }
     let still = facts.now_ms.saturating_sub(next.progress_ms);
     if facts.has_ci
@@ -778,6 +805,19 @@ impl App {
         })
     }
 
+    /// The red after-merge gate that holds `task`'s armed, green merge (SPEC-688 GHW-004), as
+    /// the watch's last pass saw it; `None` when nothing holds it.
+    #[must_use]
+    pub fn pr_gate_hold(&self, task: &TaskId) -> Option<GateHold> {
+        self.existing_runtime(task).and_then(|runtime| {
+            runtime
+                .pr_gate_hold
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        })
+    }
+
     /// One pass over the live tasks with an open pull request: types into each session what it
     /// was not told yet; returns the tasks and what was typed.
     ///
@@ -842,14 +882,21 @@ impl App {
                     told.clear_armed_stall();
                 }
                 // Not watched now (no open pull request, paused, not running): no stall shows
-                // (review minor 3), and what it was told stays while its pull request may come
-                // back.
+                // (review minor 3), nor a hold by the gate, and what it was told stays while its
+                // pull request may come back.
                 let cleared = runtime
                     .pr_stalled
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .take()
                     .is_some();
+                let cleared = runtime
+                    .pr_gate_hold
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .is_some()
+                    || cleared;
                 if cleared {
                     self.publish_task(&task.id).await;
                 }
@@ -1082,6 +1129,17 @@ impl App {
                 *shown = stalled;
                 changed
             };
+            // What the task shows of the gate's hold follows each pass that read it (GHW-004);
+            // a deferred pass read nothing.
+            let changed = !facts.deferred && {
+                let mut held = runtime
+                    .pr_gate_hold
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let changed = *held != facts.gate_hold;
+                held.clone_from(&facts.gate_hold);
+                changed
+            } || changed;
             if changed {
                 self.publish_task(&task.id).await;
             }
@@ -1671,9 +1729,54 @@ impl App {
         }
         let green =
             own.is_some_and(|run| matches!(run.state, RunState::Passed | RunState::Skipped));
+        let armed_merge = match &seen.now {
+            ArmedNow::Armed(merge) => Some(merge),
+            ArmedNow::None | ArmedNow::Deciding => None,
+        };
+        let armed_head = armed_merge.map_or_else(String::new, |merge| merge.head.clone());
+        let armed_green = if armed_head.is_empty() {
+            false
+        } else {
+            match self.ci_gate_for_pull(&sandbox, pr, &armed_head).await {
+                yulius_domain::ci::GateResult::Run(Some(RunState::Passed | RunState::Skipped)) => {
+                    true
+                }
+                yulius_domain::ci::GateResult::NotConfigured => {
+                    !delivery_profile(&sandbox).require_checks
+                }
+                _ => false,
+            }
+        };
+        // SPEC-688 GHW-001: an armed, green merge the stopped queue does not let through waits
+        // for the repair of the red gate, and for nothing else.
+        let gate_hold = match armed_merge.filter(|_| armed_green) {
+            Some(merge) => self
+                .merge_stop(&sandbox)
+                .await
+                .filter(|stop| !stop.lets_through(task.number, merge.repair))
+                .map(|stop| GateHold {
+                    tasks: stop.breakers(),
+                    note: stop.waiting_note(pr, &integration),
+                    notice: stop.held_notice(&integration),
+                }),
+            None => None,
+        };
         let arm_note = self.armed_snapshot(&task.id).note;
-        let queue_note = train.map(|train| &train.note).or(arm_note.as_ref());
-        if let (true, Some(head)) = (green, &head)
+        // The gate's waiting note says nothing once the queue is no longer stopped (GHW-003):
+        // the next decision of the merge replaces it.
+        let queue_note = train
+            .map(|train| &train.note)
+            .or(arm_note.as_ref())
+            .filter(|note| !note.held_by_gate);
+        if let Some(hold) = &gate_hold {
+            // Told once per armed head while the hold lasts (GHW-003), in place of "armed, not
+            // merged yet".
+            events.push(Event {
+                kind: "gate",
+                key: armed_head.clone(),
+                text: hold.notice.clone(),
+            });
+        } else if let (true, Some(head)) = (green, &head)
             && candidate.is_none_or(|run| run.state != RunState::Failed)
         {
             let said = green_said(head, armed, notice_hold, queue_note, &integration);
@@ -1692,8 +1795,9 @@ impl App {
         }
         let ci_busy = own.is_some_and(|run| run.state.is_active())
             || candidate.is_some_and(|run| run.state.is_active());
+        // The hold's start and its end are progress (GHW-002): the stall clock starts afresh.
         let progress = format!(
-            "{}|{}|{}|{}",
+            "{}|{}|{}|{}{}",
             own.map_or_else(String::new, |run| format!(
                 "{}:{}",
                 run.id,
@@ -1705,7 +1809,8 @@ impl App {
                 run.state.as_str()
             )),
             record.stage.encode(),
-            if armed { "armed" } else { "" }
+            if armed { "armed" } else { "" },
+            if gate_hold.is_some() { "|gate" } else { "" }
         );
         let has_ci = self.config.ci.enabled
             && (own.is_some() || self.ci_gate(&sandbox).await.gate.is_some());
@@ -1714,25 +1819,14 @@ impl App {
         } else {
             no_ci_status(armed)
         };
-        let armed_head = match &seen.now {
-            ArmedNow::Armed(merge) => merge.head.clone(),
-            ArmedNow::None | ArmedNow::Deciding => String::new(),
-        };
-        let armed_green = if armed_head.is_empty() {
-            false
-        } else {
-            match self.ci_gate_for_pull(&sandbox, pr, &armed_head).await {
-                yulius_domain::ci::GateResult::Run(Some(RunState::Passed | RunState::Skipped)) => {
-                    true
-                }
-                yulius_domain::ci::GateResult::NotConfigured => {
-                    !delivery_profile(&sandbox).require_checks
-                }
-                _ => false,
-            }
-        };
-        let armed_green_waiting =
-            armed_green && !ci_busy && notice_hold == Hold::Free && !self.train_running(&sandbox);
+        // A merge the gate holds waits for the gate's repair, which is nobody's here to move:
+        // the armed-merge stall does not count it (GHW-002), and a request it opened ends below
+        // (GHW-005).
+        let armed_green_waiting = armed_green
+            && gate_hold.is_none()
+            && !ci_busy
+            && notice_hold == Hold::Free
+            && !self.train_running(&sandbox);
         // Auto-clear an earlier armed-PR stall Needs You once the PR moves (enters a train,
         // head changes, disarms, or checks stop being green; SPEC-580 AWM-004).
         let armed_key = format!("{pr}:{armed_head}");
@@ -1767,6 +1861,7 @@ impl App {
             integration,
             armed_wait_reason,
             deferred: false,
+            gate_hold,
             ..PrFacts::default()
         };
         if let Some((span, decision, pull)) = &receipt {
@@ -2822,8 +2917,8 @@ mod tests {
             (Hold::Held, "The train waits for this member's own run."),
         ] {
             let stale = QueueNote {
-                text: reason.to_owned(),
                 awaits_own_run: true,
+                ..QueueNote::current(reason.to_owned())
             };
             assert_eq!(
                 green_said("0123456789", true, hold, Some(&stale), "dev"),
@@ -3515,6 +3610,87 @@ mod tests {
         assert_eq!(told.armed_green_since_ms, 0);
         assert_eq!(told.armed_check_in_ms, 0);
         assert!(told.armed_green_key.is_empty());
+    }
+
+    /// SPEC-688 GHW-002, GHW-003: a merge the red gate holds is told once per armed head while
+    /// the hold lasts, also after a restart and across a deferred pass; it gets no stall and no
+    /// check-in however long it lasts; once the hold ended the stall clock starts afresh, and a
+    /// later hold is told again.
+    #[test]
+    fn a_merge_the_gate_holds_is_told_once_and_never_nagged() {
+        let bounds = WatchBounds::default();
+        let hold = GateHold {
+            tasks: vec![412],
+            note: "Pull request #7 waits.".to_owned(),
+            notice: "The gate is red. Hands off.".to_owned(),
+        };
+        let free = |minutes: i64| PrFacts {
+            now_ms: minutes * MIN,
+            ci_busy: false,
+            progress: "r1:passed|||armed".to_owned(),
+            status: "The merge is armed.".to_owned(),
+            ..facts(Vec::new())
+        };
+        let held = |minutes: i64| PrFacts {
+            progress: "r1:passed|||armed|gate".to_owned(),
+            events: vec![Event {
+                kind: "gate",
+                key: "0123456789abcdef".to_owned(),
+                text: hold.notice.clone(),
+            }],
+            gate_hold: Some(hold.clone()),
+            ..free(minutes)
+        };
+        let (text, told) = decide(&held(10), &Told::default(), &bounds);
+        assert_eq!(
+            text.as_deref(),
+            Some("Yulius, about your pull request #7: The gate is red. Hands off.")
+        );
+        // Idle and quiet all along: past the check-in (45 min) and the stall (60 min).
+        let mut kept = told.clone();
+        for minutes in [56, 71, 200, 2_000] {
+            let (text, next) = decide(&held(minutes), &kept, &bounds);
+            assert_eq!(text, None, "{minutes} min");
+            assert_eq!(next.stalled, None, "{minutes} min");
+            kept = next;
+        }
+        // After a restart of Yulius (what was told is read back) and across a deferred pass.
+        let reloaded: Told =
+            serde_json::from_str(&serde_json::to_string(&kept).unwrap_or_default())
+                .unwrap_or_default();
+        assert_eq!(decide(&held(2_001), &reloaded, &bounds).0, None);
+        let deferred = PrFacts {
+            pr: 7,
+            now_ms: 2_002 * MIN,
+            progress: reloaded.progress.clone(),
+            deferred: true,
+            ..PrFacts::default()
+        };
+        let (_, after) = decide(&deferred, &reloaded, &bounds);
+        assert_eq!(after.keys.get("gate"), reloaded.keys.get("gate"));
+        assert_eq!(decide(&held(2_003), &after, &bounds).0, None);
+        // The gate is green again: the hold's end is progress and restarts the check-in clock,
+        // so nothing is typed at once.
+        let (text, ended) = decide(&free(2_010), &after, &bounds);
+        assert_eq!((text, ended.keys.get("gate")), (None, None));
+        assert_eq!(decide(&free(2_054), &ended, &bounds).0, None);
+        assert!(
+            decide(&free(2_055), &ended, &bounds)
+                .0
+                .is_some_and(|text| text.contains("Check-in while it is open"))
+        );
+        let busy = |minutes: i64| PrFacts {
+            idle: false,
+            ..free(minutes)
+        };
+        assert_eq!(decide(&busy(2_069), &ended, &bounds).0, None);
+        assert!(
+            decide(&busy(2_070), &ended, &bounds)
+                .0
+                .is_some_and(|text| text.contains("no progress for 60 min"))
+        );
+        // Red again while still armed at that head: told again.
+        assert!(decide(&held(2_020), &ended, &bounds).0.is_some());
     }
 
     #[test]

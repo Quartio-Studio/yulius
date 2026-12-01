@@ -442,6 +442,9 @@ pub struct TaskRuntime {
     pub(crate) mcp_reconnects: Mutex<crate::mcp_watch::Reconnects>,
     /// Why its pull request is stalled, while it is (SPEC-444 PRN-009): the task list shows it.
     pub(crate) pr_stalled: Mutex<Option<String>>,
+    /// The red after-merge gate that holds its armed, green merge, while it does (SPEC-688
+    /// GHW-004): the task shows it waits for the gate's repair.
+    pub(crate) pr_gate_hold: Mutex<Option<crate::pr_watch::GateHold>>,
     /// News the pull request watch typed into the session whose turn has not begun yet: until
     /// then the task goes on by itself (SPEC-487 CHN-002).
     pub(crate) pr_news: Mutex<Option<crate::pr_watch::TypedNews>>,
@@ -888,6 +891,7 @@ impl TaskRuntime {
             mcp_pinged_ms: AtomicI64::new(0),
             mcp_reconnects: Mutex::new(crate::mcp_watch::Reconnects::default()),
             pr_stalled: Mutex::new(None),
+            pr_gate_hold: Mutex::new(None),
             pr_news: Mutex::new(None),
             pr_conflict: Mutex::new(None),
             pr_merged_note: Mutex::new(None),
