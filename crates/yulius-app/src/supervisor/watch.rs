@@ -455,6 +455,8 @@ impl App {
         runtime.turn_started_ms.store(0, Ordering::SeqCst);
         runtime.background_shells.store(-1, Ordering::SeqCst);
         runtime.background_waits.store(-1, Ordering::SeqCst);
+        // Not counted from here until the first probe answers (SPEC-689 QWT-001).
+        runtime.counted_ms.store(self.now().0, Ordering::SeqCst);
         // `active_waits` is RAII-balanced by `ActiveWaitGuard` per live `/internal/agent/wait`
         // handler; resetting it here while an old attempt's long-poll is still dropping could
         // desynchronize or underflow the counter (SPEC-580 review F1).

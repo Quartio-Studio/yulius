@@ -2,15 +2,18 @@
 //! for a person, and every queued task says what it waits for.
 
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::support::host::ScriptedHost;
 use crate::support::{
-    Creds, Harness, TestResult, add_sandbox, call, harness_configured, perms, seed_live_attempt,
-    seed_task, user_with_token,
+    Creds, Harness, HarnessOptions, TestResult, add_sandbox, call, harness_configured,
+    harness_with, perms, seed_live_attempt, seed_task, user_with_token,
 };
 use yulius_app::model::TaskRecord;
+use yulius_app::ports::session::BackgroundProbe;
 use yulius_app::ports::store::TaskStore;
 use yulius_app::supervisor::RunStart;
 use yulius_domain::ids::TaskId;
@@ -27,7 +30,10 @@ const HOUR: i64 = 60 * MINUTE;
 /// Sandbox `s1` where alice and carol may write, with free sessions and the default grace
 /// period (30 minutes).
 async fn world() -> Result<(Harness, Creds, Creds), Error> {
-    let h = harness_configured(|c| c.max_live_sessions = 24)?;
+    people(harness_configured(|c| c.max_live_sessions = 24)?).await
+}
+
+async fn people(h: Harness) -> Result<(Harness, Creds, Creds), Error> {
     crate::support::exhausted_subscription(&h).await?;
     add_sandbox(&h, "s1", "studio", 20000).await?;
     let alice = user_with_token(&h, "u-alice", "alice", false).await?;
@@ -37,6 +43,66 @@ async fn world() -> Result<(Harness, Creds, Creds), Error> {
             .set_perm(login, "Quartio-Studio/studio", perms("write"));
     }
     Ok((h, alice, carol))
+}
+
+/// [`world`] whose sessions answer Yulius's look at their background work with `probe`.
+async fn world_probed(
+    probe: &Arc<Mutex<BackgroundProbe>>,
+) -> Result<(Harness, Creds, Creds), Error> {
+    let answers = Arc::clone(probe);
+    let host = ScriptedHost {
+        background_probe: Some(Box::new(move |_| {
+            Some(
+                answers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            )
+        })),
+        ..ScriptedHost::default()
+    };
+    people(harness_with(HarnessOptions {
+        session_host: Some(Arc::new(host)),
+        configure: Some(Box::new(|c| c.max_live_sessions = 24)),
+        ..HarnessOptions::default()
+    })?)
+    .await
+}
+
+/// A task of carol whose turn ended, with an open plan and a live run whose process the probe
+/// can be asked about.
+async fn idle_probed(h: &Harness, id: &str) -> Result<TaskRecord, Error> {
+    use yulius_app::model::{AttemptRecord, LaunchKind};
+    use yulius_domain::ids::AttemptId;
+    use yulius_domain::task::AttemptState;
+    let task = seed_task(h, id, "s1", "u-carol", TaskStatus::Running, None).await?;
+    h.store
+        .insert_attempt(&AttemptRecord {
+            id: AttemptId::parse(&format!("a-{id}"))?,
+            task_id: task.id.clone(),
+            seq: 1,
+            harness: yulius_domain::harness::Harness::ClaudeCode,
+            account_id: None,
+            provider_session_id: None,
+            launch_kind: LaunchKind::New,
+            model: None,
+            state: AttemptState::Live,
+            run_dir: "/nonexistent/run".into(),
+            token_hash: h.app.deps.crypto.sha256_hex(id.as_bytes()),
+            host_token: h.app.deps.crypto.seal(&[1u8; 32])?,
+            ptyhost_pid: None,
+            child_pid: Some(4242),
+            started_at: h.app.now(),
+            ended_at: None,
+            exit_code: None,
+            exit_reason: None,
+        })
+        .await?;
+    h.store
+        .set_activity(&task.id, Some(Activity::Waiting), h.app.now())
+        .await?;
+    crate::support::pr_watch::leave_verification_step(&h.app, &task.id).await?;
+    Ok(h.store.task(&task.id).await?.ok_or("task")?)
 }
 
 /// A task of `user` with a live run, as the list shows it after `activity`.
@@ -269,7 +335,7 @@ async fn every_queued_task_says_why_it_waits() -> TestResult {
     let waits = format!(
         "Supertask: it starts once #{idle} finishes, then runs alone. #{idle} waits for its \
          person, @carol. A task that only waits for its person stops holding it 30 min after \
-         its turn ended.",
+         its turn ended, or after the last keystroke in it.",
         idle = idle.number
     );
     let after = format!(
@@ -357,16 +423,14 @@ async fn a_held_task_is_published_when_its_holder_does_something_else() -> TestR
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         let envelope = tokio::time::timeout_at(deadline, events.recv()).await??;
+        // A publish built before the holder changed may come first: the one that says it.
         if let UiEvent::TaskUpdated { task } = envelope.event
             && task.id == b.id.as_str()
+            && task
+                .queue_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("needs its person, @carol"))
         {
-            assert!(
-                task.queue_reason
-                    .as_deref()
-                    .is_some_and(|reason| reason.contains("needs its person, @carol")),
-                "{:?}",
-                task.queue_reason
-            );
             return Ok(());
         }
     }
@@ -395,5 +459,119 @@ async fn a_keystroke_in_the_idle_session_holds_the_supertask_again() -> TestResu
     assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
     later(&h, MINUTE);
     assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    Ok(())
+}
+
+/// QWT-001 (AC-2): an ended turn that left something going on still works, however long ago it
+/// ended: a `yulius wait`, a staging outcome its agent is still to be told, and pull request
+/// news still due each keep the supertask waiting, and each lets it go once it is over.
+#[tokio::test]
+async fn an_ended_turn_that_left_something_going_on_still_holds() -> TestResult {
+    use yulius_app::delivery::DeliveryRecord;
+    use yulius_app::ports::store_ext::{DeliveryStore, StagingRequestRecord, StagingStore};
+    use yulius_app::pr_watch::WatchBounds;
+    use yulius_domain::delivery::DeliveryStage;
+    use yulius_domain::staging::StagingState;
+
+    let probe = Arc::new(Mutex::new(BackgroundProbe::default()));
+    let (h, _alice, carol) = world_probed(&probe).await?;
+    let idle = idle_probed(&h, "t-idle").await?;
+    let s = supertask(&h, &carol).await?;
+    later(&h, 8 * HOUR);
+    let look = |waits: u32| {
+        *probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = BackgroundProbe {
+            waits,
+            ..BackgroundProbe::default()
+        };
+    };
+    // Counted, and nothing goes on: it only waits for its person.
+    h.app.probe_idle_shells(&idle.id).await;
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+
+    // It waits in `yulius wait`.
+    look(1);
+    h.app.probe_idle_shells(&idle.id).await;
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
+    let waits = summary(&h, &carol, &s).await?["queue_reason"].to_string();
+    assert!(
+        waits.contains(&format!("#{} is working.", idle.number)),
+        "{waits}"
+    );
+    assert_eq!(offered(&h, &s).await?, TaskStatus::Queued);
+    look(0);
+    h.app.probe_idle_shells(&idle.id).await;
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+
+    // A staging outcome its agent is still to be told.
+    let asked = StagingRequestRecord {
+        id: "sr_1".into(),
+        sandbox_id: idle.sandbox_id.clone(),
+        environment: "staging".into(),
+        task_id: Some(idle.id.clone()),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        state: StagingState::GateFailed,
+        ci_run_id: Some("ci-run-9".into()),
+        cd_run_id: None,
+        attempts: 0,
+        note: None,
+        requested_by: format!("task:{}", idle.number),
+        told: false,
+        created_at: h.app.now(),
+        updated_at: h.app.now(),
+    };
+    assert!(h.store.insert_staging_request(&asked).await?);
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
+    assert!(h.store.mark_staging_told(&asked).await?);
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+
+    // Its pull request merged and its agent was not told yet: Yulius has news for it.
+    let open = DeliveryRecord {
+        task_id: idle.id.clone(),
+        stage: DeliveryStage::PrOpen,
+        pr_number: Some(7),
+        updated_at: h.app.now(),
+    };
+    h.store
+        .transition_delivery(&DeliveryStage::None, &open)
+        .await?;
+    assert!(h.app.watch_prs(&WatchBounds::default()).await.is_empty());
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    let merged = DeliveryRecord {
+        stage: DeliveryStage::MergedIntegration,
+        ..open
+    };
+    h.store
+        .transition_delivery(&DeliveryStage::PrOpen, &merged)
+        .await?;
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
+    assert_eq!(offered(&h, &s).await?, TaskStatus::Queued);
+    Ok(())
+}
+
+/// QWT-002, QWT-003: a supertask queued behind an earlier supertask that waits for its person is
+/// promised no end of that wait: the earlier one holds until it is Done or ended. Only a working
+/// task that waits for its person stops holding after the grace period, and only that is said.
+#[tokio::test]
+async fn an_earlier_supertask_that_waits_for_its_person_promises_no_end() -> TestResult {
+    let (h, alice, carol) = world().await?;
+    let first = running_supertask(&h, &carol, Activity::Waiting).await?;
+    crate::support::pr_watch::leave_verification_step(&h.app, &first.id).await?;
+    let second = supertask(&h, &alice).await?;
+    assert_eq!(held_by(&h, &alice, &second).await?, json!([first.number]));
+    for wait in [0, 8 * HOUR] {
+        later(&h, wait);
+        assert_eq!(
+            summary(&h, &alice, &second).await?["queue_reason"],
+            json!(format!(
+                "Supertask: it starts once #{first} finishes, then runs alone. #{first} waits \
+                 for its person, @carol.",
+                first = first.number
+            )),
+            "after {wait} ms"
+        );
+        assert_eq!(held_by(&h, &alice, &second).await?, json!([first.number]));
+    }
     Ok(())
 }

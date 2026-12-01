@@ -389,6 +389,9 @@ pub struct App {
     pub(crate) ability_reports: crate::ability_reports::AbilityReports,
     /// What each queued task a supertask holds waits for, as last published (SPEC-071).
     pub(crate) supertask_holds: crate::supertask::Holds,
+    /// The runs the server before this one left live are being reattached (SPEC-689 QWT-001):
+    /// until then a live run without a session here is not known, not idle.
+    pub(crate) reattaching: std::sync::atomic::AtomicBool,
     /// The last Docker smoke test started from Settings → Instance (SPEC-203 HST-015).
     pub(crate) docker_smoke: crate::sandbox_docker::SmokeState,
     /// The last leftovers scan and the running or last deletion (SPEC-215).
@@ -497,6 +500,7 @@ impl App {
             watches: crate::watches::WatchRuntime::new(watch_runs),
             ability_reports: crate::ability_reports::AbilityReports::default(),
             supertask_holds: crate::supertask::Holds::default(),
+            reattaching: std::sync::atomic::AtomicBool::new(false),
             docker_smoke: crate::sandbox_docker::SmokeState::default(),
             leftovers: crate::leftovers::LeftoverState::default(),
             disk_watch: crate::pressure::DiskWatch::default(),

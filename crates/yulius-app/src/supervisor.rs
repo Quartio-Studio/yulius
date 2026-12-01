@@ -370,6 +370,10 @@ pub struct TaskRuntime {
     /// Background shells of the idle agent that only run `yulius wait`, as last probed (-1 = not
     /// known): it waits for Yulius and goes on by itself (SPEC-085 STT-002).
     pub(crate) background_waits: AtomicI64,
+    /// When this server last knew the run's background work (ms): the start of its watch, or
+    /// the last probe that answered; 0 before either. Counts not known for longer than
+    /// `UNCOUNTED_WORKS_MS` since then read as none (SPEC-689 QWT-001).
+    pub(crate) counted_ms: AtomicI64,
     /// Open `POST /internal/agent/wait` (`yulius wait`) requests currently served for this task
     /// (SPEC-580 AWM-001): complements the process probe before the first probe runs and in tests.
     pub(crate) active_waits: AtomicU32,
@@ -898,6 +902,7 @@ impl TaskRuntime {
             background_shells: AtomicI64::new(-1),
             limits_at_start: Mutex::new(None),
             background_waits: AtomicI64::new(-1),
+            counted_ms: AtomicI64::new(0),
             active_waits: AtomicU32::new(0),
             shells_since_ms: AtomicI64::new(0),
             strays_seen: Mutex::new(HashMap::new()),

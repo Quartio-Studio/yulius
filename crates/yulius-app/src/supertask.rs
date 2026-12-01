@@ -109,6 +109,86 @@ impl WorkFacts {
     }
 }
 
+/// How long background work this server has not counted reads as work (SPEC-689 QWT-001): from
+/// the start of a run's watch (a start, a restart) until its first probe answers, and after a
+/// probe that gave no answer. A session whose probe gives no answer for longer is counted as the
+/// list counts it, with none, so a host that cannot answer does not hold a supertask for ever.
+pub(crate) const UNCOUNTED_WORKS_MS: i64 = 60_000;
+
+/// Whether a run's background work is not counted yet at `now_ms`: its `shells` or `waits` are
+/// not known (below 0) or its lines were not read (`unread`), and this server last knew them at
+/// `since_ms`, less than [`UNCOUNTED_WORKS_MS`] ago.
+fn uncounted(shells: i64, waits: i64, unread: bool, since_ms: i64, now_ms: i64) -> bool {
+    (shells < 0 || waits < 0 || unread) && now_ms.saturating_sub(since_ms) < UNCOUNTED_WORKS_MS
+}
+
+/// What of a session whose turn ended still goes on by itself, as this server knows it
+/// (SPEC-689 QWT-001). What is not known reads as work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct GoesOn {
+    /// Its background work is not counted yet ([`uncounted`]).
+    pub uncounted: bool,
+    /// A background shell or subagent.
+    pub shells: bool,
+    /// It waits in `yulius wait`.
+    pub waits: bool,
+    /// A turn this server knows of.
+    pub turn: bool,
+    /// A dynamic workflow that has not ended.
+    pub workflows: bool,
+    /// An armed merge, or a staging outcome its agent is still to be told.
+    pub delivery: bool,
+    /// Pull request news its agent is still to be told.
+    pub pr_news: bool,
+}
+
+impl GoesOn {
+    /// Whether anything goes on.
+    #[must_use]
+    pub(crate) fn any(self) -> bool {
+        self.uncounted
+            || self.shells
+            || self.waits
+            || self.turn
+            || self.workflows
+            || self.delivery
+            || self.pr_news
+    }
+}
+
+/// What a holder is doing, before names (SPEC-689 QWT-003).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Doing {
+    Working,
+    Starting,
+    Stopping,
+    Moving,
+    WaitsCapacity,
+    NeedsPerson,
+    WaitsPerson,
+    Paused,
+    Queued,
+}
+
+/// What a holder in `status` whose agent is in `activity` is doing: `paused` by a person,
+/// `goes_on` when something of its ended turn still does. A session whose turn ended with
+/// nothing going on waits for its person, paused or not: that is what it says.
+fn doing(status: TaskStatus, activity: Option<Activity>, paused: bool, goes_on: bool) -> Doing {
+    match status {
+        TaskStatus::Queued => Doing::Queued,
+        TaskStatus::Starting => Doing::Starting,
+        TaskStatus::Stopping => Doing::Stopping,
+        TaskStatus::Switching => Doing::Moving,
+        TaskStatus::WaitingCapacity => Doing::WaitsCapacity,
+        _ => match activity {
+            Some(activity) if activity.is_idle() && !goes_on => Doing::WaitsPerson,
+            _ if paused => Doing::Paused,
+            Some(Activity::NeedsAttention) => Doing::NeedsPerson,
+            _ => Doing::Working,
+        },
+    }
+}
+
 /// What a task that holds another is doing, in Yulius's words (SPEC-689 QWT-003).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HolderState {
@@ -124,8 +204,12 @@ pub(crate) enum HolderState {
     WaitsCapacity,
     /// It asks in its terminal (a turn is open): it needs its person, by login.
     NeedsPerson(String),
-    /// Its turn ended and nothing of it goes on: it waits for its person, by login.
+    /// Its turn ended and nothing of it goes on: it waits for its person, by login, and stops
+    /// holding a supertask after the grace period (QWT-001).
     WaitsPerson(String),
+    /// A pending supertask whose turn ended: it waits for its person, by login, and holds until
+    /// it is Done or ended (QWT-002).
+    SupertaskWaitsPerson(String),
     /// A person paused it.
     Paused,
     /// Queued with nothing to wait for but a session.
@@ -156,7 +240,9 @@ impl Holder {
                 format!("#{n} waits for a subscription with capacity")
             }
             HolderState::NeedsPerson(login) => format!("#{n} needs its person, @{login}"),
-            HolderState::WaitsPerson(login) => format!("#{n} waits for its person, @{login}"),
+            HolderState::WaitsPerson(login) | HolderState::SupertaskWaitsPerson(login) => {
+                format!("#{n} waits for its person, @{login}")
+            }
             HolderState::Paused => format!("#{n} is paused by a person"),
             HolderState::WaitsSession => format!("#{n} waits for a free session"),
             HolderState::WaitsFor(numbers) => {
@@ -209,6 +295,15 @@ fn numbers_text(list: &[u32]) -> String {
     }
 }
 
+/// A grace period in words: whole minutes from one minute on ("30 min"), else seconds.
+fn grace_text(grace_ms: u64) -> String {
+    if grace_ms >= 60_000 {
+        format!("{} min", grace_ms.div_ceil(60_000))
+    } else {
+        format!("{} s", grace_ms.div_ceil(1_000).max(1))
+    }
+}
+
 /// Why a queued task waits because of supertasks, with what clears it (SPEC-689 QWT-003): for a
 /// `supertask` the working tasks and earlier supertasks it waits for, for another task the
 /// pending supertasks; `None` when nothing holds it. `grace_ms` is the grace period of QWT-001.
@@ -239,15 +334,16 @@ pub(crate) fn hold_reason(supertask: bool, holders: &[Holder], grace_ms: u64) ->
             "Supertask: it starts once {named} {}, then runs alone. {states}.",
             if one { "finishes" } else { "finish" }
         );
-        // The one holder that ends by itself without anyone acting (QWT-001).
+        // The one hold that ends by itself without anyone acting (QWT-001); an earlier
+        // supertask that waits for its person holds until it is Done or ended (QWT-002).
         if holders
             .iter()
             .any(|holder| matches!(holder.state, HolderState::WaitsPerson(_)))
         {
             reason.push_str(&format!(
-                " A task that only waits for its person stops holding it {} min after its \
-                 turn ended.",
-                grace_ms / 60_000
+                " A task that only waits for its person stops holding it {} after its turn \
+                 ended, or after the last keystroke in it.",
+                grace_text(grace_ms)
             ));
         }
         reason
@@ -377,13 +473,18 @@ impl App {
                 continue;
             }
             let done = self.task_is_done_locally(other).await;
+            // A session that only waits for a person is no work to wait for (QWT-001). What is
+            // not counted yet reads as work, a Done session's too: after a restart its shells
+            // are not known until the first probe answers.
+            let works = working
+                && (self.background_uncounted(other)
+                    || (!done && self.work_facts(other).await.works()));
             others.push(Member {
                 number: other.number,
                 supertask: other.supertask,
                 // A supertask's own hold lasts until it is Done or ended (QWT-002).
                 pending: pending && !done,
-                // A session that only waits for a person is no work to wait for (QWT-001).
-                working: working && !done && self.work_facts(other).await.works(),
+                working: works,
             });
         }
         Ok(holders(task.number, task.supertask, &others))
@@ -427,24 +528,49 @@ impl App {
             return facts;
         }
         WorkFacts {
-            goes_on: self.goes_on(task).await,
+            goes_on: self.goes_on(task).await.any(),
             ..facts
         }
     }
 
-    /// Whether something of `task`'s session goes on by itself after its turn ended: a turn this
-    /// server knows of, a background shell, subagent or dynamic workflow, a `yulius wait`, an
-    /// armed merge, a staging outcome or pull request news its agent is still to be told.
-    async fn goes_on(&self, task: &TaskRecord) -> bool {
-        self.background_shells_of(&task.id)
-            .is_some_and(|shells| shells > 0)
-            || self.existing_runtime(&task.id).is_some_and(|runtime| {
-                runtime.turn_in_progress()
-                    || !runtime.with_workflows(|workflows| workflows.runs().is_empty())
-            })
-            || self.agent_waits_on_yulius(&task.id)
-            || self.delivery_will_wake_task(&task.id).await
-            || self.pr_news_due(task).await
+    /// Whether the background work of `task`'s running session is not counted yet
+    /// ([`uncounted`]). A live run without a session here is not known while the runs the
+    /// server before this one left are still being reattached; after that it is a run this
+    /// server never attached, of which nothing is known to go on.
+    fn background_uncounted(&self, task: &TaskRecord) -> bool {
+        if task.status != TaskStatus::Running {
+            return false;
+        }
+        match self.existing_runtime(&task.id) {
+            None => self.reattaching.load(Ordering::SeqCst),
+            Some(runtime) => uncounted(
+                runtime.background_shells.load(Ordering::SeqCst),
+                runtime.background_waits.load(Ordering::SeqCst),
+                runtime.queue_unread.load(Ordering::SeqCst),
+                runtime.counted_ms.load(Ordering::SeqCst),
+                self.now().0,
+            ),
+        }
+    }
+
+    /// What of `task`'s session goes on by itself after its turn ended ([`GoesOn`]).
+    async fn goes_on(&self, task: &TaskRecord) -> GoesOn {
+        let runtime = self.existing_runtime(&task.id);
+        GoesOn {
+            uncounted: self.background_uncounted(task),
+            shells: self
+                .background_shells_of(&task.id)
+                .is_some_and(|shells| shells > 0),
+            waits: self.agent_waits_on_yulius(&task.id),
+            turn: runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.turn_in_progress()),
+            workflows: runtime
+                .as_ref()
+                .is_some_and(|runtime| !runtime.with_workflows(|flows| flows.runs().is_empty())),
+            delivery: self.delivery_will_wake_task(&task.id).await,
+            pr_news: self.pr_news_due(task).await,
+        }
     }
 
     /// Whether a supertask keeps `task` from starting a run now (SUP-002, SUP-003). A queued
@@ -512,28 +638,50 @@ impl App {
             let Some(other) = project.iter().find(|other| other.number == number) else {
                 continue;
             };
+            // It holds as a pending supertask (until it is Done or ended), or as a working task.
+            let as_supertask = other.supertask && (!task.supertask || other.number < task.number);
             holders.push(Holder {
                 number,
-                state: self.hold_state(other, project, memo).await,
+                state: self.hold_state(other, as_supertask, project, memo).await,
             });
         }
         Ok(holders)
     }
 
-    /// What `holder`, a task that keeps another from starting, is doing now.
+    /// What `holder`, a task that keeps another from starting, is doing now; `as_supertask` when
+    /// it holds as a pending supertask.
     async fn hold_state(
         &self,
         holder: &TaskRecord,
+        as_supertask: bool,
         project: &[TaskRecord],
         memo: &HoldMemo,
     ) -> HolderState {
-        match holder.status {
-            TaskStatus::Starting => HolderState::Starting,
-            TaskStatus::Stopping => HolderState::Stopping,
-            TaskStatus::Switching => HolderState::Moving,
-            TaskStatus::WaitingCapacity => HolderState::WaitsCapacity,
+        let running = !matches!(
+            holder.status,
+            TaskStatus::Queued
+                | TaskStatus::Starting
+                | TaskStatus::Stopping
+                | TaskStatus::Switching
+                | TaskStatus::WaitingCapacity
+        );
+        let idle = running && holder.activity.is_some_and(Activity::is_idle);
+        let goes_on = idle && self.goes_on(holder).await.any();
+        let paused = running && self.is_paused_by_person(&holder.id).await;
+        match doing(holder.status, holder.activity, paused, goes_on) {
+            Doing::Working => HolderState::Working,
+            Doing::Starting => HolderState::Starting,
+            Doing::Stopping => HolderState::Stopping,
+            Doing::Moving => HolderState::Moving,
+            Doing::WaitsCapacity => HolderState::WaitsCapacity,
+            Doing::Paused => HolderState::Paused,
+            Doing::NeedsPerson => HolderState::NeedsPerson(self.login_of(&holder.owner).await),
+            Doing::WaitsPerson if as_supertask => {
+                HolderState::SupertaskWaitsPerson(self.login_of(&holder.owner).await)
+            }
+            Doing::WaitsPerson => HolderState::WaitsPerson(self.login_of(&holder.owner).await),
             // A queued supertask: what it waits for itself, else only a session.
-            TaskStatus::Queued => {
+            Doing::Queued => {
                 let own = match memo.known(&holder.id) {
                     Some(own) => own,
                     None => {
@@ -551,16 +699,6 @@ impl App {
                     HolderState::WaitsFor(own)
                 }
             }
-            _ if self.is_paused_by_person(&holder.id).await => HolderState::Paused,
-            _ => match holder.activity {
-                Some(activity) if activity.is_idle() && !self.goes_on(holder).await => {
-                    HolderState::WaitsPerson(self.login_of(&holder.owner).await)
-                }
-                Some(Activity::NeedsAttention) => {
-                    HolderState::NeedsPerson(self.login_of(&holder.owner).await)
-                }
-                _ => HolderState::Working,
-            },
         }
     }
 }
@@ -840,9 +978,130 @@ mod tests {
             Some(
                 "Supertask: it starts once #3 and #5 finish, then runs alone. #3 waits for a \
                  subscription with capacity; #5 waits for its person, @bob. A task that only \
-                 waits for its person stops holding it 10 min after its turn ended."
+                 waits for its person stops holding it 10 min after its turn ended, or after \
+                 the last keystroke in it."
             )
         );
+        // An earlier supertask that waits for its person holds until it is Done or ended
+        // (QWT-002): the same words for what it does, and no end is promised.
+        assert_eq!(
+            hold_reason(
+                true,
+                &[holder(3, HolderState::SupertaskWaitsPerson("carol".into()))],
+                1_800_000
+            )
+            .as_deref(),
+            Some(
+                "Supertask: it starts once #3 finishes, then runs alone. #3 waits for its \
+                 person, @carol."
+            )
+        );
+    }
+
+    #[test]
+    fn a_grace_period_reads_in_minutes_or_seconds() {
+        assert_eq!(grace_text(1_800_000), "30 min");
+        assert_eq!(grace_text(60_000), "1 min");
+        assert_eq!(grace_text(90_000), "2 min");
+        assert_eq!(grace_text(45_000), "45 s");
+        assert_eq!(grace_text(1), "1 s");
+    }
+
+    /// QWT-001: background work that is not counted yet reads as work, for a minute from when
+    /// this server last knew it; a probe that gives no answer for longer counts as none.
+    #[test]
+    fn background_work_not_counted_yet_reads_as_work_for_a_minute() {
+        // Counted: nothing is unknown.
+        assert!(!uncounted(0, 0, false, 1_000, 1_001));
+        assert!(!uncounted(2, 1, false, 1_000, 1_001));
+        // A restart: the watch began, no probe answered yet.
+        assert!(uncounted(-1, -1, false, 1_000, 1_001));
+        assert!(uncounted(-1, 0, false, 1_000, 60_999));
+        assert!(uncounted(0, -1, false, 1_000, 60_999));
+        assert!(
+            !uncounted(-1, -1, false, 1_000, 61_000),
+            "no answer for a minute"
+        );
+        // Its lines were not read yet (its workflows are not known).
+        assert!(uncounted(0, 0, true, 1_000, 1_001));
+        assert!(!uncounted(0, 0, true, 1_000, 61_000));
+        // A run this server never watched, and a clock that went back.
+        assert!(!uncounted(-1, -1, true, 0, 1_800_000_000_000));
+        assert!(uncounted(-1, -1, false, 2_000, 1_000));
+    }
+
+    /// QWT-001: each thing an ended turn can leave going on is work by itself.
+    #[test]
+    fn anything_an_ended_turn_left_going_on_is_work() {
+        assert!(!GoesOn::default().any());
+        for left in [
+            GoesOn {
+                uncounted: true,
+                ..GoesOn::default()
+            },
+            GoesOn {
+                shells: true,
+                ..GoesOn::default()
+            },
+            GoesOn {
+                waits: true,
+                ..GoesOn::default()
+            },
+            GoesOn {
+                turn: true,
+                ..GoesOn::default()
+            },
+            GoesOn {
+                workflows: true,
+                ..GoesOn::default()
+            },
+            GoesOn {
+                delivery: true,
+                ..GoesOn::default()
+            },
+            GoesOn {
+                pr_news: true,
+                ..GoesOn::default()
+            },
+        ] {
+            assert!(left.any(), "{left:?}");
+        }
+    }
+
+    /// QWT-003: what a holder is doing, by its status, activity, a person's pause and what its
+    /// ended turn left going on.
+    #[test]
+    fn what_a_holder_is_doing() {
+        use Activity as A;
+        use TaskStatus as S;
+        for (status, doing_it) in [
+            (S::Queued, Doing::Queued),
+            (S::Starting, Doing::Starting),
+            (S::Stopping, Doing::Stopping),
+            (S::Switching, Doing::Moving),
+            (S::WaitingCapacity, Doing::WaitsCapacity),
+        ] {
+            // Whatever else is said of it.
+            assert_eq!(doing(status, Some(A::Waiting), true, false), doing_it);
+            assert_eq!(doing(status, None, false, true), doing_it);
+        }
+        let running = |activity, paused, goes_on| doing(S::Running, activity, paused, goes_on);
+        assert_eq!(running(Some(A::Working), false, false), Doing::Working);
+        assert_eq!(running(None, false, false), Doing::Working);
+        assert_eq!(
+            running(Some(A::NeedsAttention), false, false),
+            Doing::NeedsPerson
+        );
+        // Its turn ended: it waits for its person, unless something still goes on.
+        assert_eq!(running(Some(A::Waiting), false, false), Doing::WaitsPerson);
+        assert_eq!(running(Some(A::Done), false, false), Doing::WaitsPerson);
+        assert_eq!(running(Some(A::Waiting), false, true), Doing::Working);
+        // A person's pause: of a turn it says so; of a session that only waits for its person
+        // it changes nothing (that hold ends after the grace period either way).
+        assert_eq!(running(Some(A::Working), true, false), Doing::Paused);
+        assert_eq!(running(Some(A::NeedsAttention), true, false), Doing::Paused);
+        assert_eq!(running(Some(A::Waiting), true, true), Doing::Paused);
+        assert_eq!(running(Some(A::Waiting), true, false), Doing::WaitsPerson);
     }
 
     /// QWT-003 (AC-4): every state has its words, and past four holders the rest are counted.
@@ -856,6 +1115,7 @@ mod tests {
             HolderState::WaitsCapacity,
             HolderState::NeedsPerson("carol".into()),
             HolderState::WaitsPerson("carol".into()),
+            HolderState::SupertaskWaitsPerson("carol".into()),
             HolderState::Paused,
             HolderState::WaitsSession,
             HolderState::WaitsFor(vec![1, 2, 3, 4, 5]),
@@ -872,6 +1132,7 @@ mod tests {
                 "#7 is moving to another subscription",
                 "#7 waits for a subscription with capacity",
                 "#7 needs its person, @carol",
+                "#7 waits for its person, @carol",
                 "#7 waits for its person, @carol",
                 "#7 is paused by a person",
                 "#7 waits for a free session",

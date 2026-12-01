@@ -208,9 +208,10 @@ pub struct TaskSummary {
     /// the project's pending supertasks. Empty otherwise.
     #[serde(default)]
     pub held_by: Vec<u32>,
-    /// While `queued` and not held by a supertask: what it waits for, one line ("Waiting for a
-    /// free session: 8 of 8 in use", "Waiting for the Yulius update to finish", "Starting: a
-    /// session is free"; SPEC-512 PRK-007). Null otherwise.
+    /// While `queued`: what it waits for, never empty ("Waiting for a free session: 8 of 8 in
+    /// use", "Waiting for the Yulius update to finish", "Starting: a session is free"; SPEC-512
+    /// PRK-007), or, held by a supertask, a sentence that names each holder with what it is
+    /// doing and says what clears the wait (SPEC-689 QWT-003). Null when it is not queued.
     #[serde(default)]
     pub queue_reason: Option<String>,
     /// While `prepared` (SPEC-105): when it starts by itself, RFC 3339; null when it waits for a

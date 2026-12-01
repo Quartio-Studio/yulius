@@ -1449,6 +1449,10 @@ impl App {
         if let Some(strays) = strays {
             self.tend_strays(task_id, &runtime, strays).await;
         }
+        // What the probe answered is known from now (SPEC-689 QWT-001).
+        if waits >= 0 {
+            runtime.counted_ms.store(self.now().0, Ordering::SeqCst);
+        }
         // An agent waiting in `yulius wait` goes on by itself (SPEC-085 STT-002).
         let waits_before = runtime.background_waits.swap(waits, Ordering::SeqCst);
         // Background agents are no process of the session's shell tree: Claude Code counts them

@@ -196,8 +196,9 @@ fn a_supertask_waits_for_a_background_shell_an_ended_turn_left() -> TestResult {
     let (_dir, data) = data_dir()?;
     let rt = runtime()?;
     rt.block_on(async {
+        // Long enough for every check below to be made while the shell runs.
         let agent = FakeAgentOptions {
-            goal_background: Some(8),
+            goal_background: Some(12),
             ..hooked()
         };
         let (app, _) = Live {
@@ -231,13 +232,13 @@ fn a_supertask_waits_for_a_background_shell_an_ended_turn_left() -> TestResult {
         .await?;
         let sup = create(&app, &sandbox, &user, "Harden", true).await?;
         app.drain_queue_now().await;
-        // Checked while the shell still runs: only then does it say anything.
-        let waits = queue_reason(&app, &sup).await?;
+        let waits = queue_reason(&app, &sup).await?.ok_or("a reason")?;
         assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
-        if !screen(&app, &goal).contains("BACKGROUND DONE") {
-            let waits = waits.ok_or("a reason")?;
-            assert!(waits.contains(" is working."), "{waits}");
-        }
+        assert!(
+            !screen(&app, &goal).contains("BACKGROUND DONE"),
+            "the shell still runs"
+        );
+        assert!(waits.contains(" is working."), "{waits}");
         eventually("the shell's end", Duration::from_secs(30), || async {
             screen(&app, &goal).contains("BACKGROUND DONE")
         })
@@ -259,5 +260,107 @@ fn a_supertask_waits_for_a_background_shell_an_ended_turn_left() -> TestResult {
         Ok::<_, Error>(())
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// QWT-001: background work that is not counted yet reads as work. A task's goal turn ended with
+/// a shell left running, and a supertask waits for it. The server restarts: until its first look
+/// at the reattached session answers, the shell is not known. The supertask stays queued through
+/// the restart's own pass of the queue and one more, and starts once the shell has ended.
+#[test]
+fn a_restart_does_not_start_a_supertask_beside_work_it_has_not_counted() -> TestResult {
+    let fake = yulius_ptyhost::test_support::locate_fake_agent()
+        .ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let live = || Live {
+        usage: Arc::new(ScriptedUsage::default()),
+        ..Live::new(
+            Some(&fake),
+            FakeAgentOptions {
+                goal_background: Some(15),
+                ..hooked()
+            },
+        )
+    };
+    let tune = |config: &mut yulius_app::context::AppConfig| {
+        config.max_live_sessions = SESSIONS;
+        config.park_after_ms = 1;
+    };
+    let shells = |app: &Arc<App>, goal: &TaskId| {
+        let (app, goal) = (Arc::clone(app), goal.clone());
+        async move {
+            let task = TaskStore::task(app.deps.store.as_ref(), &goal)
+                .await
+                .ok()
+                .flatten()?;
+            app.task_summary(&task).await.ok()?.background_shells
+        }
+    };
+    let first = runtime()?;
+    let (goal, sup, port) = first.block_on(async {
+        let (app, port) = live().start(&data, 0, tune).await?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        let goal = create_as(&app, &sandbox, &user, "Server", false, TaskMode::Goal).await?;
+        eventually("the achieved goal", Duration::from_secs(90), || async {
+            screen(&app, &goal).contains("Goal achieved")
+        })
+        .await?;
+        eventually("one background shell", Duration::from_secs(20), || async {
+            shells(&app, &goal).await == Some(1)
+        })
+        .await?;
+        let sup = create(&app, &sandbox, &user, "Harden", true).await?;
+        app.drain_queue_now().await;
+        assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
+        Ok::<_, Error>((goal, sup, port))
+    })?;
+    first.shutdown_timeout(Duration::from_secs(5));
+
+    let second = runtime()?;
+    second.block_on(async {
+        // The same port: the session's hooks reach the new server.
+        let (app, _) = live().start(&data, port, tune).await?;
+        // Reattaches the session and runs a pass of the queue; one more follows.
+        app.reconcile().await?;
+        app.drain_queue_now().await;
+        assert!(
+            !screen(&app, &goal).contains("BACKGROUND DONE"),
+            "the shell still runs"
+        );
+        assert_eq!(
+            status_of(&app, &sup).await.0,
+            Some(TaskStatus::Queued),
+            "what is not counted yet reads as work"
+        );
+        eventually(
+            "the shell counted again",
+            Duration::from_secs(20),
+            || async { shells(&app, &goal).await == Some(1) },
+        )
+        .await?;
+        app.drain_queue_now().await;
+        assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
+        eventually("the shell's end", Duration::from_secs(40), || async {
+            screen(&app, &goal).contains("BACKGROUND DONE")
+        })
+        .await?;
+        eventually("Done without shells", Duration::from_secs(20), || async {
+            shells(&app, &goal).await == Some(0)
+                && status_of(&app, &goal).await.1 == Some(Activity::Done)
+        })
+        .await?;
+        app.drain_queue_now().await;
+        eventually(
+            "the supertask to start",
+            Duration::from_secs(60),
+            || async { status_of(&app, &sup).await.0 == Some(TaskStatus::Running) },
+        )
+        .await?;
+        for id in [&sup, &goal] {
+            stop(&app, id).await?;
+        }
+        Ok::<_, Error>(())
+    })?;
+    second.shutdown_timeout(Duration::from_secs(5));
     Ok(())
 }
