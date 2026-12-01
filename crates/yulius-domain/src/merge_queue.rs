@@ -198,6 +198,10 @@ pub struct OpenFailure {
     pub merge_task: Option<u32>,
 }
 
+/// The most failures a waiting note or a notice names (SPEC-688): the rest are counted, and the
+/// run has them all.
+pub const NAMED_FAILURES: usize = 5;
+
 /// The merge queue stopped by a red after-merge gate (SPEC-676): only a repair merges until the
 /// integration branch's gate is green again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,11 +256,14 @@ impl MergeStop {
         marked || self.breakers().contains(&number)
     }
 
-    /// The open failures in words: each test, where it first failed and whose merge that was.
+    /// The open failures in words: each test, where it first failed and whose merge that was;
+    /// the first [`NAMED_FAILURES`], then how many more there are.
     #[must_use]
     pub fn failures_text(&self) -> String {
-        self.failures
+        let named = self
+            .failures
             .iter()
+            .take(NAMED_FAILURES)
             .map(|failure| {
                 let origin = failure
                     .merge_task
@@ -265,7 +272,11 @@ impl MergeStop {
                 format!("`{}` (first at {revision}, {origin})", failure.test)
             })
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", ");
+        match self.failures.len().saturating_sub(NAMED_FAILURES) {
+            0 => named,
+            more => format!("{named} and {more} more"),
+        }
     }
 
     /// What a held merge's task is told (RGS-003): why pull request `pr` waits, which failures,
@@ -732,6 +743,32 @@ mod tests {
                 && notice.contains("Your merge stays armed and keeps its place"),
             "{notice}"
         );
+    }
+
+    /// SPEC-688 (review round 1): a note and a notice name at most [`NAMED_FAILURES`] failures
+    /// and count the rest, which the run has: a merge that breaks hundreds of tests is not pasted
+    /// whole into every waiting session.
+    #[test]
+    fn a_note_names_five_failures_and_counts_the_rest() {
+        let many = |count: usize| MergeStop {
+            failures: (1..=count)
+                .map(|n| open(&format!("t{n}"), Some(4)))
+                .collect(),
+            run: "ci_9".to_owned(),
+        };
+        let five = many(5).held_notice("dev");
+        assert!(
+            five.contains("`t5` (first at") && !five.contains("more"),
+            "{five}"
+        );
+        for said in [many(8).held_notice("dev"), many(8).waiting_note(7, "dev")] {
+            assert!(
+                said.contains("`t5` (first at 0123456789ab, task #4) and 3 more; run ci_9"),
+                "{said}"
+            );
+            assert!(!said.contains("`t6`"), "{said}");
+        }
+        assert_eq!(NAMED_FAILURES, 5);
     }
 
     #[test]

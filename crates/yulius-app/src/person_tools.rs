@@ -372,7 +372,7 @@ pub(crate) fn descriptors() -> Vec<ToolDescriptor> {
         ),
         tool(
             "merge_queue",
-            "The project's merge queue: every armed merge in the order a merge train takes them (when it was armed), each with its task, owner, pull request, the head that is to merge and why it has not merged yet (where), and the merge train under test (its CI run, its members in merge order, whether it passed and is merging, the pull requests left out of it for conflicts). For one task, task_delivery's merge says the same and how its last armed merge ended.",
+            "The project's merge queue: every armed merge in the order a merge train takes them (when it was armed), each with its task, owner, pull request, the head that is to merge and why it has not merged yet (where), and the merge train under test (its CI run, its members in merge order, whether it passed and is merging, the pull requests left out of it for conflicts). While a red after-merge gate of the integration branch stops the queue, stop says why, which failures hold it, the run to read and the tasks they are attributed to, and held_by_gate marks each merge that waits only for that repair: its task is asked nothing and it merges by itself. For one task, task_delivery's merge says the same and how its last armed merge ended.",
             json!({}),
             &[],
         ),

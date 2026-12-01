@@ -52,8 +52,9 @@ added one rule: a red after-merge gate stops the merge queue until the branch is
     request the stall opened before ends.
   - The task shows that it waits for the gate's repair, with the tasks the failures are
     attributed to.
-  - A task whose armed merge is held is no repair worker: it is neither assigned the repair nor
-    told who owns it.
+  - A task with an armed merge the stop does not let through is no repair worker: it is
+    neither assigned the repair nor told who owns it. The task that already owns the repair
+    stays its owner. When every worker waits so, the project's people hear that nobody repairs.
 - **A repair merges.** The task marks it with `delivery_merge`'s `repairs_gate: true`, or Yulius
   names its task as the merge owner of an open failure. Both are audited.
 - **The breaker repairs first.**

@@ -84,10 +84,11 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 
 - **GHW-001 The state.** An armed pull request is *held by the gate* when the project's merge
   queue is stopped (SPEC-676 RGS-002), the stop does not let its task through (it is neither a
-  marked repair nor a breaker's), and the armed head's own run passed (or the project requires
-  no checks). The pull request watch reads it at each pass from the stop the queue keeps. Before
-  its own run passed, the pull request waits for that run as before. A stop that cannot be read
-  holds nothing, as for the queue.
+  marked repair nor a breaker's), the armed head's own run passed (or the project requires no
+  checks), and that head does not conflict with the integration branch. The pull request watch
+  reads it at each pass from the stop the queue keeps. Before its own run passed, the pull
+  request waits for that run as before; a conflicting one is told of the conflict, and the
+  merge pass drops its arm. A stop that cannot be read holds nothing, as for the queue.
 - **GHW-002 Nobody is nagged.** While a merge is held by the gate, its task gets no armed-merge
   check-in and no "Needs you" (SPEC-580 AWM-004), no check-in (PRN-008) and no stall (PRN-009).
   The hold's start and its end are progress: the stall clock and the armed-merge clock start
@@ -109,9 +110,13 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **GHW-005 An open request ends.** A "Needs you" the armed-merge stall opened ends at the first
   pass that sees its merge held by the gate, without a person. (It also ends, as before, when
   the pull request moves, merges or is disarmed.)
-- **GHW-006 A waiting task repairs nothing.** While the queue is stopped, a task whose armed
-  merge the gate holds is no repair worker: it is neither assigned the repair nor told who owns
-  it by `tell_gate_repairs`. The watch's notice is its one message.
+- **GHW-006 A waiting task repairs nothing.** While the queue is stopped, a task with an armed
+  merge the stop does not let through is no repair worker, whether its own run passed yet or
+  not: it is neither assigned the repair nor told who owns it by `tell_gate_repairs`. The
+  watch's notice, once its run passed, is its one message. The task that already owns the
+  repair stays its owner when it arms without the mark. When every worker waits so, the
+  project's people hear that nobody repairs, after the grace of 10 ticks (the notices of
+  SPEC-624 NTC-010).
 
 ### The repair goes to whoever can act (slice 2)
 
@@ -221,8 +226,10 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 
 ## Test plan
 
-- Unit tests in `pr_watch` (`decide`, `decide_armed_stall` with a held merge), in
-  `merge_queue` (the note's words, who is named) and in `mcp_text` (the `tasks_list` line).
+- Unit tests in `pr_watch` (`decide` with a held merge; the armed-merge stall sees a held
+  merge only as "not waiting", so it is proven by the integration tests), in `merge_queue` (the
+  note's words, who is named, at most five failures) and in `mcp_text` (the `tasks_list`
+  line).
 - Integration tests in `crates/yulius/tests/merge_train.rs` and `staging.rs` (real
   repositories, fake GitHub, recorded verdicts): AC-1 to AC-6, with the watch's bounds set to
   minutes so that every bound passes.
@@ -238,7 +245,14 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 ## Decisions
 
 - **The hold is read from the queue's own stop** (`App::merge_stop`), not from the queue note's
-  text: one meaning of "stopped" for the queue, the page and the watch.
+  text: one meaning of "stopped" for the queue, the page and the watch. `App::gate_holds` is
+  the one meaning of "held" for the watch, the task's views and `merge_queue` (review round 1).
+- **A stop that cannot be read forgets the notice's key.** The watch then sees no hold, as the
+  queue does, and types the notice once more when the stop reads again. Accepted: it is a
+  failed read of Git or the store, it opens no request, and telling it apart would add a third
+  state to every reader of the stop.
+- **A note and a notice name at most five failures** and count the rest: the run has them all,
+  and a merge that breaks hundreds of tests is not pasted whole into every waiting session.
 - **A held merge is told by the watch, not by the repair broadcast.** The watch knows the pull
   request and its head; the broadcast would be a second message. So a waiting task is no
   repair worker (GHW-006).
@@ -280,31 +294,59 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 
 ### Slice 1 (a merge the stopped queue holds)
 
-- New tests, each seen failing without its rule (the mutation named, then restored):
+- Tests added, and what each proves:
   - `merge_train::a_merge_the_red_gate_holds_asks_nobody` (AC-1, AC-3): a request the stall
-    opened ends when the gate turns red; no request, stall or check-in over 12 hours of red
-    gate; `gate_wait`, `tasks_list`, `task_get` and `merge_queue` say it; it merges by itself
-    once green. With the hold forced off it fails at once with the stall's request still open.
+    opened ends when the gate turns red, and none follows over 12 hours of red gate;
+    `gate_wait`, `tasks_list`, `task_get` and `merge_queue` say it; it merges by itself once
+    green.
+  - `merge_train::the_gate_holds_only_a_green_merge_that_is_no_repair` (GHW-001, AC-1): of five
+    armed merges under a red gate, only the green one that is no repair is held; the breaker's
+    own, a marked repair, one whose run still runs and one that conflicts are not, the two
+    repairs reach the stall's request as before, `merge_queue` marks the same merge, and the
+    fourth is held once its run passed.
   - `antigravity_armed_merge::a_merge_the_red_gate_holds_is_told_once_in_its_live_session`
-    (AC-2, GHW-006), a real PTY session: one notice with the hands-off words, nothing in ten
-    more passes past both armed-merge bounds, no repair assignment, the key kept in
-    `pr-notices.json`, no wait once green, told again when red again. With held tasks kept as
-    repair workers it fails (`tell_gate_repairs` told 1); with the stall counting a held merge it
-    fails on the request.
+    (AC-2, GHW-002, GHW-006), a real PTY session: one notice with the hands-off words, then
+    nothing in ten passes past every bound of the watch (armed-merge check-in and request,
+    check-in, stall), no repair assignment, the people's notice at the tenth tick, the key kept
+    in `pr-notices.json`; after a merge pass left the gate's note and the gate turned green,
+    nothing typed names the red gate; red again, told again.
+  - `antigravity_armed_merge::the_repairs_owner_stays_its_owner_when_it_arms_unmarked`.
   - `pr_watch::tests::a_merge_the_gate_holds_is_told_once_and_never_nagged`,
-    `merge_queue::tests::a_held_merge_is_told_why_it_waits`, and the cases added to
+    `pr_watch::tests::a_hold_never_told_restarts_the_check_in_clock_at_its_end`,
+    `merge_queue::tests::a_held_merge_is_told_why_it_waits`,
+    `merge_queue::tests::a_note_names_five_failures_and_counts_the_rest`, and the cases added to
     `mcp_text::tests::every_reason_a_task_gives_is_in_its_line` and
     `peer_status::tests::waits_are_yuliuss_own_sentences`.
   - e2e `task-done.e2e.ts`: "a task whose merge the red gate holds shows that it waits for the
-    repair" and "a held merge reads as a wait with its pull request open or its goal achieved";
-    both fail with the status rule switched off.
-- Commands on the slice's head before the review:
+    repair" and "a held merge reads as a wait with its pull request open or its goal achieved".
+- Mutation checks by hand, each restored (a script kept outside the repository); every mutant
+  fails the named test:
+  - the hold forced off: `a_merge_the_red_gate_holds_asks_nobody` (the stall's request stays);
+  - the repair and breaker exception dropped, the own-run condition dropped, the conflict rule
+    dropped: `the_gate_holds_only_a_green_merge_that_is_no_repair`;
+  - the gate's stale note repeated, `decide` without its early return for a held merge, a held
+    task kept as a repair worker: the live session test;
+  - the incumbent owner excluded: `the_repairs_owner_stays_its_owner_when_it_arms_unmarked`;
+  - the check-in clock not restarted for an untold hold, the failures not capped: their unit
+    tests;
+  - the status rule switched off: both e2e specs.
+- The independent review (`yulius-reviewer`), round 1 at 9553cbce5: request changes. One major
+  (no test failed without the repair exception or the own-run condition) and minors: the
+  gate's queue note untested; a stall assertion that could not fail; two meanings of "held";
+  an incumbent repair owner replaced when it armed unmarked; the people's notice after the
+  grace untested and undocumented; an unbounded failure list in the notice and the summary.
+  Nits: the check-in clock after an untold hold, a second notice after an unreadable stop, a
+  conflict and "hands off" in one paste, a Git read per held task, the `merge_queue` tool's
+  description, a Test plan line. All are answered in the commits after 9553cbce5: the tests
+  above, `App::gate_holds` as the one meaning of "held", the incumbent kept, five failures
+  named, one stop read per pass; the unreadable stop is recorded under Decisions.
+- Commands on the head given to round 2:
   - `scripts/cargo nextest run -p yulius-domain -p yulius-app -p yulius-contracts -p yulius-store
-    -p yulius-server`: 1707 passed.
+    -p yulius-server`: 1709 passed.
   - `scripts/cargo nextest run -p yulius --no-fail-fast` (the whole integration binary):
-    3590 passed, 26 skipped.
+    3592 passed, 26 skipped.
   - `scripts/dev quick`, `scripts/dev lint`, `scripts/dev docs`: passed.
   - `python3 scripts/repository_tests.py`: 23 passed.
-  - `cd e2e && npx e2e run tests/task-done.e2e.ts`: 34 passed.
+  - `cd e2e && npx e2e run tests/task-done.e2e.ts`: 34 passed (the web files are unchanged
+    since).
 - The security scan (Vidoc) is turned off for this project: not run, and not counted as passed.
-

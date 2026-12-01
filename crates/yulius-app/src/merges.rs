@@ -107,8 +107,8 @@ impl App {
                     entry[key] = value.clone();
                 }
             }
-            if let (Some(stop), Some(merge)) = (&stop, self.armed_or_deciding(&task.id))
-                && !stop.lets_through(task.number, merge.repair)
+            if let Some(stop) = &stop
+                && self.held_by_gate(&record, task, stop).await
             {
                 entry["held_by_gate"] = json!(true);
             }

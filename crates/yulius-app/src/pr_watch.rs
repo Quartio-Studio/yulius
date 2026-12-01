@@ -56,6 +56,10 @@ pub(crate) const RUNS_READ: u32 = 100;
 /// Failing test names said per job.
 const MAX_TESTS: usize = 5;
 
+/// What a pull request's progress string ends with while the red gate holds its merge (SPEC-688
+/// GHW-002): the hold's start and its end are progress.
+const HELD_PROGRESS: &str = "|gate";
+
 /// Serializes changes to [`PR_NOTICES_FILE`].
 static NOTICES_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -370,6 +374,7 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
     if !facts.head.is_empty() {
         next.head.clone_from(&facts.head);
     }
+    let was_held = next.progress.ends_with(HELD_PROGRESS);
     if next.progress != facts.progress {
         next.progress.clone_from(&facts.progress);
         next.progress_ms = facts.now_ms;
@@ -377,9 +382,13 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
     }
     // SPEC-688 GHW-003: a hold that ended is told again when the gate turns red again. A
     // deferred pass saw nothing either way.
-    if !facts.deferred && facts.gate_hold.is_none() && next.keys.remove("gate").is_some() {
-        // The check-in clock starts afresh at the hold's end, as after a message (GHW-002).
-        next.typed_ms = facts.now_ms;
+    if !facts.deferred && facts.gate_hold.is_none() {
+        let told = next.keys.remove("gate").is_some();
+        // The check-in clock starts afresh at the hold's end, as after a message (GHW-002),
+        // also when the hold's notice never got through.
+        if told || was_held {
+            next.typed_ms = facts.now_ms;
+        }
     }
     if facts.person_must_act {
         return (None, next);
@@ -591,6 +600,9 @@ fn fingerprint(text: &str) -> String {
 fn short(sha: &str) -> &str {
     sha.get(..9).unwrap_or(sha)
 }
+
+/// Each project's merge queue stop as one pass of the watch read it.
+type StopsRead = BTreeMap<String, Option<yulius_domain::merge_queue::MergeStop>>;
 
 /// What the watch told each task, kept beside [`PR_NOTICES_FILE`] so that a question about one
 /// task reads no file.
@@ -839,6 +851,8 @@ impl App {
         };
         let update_holds = self.update_holds_starts();
         let mut runs: BTreeMap<String, Vec<CiRunRecord>> = BTreeMap::new();
+        // Each project's stop, read once per pass.
+        let mut stops: StopsRead = BTreeMap::new();
         let mut kept: BTreeMap<String, Told> = BTreeMap::new();
         let mut typed = Vec::new();
         for attempt in attempts {
@@ -869,7 +883,7 @@ impl App {
             let seen = self.armed_snapshot(&task.id);
             let facts = if task.status == TaskStatus::Running && !held {
                 self.settle_codex_input_hold(&task, &attempt.id, None).await;
-                Box::pin(self.pr_facts(&task, &mut told, &mut runs, &seen)).await
+                Box::pin(self.pr_facts(&task, &mut told, (&mut runs, &mut stops), &seen)).await
             } else {
                 None
             };
@@ -1374,14 +1388,16 @@ impl App {
     }
 
     /// What the watch knows of `task`'s pull request, or `None` when it has no open one (nor
-    /// one the watch saw open that just merged). `runs` caches each sandbox's runs for the pass.
+    /// one the watch saw open that just merged). `read` caches each sandbox's runs and its
+    /// merge queue's stop for the pass.
     async fn pr_facts(
         &self,
         task: &TaskRecord,
         told: &mut Told,
-        runs: &mut BTreeMap<String, Vec<CiRunRecord>>,
+        read: (&mut BTreeMap<String, Vec<CiRunRecord>>, &mut StopsRead),
         seen: &ArmedSnapshot,
     ) -> Option<(PrFacts, Option<QueueNoticeSource>)> {
+        let (runs, stops) = read;
         // The slot before the delivery: a merge decided in between then reads as merged, never
         // as "no merge armed" on an open pull request (review minor 8).
         let (armed, mut outcome) = self.armed_view(&task.id);
@@ -1734,31 +1750,29 @@ impl App {
             ArmedNow::None | ArmedNow::Deciding => None,
         };
         let armed_head = armed_merge.map_or_else(String::new, |merge| merge.head.clone());
-        let armed_green = if armed_head.is_empty() {
-            false
-        } else {
-            match self.ci_gate_for_pull(&sandbox, pr, &armed_head).await {
-                yulius_domain::ci::GateResult::Run(Some(RunState::Passed | RunState::Skipped)) => {
-                    true
-                }
-                yulius_domain::ci::GateResult::NotConfigured => {
-                    !delivery_profile(&sandbox).require_checks
-                }
-                _ => false,
-            }
+        let armed_green = match armed_merge {
+            Some(merge) => self.armed_head_passed(&sandbox, pr, &merge.head).await,
+            None => false,
         };
-        // SPEC-688 GHW-001: an armed, green merge the stopped queue does not let through waits
-        // for the repair of the red gate, and for nothing else.
+        // SPEC-688 GHW-001: an armed, green merge the stopped queue holds waits for the repair
+        // of the red gate, and for nothing else (`App::gate_holds`).
         let gate_hold = match armed_merge.filter(|_| armed_green) {
-            Some(merge) => self
-                .merge_stop(&sandbox)
-                .await
-                .filter(|stop| !stop.lets_through(task.number, merge.repair))
-                .map(|stop| GateHold {
-                    tasks: stop.breakers(),
-                    note: stop.waiting_note(pr, &integration),
-                    notice: stop.held_notice(&integration),
-                }),
+            Some(merge) => {
+                if !stops.contains_key(sandbox.id.as_str()) {
+                    let stop = self.merge_stop(&sandbox).await;
+                    stops.insert(sandbox.id.as_str().to_owned(), stop);
+                }
+                match stops.get(sandbox.id.as_str()).and_then(Option::as_ref) {
+                    Some(stop) if self.gate_holds(&sandbox, task, pr, merge, stop).await => {
+                        Some(GateHold {
+                            tasks: stop.breakers(),
+                            note: stop.waiting_note(pr, &integration),
+                            notice: stop.held_notice(&integration),
+                        })
+                    }
+                    _ => None,
+                }
+            }
             None => None,
         };
         let arm_note = self.armed_snapshot(&task.id).note;
@@ -1810,7 +1824,11 @@ impl App {
             )),
             record.stage.encode(),
             if armed { "armed" } else { "" },
-            if gate_hold.is_some() { "|gate" } else { "" }
+            if gate_hold.is_some() {
+                HELD_PROGRESS
+            } else {
+                ""
+            }
         );
         let has_ci = self.config.ci.enabled
             && (own.is_some() || self.ci_gate(&sandbox).await.gate.is_some());
@@ -3691,6 +3709,42 @@ mod tests {
         );
         // Red again while still armed at that head: told again.
         assert!(decide(&held(2_020), &ended, &bounds).0.is_some());
+    }
+
+    /// SPEC-688 GHW-002 (review round 1): a hold whose notice never got through (a person had
+    /// to act first all along) still restarts the check-in clock when it ends.
+    #[test]
+    fn a_hold_never_told_restarts_the_check_in_clock_at_its_end() {
+        let bounds = WatchBounds::default();
+        let free = |minutes: i64| PrFacts {
+            now_ms: minutes * MIN,
+            ci_busy: false,
+            progress: "r1:passed|||armed".to_owned(),
+            status: "The merge is armed.".to_owned(),
+            ..facts(Vec::new())
+        };
+        let held = |minutes: i64| PrFacts {
+            progress: "r1:passed|||armed|gate".to_owned(),
+            events: vec![event("gate", "0123456789abcdef")],
+            gate_hold: Some(GateHold {
+                tasks: Vec::new(),
+                note: "Pull request #7 waits.".to_owned(),
+                notice: "The gate is red.".to_owned(),
+            }),
+            person_must_act: true,
+            ..free(minutes)
+        };
+        let (text, told) = decide(&held(10), &Told::default(), &bounds);
+        assert_eq!((text, told.keys.get("gate")), (None, None), "not typed");
+        let (_, told) = decide(&held(600), &told, &bounds);
+        let (text, ended) = decide(&free(610), &told, &bounds);
+        assert_eq!(text, None, "no check-in in the minute the gate turns green");
+        assert_eq!(decide(&free(654), &ended, &bounds).0, None);
+        assert!(
+            decide(&free(655), &ended, &bounds)
+                .0
+                .is_some_and(|text| text.contains("Check-in while it is open"))
+        );
     }
 
     #[test]

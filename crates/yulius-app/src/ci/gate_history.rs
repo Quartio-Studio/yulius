@@ -493,8 +493,11 @@ impl App {
     }
 
     /// The project's workers that can take the repair now. While `stop` holds the merge queue,
-    /// a task whose armed merge it holds is none of them (SPEC-688 GHW-006): it waits with its
-    /// hands off, and the pull request watch tells it so once.
+    /// a task with an armed merge the stop does not let through is none of them (SPEC-688
+    /// GHW-006), whether its own run passed yet or not: it has delivered and waits with its
+    /// hands off, and the pull request watch tells it so once its run passed. The task that
+    /// already owns the repair stays: an owner that armed its repair without marking it is not
+    /// replaced by a second one.
     async fn available_gate_workers(
         &self,
         sandbox: &SandboxRecord,
@@ -504,6 +507,10 @@ impl App {
         if candidates.is_empty() {
             return Ok(candidates);
         }
+        let incumbent = match stop {
+            Some(_) => self.deps.store.gate_repair_owner(&sandbox.id).await?,
+            None => None,
+        };
         let held = tokio::time::timeout(
             super::staging::TASK_VIEW_BUDGET,
             self.browser_tab_requests(&sandbox.id),
@@ -532,6 +539,7 @@ impl App {
                 continue;
             };
             if let Some(stop) = stop
+                && incumbent.as_ref() != Some(&id)
                 && self
                     .armed_or_deciding(&id)
                     .is_some_and(|merge| !stop.lets_through(task.number, merge.repair))

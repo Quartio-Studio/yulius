@@ -1282,41 +1282,46 @@ fn stalled_armed_green_pr_delivers_live_pty_check_in_then_escalates() -> TestRes
     })
 }
 
-/// SPEC-688 GHW-002, GHW-003, GHW-006, live PTY: an armed green pull request the red after-merge
-/// gate holds gets one notice typed into its session, with the hands-off words, and nothing
-/// after it: no armed-merge check-in and no "Needs you" although both bounds pass, and no repair
-/// assignment (a waiting task is no repair worker). What was told is kept for a restart. Once
-/// the gate is green the task shows no wait; red again at the same armed head, it is told
-/// again.
-#[test]
-fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
-    use crate::support::eventually;
-    use crate::support::live::first_message::ShiftedClock;
-    use crate::support::live::pool::{new_task, runtime, screen, seed, stop, temp};
-    use yulius_app::delivery::DeliveryRecord;
-    use yulius_app::model::Secret;
-    use yulius_app::ports::github::{GitHubPort, NewPull};
-    use yulius_domain::delivery::DeliveryStage;
-    use yulius_ptyhost::test_support::locate_fake_agent;
+/// A live session (the fake agent in a real PTY) of a task on a merge-first project: its pull
+/// request is open and its own run passed at `head`; `dev` is the integration head.
+struct HeldSession {
+    _dir: tempfile::TempDir,
+    app: Arc<App>,
+    clock: Arc<crate::support::live::first_message::ShiftedClock>,
+    project: yulius_app::model::SandboxRecord,
+    id: TaskId,
+    pr: u64,
+    head: String,
+    dev: String,
+}
 
-    const MERGE_FIRST: &str = "\n[cd.dev]\nmerge_first = true\ndeploy = \"d\"\nverify = \"v\"\n\
-        rollback = \"r\"\nmigrations = \"none\"\n[cd.prod]\n";
-    const BROKEN: &str = "---- tests::broken stdout ----\nassertion failed\n";
+const BROKEN: &str = "---- tests::broken stdout ----\nassertion failed\n";
 
-    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
-    let (_dir, data) = temp()?;
-    let github = Arc::new(crate::support::FakeGitHub::default());
-    github.set_remote(Arc::new(BareRemote(data.join("origin.git"))));
-    github.add_user("code-admin", 1, "admin");
-    github.set_perm("admin", "acme/pool", perms("write"));
-    let agent = crate::support::agents::FakeAgentOptions {
-        transcript: true,
-        answers_first_message: true,
-        ..crate::support::agents::FakeAgentOptions::default()
-    };
-    let clock = Arc::new(ShiftedClock::new(0));
-    let rt = runtime()?;
-    rt.block_on(async {
+impl HeldSession {
+    async fn start(name: &str) -> BoxResult<Self> {
+        use crate::support::eventually;
+        use crate::support::live::pool::{new_task, screen, seed, temp};
+        use yulius_app::delivery::DeliveryRecord;
+        use yulius_app::model::Secret;
+        use yulius_app::ports::github::{GitHubPort, NewPull};
+        use yulius_domain::delivery::DeliveryStage;
+        use yulius_ptyhost::test_support::locate_fake_agent;
+
+        const MERGE_FIRST: &str = "\n[cd.dev]\nmerge_first = true\ndeploy = \"d\"\nverify = \"v\"\n\
+            rollback = \"r\"\nmigrations = \"none\"\n[cd.prod]\n";
+        let fake =
+            locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+        let (dir, data) = temp()?;
+        let github = Arc::new(crate::support::FakeGitHub::default());
+        github.set_remote(Arc::new(BareRemote(data.join("origin.git"))));
+        github.add_user("code-admin", 1, "admin");
+        github.set_perm("admin", "acme/pool", perms("write"));
+        let agent = crate::support::agents::FakeAgentOptions {
+            transcript: true,
+            answers_first_message: true,
+            ..crate::support::agents::FakeAgentOptions::default()
+        };
+        let clock = Arc::new(crate::support::live::first_message::ShiftedClock::new(0));
         let live = Live {
             github: github.clone(),
             clock: clock.clone(),
@@ -1348,10 +1353,10 @@ fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
         git(&repo, &["fetch", "-q", "origin"])?;
         let dev = git(&repo, &["rev-parse", "origin/dev"])?;
 
-        let id = new_task(&app, &sandbox, &user, "GateHold").await?;
+        let id = new_task(&app, &sandbox, &user, name).await?;
         eventually("first answer", Duration::from_secs(30), || {
             let shown = screen(&app, &id);
-            async move { shown.contains("ECHO: GateHold: answer with an echo") }
+            async move { shown.contains("answer with an echo") }
         })
         .await?;
         let task = app.deps.store.task(&id).await?.ok_or("task")?;
@@ -1385,7 +1390,6 @@ fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
             .store
             .transition_delivery(&DeliveryStage::None, &open)
             .await?;
-        // Its own run passed at `head`, and its merge is armed.
         let at = app.now();
         let run = CiRunRecord {
             id: "r-green".into(),
@@ -1424,58 +1428,115 @@ fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
             waited_ms: None,
         };
         app.deps.store.insert_ci_run(&run, &[job]).await?;
+        let project = app.deps.store.sandbox(&sandbox).await?.ok_or("project")?;
+        Ok(Self {
+            _dir: dir,
+            app,
+            clock,
+            project,
+            id,
+            pr,
+            head,
+            dev,
+        })
+    }
+
+    /// Its agent armed the merge of `head` (no repair mark).
+    async fn arm(&self) -> TestResult {
         std::fs::write(
-            app.config.data_dir.join("armed-merges.json"),
+            self.app.config.data_dir.join("armed-merges.json"),
             serde_json::to_vec(&json!([{
-                "task": id.as_str(),
-                "head": head,
+                "task": self.id.as_str(),
+                "head": self.head,
                 "summary": "approve",
-                "armed_at": at.0,
+                "armed_at": self.app.now().0,
             }]))?,
         )?;
-        app.restore_armed_merges().await;
-        // The integration head's after-merge gate is red: the queue is stopped.
-        crate::support::staging::recorded_gate(
-            &app,
-            &sandbox,
-            &dev,
-            RunState::Failed,
-            Some(BROKEN),
+        self.app.restore_armed_merges().await;
+        Ok(())
+    }
+
+    /// The integration head's after-merge gate ends `state` in run `run`; then past the 15 s
+    /// for which the queue keeps what it read.
+    async fn gate(&self, state: RunState, run: &str) -> TestResult {
+        self.clock.advance(1_000);
+        crate::support::staging::recorded_gate_as(
+            &self.app,
+            &self.project.id,
+            &self.dev,
+            state,
+            (state == RunState::Failed).then_some(BROKEN),
+            run.to_owned(),
         )
         .await?;
-        let project = app.deps.store.sandbox(&sandbox).await?.ok_or("project")?;
-        assert!(app.merge_stop(&project).await.is_some(), "the queue stops");
+        self.clock.advance(16_000);
+        let stopped = self.app.merge_stop(&self.project).await.is_some();
+        assert_eq!(stopped, state == RunState::Failed, "the queue's stop");
+        Ok(())
+    }
 
-        // Both armed-merge bounds pass within a second: without the hold they would fire.
+    /// Watch passes until one types a message holding `said` into the session: that message.
+    async fn typed(&self, bounds: &WatchBounds, said: &str) -> BoxResult<String> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let mut others = Vec::new();
+        loop {
+            for (task, text) in self.app.watch_prs(bounds).await {
+                if task == self.id && text.contains(said) {
+                    return Ok(text);
+                }
+                others.push(text);
+            }
+            if tokio::time::Instant::now() > deadline {
+                let notices =
+                    std::fs::read_to_string(self.app.config.data_dir.join("pr-notices.json"))
+                        .unwrap_or_default();
+                return Err(format!(
+                    "{said:?} was not typed (typed: {others:?}; notices: {notices})"
+                )
+                .into());
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+
+    async fn summary(&self) -> BoxResult<yulius_contracts::api::tasks::TaskSummary> {
+        let task = self.app.deps.store.task(&self.id).await?.ok_or("task")?;
+        Ok(self.app.task_summary(&task).await?)
+    }
+}
+
+/// SPEC-688 GHW-002, GHW-003, GHW-006, live PTY: an armed green pull request the red after-merge
+/// gate holds gets one notice typed into its session, with the hands-off words, and nothing
+/// after it, although every bound of the watch passes: no armed-merge check-in, no "Needs you",
+/// no check-in, no stall. It is assigned no repair (a waiting task is no repair worker), and
+/// after the grace the project's people hear that nobody repairs. What was told is kept for a
+/// restart. Once the gate is green nothing names the red gate any more, although the merge
+/// pass's note still does; red again at the same armed head, it is told again.
+#[test]
+fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
+    use crate::support::eventually;
+    use crate::support::live::pool::{runtime, screen, stop};
+
+    let rt = runtime()?;
+    rt.block_on(async {
+        let held = HeldSession::start("GateHold").await?;
+        let (app, id) = (&held.app, &held.id);
+        held.arm().await?;
+        held.gate(RunState::Failed, "ci-red").await?;
+        // Every bound passes within a second: without the hold each would fire.
         let bounds = WatchBounds {
-            check_in_after_ms: 60 * 60 * 1000,
-            stall_after_ms: 60 * 60 * 1000,
-            stall_quiet_ms: 5 * 60 * 1000,
+            check_in_after_ms: 400,
+            stall_after_ms: 500,
+            stall_quiet_ms: 100,
             armed_check_in_after_ms: 300,
             armed_needs_you_after_ms: 400,
         };
-        let told = |what: &'static str| {
-            let (app, id) = (app.clone(), id.clone());
-            async move {
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-                loop {
-                    let typed = app.watch_prs(&bounds).await;
-                    if let Some((_, text)) = typed.into_iter().find(|(t, _)| *t == id) {
-                        return BoxResult::Ok(text);
-                    }
-                    if tokio::time::Instant::now() > deadline {
-                        let notices =
-                            std::fs::read_to_string(app.config.data_dir.join("pr-notices.json"))
-                                .unwrap_or_default();
-                        return Err(format!("{what} was not typed (notices={notices})").into());
-                    }
-                    tokio::time::sleep(Duration::from_millis(150)).await;
-                }
-            }
-        };
-        let notice = told("the gate notice").await?;
+        let notice = held.typed(&bounds, "Hands off meanwhile").await?;
         for said in [
-            &format!("Yulius, about your pull request #{pr}: The after-merge gate of `dev` is red"),
+            &format!(
+                "Yulius, about your pull request #{}: The after-merge gate of `dev` is red",
+                held.pr
+            ),
             "`tests::broken`",
             "Your merge stays armed and keeps its place: it merges by itself then",
             "Hands off meanwhile: do not re-arm it, merge `dev` into it or push to its branch.",
@@ -1483,77 +1544,157 @@ fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
             assert!(notice.contains(said), "{said}: {notice}");
         }
         eventually("the notice on screen", Duration::from_secs(15), || {
-            let shown = screen(&app, &id);
+            let shown = screen(app, id);
             async move { shown.contains("Hands off meanwhile") }
         })
         .await?;
 
-        // Past both bounds, pass after pass: nothing more is typed, nobody is asked, and the
-        // task shows what it waits for.
+        // The turn the notice started has ended (the fake agent sends no Stop for it): from here
+        // an idle session's check-in and stall could be typed.
+        app.deps
+            .store
+            .set_activity(id, Some(Activity::Waiting), app.now())
+            .await?;
+        // Past every bound, pass after pass: nothing more is typed, nobody is asked, nothing
+        // stalls, and the task shows what it waits for.
         for _ in 0..10 {
             tokio::time::sleep(Duration::from_millis(150)).await;
             let typed = app.watch_prs(&bounds).await;
             assert!(typed.is_empty(), "told once: {typed:?}");
         }
-        let task = app.deps.store.task(&id).await?.ok_or("task")?;
-        let summary = app.task_summary(&task).await?;
+        let summary = held.summary().await?;
         assert!(
             summary.needs_you.is_none() && summary.needs_you_notice.is_none(),
             "{summary:?}"
         );
+        assert_eq!(summary.pr_stalled, None, "{summary:?}");
         assert_eq!(
             summary.gate_wait.as_ref().map(|wait| wait.tasks.clone()),
             Some(Vec::new()),
             "no task is named for this failure: {summary:?}"
         );
-        // A waiting task is no repair worker (GHW-006): it is the project's only task with work
-        // left, and it is not assigned the repair.
-        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let shown = screen(&app, &id);
+        // A waiting task is no repair worker (GHW-006): the project's only task with work left
+        // is not assigned the repair, and after the grace the people hear that nobody repairs.
+        let store = &app.deps.store;
+        let people = || async {
+            BoxResult::Ok(
+                store
+                    .notices_by_prefix(Some(&held.project.id), "gate:", app.now())
+                    .await?
+                    .into_iter()
+                    .map(|notice| notice.title)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for _ in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
+            assert_eq!(app.tell_gate_repairs(&held.project).await?, 0);
+        }
+        assert_eq!(store.gate_repair_owner(&held.project.id).await?, None);
+        assert_eq!(people().await?, Vec::<String>::new(), "within the grace");
+        assert_eq!(app.tell_gate_repairs(&held.project).await?, 0);
+        assert_eq!(
+            people().await?,
+            ["Integration gate: tests::broken fails"],
+            "after the grace"
+        );
+        let shown = screen(app, id);
         assert!(!shown.contains("own this repair"), "{shown}");
         // Kept for a restart of Yulius: the watch reads back what it told.
         let saved: Value =
             serde_json::from_slice(&std::fs::read(app.config.data_dir.join("pr-notices.json"))?)?;
-        assert_eq!(saved[id.as_str()]["keys"]["gate"], head.as_str(), "{saved}");
-
-        // A rerun passes: the queue goes on, the hold is over, nothing is typed for it.
-        crate::support::staging::recorded_gate_as(
-            &app,
-            &sandbox,
-            &dev,
-            RunState::Passed,
-            None,
-            "ci-rerun".into(),
-        )
-        .await?;
-        clock.advance(i64::from(16_000));
-        assert!(app.merge_stop(&project).await.is_none(), "green again");
-        let typed = app.watch_prs(&bounds).await;
-        assert!(
-            typed.iter().all(|(_, text)| !text.contains("gate")),
-            "{typed:?}"
+        assert_eq!(
+            saved[id.as_str()]["keys"]["gate"],
+            held.head.as_str(),
+            "{saved}"
         );
-        let summary = app.task_summary(&task).await?;
-        assert_eq!(summary.gate_wait, None, "{summary:?}");
+
+        // A merge pass under the red gate keeps the merge armed and leaves the gate's note.
+        app.merge_armed(&held.project.id).await;
+        let task = app.deps.store.task(id).await?.ok_or("task")?;
+        let ctx = yulius_app::auth::AuthContext {
+            user: app.deps.store.user(&task.owner).await?.ok_or("owner")?,
+            csrf_token: None,
+            session_hash: None,
+            token: None,
+        };
+        let queue = app.merge_queue_for_person(&ctx, &held.project.id).await?;
+        assert_eq!(queue["armed"][0]["held_by_gate"], true, "{queue}");
+        let note = queue["armed"][0]["where"].as_str().unwrap_or_default();
+        assert!(
+            note.contains("the after-merge gate of `dev` is red"),
+            "{note}"
+        );
+
+        // A rerun passes: the hold is over. The watch's first pass (before any merge pass
+        // replaces that note) types nothing, and what it types next, for an armed merge that
+        // nothing merges, no longer names the red gate.
+        held.gate(RunState::Passed, "ci-rerun").await?;
+        let typed = app.watch_prs(&bounds).await;
+        assert!(typed.is_empty(), "the hold's end types nothing: {typed:?}");
+        assert_eq!(held.summary().await?.gate_wait, None);
+        let next = held.typed(&bounds, "").await?;
+        assert!(
+            !next.contains("is red") && next.contains("Your armed merge at"),
+            "the stale note is not repeated: {next}"
+        );
 
         // Red again while the same head is still armed: a new hold, told again.
-        clock.advance(1_000);
-        crate::support::staging::recorded_gate_as(
-            &app,
-            &sandbox,
-            &dev,
-            RunState::Failed,
-            Some(BROKEN),
-            "ci-rerun-2".into(),
-        )
-        .await?;
-        clock.advance(16_000);
-        assert!(app.merge_stop(&project).await.is_some(), "red again");
-        let again = told("the second hold's notice").await?;
-        assert!(again.contains("Hands off meanwhile"), "{again}");
+        held.gate(RunState::Failed, "ci-rerun-2").await?;
+        let again = held.typed(&bounds, "Hands off meanwhile").await?;
+        assert!(
+            again.contains("The after-merge gate of `dev` is red"),
+            "{again}"
+        );
 
-        let _ = stop(&app, &id).await;
+        let _ = stop(app, id).await;
+        Ok(())
+    })
+}
+
+/// SPEC-688 GHW-006 (review round 1): the task that owns the repair stays its owner when it arms
+/// the repair without marking it. Its merge waits like any other, but no second task is told it
+/// owns the repair.
+#[test]
+fn the_repairs_owner_stays_its_owner_when_it_arms_unmarked() -> TestResult {
+    use crate::support::eventually;
+    use crate::support::live::pool::{runtime, screen, stop};
+
+    let rt = runtime()?;
+    rt.block_on(async {
+        let held = HeldSession::start("RepairOwner").await?;
+        let (app, id) = (&held.app, &held.id);
+        held.gate(RunState::Failed, "ci-red").await?;
+        // The project's only worker is assigned the repair.
+        assert_eq!(app.tell_gate_repairs(&held.project).await?, 1);
+        eventually("the assignment on screen", Duration::from_secs(15), || {
+            let shown = screen(app, id);
+            async move { shown.contains("You own this repair") }
+        })
+        .await?;
+        let store = &app.deps.store;
+        assert_eq!(
+            store.gate_repair_owner(&held.project.id).await?.as_ref(),
+            Some(id)
+        );
+        // It arms its repair without `repairs_gate`: held like any merge, still the owner.
+        held.arm().await?;
+        assert!(
+            app.merge_stop(&held.project)
+                .await
+                .is_some_and(|stop| !stop.lets_through(1, false)),
+            "the stop does not let it through"
+        );
+        assert_eq!(
+            app.tell_gate_repairs(&held.project).await?,
+            0,
+            "told already"
+        );
+        assert_eq!(
+            store.gate_repair_owner(&held.project.id).await?.as_ref(),
+            Some(id),
+            "no second owner"
+        );
+        let _ = stop(app, id).await;
         Ok(())
     })
 }
