@@ -65,9 +65,13 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
   has lasted the grace period (`YULIUS_PARK_AFTER_MINUTES`; 30 minutes when parking is off),
   whether or not Yulius can park it. Done as before holds at once nothing. What is not known
   reads as work: after a start or a restart a session's background work is not counted until
-  Yulius's first look at it answers, and it holds a supertask meanwhile, a Done session too;
-  a look that gives no answer for a minute counts as none, as the list counts it, so a host
-  that cannot answer does not hold for ever. Owner: the queue
+  Yulius's first look at it answers and its lines were read, and it holds a supertask
+  meanwhile, a Done session and a Done supertask too. Both are bounded: a look that gives no
+  answer counts as none a minute after the last one that answered, and lines that stay unread
+  a minute after the watch began (however often a look answers), as the list counts them, so a
+  host that cannot answer or a transcript that cannot be read does not hold for ever. A run
+  the server has not reattached yet after a restart is not known either, until it has looked
+  at every run. Owner: the queue
   (`drain_queue_now`, every tick); exit: the next pass after the grace period ends. Live runs
   are never stopped, paused or refused input: a person who writes to such a session later makes
   it work beside the supertask, as a Done task typed into again does (ADR-0054).
@@ -87,9 +91,9 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
   stopped, moving to another subscription, waits for a subscription with capacity, needs its
   person (it asks in its terminal), waits for its person (its turn ended; both with the owner's
   login), paused by a person, waits for a free session, or what a queued supertask itself waits
-  for. A supertask's sentence adds when a working task that only waits for its person stops
-  holding it; an earlier supertask that waits for its person holds until it is Done or ended
-  (QWT-002), and no end is promised for it. At most four holders are spelled out; the rest are counted. No title, prompt or other
+  for. A supertask's sentence adds, by number, which working tasks that only wait for their
+  person stop holding it and when; an earlier supertask that waits for its person holds until
+  it is Done or ended (QWT-002), and no end is promised for it. At most four holders are spelled out; the rest are counted. No title, prompt or other
   text of a task is in it. A queue pass publishes a held task when its sentence changed.
 - **QWT-004 The tools say the same.** `tasks_list` and `task_get` of a task's agent, the
   Superagent and the remote MCP carry for a queued task `queue_reason` (QWT-003), `held_by`
@@ -148,11 +152,14 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
   its slot at the next pass; the three others say "Queued after supertask #N, …" in the
   summary, `task_get` and `tasks_list`.
 - **AC-2 (QWT-001, each side)** A supertask still waits for: a session in a turn; one whose
-  turn ended within the grace period; one with a background shell; one in `yulius wait`, with
-  a staging outcome or pull request news still to be told, or with an armed merge; one paused
-  for capacity; and, after a restart, one whose background work is not counted yet. It does
-  not wait for an idle session past the grace period with an open plan, nor for a Done one.
-  With parking off the grace period is 30 min.
+  turn ended within the grace period; one with a background shell or an unfinished workflow;
+  one in `yulius wait`, or with a staging outcome or pull request news still to be told (an
+  armed merge counts through the same check as the staging outcome, `delivery_will_wake_task`,
+  which this change does not touch); one paused for capacity; and, after a restart, one whose
+  background work is not counted yet: for a minute from the last answer of a look, and for a
+  minute from the watch's start while its lines stay unread. It does not wait for an idle
+  session past the grace period with an open plan, nor for a Done one. With parking off the
+  grace period is 30 min.
 - **AC-3 (QWT-002)** A running supertask that waits for its person still holds a plain task,
   whose reason names the supertask and its owner's login.
 - **AC-4 (QWT-003)** The sentence for one, two and six holders; a queued supertask's holders'
@@ -198,11 +205,16 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
 - **One grace period.** The hold uses parking's (`park_after_ms`), so "idle long enough to
   give its session up" means one thing; 30 minutes when parking is off, because a hold must
   still end.
-- **Not counted yet is work, for a minute** (review round 1). After a restart the shells of a
-  reattached session are unknown until the first probe answers, and the queue runs a pass at
-  once: a supertask would start beside them. Alternatives: no pass of the queue for some time
-  after a start (delays every queued task); unknown as work without a bound (a host whose
-  probe never answers would hold a supertask for ever, the incident again).
+- **Not counted yet is work, for a minute** (review rounds 1 and 2). After a restart the
+  shells of a reattached session are unknown until the first probe answers, and the queue runs
+  a pass at once: a supertask would start beside them. Alternatives: no pass of the queue for
+  some time after a start (delays every queued task); unknown as work without a bound (a host
+  whose probe never answers would hold a supertask for ever, the incident again). Unread lines
+  have their own bound, from the watch's start: bound by the last answered probe (round 1's
+  first version) they held for ever, since probes answer every few seconds.
+- **No "turn in progress" term.** The server starts a turn only together with the activity
+  `working`, which is work before anything else is asked; a term for a turn known while the
+  activity reads idle had no way to be true and no test.
 - **Start now overrides in the start itself, with nothing stored.** A start condition that
   skips the hold under the launch lock; refused, with nothing changed, when the limit or an
   update would queue it again. Alternative: a stored override flag (a migration, and a flag to

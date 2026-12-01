@@ -576,7 +576,9 @@ function summary(task) {
     held_by: task.status === 'queued' ? [...(task.heldBy || [])] : [],
     // What a queued task waits for (SPEC-512 PRK-007): a test sets it with `touchTask`; a
     // supertask's hold says what each holder is doing (SPEC-689 QWT-003).
-    queue_reason: task.status !== 'queued' ? null : (task.heldBy || []).length ? task.queue_reason || mockHoldReason(seededDb, task) : task.queue_reason || null,
+    // Never empty for a queued task, as on the server: one nothing holds starts at the queue's
+    // next pass.
+    queue_reason: task.status !== 'queued' ? null : task.queue_reason || ((task.heldBy || []).length ? mockHoldReason(seededDb, task) : 'Starting: a session is free'),
     // A prepared task's time (SPEC-105).
     start_at: task.status === 'prepared' ? task.start_at || null : null,
     // Background shells an idle agent left running (TSK-014).
@@ -661,7 +663,10 @@ function mockHoldReason(db, task) {
   if (held.length > said.length) said.push(`${held.length - said.length} more hold it too`);
   const named = mockNumbers(held);
   if (task.supertask) {
-    const grace = states.some((state) => state.ends) ? ' A task that only waits for its person stops holding it 30 min after its turn ended, or after the last keystroke in it.' : '';
+    // The holds that end by themselves, by number (the server's `hold_reason`).
+    const ending = held.filter((n) => says(n).ends);
+    const grace = ending.length === 1 ? ` #${ending[0]} stops holding it 30 min after its turn ended, or after the last keystroke in it.`
+      : ending.length ? ` ${mockNumbers(ending)} stop holding it 30 min after their turns ended, or after the last keystroke in them.` : '';
     return `Supertask: it starts once ${named} ${held.length === 1 ? 'finishes' : 'finish'}, then runs alone. ${said.join('; ')}.${grace}`;
   }
   return held.length === 1

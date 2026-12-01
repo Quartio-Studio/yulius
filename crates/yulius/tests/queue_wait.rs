@@ -334,8 +334,8 @@ async fn every_queued_task_says_why_it_waits() -> TestResult {
     h.app.drain_queue_now().await;
     let waits = format!(
         "Supertask: it starts once #{idle} finishes, then runs alone. #{idle} waits for its \
-         person, @carol. A task that only waits for its person stops holding it 30 min after \
-         its turn ended, or after the last keystroke in it.",
+         person, @carol. #{idle} stops holding it 30 min after its turn ended, or after the \
+         last keystroke in it.",
         idle = idle.number
     );
     let after = format!(
@@ -626,5 +626,52 @@ async fn a_run_not_reattached_yet_is_not_taken_for_idle() -> TestResult {
     go_on.send(())?;
     reattach.await??;
     assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    Ok(())
+}
+
+/// QWT-002 with QWT-001: while the runs a server before this one left are being reattached, a
+/// supertask whose goal was achieved is not taken for Done before it was looked at: its
+/// background work is not known, so it still holds its project. After the reattaching it holds
+/// nothing, as a Done supertask does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_done_supertask_not_reattached_yet_still_holds() -> TestResult {
+    use crate::support::{hold_point, point_reached};
+    use yulius_app::race::Point;
+    let (h, alice, carol) = world().await?;
+    // Two supertasks whose goals were achieved: whichever the server looks at second is the
+    // one that is not known yet while the first is looked at.
+    let mut done = Vec::new();
+    for _ in 0..2 {
+        done.push(running_supertask(&h, &carol, Activity::Done).await?);
+    }
+    let looked_at = h.store.live_attempts().await?;
+    let of = |position: usize| {
+        let task = looked_at.get(position).map(|run| &run.task_id);
+        done.iter()
+            .find(|run| Some(&run.id) == task)
+            .cloned()
+            .ok_or("a run")
+    };
+    let (first, second) = (of(0)?, of(1)?);
+    let (reached, go_on) = hold_point(Point::LossRecorded, first.id.as_str());
+    let app = Arc::clone(&h.app);
+    let reattach = tokio::spawn(async move { app.reconcile().await });
+    point_reached(reached).await?;
+    // A task created now waits for the supertask that was not looked at yet.
+    let after = create(&h, &alice, json!({"prompt": "Small fix"})).await?;
+    assert_eq!(
+        offered(&h, &after).await?,
+        TaskStatus::Queued,
+        "not looked at yet: not taken for Done"
+    );
+    let held = held_by(&h, &alice, &after).await?;
+    assert!(
+        held.as_array()
+            .is_some_and(|numbers| numbers.contains(&json!(second.number))),
+        "{held}"
+    );
+    go_on.send(())?;
+    reattach.await??;
+    assert_eq!(held_by(&h, &alice, &after).await?, json!([]));
     Ok(())
 }

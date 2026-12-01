@@ -569,7 +569,8 @@ starts once #3 and #5 finish, then runs alone. …"). A holder's state is one of
 starting, is being stopped, is moving to another subscription, waits for a subscription with
 capacity, needs its person (it asks in its terminal), waits for its person (its turn ended), is
 paused by a person (in a turn), waits for a free session, itself waits for other tasks. A
-supertask's sentence adds when a working task that only waits for its person stops holding it; people are named by
+supertask's sentence adds, by number, which working tasks that only wait for their person stop
+holding it and when; people are named by
 login, tasks by number, and no title or request is in it. `queue_reason` is null for a task that
 is not queued. `tasks_list` and `task_get` carry the same `queue_reason`, `held_by` for a hold,
 and `supertask: true` for a supertask; `task_get`'s `waits_for` has the sentence. A parked task is never listed Working (its pull request's running

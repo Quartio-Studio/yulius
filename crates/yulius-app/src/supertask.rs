@@ -28,7 +28,8 @@ pub(crate) struct Member {
     pub supertask: bool,
     /// A supertask that waits to start or runs and is not Done.
     pub pending: bool,
-    /// A live run that is not Done.
+    /// A live run that works ([`WorkFacts::works`]): not Done, and not a session that only waits
+    /// for a person.
     pub working: bool,
 }
 
@@ -110,30 +111,50 @@ impl WorkFacts {
 }
 
 /// How long background work this server has not counted reads as work (SPEC-689 QWT-001): from
-/// the start of a run's watch (a start, a restart) until its first probe answers, and after a
-/// probe that gave no answer. A session whose probe gives no answer for longer is counted as the
-/// list counts it, with none, so a host that cannot answer does not hold a supertask for ever.
+/// the start of a run's watch (a start, a restart) until its first probe answers and its lines
+/// were read, and after a probe that gave no answer. A session whose probe gives no answer, or
+/// whose lines stay unread, for longer is counted as the list counts it, with none, so a host
+/// that cannot answer or a transcript that cannot be read does not hold a supertask for ever.
 pub(crate) const UNCOUNTED_WORKS_MS: i64 = 60_000;
 
-/// Whether a run's background work is not counted yet at `now_ms`: its `shells` or `waits` are
-/// not known (below 0) or its lines were not read (`unread`), and this server last knew them at
-/// `since_ms`, less than [`UNCOUNTED_WORKS_MS`] ago.
-fn uncounted(shells: i64, waits: i64, unread: bool, since_ms: i64, now_ms: i64) -> bool {
-    (shells < 0 || waits < 0 || unread) && now_ms.saturating_sub(since_ms) < UNCOUNTED_WORKS_MS
+/// What this server knows of how a watched run's background work was counted (QWT-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Counted {
+    /// Background shells, as last probed; below 0: not known.
+    pub shells: i64,
+    /// Shells that only run `yulius wait`, as last probed; below 0: not known.
+    pub waits: i64,
+    /// Its lines were not read yet (its workflows and its queue are not known).
+    pub unread: bool,
+    /// When a probe last answered (ms); 0: none did since the watch began.
+    pub answered_ms: i64,
+    /// When the watch began (ms).
+    pub watching_ms: i64,
+}
+
+impl Counted {
+    /// Whether the run's background work is not counted yet at `now_ms`. Counts that are not
+    /// known read so for [`UNCOUNTED_WORKS_MS`] from the last answer of a probe (from the
+    /// watch's start before the first); unread lines for as long from the watch's start, however
+    /// often a probe answers meanwhile.
+    fn uncounted(self, now_ms: i64) -> bool {
+        let recent = |since_ms: i64| now_ms.saturating_sub(since_ms) < UNCOUNTED_WORKS_MS;
+        ((self.shells < 0 || self.waits < 0) && recent(self.answered_ms.max(self.watching_ms)))
+            || (self.unread && recent(self.watching_ms))
+    }
 }
 
 /// What of a session whose turn ended still goes on by itself, as this server knows it
-/// (SPEC-689 QWT-001). What is not known reads as work.
+/// (SPEC-689 QWT-001). What is not known reads as work. (A turn in progress is not asked here:
+/// the server starts a turn only with the activity working, which is work before this.)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct GoesOn {
-    /// Its background work is not counted yet ([`uncounted`]).
+    /// Its background work is not counted yet ([`Counted::uncounted`]).
     pub uncounted: bool,
     /// A background shell or subagent.
     pub shells: bool,
     /// It waits in `yulius wait`.
     pub waits: bool,
-    /// A turn this server knows of.
-    pub turn: bool,
     /// A dynamic workflow that has not ended.
     pub workflows: bool,
     /// An armed merge, or a staging outcome its agent is still to be told.
@@ -149,7 +170,6 @@ impl GoesOn {
         self.uncounted
             || self.shells
             || self.waits
-            || self.turn
             || self.workflows
             || self.delivery
             || self.pr_news
@@ -334,15 +354,25 @@ pub(crate) fn hold_reason(supertask: bool, holders: &[Holder], grace_ms: u64) ->
             "Supertask: it starts once {named} {}, then runs alone. {states}.",
             if one { "finishes" } else { "finish" }
         );
-        // The one hold that ends by itself without anyone acting (QWT-001); an earlier
-        // supertask that waits for its person holds until it is Done or ended (QWT-002).
-        if holders
+        // The holds that end by themselves without anyone acting (QWT-001), by number: an
+        // earlier supertask that waits for its person holds until it is Done or ended (QWT-002),
+        // so the sentence must not read as its promise too.
+        let ending: Vec<u32> = holders
             .iter()
-            .any(|holder| matches!(holder.state, HolderState::WaitsPerson(_)))
-        {
+            .filter(|holder| matches!(holder.state, HolderState::WaitsPerson(_)))
+            .map(|holder| holder.number)
+            .collect();
+        if let [only] = ending.as_slice() {
             reason.push_str(&format!(
-                " A task that only waits for its person stops holding it {} after its turn \
-                 ended, or after the last keystroke in it.",
+                " #{only} stops holding it {} after its turn ended, or after the last \
+                 keystroke in it.",
+                grace_text(grace_ms)
+            ));
+        } else if !ending.is_empty() {
+            reason.push_str(&format!(
+                " {} stop holding it {} after their turns ended, or after the last keystroke \
+                 in them.",
+                numbers_text(&ending),
                 grace_text(grace_ms)
             ));
         }
@@ -482,8 +512,9 @@ impl App {
             others.push(Member {
                 number: other.number,
                 supertask: other.supertask,
-                // A supertask's own hold lasts until it is Done or ended (QWT-002).
-                pending: pending && !done,
+                // A supertask's own hold lasts until it is Done or ended (QWT-002); one whose
+                // background work is not counted yet is not taken for Done either.
+                pending: pending && (!done || self.background_uncounted(other)),
                 working: works,
             });
         }
@@ -534,7 +565,7 @@ impl App {
     }
 
     /// Whether the background work of `task`'s running session is not counted yet
-    /// ([`uncounted`]). A live run this server does not watch is not known while the runs the
+    /// ([`Counted::uncounted`]). A live run this server does not watch is not known while the runs the
     /// server before this one left are still being reattached; after that it is a run this
     /// server never attached, of which nothing is known to go on. (Its runtime may exist all
     /// the same: a read of the task makes one.)
@@ -547,13 +578,14 @@ impl App {
             .filter(|runtime| runtime.is_watching());
         match watched {
             None => self.reattaching.load(Ordering::SeqCst),
-            Some(runtime) => uncounted(
-                runtime.background_shells.load(Ordering::SeqCst),
-                runtime.background_waits.load(Ordering::SeqCst),
-                runtime.queue_unread.load(Ordering::SeqCst),
-                runtime.counted_ms.load(Ordering::SeqCst),
-                self.now().0,
-            ),
+            Some(runtime) => Counted {
+                shells: runtime.background_shells.load(Ordering::SeqCst),
+                waits: runtime.background_waits.load(Ordering::SeqCst),
+                unread: runtime.queue_unread.load(Ordering::SeqCst),
+                answered_ms: runtime.counted_ms.load(Ordering::SeqCst),
+                watching_ms: runtime.watching_since_ms.load(Ordering::SeqCst),
+            }
+            .uncounted(self.now().0),
         }
     }
 
@@ -566,9 +598,6 @@ impl App {
                 .background_shells_of(&task.id)
                 .is_some_and(|shells| shells > 0),
             waits: self.agent_waits_on_yulius(&task.id),
-            turn: runtime
-                .as_ref()
-                .is_some_and(|runtime| runtime.turn_in_progress()),
             workflows: runtime
                 .as_ref()
                 .is_some_and(|runtime| !runtime.with_workflows(|flows| flows.runs().is_empty())),
@@ -981,9 +1010,28 @@ mod tests {
             .as_deref(),
             Some(
                 "Supertask: it starts once #3 and #5 finish, then runs alone. #3 waits for a \
-                 subscription with capacity; #5 waits for its person, @bob. A task that only \
-                 waits for its person stops holding it 10 min after its turn ended, or after \
-                 the last keystroke in it."
+                 subscription with capacity; #5 waits for its person, @bob. #5 stops holding \
+                 it 10 min after its turn ended, or after the last keystroke in it."
+            )
+        );
+        // Mixed: an earlier supertask and two working tasks all wait for their people. The
+        // promise names the working tasks only.
+        assert_eq!(
+            hold_reason(
+                true,
+                &[
+                    holder(2, HolderState::SupertaskWaitsPerson("carol".into())),
+                    holder(3, HolderState::WaitsPerson("bob".into())),
+                    holder(4, HolderState::WaitsPerson("dan".into())),
+                ],
+                1_800_000
+            )
+            .as_deref(),
+            Some(
+                "Supertask: it starts once #2, #3 and #4 finish, then runs alone. #2 waits for \
+                 its person, @carol; #3 waits for its person, @bob; #4 waits for its person, \
+                 @dan. #3 and #4 stop holding it 30 min after their turns ended, or after the \
+                 last keystroke in them."
             )
         );
         // An earlier supertask that waits for its person holds until it is Done or ended
@@ -1011,27 +1059,72 @@ mod tests {
         assert_eq!(grace_text(1), "1 s");
     }
 
-    /// QWT-001: background work that is not counted yet reads as work, for a minute from when
-    /// this server last knew it; a probe that gives no answer for longer counts as none.
+    /// QWT-001: background work that is not counted yet reads as work for a minute: counts that
+    /// are not known from the last answer of a probe, unread lines from the watch's start,
+    /// however often a probe answers meanwhile.
     #[test]
     fn background_work_not_counted_yet_reads_as_work_for_a_minute() {
-        // Counted: nothing is unknown.
-        assert!(!uncounted(0, 0, false, 1_000, 1_001));
-        assert!(!uncounted(2, 1, false, 1_000, 1_001));
-        // A restart: the watch began, no probe answered yet.
-        assert!(uncounted(-1, -1, false, 1_000, 1_001));
-        assert!(uncounted(-1, 0, false, 1_000, 60_999));
-        assert!(uncounted(0, -1, false, 1_000, 60_999));
+        let counted = Counted {
+            shells: 0,
+            waits: 0,
+            unread: false,
+            answered_ms: 5_000,
+            watching_ms: 1_000,
+        };
+        assert!(!counted.uncounted(5_001), "counted: nothing is unknown");
         assert!(
-            !uncounted(-1, -1, false, 1_000, 61_000),
-            "no answer for a minute"
+            !Counted {
+                shells: 2,
+                waits: 1,
+                ..counted
+            }
+            .uncounted(5_001)
         );
-        // Its lines were not read yet (its workflows are not known).
-        assert!(uncounted(0, 0, true, 1_000, 1_001));
-        assert!(!uncounted(0, 0, true, 1_000, 61_000));
+        // A restart: the watch began, no probe answered yet.
+        let reattached = Counted {
+            shells: -1,
+            waits: -1,
+            answered_ms: 0,
+            ..counted
+        };
+        assert!(reattached.uncounted(1_001));
+        assert!(reattached.uncounted(60_999));
+        assert!(!reattached.uncounted(61_000), "no answer for a minute");
+        // A probe that gave no answer after one that did: a minute from the last answer.
+        for unknown in [
+            Counted {
+                shells: -1,
+                ..counted
+            },
+            Counted {
+                waits: -1,
+                ..counted
+            },
+        ] {
+            assert!(unknown.uncounted(64_999), "{unknown:?}");
+            assert!(!unknown.uncounted(65_000), "{unknown:?}");
+        }
+        // Lines that stay unread: a minute from the watch's start, whatever the probes answer.
+        let unread = Counted {
+            unread: true,
+            answered_ms: 300_000,
+            ..counted
+        };
+        assert!(unread.uncounted(60_999));
+        assert!(
+            !unread.uncounted(300_001),
+            "a probe answered a millisecond ago: still bounded by the watch's start"
+        );
         // A run this server never watched, and a clock that went back.
-        assert!(!uncounted(-1, -1, true, 0, 1_800_000_000_000));
-        assert!(uncounted(-1, -1, false, 2_000, 1_000));
+        let never = Counted {
+            shells: -1,
+            waits: -1,
+            unread: true,
+            answered_ms: 0,
+            watching_ms: 0,
+        };
+        assert!(!never.uncounted(1_800_000_000_000));
+        assert!(reattached.uncounted(500));
     }
 
     /// QWT-001: each thing an ended turn can leave going on is work by itself.
@@ -1049,10 +1142,6 @@ mod tests {
             },
             GoesOn {
                 waits: true,
-                ..GoesOn::default()
-            },
-            GoesOn {
-                turn: true,
                 ..GoesOn::default()
             },
             GoesOn {

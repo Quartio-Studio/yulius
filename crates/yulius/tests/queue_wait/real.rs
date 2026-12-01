@@ -14,6 +14,7 @@ use yulius_domain::ids::{SandboxId, TaskId, UserId};
 use yulius_domain::task::{Activity, TaskStatus};
 
 use crate::support::agents::FakeAgentOptions;
+use crate::support::gated::GatedHost;
 use crate::support::live::Live;
 use crate::support::live::first_message::{ShiftedClock, data_dir, hooked, runtime, screen, stop};
 use crate::support::live::pool::{ScriptedUsage, seed};
@@ -263,90 +264,114 @@ fn a_supertask_waits_for_a_background_shell_an_ended_turn_left() -> TestResult {
     Ok(())
 }
 
-/// QWT-001: background work that is not counted yet reads as work. A task's goal turn ended with
-/// a shell left running, and a supertask waits for it. The server restarts: until its first look
-/// at the reattached session answers, the shell is not known. The supertask stays queued through
-/// the restart's own pass of the queue and one more, and starts once the shell has ended.
-#[test]
-fn a_restart_does_not_start_a_supertask_beside_work_it_has_not_counted() -> TestResult {
+/// A hooked app on a host whose look at a session's background work the test can silence.
+async fn gated(
+    data: &std::path::Path,
+    port: u16,
+    agent: FakeAgentOptions,
+    clock: Arc<dyn yulius_app::ports::Clock>,
+    grace_ms: u64,
+) -> Result<(Arc<App>, u16, Arc<GatedHost>), Error> {
     let fake = yulius_ptyhost::test_support::locate_fake_agent()
         .ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
-    let (_dir, data) = data_dir()?;
-    let live = || Live {
+    let host = Arc::new(GatedHost::new(std::path::PathBuf::from(env!(
+        "CARGO_BIN_EXE_yulius"
+    ))));
+    let (app, port) = Live {
         usage: Arc::new(ScriptedUsage::default()),
-        ..Live::new(
-            Some(&fake),
-            FakeAgentOptions {
-                goal_background: Some(15),
-                ..hooked()
-            },
-        )
-    };
-    let tune = |config: &mut yulius_app::context::AppConfig| {
+        host: Some(host.clone()),
+        clock,
+        ..Live::new(Some(&fake), agent)
+    }
+    .start(data, port, |config| {
         config.max_live_sessions = SESSIONS;
-        config.park_after_ms = 1;
-    };
-    let shells = |app: &Arc<App>, goal: &TaskId| {
-        let (app, goal) = (Arc::clone(app), goal.clone());
-        async move {
-            let task = TaskStore::task(app.deps.store.as_ref(), &goal)
-                .await
-                .ok()
-                .flatten()?;
-            app.task_summary(&task).await.ok()?.background_shells
-        }
-    };
+        config.park_after_ms = grace_ms;
+    })
+    .await?;
+    Ok((app, port, host))
+}
+
+/// The background shells the task's summary shows: `None` while they are not known.
+async fn shells(app: &Arc<App>, id: &TaskId) -> Option<u32> {
+    let task = TaskStore::task(app.deps.store.as_ref(), id)
+        .await
+        .ok()
+        .flatten()?;
+    app.task_summary(&task).await.ok()?.background_shells
+}
+
+fn answering() -> FakeAgentOptions {
+    FakeAgentOptions {
+        answers_first_message: true,
+        ..hooked()
+    }
+}
+
+/// A task whose agent answered its first message and waits for its person.
+async fn answered(
+    app: &Arc<App>,
+    sandbox: &SandboxId,
+    user: &UserId,
+    title: &str,
+) -> Result<TaskId, Error> {
+    let id = create(app, sandbox, user, title, false).await?;
+    eventually("the first answer", Duration::from_secs(30), || async {
+        screen(app, &id).contains(&format!("ECHO: {title}: answer with an echo"))
+    })
+    .await?;
+    eventually("the turn's end", Duration::from_secs(30), || async {
+        status_of(app, &id).await.1 == Some(Activity::Waiting)
+    })
+    .await?;
+    Ok(id)
+}
+
+/// QWT-001: background work that is not counted yet reads as work, a Done session's too. A
+/// task's goal is achieved; the server restarts, and its look at the reattached session gives no
+/// answer: its shells are not known. A supertask created now waits for it. Once a look answers
+/// (nothing runs) the Done session holds nothing, and the supertask starts.
+#[test]
+fn a_restart_does_not_start_a_supertask_beside_work_it_has_not_counted() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let clock = || Arc::new(yulius::wiring::clock::SystemClock);
     let first = runtime()?;
-    let (goal, sup, port) = first.block_on(async {
-        let (app, port) = live().start(&data, 0, tune).await?;
+    let (goal, sandbox, user, port) = first.block_on(async {
+        let (app, port, _host) = gated(&data, 0, hooked(), clock(), 1).await?;
         let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
         let goal = create_as(&app, &sandbox, &user, "Server", false, TaskMode::Goal).await?;
         eventually("the achieved goal", Duration::from_secs(90), || async {
-            screen(&app, &goal).contains("Goal achieved")
+            status_of(&app, &goal).await.1 == Some(Activity::Done)
         })
         .await?;
-        eventually("one background shell", Duration::from_secs(20), || async {
-            shells(&app, &goal).await == Some(1)
-        })
-        .await?;
-        let sup = create(&app, &sandbox, &user, "Harden", true).await?;
-        app.drain_queue_now().await;
-        assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
-        Ok::<_, Error>((goal, sup, port))
+        Ok::<_, Error>((goal, sandbox, user, port))
     })?;
     first.shutdown_timeout(Duration::from_secs(5));
 
     let second = runtime()?;
     second.block_on(async {
         // The same port: the session's hooks reach the new server.
-        let (app, _) = live().start(&data, port, tune).await?;
-        // Reattaches the session and runs a pass of the queue; one more follows.
+        let (app, _, host) = gated(&data, port, hooked(), clock(), 1).await?;
+        host.silence_work_probe(true);
         app.reconcile().await?;
-        app.drain_queue_now().await;
-        assert!(
-            !screen(&app, &goal).contains("BACKGROUND DONE"),
-            "the shell still runs"
+        assert_eq!(
+            status_of(&app, &goal).await,
+            (Some(TaskStatus::Running), Some(Activity::Done)),
+            "the session is reattached"
         );
+        let sup = create(&app, &sandbox, &user, "Harden", true).await?;
+        app.drain_queue_now().await;
+        assert_eq!(shells(&app, &goal).await, None, "not counted");
         assert_eq!(
             status_of(&app, &sup).await.0,
             Some(TaskStatus::Queued),
             "what is not counted yet reads as work"
         );
-        eventually(
-            "the shell counted again",
-            Duration::from_secs(20),
-            || async { shells(&app, &goal).await == Some(1) },
-        )
-        .await?;
-        app.drain_queue_now().await;
-        assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
-        eventually("the shell's end", Duration::from_secs(40), || async {
-            screen(&app, &goal).contains("BACKGROUND DONE")
-        })
-        .await?;
-        eventually("Done without shells", Duration::from_secs(20), || async {
+        let waits = queue_reason(&app, &sup).await?.ok_or("a reason")?;
+        assert!(waits.contains(" is working."), "{waits}");
+        // A look answers: nothing runs in the Done session.
+        host.silence_work_probe(false);
+        eventually("the session counted", Duration::from_secs(20), || async {
             shells(&app, &goal).await == Some(0)
-                && status_of(&app, &goal).await.1 == Some(Activity::Done)
         })
         .await?;
         app.drain_queue_now().await;
@@ -362,5 +387,173 @@ fn a_restart_does_not_start_a_supertask_beside_work_it_has_not_counted() -> Test
         Ok::<_, Error>(())
     })?;
     second.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// QWT-001: lines that stay unread hold for a minute from the watch's start, however often the
+/// look at the session answers. A session without a transcript waits for its person; the clock
+/// moves eight hours and the server restarts. Its lines cannot be read, so for a minute it is
+/// not known what it left going on, and the supertask waits; after that minute the session is
+/// one that only waits for its person, and the supertask starts.
+#[test]
+fn lines_that_stay_unread_hold_for_a_minute_from_the_watchs_start() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let clock = Arc::new(ShiftedClock::new(-9 * HOUR));
+    // Hooks, and no transcript.
+    let agent = || FakeAgentOptions {
+        answers_first_message: true,
+        hooks: true,
+        ..FakeAgentOptions::default()
+    };
+    let first = runtime()?;
+    let (idle, sup, port) = first.block_on(async {
+        let (app, port, _host) = gated(&data, 0, agent(), clock.clone(), GRACE_MS).await?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        let idle = answered(&app, &sandbox, &user, "Idle").await?;
+        let sup = create(&app, &sandbox, &user, "Harden", true).await?;
+        app.drain_queue_now().await;
+        assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
+        Ok::<_, Error>((idle, sup, port))
+    })?;
+    first.shutdown_timeout(Duration::from_secs(5));
+    clock.advance(8 * HOUR);
+
+    let second = runtime()?;
+    second.block_on(async {
+        let (app, _, _host) = gated(&data, port, agent(), clock.clone(), GRACE_MS).await?;
+        app.reconcile().await?;
+        // Its shells are counted within seconds; its lines stay unread.
+        eventually("the session counted", Duration::from_secs(20), || async {
+            shells(&app, &idle).await == Some(0)
+        })
+        .await?;
+        app.drain_queue_now().await;
+        assert_eq!(
+            status_of(&app, &sup).await.0,
+            Some(TaskStatus::Queued),
+            "its lines were not read: not known for a minute"
+        );
+        clock.advance(61_000);
+        app.drain_queue_now().await;
+        eventually(
+            "the supertask to start",
+            Duration::from_secs(60),
+            || async { screen(&app, &sup).contains("ECHO: Harden: answer with an echo") },
+        )
+        .await?;
+        for id in [&sup, &idle] {
+            stop(&app, id).await?;
+        }
+        Ok::<_, Error>(())
+    })?;
+    second.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// QWT-001: a look that gives no answer reads as work for a minute from the last one that did.
+/// The session's watch began two minutes ago and a look answered since; then the looks give no
+/// answer. A supertask created now waits; a minute later the session is counted as the list
+/// counts it, with nothing running, and the supertask starts.
+#[test]
+fn a_look_without_an_answer_holds_for_a_minute_from_the_last_answer() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let clock = Arc::new(ShiftedClock::new(-HOUR));
+    let rt = runtime()?;
+    rt.block_on(async {
+        let (app, _, host) = gated(&data, 0, answering(), clock.clone(), 1).await?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        let idle = answered(&app, &sandbox, &user, "Idle").await?;
+        let counted = |known: bool| {
+            let (app, idle) = (Arc::clone(&app), idle.clone());
+            async move { shells(&app, &idle).await.is_some() == known }
+        };
+        eventually("a first answer", Duration::from_secs(20), || counted(true)).await?;
+        // The watch's start is two minutes old; a look answers after that.
+        clock.advance(120_000);
+        host.silence_work_probe(true);
+        eventually("a look without an answer", Duration::from_secs(20), || {
+            counted(false)
+        })
+        .await?;
+        host.silence_work_probe(false);
+        eventually("an answer after it", Duration::from_secs(20), || {
+            counted(true)
+        })
+        .await?;
+        host.silence_work_probe(true);
+        eventually("no answer again", Duration::from_secs(20), || {
+            counted(false)
+        })
+        .await?;
+
+        let sup = create(&app, &sandbox, &user, "Harden", true).await?;
+        app.drain_queue_now().await;
+        assert_eq!(
+            status_of(&app, &sup).await.0,
+            Some(TaskStatus::Queued),
+            "no answer: not known for a minute from the last one"
+        );
+        clock.advance(61_000);
+        app.drain_queue_now().await;
+        eventually(
+            "the supertask to start",
+            Duration::from_secs(60),
+            || async { screen(&app, &sup).contains("ECHO: Harden: answer with an echo") },
+        )
+        .await?;
+        for id in [&sup, &idle] {
+            stop(&app, id).await?;
+        }
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// QWT-001: an ended turn that left a dynamic workflow running still works. The session's agent
+/// launches a workflow and ends its turn; with a grace period of 1 ms only the workflow keeps a
+/// supertask waiting, which says that the task works. Once the task is stopped the supertask
+/// starts.
+#[test]
+fn a_supertask_waits_for_a_workflow_an_ended_turn_left() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let clock = Arc::new(yulius::wiring::clock::SystemClock);
+        let (app, _, _host) = gated(&data, 0, answering(), clock, 1).await?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        let flows = answered(&app, &sandbox, &user, "Audit").await?;
+        app.send_input(&flows, b"/workflow\r").await?;
+        eventually("the workflow, read", Duration::from_secs(30), || async {
+            app.dynamic_workflows(&flows).len() == 1
+        })
+        .await?;
+        eventually(
+            "the launching turn's end",
+            Duration::from_secs(30),
+            || async { status_of(&app, &flows).await.1 == Some(Activity::Waiting) },
+        )
+        .await?;
+        eventually("the session counted", Duration::from_secs(20), || async {
+            shells(&app, &flows).await.is_some()
+        })
+        .await?;
+        let sup = create(&app, &sandbox, &user, "Harden", true).await?;
+        app.drain_queue_now().await;
+        assert_eq!(app.dynamic_workflows(&flows).len(), 1, "it still runs");
+        assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
+        let waits = queue_reason(&app, &sup).await?.ok_or("a reason")?;
+        assert!(waits.contains(" is working."), "{waits}");
+        stop(&app, &flows).await?;
+        eventually(
+            "the supertask to start",
+            Duration::from_secs(60),
+            || async { screen(&app, &sup).contains("ECHO: Harden: answer with an echo") },
+        )
+        .await?;
+        stop(&app, &sup).await?;
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
     Ok(())
 }
