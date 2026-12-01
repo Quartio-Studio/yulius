@@ -176,9 +176,9 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 ## Plan
 
 - [x] Spec: requirements for the three slices and their decisions
-- [ ] Slice 1: the pull request watch reads a merge held by the gate; no check-in, stall or Needs you; an open request ends
-- [ ] Slice 1: the held task is told once with hands off, and a waiting task is no repair worker
-- [ ] Slice 1: the task shows as waiting for the gate repair (summary, tasks_list, merge_queue, web list and page)
+- [x] Slice 1: the pull request watch reads a merge held by the gate; no check-in, stall or Needs you; an open request ends
+- [x] Slice 1: the held task is told once with hands off, and a waiting task is no repair worker
+- [x] Slice 1: the task shows as waiting for the gate repair (summary, tasks_list, merge_queue, web list and page)
 - [ ] Slice 1: documents and the independent review of slice 1, answered
 - [ ] Slice 2: the breaker is told at once, also when its work is finished; no second owner while the queue is stopped
 - [ ] Slice 2: a breaker that cannot act asks its person, an unnamed gate the project's owner, once; both end when the gate is green
@@ -242,6 +242,18 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **A held merge is told by the watch, not by the repair broadcast.** The watch knows the pull
   request and its head; the broadcast would be a second message. So a waiting task is no
   repair worker (GHW-006).
+- **The notice's key is the armed head, forgotten when a pass sees no hold.** So it is typed
+  once per head and hold, a restart types nothing again (the key is kept in `pr-notices.json`),
+  and a later hold is told again. A pass that could not look (deferred) forgets nothing.
+- **The gate's queue note is marked as such** (`QueueNote.held_by_gate`). The armed-merge pass
+  writes it, and the next pass replaces it up to three minutes after the gate turned green;
+  until then the watch does not repeat it as "armed, not merged yet", in a check-in or as the
+  reason of a stall.
+- **The hold's end restarts the clocks**: the progress string carries the hold, and the check-in
+  clock starts as after a message. A pull request held for hours is not stalled or checked in on
+  in the minute the gate turns green.
+- **A task's brief carries the attributed task numbers only** (`gate_wait.tasks`): the note with
+  the project's test names is in the summary for its readers and in `merge_queue`.
 - **While the queue is stopped, the breaker or a person repairs, never another working task.**
   The owner's rule of 2026-12-01 ("a request goes to whoever can act"), and SPEC-676's context:
   tasks repairing `dev` for one another is what the stop was made to end. SPEC-612's assignment
@@ -263,3 +275,36 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   permission prompt on screen. The bound for that wait is the person: the overdue notice.
 - No new ADR: ADR-0482 (the stop), ADR-0450 (the repair owner) and ADR-0335 (the checks) are
   refined in place with these rules.
+
+## Evidence
+
+### Slice 1 (a merge the stopped queue holds)
+
+- New tests, each seen failing without its rule (the mutation named, then restored):
+  - `merge_train::a_merge_the_red_gate_holds_asks_nobody` (AC-1, AC-3): a request the stall
+    opened ends when the gate turns red; no request, stall or check-in over 12 hours of red
+    gate; `gate_wait`, `tasks_list`, `task_get` and `merge_queue` say it; it merges by itself
+    once green. With the hold forced off it fails at once with the stall's request still open.
+  - `antigravity_armed_merge::a_merge_the_red_gate_holds_is_told_once_in_its_live_session`
+    (AC-2, GHW-006), a real PTY session: one notice with the hands-off words, nothing in ten
+    more passes past both armed-merge bounds, no repair assignment, the key kept in
+    `pr-notices.json`, no wait once green, told again when red again. With held tasks kept as
+    repair workers it fails (`tell_gate_repairs` told 1); with the stall counting a held merge it
+    fails on the request.
+  - `pr_watch::tests::a_merge_the_gate_holds_is_told_once_and_never_nagged`,
+    `merge_queue::tests::a_held_merge_is_told_why_it_waits`, and the cases added to
+    `mcp_text::tests::every_reason_a_task_gives_is_in_its_line` and
+    `peer_status::tests::waits_are_yuliuss_own_sentences`.
+  - e2e `task-done.e2e.ts`: "a task whose merge the red gate holds shows that it waits for the
+    repair" and "a held merge reads as a wait with its pull request open or its goal achieved";
+    both fail with the status rule switched off.
+- Commands on the slice's head before the review:
+  - `scripts/cargo nextest run -p yulius-domain -p yulius-app -p yulius-contracts -p yulius-store
+    -p yulius-server`: 1707 passed.
+  - `scripts/cargo nextest run -p yulius --no-fail-fast` (the whole integration binary):
+    3590 passed, 26 skipped.
+  - `scripts/dev quick`, `scripts/dev lint`, `scripts/dev docs`: passed.
+  - `python3 scripts/repository_tests.py`: 23 passed.
+  - `cd e2e && npx e2e run tests/task-done.e2e.ts`: 34 passed.
+- The security scan (Vidoc) is turned off for this project: not run, and not counted as passed.
+
