@@ -309,9 +309,10 @@ impl MergeStop {
 }
 
 impl MergeStop {
-    /// The revisions that first showed the failures task `number`'s merges brought in, each
-    /// once and sorted: what that task is told of once (SPEC-688 GRR-001). Empty when none of
-    /// the failures is its.
+    /// What task `number` is told of once (SPEC-688 GRR-001): the revisions that first showed
+    /// the failures its merges brought in, each once and sorted, and the run of the newest red
+    /// verdict. A later red verdict (a repair that did not repair) is told again. Empty when
+    /// none of the failures is its.
     #[must_use]
     pub fn breaker_key(&self, number: u32) -> String {
         let mut revisions: Vec<&str> = self
@@ -320,9 +321,12 @@ impl MergeStop {
             .filter(|failure| failure.merge_task == Some(number))
             .map(|failure| failure.revision.as_str())
             .collect();
+        if revisions.is_empty() {
+            return String::new();
+        }
         revisions.sort_unstable();
         revisions.dedup();
-        revisions.join(",")
+        format!("{}@{}", revisions.join(","), self.run)
     }
 
     /// The failures attributed to `task` (`None`: to no task) in words, by the revision that
@@ -358,23 +362,33 @@ impl MergeStop {
         }
     }
 
-    /// What the task whose merge brought failures in is told, once (SPEC-688 GRR-001): its
-    /// failures, the run, the armed merges `waiting` on the repair (task number and pull
-    /// request), and to repair first in a small pull request of its own.
+    /// What the task whose merge brought failures in is told, once per red verdict (SPEC-688
+    /// GRR-001): its failures, the run, the armed merges `waiting` on the repair (task number
+    /// and pull request), and to repair first in a small pull request of its own. `again`
+    /// says it was told of an earlier verdict of this stop: the gate is still red.
     #[must_use]
     pub fn breaker_message(
         &self,
         number: u32,
         integration: &str,
         waiting: &[(u32, Option<u64>)],
+        again: bool,
     ) -> String {
+        let what = if again {
+            format!(
+                "the after-merge gate of `{integration}` is still red after its newest run, and \
+                 these failures your merge brought in are still open"
+            )
+        } else {
+            format!("your merge turned the after-merge gate of `{integration}` red")
+        };
         format!(
-            "your merge turned the after-merge gate of `{integration}` red: {}; run {} (read it \
-             with `ci_status`). The merge queue merges only the repair until the gate is green: \
-             {}. Repair it first, before any other work, in a small pull request of its own: fix \
-             it test-first, get the review of that head and call `delivery_merge` with \
-             `repairs_gate: true`. If the failure is not your change's (a flaky test, the host), \
-             say so and end your turn: your person is asked to rerun the run.",
+            "{what}: {}; run {} (read it with `ci_status`). The merge queue merges only the \
+             repair until the gate is green: {}. Repair it first, before any other work, in a \
+             small pull request of its own: fix it test-first, get the review of that head and \
+             call `delivery_merge` with `repairs_gate: true`. If the failure is not your \
+             change's (a flaky test, the host), say so and end your turn: your person is asked \
+             to rerun the run.",
             self.failures_of(Some(number)),
             self.run,
             waiting_text(waiting)
@@ -930,7 +944,7 @@ mod tests {
             ],
             run: "ci_9".to_owned(),
         };
-        let message = stop.breaker_message(412, "dev", &[(415, Some(1867)), (416, None)]);
+        let message = stop.breaker_message(412, "dev", &[(415, Some(1867)), (416, None)], false);
         for said in [
             "your merge turned the after-merge gate of `dev` red",
             "`store::writes`, `store::reads` (first at 0123456789ab)",
@@ -947,24 +961,40 @@ mod tests {
             "only its own failures: {message}"
         );
         assert!(
-            stop.breaker_message(412, "dev", &[(415, Some(1867))])
+            stop.breaker_message(412, "dev", &[(415, Some(1867))], false)
                 .contains("1 armed pull request waits on it (#1867 of task #415)")
         );
         assert!(
-            stop.breaker_message(412, "dev", &[])
+            stop.breaker_message(412, "dev", &[], false)
                 .contains("no armed pull request waits on it yet")
         );
         let many: Vec<(u32, Option<u64>)> =
             (1..=8).map(|n| (n, Some(u64::from(n) + 100))).collect();
         assert!(
-            stop.breaker_message(412, "dev", &many)
+            stop.breaker_message(412, "dev", &many, false)
                 .contains("#105 of task #5 and 3 more)"),
             "at most five are named"
         );
-        // Told once per task and failing revisions.
-        assert_eq!(stop.breaker_key(412), "0123456789abcdef");
-        assert_eq!(stop.breaker_key(9), "0123456789abcdef");
+        // Told once per task, failing revisions and red verdict: a repair that did not repair
+        // brings a newer red run, and the task is told that the gate is still red.
+        assert_eq!(stop.breaker_key(412), "0123456789abcdef@ci_9");
+        assert_eq!(stop.breaker_key(9), "0123456789abcdef@ci_9");
         assert_eq!(stop.breaker_key(3), "", "no failure of its own");
+        let later = MergeStop {
+            run: "ci_12".to_owned(),
+            ..stop.clone()
+        };
+        assert_ne!(later.breaker_key(412), stop.breaker_key(412));
+        let again = later.breaker_message(412, "dev", &[], true);
+        for said in [
+            "the after-merge gate of `dev` is still red after its newest run",
+            "these failures your merge brought in are still open: `store::writes`, `store::reads`",
+            "run ci_12",
+            "Repair it first",
+        ] {
+            assert!(again.contains(said), "{said}: {again}");
+        }
+        assert!(!again.contains("your merge turned"), "{again}");
     }
 
     /// SPEC-688 GRR-003, GRR-004: a person is asked with the failures, the run, the merges that

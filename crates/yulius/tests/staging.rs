@@ -564,6 +564,33 @@ async fn a_stopped_queue_asks_the_person_who_can_act_once() -> TestResult {
         "{queue}"
     );
     assert_eq!(routing["asked"][0]["person"], "alice", "{queue}");
+    let mut about: Vec<Value> = routing["asked"]
+        .as_array()
+        .ok_or("asked")?
+        .iter()
+        .map(|asked| asked["task"].clone())
+        .collect();
+    about.sort_by_key(|task| task.as_u64().unwrap_or(0));
+    assert_eq!(about, [json!(null), json!(closed), json!(live)], "{queue}");
+    // A restart of Yulius counts every grace anew and asks nobody twice: a request stays as it
+    // was posted while its cause holds (review round 1 of slice 2).
+    let posted = || {
+        let (store, sandbox, now) = (&f.h.app.deps.store, &sandbox.id, f.h.app.now());
+        async move {
+            Ok::<_, Box<dyn std::error::Error>>(
+                store
+                    .notices_by_prefix(Some(sandbox), "merge-stop:", now)
+                    .await?
+                    .into_iter()
+                    .map(|n| (n.key.to_string(), n.id))
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    let before = posted().await?;
+    let restarted = yulius_app::context::App::new(f.h.app.config.clone(), f.h.app.deps.clone());
+    assert_eq!(restarted.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(posted().await?, before, "the same requests after a restart");
     assert!(
         std::fs::read_to_string(f.h.app.config.data_dir.join("gate-routes.json"))?.contains("s1"),
         "the stop is routed"
@@ -579,6 +606,403 @@ async fn a_stopped_queue_asks_the_person_who_can_act_once() -> TestResult {
         std::fs::read_to_string(f.h.app.config.data_dir.join("gate-routes.json"))?,
         "{}"
     );
+    Ok(())
+}
+
+/// The titles of the stop's requests in `s1`, sorted, each with the person it is for.
+async fn stop_requests(
+    f: &Fixture,
+) -> BoxResult<Vec<(String, Option<yulius_domain::ids::UserId>)>> {
+    let mut asked: Vec<_> =
+        f.h.app
+            .deps
+            .store
+            .notices_by_prefix(Some(&SandboxId::parse("s1")?), "merge-stop:", f.h.app.now())
+            .await?
+            .into_iter()
+            .map(|notice| (notice.title, notice.user))
+            .collect();
+    asked.sort();
+    Ok(asked)
+}
+
+/// The merge queue's stop in `sandbox`, read past what was kept for the queue.
+async fn stop_now(
+    f: &Fixture,
+    sandbox: &yulius_app::model::SandboxRecord,
+) -> Option<yulius_domain::merge_queue::MergeStop> {
+    f.h.clock
+        .0
+        .fetch_add(16_000, std::sync::atomic::Ordering::SeqCst);
+    f.h.app.merge_stop(sandbox).await
+}
+
+/// The number of task `id`.
+async fn number_of(f: &Fixture, id: &str) -> BoxResult<u32> {
+    Ok(f.h
+        .store
+        .task(&TaskId::parse(id)?)
+        .await?
+        .ok_or("task")?
+        .number)
+}
+
+/// SPEC-688 GRR-003, AC-5 (review round 1 of slice 2: the states no test had): a breaker that
+/// only a person brings back (parked, archived) asks at once; one that may still take the
+/// message by itself (not started yet, waiting for a person) asks after the grace of ten ticks,
+/// each with its reason. A breaker whose owner is disabled asks the project's owner, and with
+/// that person disabled too the request goes to the project's people.
+#[tokio::test]
+async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
+    use yulius_app::ports::store::UserStore as _;
+    let f = fixture(&staging_toml()).await?;
+    let repo = f.h.app.config.data_dir.join("sandboxes/s1/repo");
+    let sandbox = sandbox(&f).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    support::seed_task(&f.h, "parked", "s1", "u-alice", TaskStatus::Parked, None).await?;
+    agent(&f, "archived").await?;
+    support::seed_task(&f.h, "queued", "s1", "u-alice", TaskStatus::Queued, None).await?;
+    agent(&f, "flagged").await?;
+    support::seed_task(&f.h, "bobs", "s1", "u-bob", TaskStatus::Closed, None).await?;
+    support::seed_task(&f.h, "gone", "s1", "u-bob", TaskStatus::Closed, None).await?;
+    f.h.store
+        .execute_for_tests(
+            "UPDATE tasks SET archived_at = 1 WHERE id = 'archived'; \
+             UPDATE tasks SET activity = 'needs_attention' WHERE id = 'flagged'; \
+             UPDATE users SET disabled_at = 1 WHERE id = 'u-bob'",
+        )
+        .await?;
+    // Each task's merge breaks one more test of the gate.
+    let mut failing: Vec<String> = Vec::new();
+    for task in ["parked", "archived", "queued", "flagged", "bobs", "gone"] {
+        let revision = land(&f, task, task).await?;
+        failing.push(format!("{task}::broke"));
+        let names: Vec<&str> = failing.iter().map(String::as_str).collect();
+        named_gate(&f, &revision, &names).await?;
+    }
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    // One of them was deleted since.
+    let gone = number_of(&f, "gone").await?;
+    f.h.store
+        .execute_for_tests("DELETE FROM tasks WHERE id = 'gone'")
+        .await?;
+    let title = |number: u32, why: &str| {
+        format!("Task #{number}'s merge turned the gate of `dev` red, and the task {why}")
+    };
+    let (parked, archived, queued, flagged, bobs) = (
+        number_of(&f, "parked").await?,
+        number_of(&f, "archived").await?,
+        number_of(&f, "queued").await?,
+        number_of(&f, "flagged").await?,
+        number_of(&f, "bobs").await?,
+    );
+    let mut at_once = vec![
+        (title(parked, "is parked"), Some(alice.clone())),
+        (title(archived, "is archived"), Some(alice.clone())),
+        (
+            title(bobs, "has ended"),
+            Some(alice.clone()), // its owner is disabled: the project's owner
+        ),
+        (title(gone, "no longer exists"), Some(alice.clone())),
+    ];
+    at_once.sort();
+    for _ in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
+        assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+        assert_eq!(stop_requests(&f).await?, at_once, "within the grace");
+    }
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    let mut after_grace = at_once.clone();
+    after_grace.push((title(queued, "is not running yet"), Some(alice.clone())));
+    after_grace.push((
+        title(flagged, "waits for a person itself"),
+        Some(alice.clone()),
+    ));
+    after_grace.sort();
+    assert_eq!(stop_requests(&f).await?, after_grace);
+
+    // Nobody to ask by name: the request is the project's people's.
+    let g = fixture(&staging_toml()).await?;
+    let repo = g.h.app.config.data_dir.join("sandboxes/s1/repo");
+    let sandbox = crate::support::staging::sandbox(&g).await?;
+    support::seed_task(&g.h, "bobs", "s1", "u-bob", TaskStatus::Closed, None).await?;
+    g.h.store
+        .execute_for_tests("UPDATE users SET disabled_at = 1 WHERE id IN ('u-bob', 'u-alice')")
+        .await?;
+    assert!(
+        g.h.store
+            .user(&alice)
+            .await?
+            .is_some_and(|user| user.disabled_at.is_some())
+    );
+    let revision = land(&g, "bobs", "bobs").await?;
+    named_gate(&g, &revision, &["bobs::broke"]).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    assert_eq!(g.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    let bobs = number_of(&g, "bobs").await?;
+    assert_eq!(
+        stop_requests(&g).await?,
+        [(title(bobs, "has ended"), None)],
+        "for the project's people"
+    );
+    Ok(())
+}
+
+/// SPEC-688 GRR-004 (review round 1 of slice 2): a red verdict whose range is still narrowed
+/// stops the queue with nobody named. While a gate run of the branch is on its way, the
+/// attribution may still come, and nobody is asked; with no run on its way for ten ticks the
+/// project's owner is asked once; the request stays when a run starts again, and ends when the
+/// narrowing names the breaker.
+#[tokio::test]
+async fn an_unnamed_failure_asks_the_owner_once_no_gate_run_is_on_its_way() -> TestResult {
+    let f = fixture(&staging_toml()).await?;
+    for task in ["a", "b", "c"] {
+        agent(&f, task).await?;
+    }
+    let base = f.push("dev", &[("base", Some("base"))])?;
+    gate(&f, &base, RunState::Passed).await?;
+    let a = land(&f, "a", "a").await?;
+    let b = land(&f, "b", "b").await?;
+    let c = land(&f, "c", "c").await?;
+    let judging_c = gate(&f, &c, RunState::Running).await?;
+    for task in ["a", "b", "c"] {
+        ask(&f, task).await?;
+    }
+    let sandbox = sandbox(&f).await?;
+    let repo = f.h.app.config.data_dir.join("sandboxes/s1/repo");
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    finish(&f, &judging_c, RunState::Failed, &["gate::x"]).await?;
+    f.h.app.staging_advance(&sandbox, "staging").await?;
+    assert_eq!(
+        stop_now(&f, &sandbox).await.map(|stop| stop.breakers()),
+        Some(Vec::new()),
+        "stopped, nobody named"
+    );
+    // The narrowing run is on its way: twelve ticks, and nobody is asked.
+    let middle = candidate(&f, &b).await?.ok_or("the narrowing run")?;
+    let routes = f.h.app.config.data_dir.join("gate-routes.json");
+    for _ in 0..12 {
+        assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+        assert!(stop_requests(&f).await?.is_empty(), "it is being narrowed");
+    }
+    assert!(
+        std::fs::read_to_string(&routes)?.contains("\"s1\""),
+        "the stop is routed"
+    );
+    // The narrowing run is cancelled and nothing else runs: after ten ticks the owner is asked.
+    finish(&f, &middle, RunState::Cancelled, &[]).await?;
+    for _ in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
+        assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+        assert!(stop_requests(&f).await?.is_empty(), "within the grace");
+    }
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    // The request for the failure nobody is named for, with the notice it is.
+    let unnamed = || async {
+        BoxResult::Ok(
+            f.h.app
+                .deps
+                .store
+                .notices_by_prefix(Some(&sandbox.id), "merge-stop:unnamed", f.h.app.now())
+                .await?
+                .into_iter()
+                .map(|notice| (notice.id, notice.title, notice.user))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let asked = unnamed().await?;
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(
+        (asked[0].1.as_str(), asked[0].2.clone()),
+        (
+            "The gate of `dev` is red and no task is named for it",
+            Some(yulius_domain::ids::UserId::parse("u-alice")?)
+        )
+    );
+    // A run starts again: the request stays as it is, and is not posted a second time.
+    f.h.store
+        .execute_for_tests(&format!(
+            "UPDATE ci_runs SET state = 'running' WHERE id = '{middle}'"
+        ))
+        .await?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(unnamed().await?, asked, "the same notice");
+    // The narrowing names b: the request for nobody ends at the next tick.
+    finish(&f, &middle, RunState::Failed, &["gate::x"]).await?;
+    f.h.app.staging_advance(&sandbox, "staging").await?;
+    let oldest = candidate(&f, &a).await?.ok_or("the older half")?;
+    finish(&f, &oldest, RunState::Passed, &[]).await?;
+    f.h.app.staging_advance(&sandbox, "staging").await?;
+    assert_eq!(
+        stop_now(&f, &sandbox).await.map(|stop| stop.breakers()),
+        Some(vec![number_of(&f, "b").await?])
+    );
+    f.h.app.tell_gate_repairs(&sandbox).await?;
+    assert!(
+        stop_requests(&f)
+            .await?
+            .iter()
+            .all(|(title, _)| !title.contains("no task is named")),
+        "named now"
+    );
+    Ok(())
+}
+
+/// SPEC-688 GRR-005 (review round 1 of slice 2): a stop that cannot be read for one tick is
+/// not a stop that ended. The tick is deferred: the requests stay, what was told is kept, and
+/// no working task is told that it owns the repair.
+#[tokio::test]
+async fn a_stop_that_cannot_be_read_changes_nothing() -> TestResult {
+    let f = fixture(&staging_toml()).await?;
+    let repo = f.h.app.config.data_dir.join("sandboxes/s1/repo");
+    let sandbox = sandbox(&f).await?;
+    support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
+    agent(&f, "worker").await?;
+    let revision = land(&f, "closed", "closed").await?;
+    named_gate(&f, &revision, &["closed::broke"]).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    let asked = stop_requests(&f).await?;
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let routes = f.h.app.config.data_dir.join("gate-routes.json");
+    let routed = std::fs::read_to_string(&routes)?;
+
+    // Between the tick's read of the failures and its read of the stop, the clone is gone.
+    let away = repo.with_extension("away");
+    {
+        let (repo, away) = (repo.clone(), away.clone());
+        yulius_app::race::on(
+            yulius_app::race::Point::GateFailuresRead,
+            &repo.clone(),
+            move || {
+                std::fs::rename(&repo, &away).unwrap_or_else(|err| panic!("the clone: {err}"));
+            },
+        );
+    }
+    let deferred = f.h.app.tell_gate_repairs(&sandbox).await;
+    std::fs::rename(&away, &repo)?;
+    assert!(deferred.is_err(), "the tick is deferred: {deferred:?}");
+    assert_eq!(stop_requests(&f).await?, asked, "the requests stay");
+    assert_eq!(std::fs::read_to_string(&routes)?, routed, "the route stays");
+    // Read again, the stop goes on as it was.
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(stop_requests(&f).await?, asked);
+    Ok(())
+}
+
+/// SPEC-688 GRR-002, GRR-003, GRR-005 (review round 1 of slice 2): with two breakers, each is
+/// asked for itself, and the pages hide only the failure of the one that was told. A breaker
+/// whose failure a later verdict no longer shows is forgotten, and its request ends, while the
+/// other's stays as it is. A request left behind without its route (its file was not saved
+/// before a restart) is removed at the first tick after the next start.
+#[tokio::test]
+async fn two_breakers_are_routed_apart_and_a_leftover_request_is_swept() -> TestResult {
+    let f = fixture(&staging_toml()).await?;
+    let repo = f.h.app.config.data_dir.join("sandboxes/s1/repo");
+    let sandbox = sandbox(&f).await?;
+    for task in ["first", "second"] {
+        support::seed_task(&f.h, task, "s1", "u-alice", TaskStatus::Closed, None).await?;
+    }
+    let one = land(&f, "first", "first").await?;
+    named_gate(&f, &one, &["first::broke"]).await?;
+    let two = land(&f, "second", "second").await?;
+    named_gate(&f, &two, &["first::broke", "second::broke"]).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    let (first, second) = (
+        number_of(&f, "first").await?,
+        number_of(&f, "second").await?,
+    );
+    // The first was told (its session took the message before it ended).
+    let stop = stop_now(&f, &sandbox).await.ok_or("stopped")?;
+    assert_eq!(stop.breakers(), [first, second]);
+    let routes = f.h.app.config.data_dir.join("gate-routes.json");
+    std::fs::write(
+        &routes,
+        json!({"s1": {"told": {first.to_string(): {"key": stop.breaker_key(first)}}}}).to_string(),
+    )?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    let title = |number: u32| {
+        format!("Task #{number}'s merge turned the gate of `dev` red, and the task has ended")
+    };
+    let alice = Some(yulius_domain::ids::UserId::parse("u-alice")?);
+    assert_eq!(
+        stop_requests(&f).await?,
+        [
+            (title(first), alice.clone()),
+            (title(second), alice.clone())
+        ]
+    );
+    let status = f.get("/api/status").await?;
+    let shown: Vec<&str> = status["sandboxes"][0]["gate_notices"]
+        .as_array()
+        .ok_or("notices")?
+        .iter()
+        .filter_map(|notice| notice["test"].as_str())
+        .collect();
+    assert_eq!(
+        shown,
+        ["second::broke"],
+        "the told breaker's failure is its own now: {status}"
+    );
+
+    // A later verdict no longer shows the first's failure: it is forgotten, its request ends.
+    let ids = || async {
+        BoxResult::Ok(
+            f.h.app
+                .deps
+                .store
+                .notices_by_prefix(Some(&sandbox.id), "merge-stop:", f.h.app.now())
+                .await?
+                .into_iter()
+                .map(|notice| (notice.key.to_string(), notice.id))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let before = ids().await?;
+    let three = f.push("dev", &[("half", Some("fixed"))])?;
+    named_gate(&f, &three, &["second::broke"]).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(stop_requests(&f).await?, [(title(second), alice.clone())]);
+    let after = ids().await?;
+    assert_eq!(
+        after,
+        before
+            .into_iter()
+            .filter(|(key, _)| *key == format!("merge-stop:task-{second}"))
+            .collect::<Vec<_>>(),
+        "the second's request is the one posted before"
+    );
+    assert!(
+        !std::fs::read_to_string(&routes)?.contains(&format!("\"{first}\"")),
+        "forgotten"
+    );
+
+    // The gate passes: nothing is asked or routed.
+    let fix = f.push("dev", &[("fixed", Some("yes"))])?;
+    gate(&f, &fix, RunState::Passed).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert!(stop_requests(&f).await?.is_empty());
+    // A request without its route: this server looked at the project already; the next start
+    // looks once more, and removes it.
+    let (leftover, _) = stop.breaker_request(first, "has ended", "dev", &[]);
+    f.h.app
+        .post_notice(yulius_app::notices::NewNotice {
+            to: alice.clone(),
+            decision: true,
+            ..yulius_app::notices::NewNotice::new(
+                Some(sandbox.id.clone()),
+                yulius_domain::notice::NoticeKey::parse(&format!("merge-stop:task-{first}"))?,
+                yulius_domain::notify::NoticeKind::NeedsYou,
+                yulius_domain::notice::NoticeTone::Warn,
+                leftover,
+            )
+        })
+        .await?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(stop_requests(&f).await?.len(), 1, "not looked for again");
+    let next = yulius_app::context::App::new(f.h.app.config.clone(), f.h.app.deps.clone());
+    assert_eq!(next.tell_gate_repairs(&sandbox).await?, 0);
+    assert!(stop_requests(&f).await?.is_empty(), "swept after a start");
     Ok(())
 }
 

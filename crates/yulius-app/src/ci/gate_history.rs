@@ -548,13 +548,21 @@ impl App {
         if failures.is_empty() {
             return Ok(failures);
         }
-        // While the queue is stopped its routing says who repairs (SPEC-688 GRR-002): the
-        // failures show to people until a breaker was told.
+        // While the queue is stopped its routing says who repairs (SPEC-688 GRR-002): a
+        // failure shows to people until the task it is attributed to was told.
         if self.merge_stop(sandbox).await.is_some() {
             let told = self
                 .stop_route(&sandbox.id)
-                .is_some_and(|route| !route.told.is_empty());
-            return Ok(if told { Vec::new() } else { failures });
+                .map(|route| route.told)
+                .unwrap_or_default();
+            return Ok(failures
+                .into_iter()
+                .filter(|failure| {
+                    !failure
+                        .merge_task
+                        .is_some_and(|task| told.contains_key(&task))
+                })
+                .collect());
         }
         if self.available_gate_workers(sandbox).await?.is_empty() {
             Ok(failures)
@@ -585,12 +593,15 @@ impl App {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        // The stop is read now, not as kept for the queue (review round 1 of SPEC-676).
-        let stop = if failures.is_empty() {
-            None
-        } else {
-            self.read_merge_stop(sandbox).await
-        };
+        // The stop is read now, not as kept for the queue (review round 1 of SPEC-676), and
+        // whatever the attributed failures are: a red verdict whose range is still narrowed
+        // stops the queue with nobody named (SPEC-688 GRR-004). A stop that cannot be read
+        // defers the tick: its routing is neither ended nor replaced by an assignment.
+        crate::race::reached(
+            crate::race::Point::GateFailuresRead,
+            &self.sandbox_repo(&sandbox.id),
+        );
+        let stop = self.try_read_merge_stop(sandbox).await?;
         // While the red gate stops the merge queue, the repair is the breaker's or a person's
         // (SPEC-688 GRR-001 to GRR-004): no working task is assigned it, and the routing's one
         // request replaces the people's notice per failing test.

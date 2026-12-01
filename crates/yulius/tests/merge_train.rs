@@ -6301,14 +6301,16 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
     };
     let breaker = number(3).await?;
     // #3's merge made the revision whose after-merge gate is red, and its session was told.
-    let red = red_gate(&f, "tests::broken", Some("t3")).await?;
+    red_gate(&f, "tests::broken", Some("t3")).await?;
     let routes = app
         .config
         .data_dir
         .join(yulius_app::stop_routing::ROUTES_FILE);
+    let told = app.merge_stop(&sandbox).await.ok_or("stopped")?;
     std::fs::write(
         &routes,
-        json!({"s1": {"told": {breaker.to_string(): red}}}).to_string(),
+        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker)}}}})
+            .to_string(),
     )?;
     for (n, worktree) in (1u32..).zip(&worktrees) {
         f.record_passed(&app, n, &git(worktree, &["rev-parse", "HEAD"])?)
@@ -6375,6 +6377,30 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
     // The repair: the breaker's own pull request merges through the stopped queue.
     let repair = deliver(&f, 3, &worktrees[2], json!({})).await?;
     assert_eq!(repair["merged"], true, "{repair}");
+    // Its turn has ended and the gate has not judged the repair yet: nobody is asked about a
+    // breaker that "stopped without a repair" (review round 1 of slice 2), neither before the
+    // merged revision's run is queued nor in the twenty minutes that it runs.
+    for _ in 0..3 {
+        f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+        assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+        quiet("before the repair's gate run is queued").await?;
+    }
+    app.ci_sync_sandbox(&sandbox).await?;
+    let judging = f.runs(&app).await?;
+    assert!(
+        judging
+            .iter()
+            .any(|run| run.state.is_active()
+                && run.reference == CiRef::Branch(f.integration.to_owned())),
+        "the merged revision's gate run is on its way: {judging:?}"
+    );
+    assert!(app.merge_stop(&sandbox).await.is_some(), "not judged yet");
+    for _ in 0..20 {
+        f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+        app.watch_prs(&bounds).await;
+        assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+        quiet("while the repair's gate runs").await?;
+    }
     // The merged revision's own full suite passes: the gate is green, and both merge by
     // themselves, in the order they were armed.
     f.decide_until(&app, || async {
@@ -6398,6 +6424,66 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
     assert!(app.merge_stop(&sandbox).await.is_none(), "green again");
     assert_eq!(std::fs::read_to_string(&routes)?, "{}", "nothing is routed");
     quiet("at the end").await?;
+    Ok(())
+}
+
+/// SPEC-688 GRR-003 (review round 1 of slice 2): a repair that merged and that no gate run
+/// judges is no silent end. Nobody is asked within the grace of ten ticks; then its person is
+/// asked to have it judged, once; the request ends when a gate run is on its way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace() -> TestResult {
+    let f = fixture().await?;
+    let app = f.h.app.clone();
+    let sandbox = app.deps.store.sandbox(&f.sandbox).await?.ok_or("s1")?;
+    f.advance_dev_with("yulius.toml", &merge_first_toml(""))?;
+    let worktree = f.task(1, &[("c.txt", "x\n")]).await?;
+    let breaker =
+        f.h.store
+            .task(&TaskId::parse("t1")?)
+            .await?
+            .ok_or("task")?
+            .number;
+    red_gate(&f, "tests::broken", Some("t1")).await?;
+    let told = app.merge_stop(&sandbox).await.ok_or("stopped")?;
+    std::fs::write(
+        app.config
+            .data_dir
+            .join(yulius_app::stop_routing::ROUTES_FILE),
+        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker)}}}})
+            .to_string(),
+    )?;
+    f.record_passed(&app, 1, &git(&worktree, &["rev-parse", "HEAD"])?)
+        .await?;
+    let repair = deliver(&f, 1, &worktree, json!({})).await?;
+    assert_eq!(repair["merged"], true, "{repair}");
+    let asked = || async {
+        BoxResult::Ok(
+            app.deps
+                .store
+                .notices_by_prefix(Some(&f.sandbox), "merge-stop:", app.now())
+                .await?
+                .into_iter()
+                .map(|notice| notice.title)
+                .collect::<Vec<_>>(),
+        )
+    };
+    for tick in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
+        assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+        assert!(asked().await?.is_empty(), "tick {tick}: within the grace");
+    }
+    assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+    let request = format!(
+        "Task #{breaker}'s merge turned the gate of `dev` red, and the task merged a repair that \
+         no gate run has judged"
+    );
+    assert_eq!(asked().await?, std::slice::from_ref(&request));
+    assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(asked().await?, [request], "asked once");
+    // The merged revision's gate run is queued: the verdict decides, and the request ends.
+    later(&f);
+    app.ci_sync_sandbox(&sandbox).await?;
+    assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+    assert!(asked().await?.is_empty(), "a gate run judges it now");
     Ok(())
 }
 

@@ -381,9 +381,9 @@ pub struct App {
     /// The Superagents' requests to start tasks in other sandboxes, waiting for their person
     /// (SPEC-335).
     pub(crate) cross_requests: crate::cross_sandbox::CrossRequests,
-    /// The Superagents' scheduled checks (SPEC-487 CHK-001).
     /// Who repairs each project's stopped merge queue (SPEC-688 GRR-001).
     pub(crate) stop_routes: crate::stop_routing::StopRoutes,
+    /// The Superagents' scheduled checks (SPEC-487 CHK-001).
     pub(crate) superagent_checks: crate::superagent_checks::SuperagentChecks,
     /// Script watches' scheduler state (SPEC-630).
     pub(crate) watches: crate::watches::WatchRuntime,
