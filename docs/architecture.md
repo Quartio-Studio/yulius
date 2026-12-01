@@ -87,8 +87,9 @@ internal loopback listener, with a token per run.
 
 ## Layers and crates
 
-Dependencies point inward: interface, composition and adapters depend on application, which depends
-on domain and contracts. `scripts/check_repository.py` enforces this.
+Dependencies point inward, by the layer rules of
+[Rust dependency boundaries](engineering/architecture.md); `scripts/check_repository.py` enforces
+them from each crate's `[package.metadata.yulius] layer`.
 
 | Layer | Crates |
 | --- | --- |
@@ -641,7 +642,12 @@ section holds the details.
   changes](archive/architecture-until-2026-11-26.md#changing-how-a-waiting-task-starts),
   [forks](archive/architecture-until-2026-11-26.md#forked-tasks)
 - **A task's own files.** `yulius remove` runs in the task's own run and removes only untracked or
-  ignored paths of its worktree or its run's tmpfs, never a mount point.
+  ignored paths of its worktree or its run's tmpfs, never a mount point. A contained Claude run's
+  local PermissionRequest hook answers Claude Code's own bypass-mode Bash safety questions: a
+  checked `yulius remove` retry for an ordinary variable-path or root-level `rm`, otherwise yes
+  unless a Claude settings file of the run holds a Bash ask rule
+  ([ADR-0435](decisions/0435-claude-returns-variable-path-cleanup-to-the-calling-agent.md),
+  [ADR-0483](decisions/0483-contained-claude-runs-answer-their-removal-checks-yes.md)).
   [details](archive/architecture-until-2026-11-26.md#a-tasks-own-files)
 - **Task status.** Activity follows the harness's own records; a `needs_attention` flag keeps its
   reason in `tasks.attention`; the server's `AttentionFacts::group` and the web UI apply one rule.
@@ -676,8 +682,9 @@ section holds the details.
   `ck_` bearer. Its person tools run the function a page's route calls with the person's rights at
   the call; actions in other sandboxes and production releases wait for the person's answer from a
   browser session. [details](archive/architecture-until-2026-11-26.md#superagent-the-cockpit)
-- **The Global Superagent.** Its `gs_` bearer reaches the remote MCP as its person, without
-  `WITHHELD_TOOLS` (the vault and variables, `cd_deploy`, project import, onboarding).
+- **The Global Superagent.** Its `gs_` bearer is served the remote MCP's tools on the internal
+  listener, as its person, without `WITHHELD_TOOLS` (secret and variable changes, `cd_deploy` and
+  `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).
   [details](archive/architecture-until-2026-11-26.md#the-global-superagent)
 - **MCP server scopes.** One server per name by rank for the run's holder; secret values reach a run
   only as `YULIUS_MCP_<SERVER>_<VAR>`; servers imported from `.mcp.json` are never started by the

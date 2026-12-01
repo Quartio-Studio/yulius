@@ -1216,6 +1216,51 @@ async fn docker_end_to_end(
     assert!(!out.contains("4294967295"), "not the host's ids: {out}");
     assert!(out.contains("userns-refused"), "{out}");
     assert!(!out.contains("cgroup-wide"), "{out}");
+    // The engine's sysfs superblock is read-write for that (ADR-0484). The privileged container's
+    // own `/sys` is writable, yet a host's file in it is not: KSM's switch, owned by the host's
+    // root, takes its own value back (which would change nothing if it were written).
+    let out = run(
+        &mut sh,
+        "docker run --rm --privileged busybox sh -c 'grep -q \" /sys rw,\" /proc/self/mountinfo && echo sys-writable; f=/sys/kernel/mm/ksm/run; echo owner=$(stat -c %u $f); v=$(cat $f); (echo $v > $f) 2>/dev/null && echo host-file-written || echo host-file-refused'",
+        APT_WAIT,
+    )
+    .await?;
+    eprintln!("privileged container's sysfs:\n{}", out.trim());
+    assert!(out.contains("sys-writable"), "{out}");
+    assert!(out.contains("owner=65534"), "{out}");
+    assert!(out.contains("host-file-refused"), "{out}");
+    // An ordinary container's `/sys` stays read-only.
+    let out = run(
+        &mut sh,
+        "docker run --rm busybox sh -c 'grep -q \" /sys ro,\" /proc/self/mountinfo && echo sys-read-only || echo sys-writable'",
+        APT_WAIT,
+    )
+    .await?;
+    assert!(out.contains("sys-read-only"), "{out}");
+    // The engine dies (as in a crash): its next start replaces the holder's sysfs, and a
+    // privileged container starts again.
+    std::fs::write(engine_group.join("cgroup.kill"), "1")?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(engine_group.join("cgroup.procs"))?
+        .trim()
+        .is_empty()
+    {
+        if Instant::now() > deadline {
+            return Err("the killed engine's processes are still there".into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let out = run(
+        &mut sh,
+        "docker run --rm --privileged busybox true && echo privileged-after-restart",
+        APT_WAIT,
+    )
+    .await?;
+    assert!(out.contains("privileged-after-restart"), "{out}");
+    // Neither start kept a read-only sysfs or an earlier one (the front says so on stderr).
+    let front_log =
+        std::fs::read_to_string(iso.data.join("runtime/sandboxes/s1/docker-front.log"))?;
+    assert!(!front_log.contains("sysfs"), "{front_log}");
 
     // A port published in the sandbox's range is relayed to the host's loopback.
     let published = iso.s1.port_base + 2;

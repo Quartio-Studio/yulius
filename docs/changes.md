@@ -4,8 +4,16 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-11-30
+
+- A session whose reviewer a usage limit cut off, with no Claude subscription able to run its model, is told to start the review again on Opus 5.5 even when that turn's end left a task with nothing open waiting: the note was refused as "the task finished its work" whenever the turn's end came first.
+- `docker run --privileged` works in isolated sandboxes. It failed with "error mounting sysfs" in every sandbox. Its container gets a writable `/sys` of its own network, inside the sandbox's user namespace: host files there stay unwritable, and ordinary containers still see `/sys` read-only. Running sandboxes get it after the update, once Yulius has replaced their Docker front (when it is idle) and the engine starts again.
+- The Superagent's `ci_run` (and the remote MCP's) reads a large run: job by job, its state and exit code, and under a failed job its failing tests and the end of its output, without the passed jobs' output; with `job` (a name or id, `yulius ci run <id> --job <name>`) it shows one job's output end. A run whose first job kept a long log no longer hides why a later job failed.
+
 ## 2026-11-28
 
+- A message typed into a task after its run was replaced reaches the new run, never the old one whose terminal host still answered.
+- A contained Claude task no longer waits for a person when Claude Code asks "Do you want to proceed?" about a command it cannot rule out as a dangerous removal: Yulius answers yes, and the task keeps working instead of showing "needs you". An ordinary variable-path `rm` still gets its checked `yulius remove` retry, and a Bash ask rule in the person's Claude settings still asks them.
 - A task's overview, its Git review and a session's page follow the page's own width, not the window's: with a tool panel open beside them in a wide window the buttons go under a title that would get narrower than 20rem (any title on a page under 768 px), the overview's buttons move as one group with Fork's reason beside Fork, Plan stacks above Details, and the Author's and Owner's names stay on one line, ending in an ellipsis when too long.
 - "Send anyway" on a held prompt of a Codex task works after a server restart: Yulius repaints the terminal it cannot read before pressing Enter, as it does before typing a message.
 - Sessions' redaction fingerprint files are written as version 2 only: a session still running from before 2026-11-13 runs no command until it is continued (ADR-0313).
@@ -198,18 +206,3 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 ## 2026-11-02
 
 - The egress proxy stops adding agent secrets the moment a run ends.
-
-## 2026-11-01
-
-- `[docs] changes` may name a folder of change notes, one new file per change, so parallel pull requests no longer collide on one log.
-- "Review changes" appears only when the task's worktree exists, and the Changes tile says "No worktree yet" or "Worktree gone".
-
-## 2026-10-31
-
-- Sandbox admins and superadmins can switch Vidoc security scans off and on without removing the key.
-- A Yulius restart is invisible to a task's session, and one busy run no longer locks the egress proxy for its sandbox.
-
-## 2026-10-30
-
-- Leftover processes no longer pile up in a sandbox, and the Superagent's commands keep running while Yulius restarts.
-- `reference_repo` refuses repositories over 1 GiB instead of filling the server's disk.

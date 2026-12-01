@@ -231,7 +231,8 @@ impl App {
         input: &HookInput,
         sent_ms: Option<i64>,
     ) -> AppResult<HookReply> {
-        // Claude Code's and Codex's hooks (SPEC-503 CDX-007); each from a run of its own harness.
+        // Claude Code's, Codex's and Antigravity's hooks (SPEC-503 CDX-007); each from a run of its
+        // own harness.
         let Ok(harness) = yulius_domain::harness::Harness::parse(harness) else {
             return Err(AppError::NotFound);
         };
@@ -1534,7 +1535,10 @@ impl App {
                     .reviewer_move
                     .store(true, Ordering::SeqCst);
             };
-            match self.reviewer_move_target(task, current.clone()).await {
+            match self
+                .reviewer_move_target(task, current.clone(), &ctx.attempt.id)
+                .await
+            {
                 crate::review::ReviewerMove::To(account) => {
                     let prompts_before = self.prompts_passed(&task.id);
                     self.await_transcript_read(&task.id).await;

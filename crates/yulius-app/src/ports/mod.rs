@@ -62,6 +62,20 @@ pub trait Clock: Send + Sync {
     fn of_wall(&self, wall: Timestamp) -> Timestamp {
         wall
     }
+
+    /// The monotonic instant the parked-PR reads measure their budget from (SPEC-687 PLD-001):
+    /// tokio's clock, unless a test holds the reads' time still.
+    fn read_instant(&self) -> tokio::time::Instant {
+        tokio::time::Instant::now()
+    }
+
+    /// Ends once [`Clock::read_instant`] reaches `deadline`.
+    fn read_deadline(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        Box::pin(tokio::time::sleep_until(deadline))
+    }
 }
 
 /// Randomness, hashing and secret sealing.

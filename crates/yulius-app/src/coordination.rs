@@ -342,13 +342,14 @@ impl App {
                 .collect();
             let mut verified = std::collections::HashMap::new();
             if !parked.is_empty() {
-                let start = tokio::time::Instant::now();
+                let start = self.read_now();
                 let share = remaining / u32::try_from(parks_left).unwrap_or(u32::MAX)
                     * u32::try_from(parked.len()).unwrap_or(u32::MAX);
                 parks_left -= parked.len();
                 let deadline = start + share;
                 verified.extend(self.read_parked_batch(&parked, deadline).await);
-                remaining = remaining.saturating_sub(start.elapsed());
+                remaining =
+                    remaining.saturating_sub(self.read_now().saturating_duration_since(start));
             }
             for task in batch {
                 if task.status != TaskStatus::Parked {

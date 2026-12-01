@@ -186,6 +186,19 @@ fn a_replacement_merge_is_refused_while_the_reader_settles_a_close() -> TestResu
             matches!(&request, Err(yulius_app::error::AppError::Conflict(_))),
             "merge while the reader owns Close: {request:?}"
         );
+        // The released close settles on its own; the shared cleanup's stop would meet it
+        // half-way and be refused as a closed task (#1591).
+        crate::support::eventually(
+            "the released close to settle",
+            Duration::from_secs(15),
+            || async {
+                super::status_of(app, &id)
+                    .await
+                    .0
+                    .is_some_and(|state| state.is_resting())
+            },
+        )
+        .await?;
         Ok(())
     })
 }
@@ -434,13 +447,15 @@ fn a_chained_successor_waits_until_the_live_owners_failure_is_cleared() -> TestR
         );
         remote.remote.lock().map_err(|_| "origin")?.take();
         remote.pulls.lock().map_err(|_| "PR")?[0].base_sha = "advanced-base".into();
+        // The watch also tells the owner about its green head; the restored server hears no
+        // hook of the reattached agent, so once the session watcher reads that news' turn the
+        // owner reads Working for good (#1591). Hold the watcher there until the chain advanced.
+        let (_, news_turn) = super::pause_watch_or_queue(super::Point::UserTurnRead, &id);
         let told = app.watch_prs(&WatchBounds::default()).await;
         app.advance_chains(&id).await;
-        assert_ne!(
-            super::status_of(app, &peer).await.0,
-            Some(TaskStatus::Chained),
-            "{told:?}"
-        );
+        let started = super::status_of(app, &peer).await.0;
+        news_turn.notify_one();
+        assert_ne!(started, Some(TaskStatus::Chained), "{told:?}");
         app.stop_task_now(&peer).await?;
         Ok(())
     })
@@ -478,7 +493,12 @@ fn a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second() -> T
                 )),
             })
             .await?;
-        // The watch observes the moved base, so only the arm below can hold the successor.
+        // The watch observes the moved base, so only the arm below can hold the successor. It
+        // also tells the owner about its green head; the restored server hears no hook of the
+        // reattached agent, so once the session watcher reads that news' turn the owner reads
+        // Working for good and is not done (#1591). Hold the watcher there until the rule is
+        // decided: the order is fixed by the hold, not by load.
+        let (_, news_turn) = super::pause_watch_or_queue(super::Point::UserTurnRead, &id);
         let told = app.watch_prs(&WatchBounds::default()).await;
         let file = data.join(yulius_app::agent_wait::ARMED_MERGES_FILE);
         let arm = replacement_request(&owner)?;
@@ -497,11 +517,9 @@ fn a_compound_done_rule_rechecks_its_first_owner_after_reading_the_second() -> T
         );
         std::fs::write(data.join(yulius_app::agent_wait::ARMED_MERGES_FILE), b"[]")?;
         app.advance_rule_chains(&owner.sandbox_id).await;
-        assert_ne!(
-            super::status_of(app, &peer).await.0,
-            Some(TaskStatus::Chained),
-            "{told:?}"
-        );
+        let started = super::status_of(app, &peer).await.0;
+        news_turn.notify_one();
+        assert_ne!(started, Some(TaskStatus::Chained), "{told:?}");
         app.stop_task_now(&peer).await?;
         Ok(())
     })
@@ -1113,7 +1131,9 @@ fn a_park_whose_session_has_not_ended_is_reported_as_begun() -> TestResult {
             .err()
             .ok_or("a stopped task counted as parked")?
             .to_string();
-        assert!(failure.contains("the task was not running"), "{failure}");
+        // "the task was not running, so no pass ran", or "no pass ran" when a starved runtime's
+        // first status read outlasted the bound (#1591): never a pass.
+        assert!(failure.contains("no pass ran"), "{failure}");
         Ok(())
     })
 }
@@ -3836,6 +3856,9 @@ async fn check_recorded_decision(
     if prior_notice {
         Box::pin(check_changed_owner_inputs(data, id, head, &cold, &remote)).await?;
     }
+    // The stall case holds the session watcher once it read the diagnosis turn's prompt (#1808).
+    let diagnosis_turn = matches!(case, ColdCandidate::Stall)
+        .then(|| super::pause_watch_or_queue(super::Point::UserTurnRead, id));
     let notices = Box::pin(cold.watch_prs(&bounds)).await;
     let repeated = Box::pin(cold.watch_prs(&bounds)).await;
     if matches!(case, ColdCandidate::OlderOrdinaryFailure) {
@@ -3849,15 +3872,20 @@ async fn check_recorded_decision(
         return Ok(());
     }
     if matches!(case, ColdCandidate::Stall) {
-        // A later stall check-in requires an idle turn. The first watch returns once its
-        // diagnosis is typed, before the real PTY agent necessarily finishes answering it.
+        // A later stall check-in requires an idle agent: `decide` reads a turn in progress, and
+        // the notice's admission the task's stored Working, as the agent working. The first
+        // watch returns once its diagnosis is typed; the session watcher reads that turn on its
+        // next round, keeps it in progress until it reads its end, and leaves the task Working
+        // (the restored server listens on a new port, so no hook of the reattached agent
+        // settles it). A pass that raced that round typed nothing (#1808): this one runs once
+        // the agent answered, while the watcher holds the turn's prompt read but not applied.
+        let (read, release) = diagnosis_turn.ok_or("diagnosis turn hold")?;
+        tokio::time::timeout(Duration::from_secs(10), read.notified()).await?;
         crate::support::eventually(
             "the candidate diagnosis to be answered",
-            Duration::from_secs(30),
+            Duration::from_secs(10),
             || async {
                 super::screen(&cold, id).contains("ECHO: Yulius, about your pull request #1481")
-                    && super::status_of(&cold, id).await.1
-                        == Some(yulius_domain::task::Activity::Waiting)
             },
         )
         .await?;
@@ -3867,6 +3895,7 @@ async fn check_recorded_decision(
             ..WatchBounds::default()
         };
         let stalled = Box::pin(cold.watch_prs(&bounds)).await;
+        release.notify_one();
         assert_eq!(
             stalled.len(),
             1,
