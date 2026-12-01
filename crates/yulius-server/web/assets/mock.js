@@ -465,6 +465,9 @@ function seed(params) {
     add(19, 'Pricing experiment', 'claude', 'prepared', null, { noSteps: true, updated: 20 * MIN });
     const hardening = add(20, 'Security hardening', 'claude', 'queued', null, { noSteps: true, updated: 15 * MIN });
     hardening.supertask = true;
+    // #11's turn ended ten minutes ago: within the grace period it still holds the supertask
+    // (SPEC-689 QWT-001).
+    find(11).state_since = iso(10 * MIN);
     hardening.heldBy = mockHeldBy(db, hardening);
     find(8).heldBy = [20];
     add(21, 'Translate the docs', 'claude', 'queued', null, { noSteps: true, updated: 10 * MIN }).heldBy = [20];
@@ -571,8 +574,9 @@ function summary(task) {
     // A supertask, and what a queued task waits for because of one (SPEC-071).
     supertask: Boolean(task.supertask),
     held_by: task.status === 'queued' ? [...(task.heldBy || [])] : [],
-    // What a queued task waits for (SPEC-512 PRK-007): a test sets it with `touchTask`.
-    queue_reason: task.status === 'queued' && !(task.heldBy || []).length ? task.queue_reason || null : null,
+    // What a queued task waits for (SPEC-512 PRK-007): a test sets it with `touchTask`; a
+    // supertask's hold says what each holder is doing (SPEC-689 QWT-003).
+    queue_reason: task.status !== 'queued' ? null : (task.heldBy || []).length ? task.queue_reason || mockHoldReason(seededDb, task) : task.queue_reason || null,
     // A prepared task's time (SPEC-105).
     start_at: task.status === 'prepared' ? task.start_at || null : null,
     // Background shells an idle agent left running (TSK-014).
@@ -607,12 +611,51 @@ function summary(task) {
 function mockHeldBy(db, task) {
   const done = (t) => t.status === 'running' && t.activity === 'done';
   const pending = (t) => t.supertask && ['queued', 'starting', 'running', 'switching', 'waiting_capacity'].includes(t.status) && !done(t);
-  const working = (t) => ['starting', 'running', 'switching', 'stopping'].includes(t.status) && !done(t);
+  // A session whose turn ended half an hour ago, with nothing left going on, waits for a person:
+  // it is no work a supertask waits for (SPEC-689 QWT-001).
+  const waitsForPerson = (t) => t.status === 'running' && t.activity === 'waiting' && !t.background_shells && Date.now() - Date.parse(t.state_since) >= 30 * MIN;
+  const working = (t) => ['starting', 'running', 'switching', 'stopping'].includes(t.status) && !done(t) && !waitsForPerson(t);
   return db.tasks
     .filter((t) => t.sandbox_id === task.sandbox_id && t.id !== task.id && !t.archived)
     .filter((t) => (pending(t) && (!task.supertask || t.number < task.number)) || (task.supertask && working(t)))
     .map((t) => t.number)
     .sort((a, b) => a - b);
+}
+
+/** "#3", "#3 and #5", "#3, #5 and #8"; past four, "#3, #5, #8 and 2 more" (the server's `numbers_text`). */
+function mockNumbers(list) {
+  const named = list.slice(0, list.length > 4 ? 3 : 4).map((n) => `#${n}`);
+  const rest = list.length - named.length;
+  if (rest) return `${named.join(', ')} and ${rest} more`;
+  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named.join('');
+}
+
+/** The server's sentence for a supertask's hold (SPEC-689 QWT-003, `hold_reason` in `supertask.rs`). */
+function mockHoldReason(db, task) {
+  const held = task.heldBy || [];
+  if (!held.length) return null;
+  const says = (n) => {
+    const t = db && db.tasks.find((x) => x.sandbox_id === task.sandbox_id && x.number === n);
+    if (!t) return `#${n} is working`;
+    if (t.status === 'starting') return `#${n} is starting`;
+    if (t.status === 'stopping') return `#${n} is being stopped`;
+    if (t.status === 'switching') return `#${n} is moving to another subscription`;
+    if (t.status === 'waiting_capacity') return `#${n} waits for a subscription with capacity`;
+    if (t.status === 'queued') return (t.heldBy || []).length ? `#${n} itself waits for ${mockNumbers(t.heldBy)}` : `#${n} waits for a free session`;
+    const who = (t.owner || t.created_by).login;
+    if (t.activity === 'needs_attention') return `#${n} needs its person, @${who}`;
+    return (t.activity === 'waiting' || t.activity === 'done') && !t.background_shells ? `#${n} waits for its person, @${who}` : `#${n} is working`;
+  };
+  const states = held.slice(0, held.length > 4 ? 3 : 4).map(says);
+  if (held.length > states.length) states.push(`${held.length - states.length} more hold it too`);
+  const named = mockNumbers(held);
+  if (task.supertask) {
+    const grace = states.some((state) => state.includes('waits for its person')) ? ' A task that only waits for its person stops holding it 30 min after its turn ended.' : '';
+    return `Supertask: it starts once ${named} ${held.length === 1 ? 'finishes' : 'finish'}, then runs alone. ${states.join('; ')}.${grace}`;
+  }
+  return held.length === 1
+    ? `Queued after supertask ${named}, which runs alone in this project. ${states.join('; ')}. It starts when ${named} is done, stopped or closed.`
+    : `Queued after supertasks ${named}, which run alone in this project, one after the other. ${states.join('; ')}. It starts when they are done, stopped or closed.`;
 }
 
 /** Links `task` to run after `before` (TSK-012); both summaries show the chain. */

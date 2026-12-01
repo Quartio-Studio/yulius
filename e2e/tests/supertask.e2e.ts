@@ -26,10 +26,12 @@ test('Supertask is a start choice; the supertask and a task after it say what th
   await screen.getByRole('button', 'Start task').click();
   await expect(browser).toHaveURL(/#\/s\/studio\/t\/\d+$/);
   const supertask = await browser.evaluate(() => Number(location.hash.match(/\/t\/(\d+)$/)?.[1]));
-  // The studio's working tasks (#6, #9, #10, #12 …): the first three named, then a count.
-  await expect(browser.locator('.strip-status')).toHaveText(/^Supertask · waits for #6, #9, #10 and \d+ more$/);
+  // The studio's working tasks. #11, whose turn ended over half an hour ago and which only
+  // waits for its person, is not one of them (SPEC-689 QWT-001); nor are the Done #13 and #14.
+  await expect(browser.locator('.strip-status')).toHaveText('Supertask · waits for #6, #9, #10 and #12');
   await expect(browser.locator('.supertask-chip')).toHaveText('Supertask');
-  await expect(browser.locator('.attention-bar')).toHaveText(/Supertask\. It starts once #6, #9, #10 and \d+ more finish, then runs alone/);
+  // The server's sentence: what each holder is doing (QWT-003, QWT-005).
+  await expect(browser.locator('.attention-bar')).toHaveText(/^Supertask: it starts once #6, #9, #10 and #12 finish, then runs alone\. #6 is starting; #9 is moving to another subscription; #10 needs its person, @mkarp; #12 is working\./);
 
   // The composer is back to Start now; a task started now waits for the supertask.
   await browser.evaluate(() => { location.hash = '#/s/studio'; });
@@ -38,7 +40,9 @@ test('Supertask is a start choice; the supertask and a task after it say what th
   await screen.getByRole('button', 'Start task').click();
   await expect(browser).toHaveURL(/#\/s\/studio\/t\/\d+$/);
   await expect(browser.locator('.strip-status')).toHaveText(`Queued after supertask #${supertask}`);
-  await expect(browser.locator('.attention-bar')).toHaveText(new RegExp(`Queued after supertask #${supertask}\\. It starts once #${supertask} is done`));
+  await expect(browser.locator('.attention-bar')).toHaveText(new RegExp(`^Queued after supertask #${supertask}, which runs alone in this project\\. #${supertask} itself waits for #6, #9, #10 and #12\\. It starts when #${supertask} is done, stopped or closed\\.`));
+  // The list's row says the same in its words for the tooltip and screen readers.
+  await expect(browser.locator('.task-row:has-text("Fix the footer link")').first()).toContainText(`#${supertask} itself waits for #6, #9, #10 and #12`);
 });
 
 test('Supertask and a chain exclude each other in the start menu', async ({ app, screen }) => {

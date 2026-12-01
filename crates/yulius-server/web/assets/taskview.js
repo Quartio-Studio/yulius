@@ -126,7 +126,8 @@ function readOnlyText(sandbox) {
 function emptyTerminalMessage(task) {
   switch (task.status) {
     // What it waits for, when the server says (SPEC-512 PRK-007).
-    case 'queued': return { title: 'Queued', text: task.queue_reason ? `${task.queue_reason}. It starts by itself.` : 'The agent starts as soon as a session slot is free.', busy: true };
+    // A hold's sentence already says when it starts (SPEC-689 QWT-005).
+    case 'queued': return { title: 'Queued', text: !task.queue_reason ? 'The agent starts as soon as a session slot is free.' : /\.$/.test(task.queue_reason) ? task.queue_reason : `${task.queue_reason}. It starts by itself.`, busy: true };
     case 'starting': return { title: `Starting ${cliOf(task)}…`, text: 'The session appears here in a moment.', busy: true };
     case 'switching': return { title: 'Continuing…', text: 'The session picks up where it left off in a moment.', busy: true };
     case 'waiting_capacity': return task.waits_for_account
@@ -594,10 +595,13 @@ export function mountTaskView(ctx, sandbox, task) {
       can.schedule ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => rescheduleTask(ctx, current) }, current.start_at ? 'Change time…' : 'Schedule…') : null,
       can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, current) }, 'Cancel') : null];
     } else if (current.status === 'queued' && heldBy(current).length) {
-      // Held by a supertask (SPEC-071): it starts by itself; Cancel is the way out.
+      // Held by a supertask (SPEC-071): it starts by itself; Cancel is the way out. The
+      // server's sentence says what each holder is doing and what clears the wait (SPEC-689
+      // QWT-005).
       const held = heldBy(current);
-      content = [icon('clock', { size: 16 }), h('span', { class: 'attention-text' },
-        h('strong', null, current.supertask ? 'Supertask. ' : `Queued after supertask #${held[0]}. `), supertaskLine(current)),
+      content = [icon('clock', { size: 16 }), h('span', { class: 'attention-text' }, ...(current.queue_reason
+        ? [current.queue_reason]
+        : [h('strong', null, current.supertask ? 'Supertask. ' : `Queued after supertask #${held[0]}. `), supertaskLine(current)])),
       can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, current) }, 'Cancel') : null];
     } else if (info.paused) {
       // Its run is paused (SPEC-191): by an update, which ends by itself, or by a person, who
@@ -1043,7 +1047,8 @@ export function mountTaskView(ctx, sandbox, task) {
         needsBrief ? h('span', { class: 'strip-reset strip-needs-reason' }, ` · ${needsBrief.replaceAll('`', '')}`) : null,
         info.shells ? h('span', { class: 'strip-reset' }, ` · ${shellsLine(info.shells, info.shellsSince)}`) : null,
         current.staging_outcome ? h('span', { class: 'strip-reset', title: current.staging_outcome }, ` · ${current.staging_outcome}`) : null,
-        current.status === 'queued' && current.queue_reason ? h('span', { class: 'strip-reset' }, ` · ${current.queue_reason}`) : null));
+        // A hold's label names it already; its sentence is on the bar below.
+        current.status === 'queued' && current.queue_reason && !heldBy(current).length ? h('span', { class: 'strip-reset' }, ` · ${current.queue_reason}`) : null));
     // The chain shows on both tasks (TSK-012): what this task runs after, what runs after it.
     const slug = encodeURIComponent((ctx.store.sandboxById(sandbox.id) || sandbox).slug);
     const chainLink = (link, text, title) => (link.task_id
