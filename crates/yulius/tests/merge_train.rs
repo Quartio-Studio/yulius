@@ -6270,6 +6270,137 @@ async fn the_gate_holds_only_a_green_merge_that_is_no_repair() -> TestResult {
     Ok(())
 }
 
+/// SPEC-688 AC-6, the night of 2026-12-01 in a test project: a merge turned the after-merge
+/// gate red, two armed pull requests wait behind it for two hours, the breaker's repair merges
+/// through the stopped queue, the next revision's gate passes and both merge by themselves.
+/// All along no task shows "Needs you", the armed-merge stall audits no request and nobody is
+/// asked: the two tasks show that they wait for the repair by the breaker. (The breaker's
+/// session took its message, which `parking::the_task_that_turned_the_gate_red…` proves with a
+/// real session; here the routes file says so, and its open pull request is the repair.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() -> TestResult {
+    let f = fixture().await?;
+    let app = f.h.app.clone();
+    let sandbox = app.deps.store.sandbox(&f.sandbox).await?.ok_or("s1")?;
+    f.advance_dev_with("yulius.toml", &merge_first_toml(""))?;
+    let mut worktrees = Vec::new();
+    for (n, file) in [(1u32, "a.txt"), (2, "b.txt"), (3, "c.txt")] {
+        worktrees.push(f.task(n, &[(file, "x\n")]).await?);
+    }
+    let number = |n: u32| {
+        let store = &f.h.store;
+        async move {
+            BoxResult::Ok(
+                store
+                    .task(&TaskId::parse(&format!("t{n}"))?)
+                    .await?
+                    .ok_or("task")?
+                    .number,
+            )
+        }
+    };
+    let breaker = number(3).await?;
+    // #3's merge made the revision whose after-merge gate is red, and its session was told.
+    let red = red_gate(&f, "tests::broken", Some("t3")).await?;
+    let routes = app
+        .config
+        .data_dir
+        .join(yulius_app::stop_routing::ROUTES_FILE);
+    std::fs::write(
+        &routes,
+        json!({"s1": {"told": {breaker.to_string(): red}}}).to_string(),
+    )?;
+    for (n, worktree) in (1u32..).zip(&worktrees) {
+        f.record_passed(&app, n, &git(worktree, &["rev-parse", "HEAD"])?)
+            .await?;
+    }
+    for n in [1u32, 2] {
+        let held = deliver(&f, n, &worktrees[n as usize - 1], json!({})).await?;
+        assert_eq!(
+            (&held["merged"], &held["armed"]),
+            (&json!(false), &json!(true)),
+            "{held}"
+        );
+    }
+    // Nobody is asked anything: no task's request, no request of the stop's routing, and no
+    // request of the armed-merge stall in the audit log.
+    let quiet = |when: &'static str| {
+        let (store, app, sandbox) = (&f.h.store, &f.h.app, &f.sandbox);
+        async move {
+            for n in 1u32..=3 {
+                let id = TaskId::parse(&format!("t{n}"))?;
+                let task = store.task(&id).await?.ok_or("task")?;
+                let shown = app.task_summary(&task).await?;
+                assert!(
+                    shown.needs_you.is_none() && shown.needs_you_notice.is_none(),
+                    "{when}, task t{n}: {shown:?}"
+                );
+                let stalls = yulius_app::ports::store::AuditStore::audit_details(
+                    app.deps.store.as_ref(),
+                    id.as_str(),
+                    "task.needs_you.armed_stalled",
+                    5,
+                )
+                .await?;
+                assert!(stalls.is_empty(), "{when}, task t{n}: {stalls:?}");
+            }
+            let asked = app
+                .deps
+                .store
+                .notices_by_prefix(Some(sandbox), "merge-stop:", app.now())
+                .await?;
+            assert!(asked.is_empty(), "{when}: {asked:?}");
+            BoxResult::Ok(())
+        }
+    };
+    // Two hours of red gate: the watch, the merge pass and the staging tick go round.
+    let bounds = yulius_app::pr_watch::WatchBounds::default();
+    for _ in 0..12 {
+        f.h.clock.0.fetch_add(10 * 60_000, Ordering::SeqCst);
+        app.watch_prs(&bounds).await;
+        app.merge_armed(&f.sandbox).await;
+        assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0, "told already");
+        quiet("while the gate is red").await?;
+    }
+    assert!(f.merges().is_empty(), "{:?}", f.merges());
+    for n in [1u32, 2] {
+        let task = f.h.store.task(&TaskId::parse(&format!("t{n}"))?).await?;
+        let shown = app.task_summary(&task.ok_or("task")?).await?;
+        assert_eq!(
+            shown.gate_wait.map(|wait| wait.tasks),
+            Some(vec![breaker]),
+            "task t{n} waits for the repair by the breaker"
+        );
+    }
+    // The repair: the breaker's own pull request merges through the stopped queue.
+    let repair = deliver(&f, 3, &worktrees[2], json!({})).await?;
+    assert_eq!(repair["merged"], true, "{repair}");
+    // The merged revision's own full suite passes: the gate is green, and both merge by
+    // themselves, in the order they were armed.
+    f.decide_until(&app, || async {
+        later(&f);
+        app.ci_sync_sandbox(&sandbox).await?;
+        f.settle(&app).await?;
+        app.watch_prs(&bounds).await;
+        app.tell_gate_repairs(&sandbox).await?;
+        quiet("after the repair").await?;
+        Ok(f.merged(&app, 1).await? && f.merged(&app, 2).await?)
+    })
+    .await?;
+    assert_eq!(
+        f.merges(),
+        [
+            "merge_pull #3 squash",
+            "merge_pull #1 squash",
+            "merge_pull #2 squash"
+        ]
+    );
+    assert!(app.merge_stop(&sandbox).await.is_none(), "green again");
+    assert_eq!(std::fs::read_to_string(&routes)?, "{}", "nothing is routed");
+    quiet("at the end").await?;
+    Ok(())
+}
+
 /// SPEC-676 RGS-004, RGS-005, RGS-006: while the queue is stopped, `delivery_merge` of a green
 /// head arms it and says why; one marked `repairs_gate` merges at once; the held one, behind
 /// now, joins no candidate, and the breaker's own pull request forms one alone and merges.
