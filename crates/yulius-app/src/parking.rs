@@ -545,7 +545,7 @@ pub(crate) async fn audit_parked(app: &App, task: &TaskRecord) {
 }
 
 /// What a queued task waits for (SPEC-512 PRK-007, SPEC-689 QWT-003), never empty: a supertask's
-/// `hold` ([`crate::supertask::hold_reason`]), an update, a free session while `in_use` of
+/// `hold` (`supertask::hold_reason`), an update, a free session while `in_use` of
 /// `limit` are taken, or nothing: it starts at the queue's next pass.
 #[must_use]
 pub fn queue_reason(update: bool, hold: Option<String>, in_use: u32, limit: u32) -> String {
