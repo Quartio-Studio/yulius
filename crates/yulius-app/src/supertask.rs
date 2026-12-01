@@ -4,14 +4,16 @@
 //! The rule is applied where every run starts ([`App::start_run`]): a task it holds stays (or
 //! becomes) `queued`, and the queue offers it a slot again on its next pass. Live runs are never
 //! touched. A supertask is **pending** from the moment it waits to start until it is Done or its
-//! run ended; a task is **working** while it has a live run and is not Done (SES-101).
+//! run ended; a task is **working** while its live run works ([`WorkFacts::works`], SPEC-689
+//! QWT-001): a session whose turn ended and that only waits for a person stops holding a
+//! supertask after the grace period, whether or not Yulius could park it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use yulius_domain::ids::TaskId;
-use yulius_domain::task::TaskStatus;
+use yulius_domain::task::{Activity, TaskStatus};
 
 use crate::context::App;
 use crate::error::AppResult;
@@ -69,12 +71,180 @@ fn waits_or_runs(status: TaskStatus) -> bool {
     )
 }
 
-/// The holders last seen per held task, so a task is published when what it waits for changes
-/// (SUP-006) and not on every pass of the queue (bounded by the queued tasks); and the queue's
-/// single flight: one pass at a time, and one more when asked during it.
+/// What decides whether a live run of the project still works, so a supertask waits for it
+/// (SPEC-689 QWT-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorkFacts {
+    /// Its task's status.
+    pub status: TaskStatus,
+    /// Its agent's activity.
+    pub activity: Option<Activity>,
+    /// How long its status and activity have been what they are, in milliseconds.
+    pub quiet_ms: i64,
+    /// How long ago a person last typed into it, in milliseconds; `None`: nobody did.
+    pub typed_ms: Option<i64>,
+    /// Something of it goes on by itself: a turn, a background shell, subagent or workflow, a
+    /// `yulius wait`, an armed merge or pull request news still due.
+    pub goes_on: bool,
+    /// The grace period, in milliseconds.
+    pub grace_ms: u64,
+}
+
+impl WorkFacts {
+    /// Whether the run works. Anything but an ended turn does (a start, a move to another
+    /// subscription, a stop, a pause for capacity, a turn, a question in the terminal), and so
+    /// does an ended turn that left something going on. A session whose turn ended and in which
+    /// nothing goes on waits for a person: it works for the grace period (its person may answer
+    /// in a minute, and a keystroke says they are there), and no longer after it.
+    #[must_use]
+    pub(crate) fn works(&self) -> bool {
+        if self.status != TaskStatus::Running
+            || !self.activity.is_some_and(Activity::is_idle)
+            || self.goes_on
+        {
+            return true;
+        }
+        let grace = i64::try_from(self.grace_ms).unwrap_or(i64::MAX);
+        self.quiet_ms < grace || self.typed_ms.is_some_and(|typed| typed < grace)
+    }
+}
+
+/// What a task that holds another is doing, in Yulius's words (SPEC-689 QWT-003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HolderState {
+    /// A turn runs, or its ended turn left something going on.
+    Working,
+    /// Its session starts.
+    Starting,
+    /// Its session is being stopped.
+    Stopping,
+    /// Its session moves to another subscription.
+    Moving,
+    /// Paused: no subscription has capacity.
+    WaitsCapacity,
+    /// Its turn ended, or it asks in its terminal: it waits for its person, by login.
+    WaitsPerson(String),
+    /// A person paused it.
+    Paused,
+    /// Queued with nothing to wait for but a session.
+    WaitsSession,
+    /// A queued supertask that waits for these tasks itself.
+    WaitsFor(Vec<u32>),
+}
+
+/// A task that keeps another from starting, and what it is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Holder {
+    /// Its number.
+    pub number: u32,
+    /// What it is doing.
+    pub state: HolderState,
+}
+
+impl Holder {
+    /// "#7 is working".
+    fn says(&self) -> String {
+        let n = self.number;
+        match &self.state {
+            HolderState::Working => format!("#{n} is working"),
+            HolderState::Starting => format!("#{n} is starting"),
+            HolderState::Stopping => format!("#{n} is being stopped"),
+            HolderState::Moving => format!("#{n} is moving to another subscription"),
+            HolderState::WaitsCapacity => {
+                format!("#{n} waits for a subscription with capacity")
+            }
+            HolderState::WaitsPerson(login) => format!("#{n} waits for its person, @{login}"),
+            HolderState::Paused => format!("#{n} is paused by a person"),
+            HolderState::WaitsSession => format!("#{n} waits for a free session"),
+            HolderState::WaitsFor(numbers) => {
+                format!("#{n} itself waits for {}", numbers_text(numbers))
+            }
+        }
+    }
+}
+
+/// Holders spelled out in a reason; the rest are counted.
+const HOLDERS_SAID: usize = 4;
+
+/// "#3", "#3 and #5", "#3, #5 and #8"; past four, "#3, #5, #8 and 2 more" (as the web's list).
+fn numbers_text(list: &[u32]) -> String {
+    let said = if list.len() > HOLDERS_SAID {
+        HOLDERS_SAID - 1
+    } else {
+        list.len()
+    };
+    let named: Vec<String> = list.iter().take(said).map(|n| format!("#{n}")).collect();
+    let rest = list.len() - named.len();
+    match (named.split_last(), rest) {
+        (None, _) => String::new(),
+        (Some(_), rest) if rest > 0 => format!("{} and {rest} more", named.join(", ")),
+        (Some((last, [])), _) => last.clone(),
+        (Some((last, first)), _) => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// Why a queued task waits because of supertasks, with what clears it (SPEC-689 QWT-003): for a
+/// `supertask` the working tasks and earlier supertasks it waits for, for another task the
+/// pending supertasks; `None` when nothing holds it. `grace_ms` is the grace period of QWT-001.
+/// Yulius's own words only: tasks are named by number, their people by login.
+#[must_use]
+pub(crate) fn hold_reason(supertask: bool, holders: &[Holder], grace_ms: u64) -> Option<String> {
+    if holders.is_empty() {
+        return None;
+    }
+    let numbers: Vec<u32> = holders.iter().map(|holder| holder.number).collect();
+    let named = numbers_text(&numbers);
+    let one = holders.len() == 1;
+    let mut states: Vec<String> = holders
+        .iter()
+        .take(if holders.len() > HOLDERS_SAID {
+            HOLDERS_SAID - 1
+        } else {
+            holders.len()
+        })
+        .map(Holder::says)
+        .collect();
+    if holders.len() > states.len() {
+        states.push(format!("{} more hold it too", holders.len() - states.len()));
+    }
+    let states = states.join("; ");
+    Some(if supertask {
+        let mut reason = format!(
+            "Supertask: it starts once {named} {}, then runs alone. {states}.",
+            if one { "finishes" } else { "finish" }
+        );
+        // The one holder that ends by itself without anyone acting (QWT-001).
+        if holders
+            .iter()
+            .any(|holder| matches!(holder.state, HolderState::WaitsPerson(_)))
+        {
+            reason.push_str(&format!(
+                " A task that only waits for its person stops holding it {} min after its \
+                 turn ended.",
+                grace_ms / 60_000
+            ));
+        }
+        reason
+    } else if one {
+        format!(
+            "Queued after supertask {named}, which runs alone in this project. {states}. It \
+             starts when {named} is done, stopped or closed."
+        )
+    } else {
+        format!(
+            "Queued after supertasks {named}, which run alone in this project, one after the \
+             other. {states}. It starts when they are done, stopped or closed."
+        )
+    })
+}
+
+/// The hold last told per held task (its reason, [`hold_reason`]), so a task is published when
+/// what it waits for, or what that is doing, changes (SUP-006, SPEC-689 QWT-003) and not on every
+/// pass of the queue (bounded by the queued tasks); and the queue's single flight: one pass at a
+/// time, and one more when asked during it.
 #[derive(Default)]
 pub(crate) struct Holds {
-    last: Mutex<HashMap<TaskId, Vec<u32>>>,
+    last: Mutex<HashMap<TaskId, String>>,
     draining: AtomicBool,
     again: AtomicBool,
     capacity_held: AtomicBool,
@@ -119,19 +289,20 @@ impl Holds {
             .retain(|task, _| queued.contains(task));
     }
 
-    /// Records `holders` for `task`; true when they differ from the last ones.
-    fn record(&self, task: &TaskId, holders: &[u32]) -> bool {
+    /// Records the `hold` told for `task` (`None`: nothing holds it); true when it differs from
+    /// the last one.
+    fn record(&self, task: &TaskId, hold: Option<&str>) -> bool {
         let mut map = self
             .last
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if holders.is_empty() {
+        let Some(hold) = hold else {
             return map.remove(task).is_some();
-        }
-        if map.get(task).is_some_and(|last| last == holders) {
+        };
+        if map.get(task).is_some_and(|last| last == hold) {
             return false;
         }
-        map.insert(task.clone(), holders.to_vec());
+        map.insert(task.clone(), hold.to_owned());
         true
     }
 }
@@ -183,11 +354,71 @@ impl App {
             others.push(Member {
                 number: other.number,
                 supertask: other.supertask,
+                // A supertask's own hold lasts until it is Done or ended (QWT-002).
                 pending: pending && !done,
-                working: working && !done,
+                // A session that only waits for a person is no work to wait for (QWT-001).
+                working: working && !done && self.work_facts(other).await.works(),
             });
         }
         Ok(holders(task.number, task.supertask, &others))
+    }
+
+    /// The grace period after which a session that waits for a person no longer holds a
+    /// supertask (SPEC-689 QWT-001): parking's, and its default when parking is off, because a
+    /// hold must still end.
+    pub(crate) fn hold_grace_ms(&self) -> u64 {
+        match self.config.park_after_ms {
+            0 => crate::parking::DEFAULT_PARK_AFTER_MS,
+            grace => grace,
+        }
+    }
+
+    /// [`WorkFacts`] of `task`'s live run as stored and as this server sees its session now.
+    /// What is not known reads as work: an unread clock is no quiet time.
+    pub(crate) async fn work_facts(&self, task: &TaskRecord) -> WorkFacts {
+        let now = self.now().0;
+        let grace_ms = self.hold_grace_ms();
+        let quiet_ms = match self.deps.store.task_times(&task.id).await {
+            Ok(Some(times)) => now.saturating_sub(times.state_at.0),
+            _ => 0,
+        };
+        let runtime = self.existing_runtime(&task.id);
+        let typed_ms = runtime
+            .as_ref()
+            .map(|runtime| runtime.typed_at_ms.load(Ordering::SeqCst))
+            .filter(|typed| *typed > 0)
+            .map(|typed| now.saturating_sub(typed));
+        let facts = WorkFacts {
+            status: task.status,
+            activity: task.activity,
+            quiet_ms,
+            typed_ms,
+            goes_on: false,
+            grace_ms,
+        };
+        // Whatever it left going on is asked only of a session the clock would let go.
+        if facts.works() {
+            return facts;
+        }
+        WorkFacts {
+            goes_on: self.goes_on(task).await,
+            ..facts
+        }
+    }
+
+    /// Whether something of `task`'s session goes on by itself after its turn ended: a turn this
+    /// server knows of, a background shell, subagent or dynamic workflow, a `yulius wait`, an
+    /// armed merge, a staging outcome or pull request news its agent is still to be told.
+    async fn goes_on(&self, task: &TaskRecord) -> bool {
+        self.background_shells_of(&task.id)
+            .is_some_and(|shells| shells > 0)
+            || self.existing_runtime(&task.id).is_some_and(|runtime| {
+                runtime.turn_in_progress()
+                    || !runtime.with_workflows(|workflows| workflows.runs().is_empty())
+            })
+            || self.agent_waits_on_yulius(&task.id)
+            || self.delivery_will_wake_task(&task.id).await
+            || self.pr_news_due(task).await
     }
 
     /// Whether a supertask keeps `task` from starting a run now (SUP-002, SUP-003). A queued
@@ -210,11 +441,75 @@ impl App {
         task: &TaskRecord,
         project: &[TaskRecord],
     ) -> AppResult<bool> {
-        let holders = self.supertask_holders_among(task, project).await?;
-        if self.supertask_holds.record(&task.id, &holders) && task.status == TaskStatus::Queued {
+        let holders = self.supertask_holds_among(task, project).await?;
+        let told = hold_reason(task.supertask, &holders, self.hold_grace_ms());
+        if self.supertask_holds.record(&task.id, told.as_deref())
+            && task.status == TaskStatus::Queued
+        {
             self.publish_task(&task.id).await;
         }
         Ok(!holders.is_empty())
+    }
+
+    /// The tasks that keep `task` from starting a run now, each with what it is doing
+    /// (SPEC-689 QWT-003).
+    ///
+    /// # Errors
+    /// Store failures.
+    pub(crate) async fn supertask_holds(&self, task: &TaskRecord) -> AppResult<Vec<Holder>> {
+        let project = self.deps.store.tasks(&task.sandbox_id, false).await?;
+        self.supertask_holds_among(task, &project).await
+    }
+
+    /// [`Self::supertask_holds`] among `project`, the project's unarchived tasks as the caller
+    /// read them.
+    ///
+    /// # Errors
+    /// Store failures.
+    pub(crate) async fn supertask_holds_among(
+        &self,
+        task: &TaskRecord,
+        project: &[TaskRecord],
+    ) -> AppResult<Vec<Holder>> {
+        let numbers = self.supertask_holders_among(task, project).await?;
+        let mut holders = Vec::with_capacity(numbers.len());
+        for number in numbers {
+            let Some(other) = project.iter().find(|other| other.number == number) else {
+                continue;
+            };
+            holders.push(Holder {
+                number,
+                state: self.hold_state(other, project).await,
+            });
+        }
+        Ok(holders)
+    }
+
+    /// What `holder`, a task that keeps another from starting, is doing now.
+    async fn hold_state(&self, holder: &TaskRecord, project: &[TaskRecord]) -> HolderState {
+        match holder.status {
+            TaskStatus::Starting => HolderState::Starting,
+            TaskStatus::Stopping => HolderState::Stopping,
+            TaskStatus::Switching => HolderState::Moving,
+            TaskStatus::WaitingCapacity => HolderState::WaitsCapacity,
+            // A queued supertask: what it waits for itself, else only a session.
+            TaskStatus::Queued => {
+                match Box::pin(self.supertask_holders_among(holder, project)).await {
+                    Ok(own) if !own.is_empty() => HolderState::WaitsFor(own),
+                    _ => HolderState::WaitsSession,
+                }
+            }
+            _ if self.is_paused_by_person(&holder.id).await => HolderState::Paused,
+            _ => match holder.activity {
+                Some(activity) if activity.is_idle() && !self.goes_on(holder).await => {
+                    HolderState::WaitsPerson(self.login_of(&holder.owner).await)
+                }
+                Some(Activity::NeedsAttention) => {
+                    HolderState::WaitsPerson(self.login_of(&holder.owner).await)
+                }
+                _ => HolderState::Working,
+            },
+        }
     }
 }
 
@@ -266,6 +561,96 @@ mod tests {
         ];
         assert!(holders(3, true, &others).is_empty());
         assert!(holders(3, false, &others).is_empty());
+    }
+
+    fn idle() -> WorkFacts {
+        WorkFacts {
+            status: TaskStatus::Running,
+            activity: Some(Activity::Waiting),
+            quiet_ms: 1_800_000,
+            typed_ms: None,
+            goes_on: false,
+            grace_ms: 1_800_000,
+        }
+    }
+
+    /// SPEC-689 QWT-001: a session whose turn ended, in which nothing goes on by itself, is no
+    /// work to wait for once the grace period is over, whatever keeps Yulius from parking it.
+    #[test]
+    fn a_session_that_waits_for_a_person_stops_working_after_the_grace_period() {
+        assert!(!idle().works());
+        let done = WorkFacts {
+            activity: Some(Activity::Done),
+            ..idle()
+        };
+        assert!(!done.works());
+        let just_ended = WorkFacts {
+            quiet_ms: 1_799_999,
+            ..idle()
+        };
+        assert!(just_ended.works(), "its person may answer in a minute");
+        let typing = WorkFacts {
+            typed_ms: Some(60_000),
+            ..idle()
+        };
+        assert!(typing.works(), "a keystroke says its person is there");
+        let typed_long_ago = WorkFacts {
+            typed_ms: Some(1_800_000),
+            ..idle()
+        };
+        assert!(!typed_long_ago.works(), "a draft left in the box waits too");
+        let never = WorkFacts {
+            grace_ms: u64::MAX,
+            quiet_ms: i64::MAX - 1,
+            ..idle()
+        };
+        assert!(never.works(), "a grace period past the clock's range");
+    }
+
+    /// QWT-001: what works holds a supertask however long it lasts.
+    #[test]
+    fn what_goes_on_works_however_long_it_lasts() {
+        let long = WorkFacts {
+            quiet_ms: i64::MAX,
+            ..idle()
+        };
+        assert!(!long.works());
+        for works in [
+            WorkFacts {
+                goes_on: true,
+                ..long
+            },
+            WorkFacts {
+                activity: Some(Activity::Working),
+                ..long
+            },
+            WorkFacts {
+                activity: Some(Activity::NeedsAttention),
+                ..long
+            },
+            WorkFacts {
+                activity: None,
+                ..long
+            },
+            WorkFacts {
+                status: TaskStatus::Starting,
+                ..long
+            },
+            WorkFacts {
+                status: TaskStatus::Switching,
+                ..long
+            },
+            WorkFacts {
+                status: TaskStatus::Stopping,
+                ..long
+            },
+            WorkFacts {
+                status: TaskStatus::WaitingCapacity,
+                ..long
+            },
+        ] {
+            assert!(works.works(), "{works:?}");
+        }
     }
 
     fn id(text: &str) -> TaskId {
@@ -325,11 +710,119 @@ mod tests {
     fn holds_report_changes_only() {
         let holds = Holds::default();
         let a = id("t-a");
-        assert!(holds.record(&a, &[1]));
-        assert!(!holds.record(&a, &[1]));
-        assert!(holds.record(&a, &[1, 2]));
-        assert!(holds.record(&a, &[]));
-        assert!(!holds.record(&a, &[]));
+        assert!(holds.record(&a, Some("after #1, working")));
+        assert!(!holds.record(&a, Some("after #1, working")));
+        // The same holder doing something else is a change too (SPEC-689 QWT-003).
+        assert!(holds.record(&a, Some("after #1, waits for its person")));
+        assert!(holds.record(&a, Some("after #1 and #2")));
+        assert!(holds.record(&a, None));
+        assert!(!holds.record(&a, None));
+    }
+
+    fn holder(number: u32, state: HolderState) -> Holder {
+        Holder { number, state }
+    }
+
+    /// SPEC-689 QWT-003 (AC-4): the sentence of a task held by supertasks names each with what
+    /// it is doing and says what clears the wait.
+    #[test]
+    fn a_task_held_by_supertasks_says_what_they_do_and_what_clears_it() {
+        assert_eq!(hold_reason(false, &[], 1_800_000), None);
+        assert_eq!(hold_reason(true, &[], 1_800_000), None);
+        assert_eq!(
+            hold_reason(false, &[holder(7, HolderState::Working)], 1_800_000).as_deref(),
+            Some(
+                "Queued after supertask #7, which runs alone in this project. #7 is working. It \
+                 starts when #7 is done, stopped or closed."
+            )
+        );
+        assert_eq!(
+            hold_reason(
+                false,
+                &[
+                    holder(7, HolderState::WaitsPerson("carol".into())),
+                    holder(9, HolderState::WaitsFor(vec![3, 7])),
+                ],
+                1_800_000
+            )
+            .as_deref(),
+            Some(
+                "Queued after supertasks #7 and #9, which run alone in this project, one after \
+                 the other. #7 waits for its person, @carol; #9 itself waits for #3 and #7. It \
+                 starts when they are done, stopped or closed."
+            )
+        );
+    }
+
+    /// QWT-003 (AC-4): a supertask's sentence names the tasks it waits for, and says when one
+    /// that only waits for its person stops holding it.
+    #[test]
+    fn a_held_supertask_says_what_it_waits_for() {
+        assert_eq!(
+            hold_reason(true, &[holder(3, HolderState::Working)], 1_800_000).as_deref(),
+            Some("Supertask: it starts once #3 finishes, then runs alone. #3 is working.")
+        );
+        assert_eq!(
+            hold_reason(
+                true,
+                &[
+                    holder(3, HolderState::WaitsCapacity),
+                    holder(5, HolderState::WaitsPerson("bob".into())),
+                ],
+                600_000
+            )
+            .as_deref(),
+            Some(
+                "Supertask: it starts once #3 and #5 finish, then runs alone. #3 waits for a \
+                 subscription with capacity; #5 waits for its person, @bob. A task that only \
+                 waits for its person stops holding it 10 min after its turn ended."
+            )
+        );
+    }
+
+    /// QWT-003 (AC-4): every state has its words, and past four holders the rest are counted.
+    #[test]
+    fn holders_are_spelled_out_up_to_four() {
+        let said: Vec<String> = [
+            HolderState::Working,
+            HolderState::Starting,
+            HolderState::Stopping,
+            HolderState::Moving,
+            HolderState::WaitsCapacity,
+            HolderState::WaitsPerson("carol".into()),
+            HolderState::Paused,
+            HolderState::WaitsSession,
+            HolderState::WaitsFor(vec![1, 2, 3, 4, 5]),
+        ]
+        .into_iter()
+        .map(|state| holder(7, state).says())
+        .collect();
+        assert_eq!(
+            said,
+            [
+                "#7 is working",
+                "#7 is starting",
+                "#7 is being stopped",
+                "#7 is moving to another subscription",
+                "#7 waits for a subscription with capacity",
+                "#7 waits for its person, @carol",
+                "#7 is paused by a person",
+                "#7 waits for a free session",
+                "#7 itself waits for #1, #2, #3 and 2 more",
+            ]
+        );
+        assert_eq!(numbers_text(&[]), "");
+        assert_eq!(numbers_text(&[3]), "#3");
+        assert_eq!(numbers_text(&[3, 5]), "#3 and #5");
+        assert_eq!(numbers_text(&[3, 5, 8, 9]), "#3, #5, #8 and #9");
+        let six: Vec<Holder> = (1..=6).map(|n| holder(n, HolderState::Working)).collect();
+        assert_eq!(
+            hold_reason(true, &six, 1_800_000).as_deref(),
+            Some(
+                "Supertask: it starts once #1, #2, #3 and 3 more finish, then runs alone. #1 is \
+                 working; #2 is working; #3 is working; 3 more hold it too."
+            )
+        );
     }
 
     #[test]

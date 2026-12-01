@@ -216,15 +216,17 @@ impl App {
             tracing::warn!(error = %err, task = %task.id, "harness draw not read");
             false
         });
-        let held_by = if task.status == TaskStatus::Queued {
+        // What keeps a queued task from starting, each with what it is doing (SPEC-689 QWT-003).
+        let holders = if task.status == TaskStatus::Queued {
             match project {
-                Some(project) => self.supertask_holders_among(task, project).await,
-                None => self.supertask_holders(task).await,
+                Some(project) => self.supertask_holds_among(task, project).await,
+                None => self.supertask_holds(task).await,
             }
             .unwrap_or_default()
         } else {
             Vec::new()
         };
+        let held_by: Vec<u32> = holders.iter().map(|holder| holder.number).collect();
         let idle_run = matches!(task.status, TaskStatus::Running | TaskStatus::Parked)
             && task.activity.is_some_and(Activity::is_idle);
         let owned_requested;
@@ -319,7 +321,7 @@ impl App {
             auto: self.auto_choice_view(&task.id).await,
             supertask: task.supertask,
             start_at: self.prepared_start_at(task).await.map(rfc3339),
-            queue_reason: self.queue_reason_of(task, &held_by).await,
+            queue_reason: self.queue_reason_of(task, &holders).await,
             held_by,
             background_shells: (task.status == TaskStatus::Running
                 && task.activity.is_some_and(Activity::is_idle))
