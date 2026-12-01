@@ -135,10 +135,15 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **GRR-003 A breaker that cannot act asks its person.** When the attributed task is parked,
   closed, stopped, failed, archived or deleted, at once; when it runs but cannot take the
   message (paused by a person, waiting for a person, a draft that stays) or is not running yet,
-  after 10 ticks: one notice of kind Needs you that waits for a decision, for the task's owner
-  (the project's owner when the task is gone), with the failures, the run, the number of
-  waiting merges and what to do (continue the task and tell it to repair first, or start a
-  repair task). It is removed when the breaker is told, is no longer named, or the stop ends.
+  after 10 ticks; and when it was told and its turn ended with no pull request of the repair
+  open (it said the failure is not its change's, or did nothing), 2 ticks after its turn's
+  end: one notice of kind Needs you that waits for a decision, for the task's owner (the
+  project's owner when the task is gone), with the failures, the run, the number of waiting
+  merges and what to do (continue the task and tell it to repair first, start a repair task,
+  or rerun the run when it is not the code). It is removed when the breaker is told or works
+  on the repair again, is no longer named, or the stop ends. A breaker that works on its
+  repair, or whose repair's pull request is open, asks nobody: that pull request is watched
+  like any other.
 - **GRR-004 A gate no task is named for goes to the project's owner once.** When the stop has a
   failure with no attributed task for 10 ticks (attribution may still be narrowing, SPEC-653),
   one such notice goes to the project's owner (the person who added the project; the project's
@@ -184,7 +189,7 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - [x] Slice 1: the pull request watch reads a merge held by the gate; no check-in, stall or Needs you; an open request ends
 - [x] Slice 1: the held task is told once with hands off, and a waiting task is no repair worker
 - [x] Slice 1: the task shows as waiting for the gate repair (summary, tasks_list, merge_queue, web list and page)
-- [ ] Slice 1: documents and the independent review of slice 1, answered
+- [x] Slice 1: documents and the independent review of slice 1, answered
 - [ ] Slice 2: the breaker is told at once, also when its work is finished; no second owner while the queue is stopped
 - [ ] Slice 2: a breaker that cannot act asks its person, an unnamed gate the project's owner, once; both end when the gate is green
 - [ ] Slice 2: the reproduction (a red merge, two armed pull requests, the repair, both merge, no Needs you) and merge_queue's routing
@@ -277,6 +282,12 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **A finished breaker is typed into with `Sender::YuliusAwaited`**, as a finished task's own
   staging outcome is (SPEC-631): the news is about its own merged work. Only a person resumes a
   parked or closed task (SPEC-612 GF-006 stays): those ask their person.
+- **A breaker that took the message is watched, not timed** (review round 2 of slice 1: "an
+  owner that took the assignment and does not repair has no bound"). The owner's rule asks its
+  person only when the task has stopped, ended or cannot act, so a breaker at work is left to
+  work; one whose turn ended without a pull request has stopped, and its person is asked.
+  Rejected: a request after a fixed time of red gate, which would ask while the repair is in
+  review.
 - **Requests to people are keyed notices of kind Needs you that wait for a decision**
   (SPEC-624): one per cause, replaced and removed by key, reaching the bell, Telegram, the
   digest and the Superagent's `notices_list`. A task-level `needs_you` would need a task that
