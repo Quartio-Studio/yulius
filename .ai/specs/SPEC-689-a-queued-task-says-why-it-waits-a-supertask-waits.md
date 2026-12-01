@@ -210,8 +210,8 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
   a pass at once: a supertask would start beside them. Alternatives: no pass of the queue for
   some time after a start (delays every queued task); unknown as work without a bound (a host
   whose probe never answers would hold a supertask for ever, the incident again). Unread lines
-  have their own bound, from the watch's start: bound by the last answered probe (round 1's
-  first version) they held for ever, since probes answer every few seconds.
+  have their own bound, from the watch's start: bound by the last answered probe (the version
+  written after round 1) they held for ever, since probes answer every few seconds.
 - **No "turn in progress" term.** The server starts a turn only together with the activity
   `working`, which is work before anything else is asked; a term for a turn known while the
   activity reads idle had no way to be true and no test.
@@ -246,7 +246,7 @@ review rounds 1 and 2.
   `a_supertask_stops_waiting_…` and `the_hold_ends_after_thirty_minutes_…` failed with
   `held_by` still `[1]`.
 - **Green**: `scripts/cargo nextest run -p yulius -p yulius-app --no-fail-fast` → 4382 passed, 26
-  skipped (the whole integration binary and the app's unit tests). `queue_wait::` has 19 tests,
+  skipped (the whole integration binary and the app's unit tests). `queue_wait::` has 18 tests,
   6 of them with real sessions:
   - the rule: idle past the grace period, everything that works, parking off, a keystroke;
   - what an ended turn left going on: a background shell and an unfinished workflow (real
@@ -259,10 +259,14 @@ review rounds 1 and 2.
     for an earlier supertask; the publish on a holder's change; the tools as records and as text.
 - **Mutation checks by hand**, each restored: round 1, 10 of 10 killed; after review round 1, 17
   of 18 killed, the survivor being the Done session's hold after a restart, whose test depended
-  on whether the first probe had answered; that test now silences the probe. The round for this
-  head (`target/evidence-673/mutants3.py`: the bound for unread lines, the recorded answer and
-  watch start, the Done session and the Done supertask, the workflow, the promise's names, the
-  reattaching) is recorded below once it ended.
+  on whether the first probe had answered; that test now silences the probe. After review round
+  2, 8 of 9 killed (the bound for unread lines, the recorded answer and watch start, the Done
+  session and the Done supertask, the promise's names, the reattaching). The survivor is the
+  workflow term of `GoesOn`: a workflow left running is also in the count of background work
+  Yulius keeps (the probe folds launches in, whether or not it answers), so the term cannot be
+  told apart by a run; it stays, as in the parking rule, and the real-process test shows that a
+  workflow holds. The bound for unread lines was first killed by the unit test only; the real
+  test now makes a look answer after the minute, and kills it too.
 - **Web**: `cd e2e && E2E_TELEMETRY_DISABLED=1 npx e2e run` → 104 files passed, 1 skipped; 1391
   tests passed, 1 skipped. `supertask.e2e.ts` reads the server's sentence on the held task's bar
   and in its row; `parked.e2e.ts` the sentence as `activityLine` and the status detail.
@@ -270,7 +274,10 @@ review rounds 1 and 2.
   --all-features --no-deps` passed (the first push failed the `docs` job on a private rustdoc
   link, fixed in `5708f419d`).
 - **Reviews**: round 1 (head `971929a4f`) and round 2 (head `01c17669b`) asked for changes; their
-  findings and the answers are in the commits `7f2337ad2`, `01c17669b` and `40e23e593`.
+  findings and the answers are in the commits `7f2337ad2`, `01c17669b` and `40e23e593`. Round 3
+  approved head `d40cbf1e3`; its minor (the unread-lines test did not catch the earlier formula
+  by itself) and nits (the watch's start stored before the watch reads as alive, two wordings
+  here) are answered in the commit after it: a test, a reorder of four product lines, this text.
 - **Outside this change**: `brokered_commands::a_restart_loses_a_running_run_and_removes_its_files`
   failed once in a full run ("failed" instead of "lost") and passed 15 of 15 alone: a race of a
   brokered run's own executor, filed as issue #1871.

@@ -420,11 +420,15 @@ fn lines_that_stay_unread_hold_for_a_minute_from_the_watchs_start() -> TestResul
 
     let second = runtime()?;
     second.block_on(async {
-        let (app, _, _host) = gated(&data, port, agent(), clock.clone(), GRACE_MS).await?;
+        let (app, _, host) = gated(&data, port, agent(), clock.clone(), GRACE_MS).await?;
         app.reconcile().await?;
+        let counted = |known: bool| {
+            let (app, idle) = (Arc::clone(&app), idle.clone());
+            async move { shells(&app, &idle).await.is_some() == known }
+        };
         // Its shells are counted within seconds; its lines stay unread.
-        eventually("the session counted", Duration::from_secs(20), || async {
-            shells(&app, &idle).await == Some(0)
+        eventually("the session counted", Duration::from_secs(20), || {
+            counted(true)
         })
         .await?;
         app.drain_queue_now().await;
@@ -434,6 +438,20 @@ fn lines_that_stay_unread_hold_for_a_minute_from_the_watchs_start() -> TestResul
             "its lines were not read: not known for a minute"
         );
         clock.advance(61_000);
+        // A look answers after that minute too: the bound is the watch's start, not the last
+        // answer.
+        host.silence_work_probe(true);
+        eventually("a look without an answer", Duration::from_secs(20), || {
+            counted(false)
+        })
+        .await?;
+        host.silence_work_probe(false);
+        eventually(
+            "an answer after the minute",
+            Duration::from_secs(20),
+            || counted(true),
+        )
+        .await?;
         app.drain_queue_now().await;
         eventually(
             "the supertask to start",
