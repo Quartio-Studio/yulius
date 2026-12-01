@@ -3,7 +3,9 @@
 ## Status
 
 Accepted. Specified in [SPEC-071](../../.ai/specs/SPEC-071-somewhere-here-the-user-should-be-able-t.md)
-(task #67, SPEC-001 TSK-018).
+(task #67, SPEC-001 TSK-018). Refined on 2026-12-01 by
+[SPEC-689](../../.ai/specs/SPEC-689-a-queued-task-says-why-it-waits-a-supertask-waits.md) (task
+#673): what counts as working, and what a held task says.
 
 ## Context
 
@@ -22,7 +24,15 @@ resumed by the capacity loop after a pause before they started. All of them end 
   - any task waits while its project has a **pending** supertask (queued, starting, running and
     not Done, switching, paused for capacity, or stopping until its process is reaped); a
     supertask waits only for one with a lower number;
-  - a supertask also waits while its project has a **working** task (a live run that is not Done).
+  - a supertask also waits while its project has a **working** task: a live run that is not Done
+    and that works. A run works while it starts, moves to another subscription, is stopped or is
+    paused for capacity; while a turn runs or it asks in its terminal; and after its turn ended
+    while something of it goes on by itself (a background shell, subagent or workflow, `yulius
+    wait`, an armed merge, pull request news its agent is still to be told). A session whose turn
+    ended and in which nothing goes on waits for a person: it holds a supertask for the grace
+    period of parking ([ADR-0367](0367-an-idle-session-is-parked-and-resumed-by-a-message.md),
+    `YULIUS_PARK_AFTER_MINUTES`, 30 minutes when parking is off) and no longer, whether or not
+    Yulius can park it (SPEC-689 QWT-001).
   A held task stays, or becomes, `queued`; nothing new in the state machine. Live runs are never
   stopped, paused or refused input. A task paused for capacity before it ran keeps its pause
   (kind, continuation) while held; the queue wakes the resume loop when it may go.
@@ -34,8 +44,10 @@ resumed by the capacity loop after a pause before they started. All of them end 
   is still queued under the launch lock, and a start of a task that already runs does nothing.
 - The scope is the project (sandbox). Other projects keep running; they only share the session
   limit.
-- A queued task's summary carries `held_by` (the numbers it waits for). The queue publishes a
-  held task when that list changes.
+- A queued task's summary carries `held_by` (the numbers it waits for) and `queue_reason`, one
+  sentence from the server that names each holder with what it is doing and what clears the wait;
+  `tasks_list` and `task_get` carry both, and mark a supertask. The queue publishes a held task
+  when that sentence changes (SPEC-689 QWT-003, QWT-004).
 
 ## Alternatives
 
@@ -48,11 +60,21 @@ resumed by the capacity loop after a pause before they started. All of them end 
   starting, so the two would deadlock. It is refused instead.
 - **Deriving the labels in the browser.** That duplicates the rule (Done, working, numbers) in
   JavaScript, which would drift.
+- **Every live run that is not Done holds a supertask** (the rule until 2026-12-01). A session
+  that only waited for a person held the supertask until Yulius parked it, which it never does
+  with an open plan, spec or goal, a draft in the prompt box or a person's pause. One unanswered
+  question then kept a project's whole queue for hours, with free sessions.
+- **Releasing the project when the supertask itself waits for its person.** Tasks would start
+  under a supertask's half-made change without anyone deciding it. Its hold stays; the held
+  tasks say whom it waits for.
 
 ## Consequences
 
-- A supertask can wait as long as a running task that needs a person stays open: that is the
-  intent ("the whole app should not change"), and the label names the tasks it waits for.
+- A supertask waits as long as a task of its project works, and for half an hour after a turn
+  ended. A task that then gets a message works beside the supertask, as a Done task typed into
+  again does: live runs are never held.
+- A supertask that waits for its person holds its project until it is Done, parked or ended.
+  The tasks it holds name it and the person it waits for.
 - The order among a project's supertasks is fixed by task number, so no cycle is possible: the
   earlier one never waits for a later one unless that one is already working.
 - Each start of a task in a project that has supertasks reads the project's tasks and live

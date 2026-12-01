@@ -552,10 +552,19 @@ or the recorded delivery identity. Unfinished work and unreadable checks on a kn
 
 The MCP tools `task_get` and `tasks_list` use the verified parked group and include `parked_pr` when the verifier can identify the PR. A parked row’s `wait_reason` explains a current check failure, pending checks, an unreadable PR, a conflict, a required base update or unfinished local work. A stored owner decision or held prompt supplies its own fields. The `needs_you` scope keeps activity order and applies its limit after filtering. The `archived` scope reads archived tasks.
 
-A `queued` task not held by a supertask carries `queue_reason`, one line: "Waiting for a free
-session: N of M in use", "Waiting for the Yulius update to finish", or "Starting: a session is
-free" (the queue's next pass starts it) (SPEC-512 PRK-007); null otherwise, and in `tasks_list`
-the same as `queue_reason`. A parked task is never listed Working (its pull request's running
+A `queued` task carries `queue_reason`, never empty (SPEC-512 PRK-007, SPEC-689 QWT-003):
+"Waiting for a free session: N of M in use", "Waiting for the Yulius update to finish", "Starting:
+a session is free" (the queue's next pass starts it), or, held by a supertask, a sentence that
+names each holder by number with what it is doing and says what clears the wait: "Queued after
+supertask #7, which runs alone in this project. #7 is working. It starts when #7 is done, stopped
+or closed." A queued supertask says the same of the working tasks it waits for ("Supertask: it
+starts once #3 and #5 finish, then runs alone. …"). A holder's state is one of: is working, is
+starting, is being stopped, is moving to another subscription, waits for a subscription with
+capacity, needs its person (it asks in its terminal), waits for its person (its turn ended), is
+paused by a person, waits for a free session, itself waits for other tasks; people are named by
+login, tasks by number, and no title or request is in it. `queue_reason` is null for a task that
+is not queued. `tasks_list` and `task_get` carry the same `queue_reason`, `held_by` for a hold,
+and `supertask: true` for a supertask; `task_get`'s `waits_for` has the sentence. A parked task is never listed Working (its pull request's running
 checks, a conflict or a CI run that could not run make it Needs you).
 
 How a session's end moves its task (F 2026-10-10, SPEC-002 §6.1): leaving the session (`/exit`,

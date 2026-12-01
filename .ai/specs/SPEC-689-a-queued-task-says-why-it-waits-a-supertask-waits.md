@@ -80,10 +80,12 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
   - a supertask held by working tasks: "Supertask: it starts once #3 and #5 finish, then runs
     alone. #3 is working; #5 waits for a subscription with capacity."
   Each holder is named by number with its state in Yulius's words: working, starting, being
-  stopped, moving to another subscription, waits for a subscription with capacity, waits for
-  its person (with the owner's login), paused by a person, waits for a free session, or what a
-  queued supertask itself waits for. At most four holders are spelled out; the rest are counted.
-  No title, prompt or other text of a task is in it.
+  stopped, moving to another subscription, waits for a subscription with capacity, needs its
+  person (it asks in its terminal), waits for its person (its turn ended; both with the owner's
+  login), paused by a person, waits for a free session, or what a queued supertask itself waits
+  for. A supertask's sentence adds when a holder that only waits for its person stops holding
+  it. At most four holders are spelled out; the rest are counted. No title, prompt or other
+  text of a task is in it. A queue pass publishes a held task when its sentence changed.
 - **QWT-004 The tools say the same.** `tasks_list` and `task_get` of a task's agent, the
   Superagent and the remote MCP carry for a queued task `queue_reason` (QWT-003), `held_by`
   (the numbers, when held) and `waits_for` with that sentence; every task's brief says

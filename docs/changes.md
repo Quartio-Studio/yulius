@@ -4,6 +4,11 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-01
+
+- A project's queued tasks no longer wait for hours behind a session nobody works in. A supertask waited for every live session of its project that was not Done, also one whose turn had ended and that only waited for its person; with an open plan such a session is never parked, so the supertask, and every task queued after it, stood still with free sessions. A session whose turn ended, with nothing going on by itself, now stops holding a supertask after 30 minutes.
+- Every queued task says why it waits, on its page and in `tasks_list` and `task_get` (a task's, the Superagent's, the remote MCP's): the supertask it is queued after, what that task is doing ("is working", "waits for its person, @login", "itself waits for #3") and what clears the wait. A supertask's hold used to show no reason in the tools at all.
+
 ## 2026-11-30
 
 - A session whose reviewer a usage limit cut off, with no Claude subscription able to run its model, is told to start the review again on Opus 5.5 even when that turn's end left a task with nothing open waiting: the note was refused as "the task finished its work" whenever the turn's end came first.
