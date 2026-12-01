@@ -160,6 +160,10 @@ With a merge-first staging target (a dev-stage `[cd.<name>]` with `merge_first =
   repair. While your own armed merge waits for that repair, keep your hands off it: do not
   re-arm it, merge the integration branch into it or push to its branch. Yulius tells you once
   and asks nobody; the merge is made when the gate is green.
+- When Yulius tells you that your merge turned the gate red, repair it first, before any other
+  work and also when your own work is finished: a small pull request of its own, delivered
+  with `repairs_gate: true`. If the failure is not your change's, say so and end your turn:
+  Yulius asks your person. While the queue is stopped, nobody else is assigned that repair.
 - Production is promoted only from the revision staging verified.
 
 A merge deploys nothing by itself. CD (deployment) is its own mechanism, like CI: the project's `[cd.dev]`

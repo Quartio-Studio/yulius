@@ -167,7 +167,9 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   that entry's command, as a placeholder through the egress proxy.
 - A test that fails in the same job on two pull requests within 48 hours is quarantined with a
   flaky-test issue. A red integration branch gets one repair owner, and CI and Status name the
-  failing test and the merge that introduced it.
+  failing test and the merge that introduced it. Where a red gate stops the merge queue, that
+  owner is the task whose merge brought the failure in: it is told at once, also when its work
+  is finished, and its person is asked once when it cannot act.
 - A run has its own page with its stages and jobs; the CI/CD page's Now summary lists what runs.
 - **Vidoc security scan** (optional instance key): agents and the built-in `security` job run
   `yulius security-scan`, which reviews the branch's changes. Open critical or high findings fail

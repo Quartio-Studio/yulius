@@ -113,10 +113,11 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **GHW-006 A waiting task repairs nothing.** While the queue is stopped, a task with an armed
   merge the stop does not let through is no repair worker, whether its own run passed yet or
   not: it is neither assigned the repair nor told who owns it by `tell_gate_repairs`. The
-  watch's notice, once its run passed, is its one message. The task that already owns the
-  repair stays its owner when it arms without the mark. When every worker waits so, the
-  project's people hear that nobody repairs, after the grace of 10 ticks (the notices of
-  SPEC-624 NTC-010).
+  watch's notice, once its run passed, is its one message. (Slice 1 merged with two more
+  sentences here: the task that already owned the repair stayed its owner, and the project's
+  people heard that nobody repairs after 10 ticks. GRR-002 replaces both: while the queue is
+  stopped no working task is assigned the repair at all, and a person is asked by GRR-003 and
+  GRR-004.)
 
 ### The repair goes to whoever can act (slice 2)
 

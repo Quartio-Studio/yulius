@@ -6,6 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-12-01
 
+- While a red after-merge gate stops the merge queue, the task whose merge turned it red is told at once, also when its own work is finished: which tests, which run, which armed pull requests wait, and to repair first in a small pull request of its own. No other working task is assigned that repair, and the project's people get no notice per failing test. A person is asked only when that task cannot act: at once when it is parked, ended or gone, after 10 minutes when it cannot take the message, and 2 minutes after its turn ended with no repair on its way; a failure no task is named for asks the project's owner once after 10 minutes. These requests end by themselves when the gate is green, and the Superagent's `merge_queue` says who was told and who was asked.
 - A task whose armed pull request waits only because the integration branch's after-merge gate is red no longer shows "Needs you" after 20 minutes, and gets no check-in or "stalled" mark for it: it shows "Waiting for the gate repair by #N" (the task the failure is attributed to), its agent is told once to keep its hands off (no re-arming, no merge of the integration branch, no push), and it merges by itself when the gate is green. A request already open for it ends at the watch's next pass. `tasks_list`, `task_get` and `merge_queue` say the same, and a task that waits so is not asked to repair the gate.
 
 ## 2026-11-30
