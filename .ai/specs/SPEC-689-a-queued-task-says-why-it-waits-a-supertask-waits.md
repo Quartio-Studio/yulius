@@ -123,7 +123,7 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
 - [x] A supertask waits for work, not for a session that waits for a person
 - [x] Every queued task's summary says why it waits and names each holder's state
 - [x] tasks_list and task_get carry the reason, the hold and the supertask mark
-- [ ] The task page and the list show the server's reason for a held task
+- [x] The task page and the list show the server's reason for a held task
 - [ ] Documents of slice 1 and its independent review, answered
 - [ ] Start now starts a queued task for its owner or a superadmin and overrides a hold
 - [ ] The Superagent's task_start_now and task_restart follow, and the task page offers Start now
@@ -202,3 +202,36 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
   (ADR-0054 rejected deriving labels in the browser).
 - **The notice is for a wait with no cause, and instance-wide.** A hold with a visible holder is
   told on the task; the administrators hear only of a queue that should move and does not.
+
+## Evidence
+
+Slice 1 (QWT-001 to QWT-005, QWT-008 for it), at the head merged with `dev` (`ea6a70b3b`).
+
+- **The reported state, before any fix** (2026-12-01, code of `e6b87c063`, in-memory instance with
+  the Superagent's tools): a session of another person that waits for them, a supertask of theirs,
+  a task of theirs and one of the asker's. `tasks_list` and `task_get` answered `status: queued`,
+  `shows: queued`, `waits_for: []` and no `queue_reason` for all three; `task_start_now` answered
+  "the task is queued, not waiting in a chain or prepared" for the asker's own task and "Task #2
+  is @carol's and only they steer it: …" for the others: the report's words. The idle session's
+  row read `shows: done` while it held the supertask.
+- **Red, with real sessions and a restart**: `queue_wait::real::
+  a_project_no_longer_stands_behind_a_session_that_waits_for_its_person` on the unfixed code
+  passed its grace-period and restart checks ("a restart changes nothing") and failed with "timed
+  out waiting for the supertask to start" after the clock moved eight hours. The in-memory
+  `a_supertask_stops_waiting_…` and `the_hold_ends_after_thirty_minutes_…` failed with
+  `held_by` still `[1]`.
+- **Green**: `scripts/cargo nextest run -p yulius -p yulius-app --no-fail-fast` → 4370 passed, 26
+  skipped (the whole integration binary and the app's unit tests). `queue_wait::` has 10 tests:
+  the rule (idle past the grace period, everything that works, parking off, a keystroke, a
+  background shell with real processes), the supertask's own hold, the sentences in the summary
+  and the list, the publish on a holder's change, and the tools as records and as text.
+- **Mutation checks by hand** (10, each restored): the rule, the grace period with parking off,
+  background shells, a keystroke, the hold's sentence in the summary, `held_by` in the brief, the
+  supertask mark, the list's text line, the publish on a state change, the supertask's own hold.
+  All killed by a `queue_wait::` or `supertask::tests::` test.
+- **Web**: `cd e2e && E2E_TELEMETRY_DISABLED=1 npx e2e run` → 104 files passed, 1 skipped; 1391
+  tests passed, 1 skipped. `supertask.e2e.ts` reads the server's sentence on the held task's bar
+  and in its row; `parked.e2e.ts` the sentence as `activityLine` and the status detail.
+- `scripts/dev quick` → repository contracts and `cargo fmt --check` passed.
+- Not run here: `scripts/dev ci` as a whole (Yulius CI's) and the Vidoc scan (turned off for this
+  project: disabled, not passed).
