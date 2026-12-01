@@ -596,6 +596,8 @@ function summary(task) {
     pr_stalled: task.status === 'running' ? task.pr_stalled ?? null : null,
     // Other live tasks whose scope claims overlap this one's (SPEC-493 SCO-002).
     overlaps: task.status === 'running' ? (task.overlaps ?? []).map((o) => ({ ...o })) : [],
+    // Its armed merge waits for the repair of the integration branch's red gate (SPEC-688 GHW-004).
+    gate_wait: task.status === 'running' && task.gate_wait ? { ...task.gate_wait } : null,
   };
 }
 

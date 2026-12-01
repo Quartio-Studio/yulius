@@ -406,7 +406,12 @@ quarantined test. The state is read at most every 15 s per project. While it is 
 - the armed-merge pass and `delivery_merge` keep every other merge armed, with a note naming the
   failures;
 - a merge candidate forms only from repairs, and one under test is dissolved (`gate_red`);
-- the repair assignment prefers the task whose merge brought the failure in.
+- the repair assignment prefers the task whose merge brought the failure in;
+- a held merge asks nobody (SPEC-688). The pull request watch reads the hold from the same stop
+  (`PrFacts.gate_hold`): it types one notice per armed head with the failures and "Hands off",
+  counts no armed-merge check-in or "Needs you", no stall and no check-in for it, and ends a
+  request the stall opened before. The task's summary carries `gate_wait` (the tasks the
+  failures are attributed to, the note), and a task that waits so is no repair worker.
 
 A repair is marked with `delivery_merge`'s `repairs_gate`, or its task's merge brought an open
 failure in. The next pass after a green verdict merges as before. The CI tab of the CI/CD page

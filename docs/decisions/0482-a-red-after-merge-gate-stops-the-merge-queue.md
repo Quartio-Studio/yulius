@@ -43,6 +43,17 @@ added one rule: a red after-merge gate stops the merge queue until the branch is
     once a later verdict is green.
   - A candidate under test that holds a pull request that is not a repair is dissolved (why
     `gate_red`). A new candidate forms only from repairs.
+- **A held merge asks nobody**
+  ([SPEC-688](../../.ai/specs/SPEC-688-no-needs-you-for-an-armed-pull-request-h.md), after
+  2026-12-01, when five held tasks each raised a "Needs you" nobody could answer).
+  - The pull request watch reads the hold from the queue's own stop. It types one notice per
+    armed head (the failures, "Hands off": no re-arming, no merge of the integration branch, no
+    push) and counts no armed-merge check-in or "Needs you", no stall and no check-in for it. A
+    request the stall opened before ends.
+  - The task shows that it waits for the gate's repair, with the tasks the failures are
+    attributed to.
+  - A task whose armed merge is held is no repair worker: it is neither assigned the repair nor
+    told who owns it.
 - **A repair merges.** The task marks it with `delivery_merge`'s `repairs_gate: true`, or Yulius
   names its task as the merge owner of an open failure. Both are audited.
 - **The breaker repairs first.**
