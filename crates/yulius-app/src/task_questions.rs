@@ -744,6 +744,14 @@ impl App {
                 .and_then(|r| r.outcome_label())
                 .map(Value::String),
         );
+        // Its armed merge waits only for the repair of the red after-merge gate (SPEC-688
+        // GHW-004): the tasks Yulius attributes the failures to. Nobody is asked.
+        add(
+            "gate_wait",
+            self.pr_gate_hold(&task.id)
+                .filter(|_| task.status == yulius_domain::task::TaskStatus::Running)
+                .map(|hold| json!({"tasks": hold.tasks})),
+        );
         drop(add);
         // Merge any request or held prompt that arrived after `facts` was computed (e.g. after
         // `parked_status`) so `needs_you_notice` and `task_wait_messages` agree with `shows`.

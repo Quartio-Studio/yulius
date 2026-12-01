@@ -157,7 +157,9 @@ With a merge-first staging target (a dev-stage `[cd.<name>]` with `merge_first =
 - Beside merge-first staging, a red after-merge gate stops the merge queue until it is green
   again: armed merges wait in their places. Only the repair merges. Mark yours with
   `delivery_merge`'s `repairs_gate: true`; the task whose merge broke the gate counts as the
-  repair.
+  repair. While your own armed merge waits for that repair, keep your hands off it: do not
+  re-arm it, merge the integration branch into it or push to its branch. Yulius tells you once
+  and asks nobody; the merge is made when the gate is green.
 - Production is promoted only from the revision staging verified.
 
 A merge deploys nothing by itself. CD (deployment) is its own mechanism, like CI: the project's `[cd.dev]`

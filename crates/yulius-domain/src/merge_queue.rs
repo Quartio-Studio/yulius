@@ -198,6 +198,10 @@ pub struct OpenFailure {
     pub merge_task: Option<u32>,
 }
 
+/// The most failures a waiting note or a notice names (SPEC-688): the rest are counted, and the
+/// run has them all.
+pub const NAMED_FAILURES: usize = 5;
+
 /// The merge queue stopped by a red after-merge gate (SPEC-676): only a repair merges until the
 /// integration branch's gate is green again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,11 +256,14 @@ impl MergeStop {
         marked || self.breakers().contains(&number)
     }
 
-    /// The open failures in words: each test, where it first failed and whose merge that was.
+    /// The open failures in words: each test, where it first failed and whose merge that was;
+    /// the first [`NAMED_FAILURES`], then how many more there are.
     #[must_use]
     pub fn failures_text(&self) -> String {
-        self.failures
+        let named = self
+            .failures
             .iter()
+            .take(NAMED_FAILURES)
             .map(|failure| {
                 let origin = failure
                     .merge_task
@@ -265,23 +272,50 @@ impl MergeStop {
                 format!("`{}` (first at {revision}, {origin})", failure.test)
             })
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", ");
+        match self.failures.len().saturating_sub(NAMED_FAILURES) {
+            0 => named,
+            more => format!("{named} and {more} more"),
+        }
     }
 
     /// What a held merge's task is told (RGS-003): why pull request `pr` waits, which failures,
-    /// and what ends the wait.
+    /// what ends the wait, and to keep its hands off meanwhile (SPEC-688 GHW-003).
     #[must_use]
     pub fn waiting_note(&self, pr: u64, integration: &str) -> String {
         format!(
             "Pull request #{pr} waits: the after-merge gate of `{integration}` is red ({}; run \
              {}), and the merge queue merges only its repair until a later revision's gate is \
-             green. The merge stays armed and keeps its place: it merges by itself then. If this \
-             pull request repairs that failure, call `delivery_merge` again with `repairs_gate: \
-             true`.",
+             green. The merge stays armed and keeps its place: it merges by itself then. {}",
             self.failures_text(),
-            self.run
+            self.run,
+            hands_off(integration)
         )
     }
+
+    /// The one notice the pull request watch types into a held merge's session (SPEC-688
+    /// GHW-003): [`Self::waiting_note`] said to the agent whose pull request it is.
+    #[must_use]
+    pub fn held_notice(&self, integration: &str) -> String {
+        format!(
+            "The after-merge gate of `{integration}` is red ({}; run {}), so the merge queue \
+             merges only its repair until a later revision's gate is green. Your merge stays \
+             armed and keeps its place: it merges by itself then, and Yulius tells you. {}",
+            self.failures_text(),
+            self.run,
+            hands_off(integration)
+        )
+    }
+}
+
+/// The words that keep a waiting task's hands off its armed pull request while the gate is red
+/// (SPEC-688 GHW-003), and the one exception: the pull request that repairs the gate.
+fn hands_off(integration: &str) -> String {
+    format!(
+        "Hands off meanwhile: do not re-arm it, merge `{integration}` into it or push to its \
+         branch. Only if this pull request itself repairs that failure, call `delivery_merge` \
+         again with `repairs_gate: true`."
+    )
 }
 
 /// The numbers of `events` (any order) at or after `from` (none: all). Entries before `from`
@@ -677,7 +711,8 @@ mod tests {
         assert!(stop.lets_through(5, true));
     }
 
-    /// SPEC-676 RGS-003: the note says why, which failure, whose, and what ends the wait.
+    /// SPEC-676 RGS-003, SPEC-688 GHW-003: the note says why, which failure, whose, what ends
+    /// the wait and to keep hands off; the watch's notice says the same to the agent.
     #[test]
     fn a_held_merge_is_told_why_it_waits() {
         let stop = MergeStop {
@@ -685,16 +720,55 @@ mod tests {
             run: "ci_9".to_owned(),
         };
         let note = stop.waiting_note(415, "dev");
+        let notice = stop.held_notice("dev");
         for said in [
-            "Pull request #415 waits: the after-merge gate of `dev` is red",
+            "after-merge gate of `dev` is red",
             "`store::writes` (first at 0123456789ab, task #412)",
             "`e2e` (first at 0123456789ab, no task named)",
             "run ci_9",
             "it merges by itself then",
+            "Hands off meanwhile: do not re-arm it, merge `dev` into it or push to its branch.",
+            "Only if this pull request itself repairs that failure",
             "`repairs_gate: true`",
         ] {
             assert!(note.contains(said), "{said}: {note}");
+            assert!(notice.contains(said), "{said}: {notice}");
         }
+        assert!(
+            note.starts_with("Pull request #415 waits: the after-merge gate"),
+            "{note}"
+        );
+        assert!(
+            notice.starts_with("The after-merge gate of `dev` is red")
+                && notice.contains("Your merge stays armed and keeps its place"),
+            "{notice}"
+        );
+    }
+
+    /// SPEC-688 (review round 1): a note and a notice name at most [`NAMED_FAILURES`] failures
+    /// and count the rest, which the run has: a merge that breaks hundreds of tests is not pasted
+    /// whole into every waiting session.
+    #[test]
+    fn a_note_names_five_failures_and_counts_the_rest() {
+        let many = |count: usize| MergeStop {
+            failures: (1..=count)
+                .map(|n| open(&format!("t{n}"), Some(4)))
+                .collect(),
+            run: "ci_9".to_owned(),
+        };
+        let five = many(5).held_notice("dev");
+        assert!(
+            five.contains("`t5` (first at") && !five.contains("more"),
+            "{five}"
+        );
+        for said in [many(8).held_notice("dev"), many(8).waiting_note(7, "dev")] {
+            assert!(
+                said.contains("`t5` (first at 0123456789ab, task #4) and 3 more; run ci_9"),
+                "{said}"
+            );
+            assert!(!said.contains("`t6`"), "{said}");
+        }
+        assert_eq!(NAMED_FAILURES, 5);
     }
 
     #[test]

@@ -66,7 +66,9 @@ impl App {
 
     /// The merge queue of `sandbox` (MRG-002): its armed merges in the order a merge train takes
     /// them (when they were armed), each with its task, owner, head and where it stands, and
-    /// the merge train under test, if any.
+    /// the merge train under test, if any. While a red after-merge gate stops the queue
+    /// (SPEC-676), `stop` says which failures hold it, the run to read and the tasks they are
+    /// attributed to, and each merge it holds has `held_by_gate` (SPEC-688 GHW-004).
     ///
     /// # Errors
     /// `NotFound` without view access; store failures.
@@ -75,7 +77,8 @@ impl App {
         ctx: &AuthContext,
         sandbox: &SandboxId,
     ) -> AppResult<Value> {
-        self.require_for(ctx, sandbox, Action::View).await?;
+        let (record, _) = self.require_for(ctx, sandbox, Action::View).await?;
+        let stop = self.merge_stop(&record).await;
         let tasks = self.deps.store.tasks(sandbox, false).await?;
         let mut armed = Vec::new();
         for task in &tasks {
@@ -104,6 +107,11 @@ impl App {
                     entry[key] = value.clone();
                 }
             }
+            if let Some(stop) = &stop
+                && self.held_by_gate(&record, task, stop).await
+            {
+                entry["held_by_gate"] = json!(true);
+            }
             armed.push(entry);
         }
         armed.sort_by_key(queue_place);
@@ -123,6 +131,23 @@ impl App {
             train
         });
         let mut queue = json!({"armed": armed, "train": train});
+        if let Some(stop) = stop {
+            let integration = crate::delivery::delivery_profile(&record).integration_branch;
+            queue["stop"] = json!({
+                "why": format!(
+                    "The after-merge gate of `{integration}` is red: only its repair merges \
+                     until a later revision's gate is green. Held merges stay armed and merge \
+                     by themselves then; their tasks are asked nothing."
+                ),
+                "failures": stop.failures.iter().map(|failure| json!({
+                    "test": failure.test,
+                    "revision": failure.revision,
+                    "task": failure.merge_task,
+                })).collect::<Vec<_>>(),
+                "run": stop.run,
+                "attributed_to": stop.breakers(),
+            });
+        }
         if let Some(wait) = self.github_wait() {
             queue["github_wait"] = json!(wait);
         }

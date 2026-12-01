@@ -372,6 +372,23 @@ impl CiStore for SqliteStore {
         }).await
     }
 
+    async fn gate_repair_owner(&self, sandbox: &SandboxId) -> AppResult<Option<TaskId>> {
+        let sandbox = sandbox.to_string();
+        self.call(move |c| {
+            let owner: Option<String> = c
+                .query_row(
+                    "SELECT owner_id FROM gate_repairs WHERE sandbox_id = ?1",
+                    [sandbox],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(owner
+                .map(|id| TaskId::parse(&id).map_err(AppError::internal))
+                .transpose()?)
+        })
+        .await
+    }
+
     async fn gate_repair_due(
         &self,
         recipient: &RepairRecipient,

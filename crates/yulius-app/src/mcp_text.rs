@@ -1005,6 +1005,14 @@ fn waits_why(task: &Value) -> Vec<String> {
     if let Some(stage) = text(task, "staging_outcome") {
         parts.push(stage.to_owned());
     }
+    // Its armed merge waits only for the red gate's repair (SPEC-688 GHW-004): nobody's to do.
+    if let Some(tasks) = task.pointer("/gate_wait/tasks").and_then(Value::as_array) {
+        parts.push(format!(
+            "its armed merge waits for the repair of the integration branch's red gate ({}): \
+             nobody is asked, it merges by itself",
+            gate_repairers(tasks)
+        ));
+    }
     if text(task, "shows") == Some("needs_you") {
         parts.push("NEEDS ITS PERSON".to_owned());
         if let Some(reason) = text(task, "wait_reason") {
@@ -1117,6 +1125,21 @@ fn waits_why(task: &Value) -> Vec<String> {
         parts.push(by);
     }
     parts
+}
+
+/// The tasks a red gate's failures are attributed to, as a line names them: `task #450`,
+/// `tasks #3, #7`, or `no task named`.
+pub(crate) fn gate_repairers(tasks: &[Value]) -> String {
+    let numbers: Vec<String> = tasks
+        .iter()
+        .filter_map(Value::as_u64)
+        .map(|number| format!("#{number}"))
+        .collect();
+    match numbers.as_slice() {
+        [] => "no task named".to_owned(),
+        [one] => format!("task {one}"),
+        many => format!("tasks {}", many.join(", ")),
+    }
 }
 
 /// `tasks_list`: one line per task, the caller's own first. Tasks are named by number in every
@@ -2127,6 +2150,9 @@ mod tests {
             task(7, json!({"pause": {"by": "person", "user": {"login": "alice"}, "since": "x", "pending": false}})),
             task(8, json!({"pause": {"by": "update", "user": null, "since": null, "pending": true}})),
             task(9, json!({"subscription": "Team Max", "model": "claude-sonnet-5-5", "effort": "high"})),
+            task(13, json!({"gate_wait": {"tasks": [450]}})),
+            task(14, json!({"gate_wait": {"tasks": [3, 7]}})),
+            task(15, json!({"gate_wait": {"tasks": []}})),
         ]});
         let text = render("tasks_list", &json!({}), &value);
         let line = |number: u64| {
@@ -2169,6 +2195,13 @@ mod tests {
                 9,
                 "· on subscription \"Team Max\" · model claude-sonnet-5-5 · effort high",
             ),
+            // SPEC-688 GHW-004: a merge the red gate holds asks nobody, and says who repairs.
+            (
+                13,
+                "· its armed merge waits for the repair of the integration branch's red gate (task #450): nobody is asked, it merges by itself",
+            ),
+            (14, "red gate (tasks #3, #7): nobody is asked"),
+            (15, "red gate (no task named): nobody is asked"),
         ] {
             assert!(
                 line(number).contains(said),
@@ -2177,6 +2210,7 @@ mod tests {
             );
         }
         assert!(!line(2).contains("NEEDS ITS PERSON"), "{}", line(2));
+        assert!(!line(13).contains("NEEDS ITS PERSON"), "{}", line(13));
     }
 
     /// TOL-004: tasks are one line each, named by number; their ids are left out.

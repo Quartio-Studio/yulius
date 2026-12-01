@@ -237,6 +237,20 @@ pub struct TaskSummary {
     /// claim is released or a task is no longer live. Empty otherwise.
     #[serde(default)]
     pub overlaps: Vec<ClaimOverlap>,
+    /// Its armed, green merge waits only for the repair of the integration branch's red
+    /// after-merge gate (SPEC-688 GHW-004): nobody is asked, and it merges by itself. Null
+    /// otherwise.
+    #[serde(default)]
+    pub gate_wait: Option<GateWait>,
+}
+
+/// A merge held by the red after-merge gate of the integration branch (SPEC-688 GHW-004).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateWait {
+    /// The tasks Yulius attributes the open failures to, by number; empty when it names none.
+    pub tasks: Vec<u32>,
+    /// Why it waits, which failures hold it and what ends the wait, in Yulius's words.
+    pub text: String,
 }
 
 /// Another live task whose claims overlap a task's (SPEC-493 SCO-002).

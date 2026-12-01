@@ -8,6 +8,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 - A project's queued tasks no longer wait for hours behind a session nobody works in. A supertask waited for every live session of its project that was not Done, also one whose turn had ended and that only waited for its person; with an open plan such a session is never parked, so the supertask, and every task queued after it, stood still with free sessions. A session whose turn ended, with nothing going on by itself, now stops holding a supertask after 30 minutes.
 - Every queued task says why it waits, on its page and in `tasks_list` and `task_get` (a task's, the Superagent's, the remote MCP's): the supertask it is queued after, what that task is doing ("is working", "waits for its person, @login", "itself waits for #3") and what clears the wait. A supertask's hold used to show no reason in the tools at all.
+- A task whose armed pull request waits only because the integration branch's after-merge gate is red no longer shows "Needs you" after 20 minutes, and gets no check-in or "stalled" mark for it: it shows "Waiting for the gate repair by #N" (the task the failure is attributed to), its agent is told once to keep its hands off (no re-arming, no merge of the integration branch, no push), and it merges by itself when the gate is green. A request already open for it ends at the watch's next pass. `tasks_list`, `task_get` and `merge_queue` say the same, and a task that waits so is not asked to repair the gate.
 
 ## 2026-11-30
 

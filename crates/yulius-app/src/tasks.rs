@@ -357,6 +357,13 @@ impl App {
             } else {
                 Vec::new()
             },
+            gate_wait: (task.status == TaskStatus::Running)
+                .then(|| self.pr_gate_hold(&task.id))
+                .flatten()
+                .map(|hold| yulius_contracts::api::tasks::GateWait {
+                    tasks: hold.tasks,
+                    text: hold.note,
+                }),
         })
     }
 
