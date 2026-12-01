@@ -191,10 +191,10 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - [x] Slice 1: the held task is told once with hands off, and a waiting task is no repair worker
 - [x] Slice 1: the task shows as waiting for the gate repair (summary, tasks_list, merge_queue, web list and page)
 - [x] Slice 1: documents and the independent review of slice 1, answered
-- [ ] Slice 2: the breaker is told at once, also when its work is finished; no second owner while the queue is stopped
-- [ ] Slice 2: a breaker that cannot act asks its person, an unnamed gate the project's owner, once; both end when the gate is green
-- [ ] Slice 2: the reproduction (a red merge, two armed pull requests, the repair, both merge, no Needs you) and merge_queue's routing
-- [ ] Slice 2: documents and the independent review of slice 2, answered
+- [x] Slice 2: the breaker is told at once, also when its work is finished; no second owner while the queue is stopped
+- [x] Slice 2: a breaker that cannot act asks its person, an unnamed gate the project's owner, once; both end when the gate is green
+- [x] Slice 2: the reproduction (a red merge, two armed pull requests, the repair, both merge, no Needs you) and merge_queue's routing
+- [x] Slice 2: documents and the independent review of slice 2, answered
 - [ ] Slice 3: the check that never fired reproduced (tests, and the real Claude Code on a resumed session)
 - [ ] Slice 3: a due check is typed at a closed turn of the running process; background work is bounded; the watch is kept alive
 - [ ] Slice 3: superagent_checks shows missed runs and why; an overdue check is told once
@@ -362,3 +362,49 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   - `cd e2e && npx e2e run tests/task-done.e2e.ts`: 34 passed (the web files are unchanged
     since).
 - The security scan (Vidoc) is turned off for this project: not run, and not counted as passed.
+
+### Slice 2 (the repair goes to whoever can act)
+
+- Tests added, and what each proves:
+  - `parking::the_task_that_turned_the_gate_red_is_told_at_once_although_it_finished` (AC-4;
+    GRR-001 to GRR-003, GRR-005), real PTY sessions: the breaker, whose own work is finished,
+    gets its message at the first tick (its test, the run, `repairs_gate: true`), and once; two
+    working tasks are assigned nothing. Its turn ends with no pull request of the repair: its
+    owner is asked at the second tick, once. An open pull request of the repair takes the
+    request away. A passed rerun ends the stop, and nothing stays routed.
+  - `staging::a_stopped_queue_asks_the_person_who_can_act_once` (AC-5; GRR-002 to GRR-006): no
+    notice per failing test under a stop; an ended breaker's owner is asked at once and once; a
+    breaker with no session, and a failure no task is named for, after ten ticks (the
+    project's owner for the second); `merge_queue`'s `stop.routing` names who is asked; all of
+    it is gone at the first tick after the gate passed.
+  - `merge_train::a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you` (AC-6):
+    the reproduction. A merge turned the gate red, two armed pull requests wait for two hours
+    of watch, merge pass and staging tick, the breaker's repair merges through the stopped
+    queue, the gate passes and both merge in the order they were armed. No task shows "Needs
+    you", the audit log has no stall request and the routing asked nobody, at every round.
+  - `antigravity_armed_merge::a_merge_the_red_gate_holds_is_told_once_in_its_live_session`
+    now proves the slice 2 rules for a held task: no assignment under a stop, the request for
+    the unnamed failure at the tenth tick, gone when the gate is green.
+    `…::the_repairs_owner_stays_its_owner_when_it_arms_unmarked` went with the rule it proved
+    (GRR-002).
+  - Five `staging` tests of the per-test notices (SPEC-624 NTC-010) now run on a project with
+    `stop_on_red_gate = false`, where those notices still apply.
+  - `merge_queue::tests::the_breaker_is_told_what_it_broke_and_who_waits`,
+    `merge_queue::tests::a_person_is_asked_with_the_failures_and_what_to_do`, and
+    `pr_watch::tests::a_hold_whose_notice_was_refused_restarts_the_clocks_at_its_end` (review
+    round 2 of slice 1, its first nit; its second, the own run read twice, is one read now).
+- Mutation checks by hand, each restored; all twelve mutants fail the named test:
+  - a finished breaker typed into as a plain machine notice, the told key not kept, a told
+    breaker that stopped never asked about, an open pull request of the repair still asking, a
+    working task still assigned the repair under a stop: the `parking` test;
+  - an ended breaker waiting for the grace, no grace for an unnamed failure, a request posted
+    again each tick, the stop's end removing nothing, the people's per-test notices under a
+    stop, the pages hiding a failure nobody was told of: the `staging` test;
+  - a refused hold forgotten: its `pr_watch` unit test.
+- At the reviewed head: `scripts/cargo nextest run -p yulius --no-fail-fast`: 3593 passed, 26
+  skipped; `scripts/cargo nextest run --workspace --exclude yulius --no-fail-fast`: 2845
+  passed, 2 skipped; `scripts/dev quick`, `scripts/dev lint` and `scripts/dev docs`: exit 0
+  (lint first refused the routing's enum for its size and rustdoc two links to private items:
+  fixed); `python3 scripts/repository_tests.py`: 76 passed.
+- Not run: the security scan (Vidoc is turned off for this project). No web asset changed in
+  this slice, so the e2e suite is left to Yulius CI.
