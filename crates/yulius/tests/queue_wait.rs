@@ -371,3 +371,29 @@ async fn a_held_task_is_published_when_its_holder_does_something_else() -> TestR
         }
     }
 }
+
+/// QWT-001: a keystroke in the idle session says its person is there: it holds the supertask
+/// again for the grace period.
+#[tokio::test]
+async fn a_keystroke_in_the_idle_session_holds_the_supertask_again() -> TestResult {
+    let (h, _alice, carol) = world().await?;
+    let idle = live(
+        &h,
+        "t-idle",
+        "u-carol",
+        TaskStatus::Running,
+        Some(Activity::Waiting),
+    )
+    .await?;
+    let s = supertask(&h, &carol).await?;
+    later(&h, 8 * HOUR);
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    h.app
+        .record_typing(&idle.id, &yulius_domain::ids::UserId::parse("u-carol")?);
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
+    later(&h, 29 * MINUTE);
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
+    later(&h, MINUTE);
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    Ok(())
+}

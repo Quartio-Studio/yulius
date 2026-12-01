@@ -13,8 +13,10 @@ use yulius_domain::harness::Harness;
 use yulius_domain::ids::{SandboxId, TaskId, UserId};
 use yulius_domain::task::{Activity, TaskStatus};
 
-use crate::support::live::first_message::{ShiftedClock, data_dir, runtime, screen, stop};
-use crate::support::live::pool::seed;
+use crate::support::agents::FakeAgentOptions;
+use crate::support::live::Live;
+use crate::support::live::first_message::{ShiftedClock, data_dir, hooked, runtime, screen, stop};
+use crate::support::live::pool::{ScriptedUsage, seed};
 use crate::support::parking::{app_with_pulls_and_clock, status_of};
 use crate::support::{TestResult, eventually};
 
@@ -33,6 +35,17 @@ async fn create(
     title: &str,
     supertask: bool,
 ) -> Result<TaskId, Error> {
+    create_as(app, sandbox, user, title, supertask, TaskMode::Prompt).await
+}
+
+async fn create_as(
+    app: &Arc<App>,
+    sandbox: &SandboxId,
+    user: &UserId,
+    title: &str,
+    supertask: bool,
+    mode: TaskMode,
+) -> Result<TaskId, Error> {
     Ok(app
         .create_task_internal(NewTask {
             sandbox: sandbox.clone(),
@@ -47,7 +60,7 @@ async fn create(
             origin: TaskOrigin::Ui,
             automation_run: None,
             start: true,
-            mode: TaskMode::Prompt,
+            mode,
             supertask,
         })
         .await?
@@ -169,5 +182,82 @@ fn a_project_no_longer_stands_behind_a_session_that_waits_for_its_person() -> Te
         Ok::<_, Error>(())
     })?;
     second.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// QWT-001: an ended turn that left a background shell still works. The goal turn of a task
+/// ends with its goal achieved and a shell running; with a grace period of 1 ms only the shell
+/// keeps a supertask waiting, which says that the task works. Once the shell ended and the task
+/// is Done, the supertask starts.
+#[test]
+fn a_supertask_waits_for_a_background_shell_an_ended_turn_left() -> TestResult {
+    let fake = yulius_ptyhost::test_support::locate_fake_agent()
+        .ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            goal_background: Some(8),
+            ..hooked()
+        };
+        let (app, _) = Live {
+            usage: Arc::new(ScriptedUsage::default()),
+            ..Live::new(Some(&fake), agent)
+        }
+        .start(&data, 0, |config| {
+            config.max_live_sessions = SESSIONS;
+            config.park_after_ms = 1;
+        })
+        .await?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        let goal = create_as(&app, &sandbox, &user, "Server", false, TaskMode::Goal).await?;
+        eventually("the achieved goal", Duration::from_secs(90), || async {
+            screen(&app, &goal).contains("Goal achieved")
+        })
+        .await?;
+        let shells = || {
+            let (app, goal) = (Arc::clone(&app), goal.clone());
+            async move {
+                let task = TaskStore::task(app.deps.store.as_ref(), &goal)
+                    .await
+                    .ok()
+                    .flatten()?;
+                app.task_summary(&task).await.ok()?.background_shells
+            }
+        };
+        eventually("one background shell", Duration::from_secs(20), || async {
+            shells().await == Some(1)
+        })
+        .await?;
+        let sup = create(&app, &sandbox, &user, "Harden", true).await?;
+        app.drain_queue_now().await;
+        // Checked while the shell still runs: only then does it say anything.
+        let waits = queue_reason(&app, &sup).await?;
+        assert_eq!(status_of(&app, &sup).await.0, Some(TaskStatus::Queued));
+        if !screen(&app, &goal).contains("BACKGROUND DONE") {
+            let waits = waits.ok_or("a reason")?;
+            assert!(waits.contains(" is working."), "{waits}");
+        }
+        eventually("the shell's end", Duration::from_secs(30), || async {
+            screen(&app, &goal).contains("BACKGROUND DONE")
+        })
+        .await?;
+        eventually("Done without shells", Duration::from_secs(20), || async {
+            shells().await == Some(0) && status_of(&app, &goal).await.1 == Some(Activity::Done)
+        })
+        .await?;
+        app.drain_queue_now().await;
+        eventually(
+            "the supertask to start",
+            Duration::from_secs(60),
+            || async { status_of(&app, &sup).await.0 == Some(TaskStatus::Running) },
+        )
+        .await?;
+        for id in [&sup, &goal] {
+            stop(&app, id).await?;
+        }
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
     Ok(())
 }
