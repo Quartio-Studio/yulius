@@ -166,6 +166,29 @@ impl Holder {
     }
 }
 
+/// What one read of a project already worked out of the hold rule (SPEC-689 QWT-003): a queued
+/// supertask's own holders are the same for every task it holds, so a list of the project's
+/// tasks or a pass of the queue works them out once (bounded by the project's supertasks).
+#[derive(Default)]
+pub(crate) struct HoldMemo(Mutex<HashMap<TaskId, Vec<u32>>>);
+
+impl HoldMemo {
+    fn known(&self, supertask: &TaskId) -> Option<Vec<u32>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(supertask)
+            .cloned()
+    }
+
+    fn keep(&self, supertask: &TaskId, holders: &[u32]) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(supertask.clone(), holders.to_vec());
+    }
+}
+
 /// Holders spelled out in a reason; the rest are counted.
 const HOLDERS_SAID: usize = 4;
 
@@ -431,11 +454,13 @@ impl App {
     /// Store failures.
     pub(crate) async fn held_by_supertask(&self, task: &TaskRecord) -> AppResult<bool> {
         let project = self.deps.store.tasks(&task.sandbox_id, false).await?;
-        self.held_by_supertask_among(task, &project).await
+        self.held_by_supertask_among(task, &project, &HoldMemo::default())
+            .await
     }
 
     /// [`Self::held_by_supertask`] among `project`, the project's unarchived tasks as the caller
-    /// read them: a pass of the queue reads each project once (SPEC-483 slice 37).
+    /// read them: a pass of the queue reads each project once (SPEC-483 slice 37), and keeps
+    /// what that read worked out in `memo`.
     ///
     /// # Errors
     /// Store failures.
@@ -443,8 +468,9 @@ impl App {
         &self,
         task: &TaskRecord,
         project: &[TaskRecord],
+        memo: &HoldMemo,
     ) -> AppResult<bool> {
-        let holders = self.supertask_holds_among(task, project).await?;
+        let holders = self.supertask_holds_among(task, project, memo).await?;
         let told = hold_reason(task.supertask, &holders, self.hold_grace_ms());
         if self.supertask_holds.record(&task.id, told.as_deref())
             && task.status == TaskStatus::Queued
@@ -461,11 +487,12 @@ impl App {
     /// Store failures.
     pub(crate) async fn supertask_holds(&self, task: &TaskRecord) -> AppResult<Vec<Holder>> {
         let project = self.deps.store.tasks(&task.sandbox_id, false).await?;
-        self.supertask_holds_among(task, &project).await
+        self.supertask_holds_among(task, &project, &HoldMemo::default())
+            .await
     }
 
     /// [`Self::supertask_holds`] among `project`, the project's unarchived tasks as the caller
-    /// read them.
+    /// read them, with the `memo` of that read.
     ///
     /// # Errors
     /// Store failures.
@@ -473,8 +500,13 @@ impl App {
         &self,
         task: &TaskRecord,
         project: &[TaskRecord],
+        memo: &HoldMemo,
     ) -> AppResult<Vec<Holder>> {
         let numbers = self.supertask_holders_among(task, project).await?;
+        // A queued supertask's own holders, for the tasks it holds in this read.
+        if task.supertask && task.status == TaskStatus::Queued {
+            memo.keep(&task.id, &numbers);
+        }
         let mut holders = Vec::with_capacity(numbers.len());
         for number in numbers {
             let Some(other) = project.iter().find(|other| other.number == number) else {
@@ -482,14 +514,19 @@ impl App {
             };
             holders.push(Holder {
                 number,
-                state: self.hold_state(other, project).await,
+                state: self.hold_state(other, project, memo).await,
             });
         }
         Ok(holders)
     }
 
     /// What `holder`, a task that keeps another from starting, is doing now.
-    async fn hold_state(&self, holder: &TaskRecord, project: &[TaskRecord]) -> HolderState {
+    async fn hold_state(
+        &self,
+        holder: &TaskRecord,
+        project: &[TaskRecord],
+        memo: &HoldMemo,
+    ) -> HolderState {
         match holder.status {
             TaskStatus::Starting => HolderState::Starting,
             TaskStatus::Stopping => HolderState::Stopping,
@@ -497,9 +534,21 @@ impl App {
             TaskStatus::WaitingCapacity => HolderState::WaitsCapacity,
             // A queued supertask: what it waits for itself, else only a session.
             TaskStatus::Queued => {
-                match Box::pin(self.supertask_holders_among(holder, project)).await {
-                    Ok(own) if !own.is_empty() => HolderState::WaitsFor(own),
-                    _ => HolderState::WaitsSession,
+                let own = match memo.known(&holder.id) {
+                    Some(own) => own,
+                    None => {
+                        let own = self
+                            .supertask_holders_among(holder, project)
+                            .await
+                            .unwrap_or_default();
+                        memo.keep(&holder.id, &own);
+                        own
+                    }
+                };
+                if own.is_empty() {
+                    HolderState::WaitsSession
+                } else {
+                    HolderState::WaitsFor(own)
                 }
             }
             _ if self.is_paused_by_person(&holder.id).await => HolderState::Paused,

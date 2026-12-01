@@ -188,7 +188,7 @@ impl App {
     async fn task_summary_with(
         &self,
         task: &TaskRecord,
-        project: Option<&[TaskRecord]>,
+        project: Option<(&[TaskRecord], &crate::supertask::HoldMemo)>,
         steps: &[StepRecord],
         requested: Option<&std::collections::HashSet<String>>,
         sync_wait: bool,
@@ -219,7 +219,7 @@ impl App {
         // What keeps a queued task from starting, each with what it is doing (SPEC-689 QWT-003).
         let holders = if task.status == TaskStatus::Queued {
             match project {
-                Some(project) => self.supertask_holds_among(task, project).await,
+                Some((project, memo)) => self.supertask_holds_among(task, project, memo).await,
                 None => self.supertask_holds(task).await,
             }
             .unwrap_or_default()
@@ -352,7 +352,8 @@ impl App {
                 .then(|| self.pr_stalled(&task.id))
                 .flatten(),
             overlaps: if task.status.holds_claims() {
-                self.claim_overlaps(task, project).await
+                self.claim_overlaps(task, project.map(|(tasks, _)| tasks))
+                    .await
             } else {
                 Vec::new()
             },
@@ -712,7 +713,9 @@ impl App {
         self.require_for(ctx, &sid, Action::View).await?;
         let tasks = self.deps.store.tasks(&sid, archived).await?;
         // Unarchived, the list is the project the summaries need; archived ones wait for nothing.
-        let project = (!archived).then_some(tasks.as_slice());
+        // What the hold rule works out of it is kept for the whole list (SPEC-689).
+        let holds = crate::supertask::HoldMemo::default();
+        let project = (!archived).then_some((tasks.as_slice(), &holds));
         let requests = tokio::sync::OnceCell::new();
         let mut parked = self
             .parked_list_statuses(tasks.iter().map(|task| (task, &requests)).collect())
@@ -753,7 +756,7 @@ impl App {
     async fn display_summary(
         &self,
         task: &TaskRecord,
-        project: Option<&[TaskRecord]>,
+        project: Option<(&[TaskRecord], &crate::supertask::HoldMemo)>,
         mut status: Option<crate::sandboxes::ParkedStatus>,
         requested: Option<&std::collections::HashSet<String>>,
         sync_wait: bool,

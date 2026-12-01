@@ -741,21 +741,24 @@ impl App {
             .keep(&queued.iter().map(|t| t.id.clone()).collect());
         let mut free = Vec::new();
         // Each project is read once for the pass, not once per queued task (SPEC-483 slice 37).
-        let mut projects: std::collections::HashMap<SandboxId, Vec<TaskRecord>> =
-            std::collections::HashMap::new();
+        // With what the hold rule worked out of it, the same for every task it holds (SPEC-689).
+        let mut projects: std::collections::HashMap<
+            SandboxId,
+            (Vec<TaskRecord>, crate::supertask::HoldMemo),
+        > = std::collections::HashMap::new();
         for task in queued {
-            let project = match projects.entry(task.sandbox_id.clone()) {
+            let (project, memo) = match projects.entry(task.sandbox_id.clone()) {
                 std::collections::hash_map::Entry::Occupied(read) => read.into_mut(),
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     match self.deps.store.tasks(&task.sandbox_id, false).await {
-                        Ok(read) => slot.insert(read),
+                        Ok(read) => slot.insert((read, crate::supertask::HoldMemo::default())),
                         // Unreadable: the task stays queued for this pass, as a failed read did.
                         Err(_) => continue,
                     }
                 }
             };
             if !self
-                .held_by_supertask_among(&task, project)
+                .held_by_supertask_among(&task, project, memo)
                 .await
                 .unwrap_or(true)
             {

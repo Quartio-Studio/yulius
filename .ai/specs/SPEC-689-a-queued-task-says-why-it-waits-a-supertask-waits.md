@@ -120,9 +120,9 @@ work as specified), the parking rule (SPEC-512 PRK-002 stays), ending or pausing
 ## Plan
 
 - [x] Reproduce the reported state in a test instance and write the spec
-- [ ] A supertask waits for work, not for a session that waits for a person
-- [ ] Every queued task's summary says why it waits and names each holder's state
-- [ ] tasks_list and task_get carry the reason, the hold and the supertask mark
+- [x] A supertask waits for work, not for a session that waits for a person
+- [x] Every queued task's summary says why it waits and names each holder's state
+- [x] tasks_list and task_get carry the reason, the hold and the supertask mark
 - [ ] The task page and the list show the server's reason for a held task
 - [ ] Documents of slice 1 and its independent review, answered
 - [ ] Start now starts a queued task for its owner or a superadmin and overrides a hold
