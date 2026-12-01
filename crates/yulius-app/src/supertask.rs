@@ -534,14 +534,18 @@ impl App {
     }
 
     /// Whether the background work of `task`'s running session is not counted yet
-    /// ([`uncounted`]). A live run without a session here is not known while the runs the
+    /// ([`uncounted`]). A live run this server does not watch is not known while the runs the
     /// server before this one left are still being reattached; after that it is a run this
-    /// server never attached, of which nothing is known to go on.
+    /// server never attached, of which nothing is known to go on. (Its runtime may exist all
+    /// the same: a read of the task makes one.)
     fn background_uncounted(&self, task: &TaskRecord) -> bool {
         if task.status != TaskStatus::Running {
             return false;
         }
-        match self.existing_runtime(&task.id) {
+        let watched = self
+            .existing_runtime(&task.id)
+            .filter(|runtime| runtime.is_watching());
+        match watched {
             None => self.reattaching.load(Ordering::SeqCst),
             Some(runtime) => uncounted(
                 runtime.background_shells.load(Ordering::SeqCst),

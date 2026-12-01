@@ -575,3 +575,56 @@ async fn an_earlier_supertask_that_waits_for_its_person_promises_no_end() -> Tes
     }
     Ok(())
 }
+
+/// QWT-001: while the server reattaches the runs the one before it left, a run it has not
+/// reached yet has no session here: nothing of it is known, so it is not taken for a session
+/// that only waits for its person. Here the look at the first run is held; the second, whose
+/// turn ended eight hours ago, holds the supertask until the reattaching is over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_not_reattached_yet_is_not_taken_for_idle() -> TestResult {
+    use crate::support::{hold_point, point_reached};
+    use yulius_app::race::Point;
+    let (h, _alice, carol) = world().await?;
+    let mut runs = Vec::new();
+    for id in ["t-one", "t-two"] {
+        runs.push(
+            live(
+                &h,
+                id,
+                "u-carol",
+                TaskStatus::Running,
+                Some(Activity::Waiting),
+            )
+            .await?,
+        );
+    }
+    let s = supertask(&h, &carol).await?;
+    later(&h, 8 * HOUR);
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    // The order in which the server looks at the runs it finds.
+    let looked_at = h.store.live_attempts().await?;
+    let of = |position: usize| {
+        let task = looked_at.get(position).map(|run| &run.task_id);
+        runs.iter()
+            .find(|run| Some(&run.id) == task)
+            .cloned()
+            .ok_or("a run")
+    };
+    let (first, second) = (of(0)?, of(1)?);
+
+    // The server starts again. This instance has no session host, so each run is found lost;
+    // the first one's loss is held as it is recorded.
+    let (reached, go_on) = hold_point(Point::LossRecorded, first.id.as_str());
+    let app = Arc::clone(&h.app);
+    let reattach = tokio::spawn(async move { app.reconcile().await });
+    point_reached(reached).await?;
+    assert_eq!(
+        held_by(&h, &carol, &s).await?,
+        json!([second.number]),
+        "not looked at yet: not known, so it holds"
+    );
+    go_on.send(())?;
+    reattach.await??;
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    Ok(())
+}

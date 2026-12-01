@@ -662,7 +662,9 @@ impl App {
     /// # Errors
     /// Store failures.
     pub(crate) async fn reconcile_lost(self: &Arc<Self>) -> AppResult<Vec<(TaskId, TaskStatus)>> {
-        // However this ends, the runs it could reattach have their sessions here from then on.
+        // Until every run was looked at, one without a session here is not known, not idle
+        // (SPEC-689 QWT-001). However this ends, the runs it could reattach have theirs then.
+        self.reattaching.store(true, Ordering::SeqCst);
         let _reattached = Reattached(&self.reattaching);
         let store = &self.deps.store;
         // What the server before this one left live. Only these can be without a run for its
