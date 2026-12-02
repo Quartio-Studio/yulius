@@ -8556,7 +8556,9 @@ async fn an_open_turn_holds_a_check_which_says_so_and_tells_its_person_once() ->
     assert_eq!(check["missed_runs"], 0, "{check}");
     assert!(check["last_run_at"].is_null(), "{check}");
     assert!(!screen.contains("Yulius check"), "{screen}");
+    // A Yulius's first tick tells nothing, so the question is also asked outright.
     assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    assert_eq!(f.h.app.tell_overdue_checks().await, 0);
     assert!(overdue().await?.is_empty(), "due, not overdue yet");
 
     // Overdue by more than one interval: its person is told, once.

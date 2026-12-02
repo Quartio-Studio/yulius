@@ -254,6 +254,7 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - [x] Slice 3: a due check is typed at a closed turn of the running process; background work is bounded; the watch is kept alive
 - [x] Slice 3: superagent_checks shows missed runs and why; an overdue check is told once
 - [x] Slice 3: checks across an idle session and a restart of Yulius and of the Superagent, and the documents
+- [x] Slice 3: the review's findings (a redone turn holds a check and a restart; a check's typing bounded as a whole; a failed try keeps its reason; tests for the rules that had none)
 
 ## Acceptance criteria
 
@@ -726,8 +727,77 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   `scripts/cargo nextest run --workspace --exclude yulius --no-fail-fast`: 2860 passed, 2
   skipped; `scripts/dev quick`, `scripts/dev lint` and `scripts/dev docs`: exit 0; `python3
   scripts/repository_tests.py`: 24 passed.
-- Not tested: the bound of five seconds on the wait for a Superagent's terminal (nothing in
-  the harness holds a terminal's writer); the instance's own logs and state of 2026-12-01,
-  which a task's sandbox cannot read, so the cause is named as likely, not as proven. Not
-  run: the security scan (Vidoc is turned off for this project); the e2e suite, which this
-  slice does not touch, is left to Yulius CI.
+- The review of #1875, round 1 (2026-12-02, at f82f258d4): request changes. Its findings and
+  what answers them:
+  - Major: a Superagent that moved past a usage limit redoes the cut turn. Every record of
+    that turn is older than the new process, and Claude Code's first record of the redo is
+    its own hidden prompt, so a due check was typed into the redone turn after the start's 20
+    seconds, and a Yulius that adopted it then would have restarted it for new tools. Fixed
+    (SCF-001's exception): `cockpit::a_due_check_waits_for_the_turn_a_superagent_redoes_after_a_limit_move`
+    (the check waits, the adopting Yulius's restart waits, both go on once a record of the
+    new process closes the turn, and the start after it redoes nothing),
+    `global_superagent::a_moved_global_superagent_is_in_the_turn_it_redoes` and
+    `cockpit::tests::a_process_started_to_redo_a_cut_turn_is_in_it_from_its_start`. The
+    Context above named the usage limit's move among the starts that sit idle: corrected.
+  - Minor: after a try that failed, the watch's next look replaced what the terminal said by
+    "another check was typed in the last 30 seconds", also in the overdue notice. Fixed: the
+    reason stays until the next try or the next check typed
+    (`cockpit::a_check_that_could_not_be_typed_stays_due_since_when_it_was`, extended: the
+    reason at a look within the gap, the notice's words, `missed_runs` 2 and the notice gone
+    once it ran; `cockpit::a_typed_check_ends_what_a_failed_try_said`).
+  - Minor: rules without a test. Added:
+    `cockpit::a_check_is_not_typed_into_a_conversation_written_to_since_it_was_read` (a
+    prompt written between the watch's read and its decision, at a pause point),
+    `cockpit::an_overdue_check_set_again_or_deleted_takes_its_notice_along` and
+    `cockpit::a_check_whose_superagent_cannot_be_started_says_why`.
+  - Minor: the five seconds bounded only the wait for a terminal that something else writes
+    to; the check's own paste and Enter had no bound, and the bound had no test. Fixed: one
+    bound for both, and a terminal that took no input is let go of.
+    `cockpit::a_terminal_that_takes_no_input_does_not_stop_the_watch` (the reason after five
+    seconds, due since when it was, the watch looks again, the shell connects to its host
+    anew, and the check is typed once when the terminal takes input) and
+    `cockpit::a_check_does_not_wait_for_a_terminal_that_something_else_writes_to` (a key of
+    its person stuck in the terminal; tried again after the gap, not at every look). The
+    tests' session host can now stall its input.
+  - Nits answered: what its watch last found is no longer said of a Superagent that has
+    ended (held by the test of the not-running reasons); what was noted for a Superagent goes
+    with its last check, its person or its sandbox; no overdue check is told at a Yulius's
+    first tick (`cockpit::a_yulius_that_just_started_tells_no_overdue_check_at_its_first_tick`):
+    after a downtime longer than a check's interval it rang for a check that was typed
+    seconds later. Left as they are: a notice whose removal failed (a store error) stays
+    until its check is deleted or its person dismisses it, and a conversation that cannot be
+    watched reads as none, as before this slice.
+  - A first form of the bound typed the check in a task of its own, which the watch did not
+    wait for. It was dropped before it was committed: it held the terminal for as long as a
+    stall lasted, and ending the session and Yulius's own shutdown wait for the terminal.
+  - The redo tests stamped the limit's record after the start of the process that follows
+    it, which no real record is; that process then handled the same limit once more. The
+    record is now older than the process, as a real one is.
+- Mutation checks of that round, by hand, each restored: twenty-three mutants, all failing
+  the named test. One survived the first run (a check set again keeping its missed runs: the
+  count was zero before the check ever ran), and the test now has the check run late before
+  it is set again. The twenty-one of before ran again at the final code and all fail; one of
+  them survived that run at first (a check that is only due reading as overdue), because the
+  rule for a Yulius's first tick had emptied the assertion that caught it, which now asks
+  outright. The mutants of the round: a process started to redo reading idle, any resumed process
+  reading as redoing, a redone turn never ending, the mark forgotten at an adoption, not
+  kept with the shell's record, and not set for a sandbox's or the Global Superagent; the
+  gap replacing what the terminal said, and that reason staying after a check was typed; a
+  check typed into a conversation written to since it was read; a check set again keeping
+  its missed runs, its notice or its told mark, a deleted one its notice; a failed start and
+  a disabled person not said; a watch's reason said of a Superagent that is not running; the
+  wait for a busy terminal and the check's own typing without a bound, a terminal that took
+  no input written to again, a busy terminal tried at every look; an overdue check told at
+  the first tick, and none told by the tick at all.
+- At the head the second review reads (`dev` at be3dd584a is merged in, and has not moved):
+  `scripts/cargo nextest run -p yulius --no-fail-fast`: 3640 passed, 26 skipped;
+  `scripts/cargo nextest run --workspace --exclude yulius --no-fail-fast`: 2861 passed, 2
+  skipped; `scripts/dev quick`, `scripts/dev lint` and `scripts/dev docs`: exit 0; `python3
+  scripts/repository_tests.py`: 24 passed. The tests of the checks (21) ran eight more times
+  pinned to two CPUs shared with four busy loops: no failure.
+- Not tested: a write that really stops inside a frame (the tests' host stalls before the
+  real writer is called; the connection's close and the shell's reconnect in those tests are
+  the real ones); the instance's own logs and state of 2026-12-01, which a task's sandbox
+  cannot read, so the cause is named as likely, not as proven. Not run: the security scan
+  (Vidoc is turned off for this project); the e2e suite, which this slice does not touch,
+  is left to Yulius CI.
