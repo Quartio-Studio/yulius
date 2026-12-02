@@ -81,6 +81,10 @@ pub struct GatedHost {
     deaf: Arc<AtomicBool>,
     /// Runs take no input: what is typed into them fails.
     mute: Arc<AtomicBool>,
+    /// Runs take their input only once this is false again: typing into them stalls.
+    stalled: Arc<watch::Sender<bool>>,
+    /// Inputs that found their run stalled, so far.
+    stalled_inputs: Arc<AtomicU32>,
     /// The look at a run's background shells gives no answer.
     probe_silent: AtomicBool,
     /// The look at a run's background work (shells and `yulius wait`) gives no answer.
@@ -106,6 +110,8 @@ impl GatedHost {
             refused: Arc::new(watch::channel(0).0),
             deaf: Arc::new(AtomicBool::new(false)),
             mute: Arc::new(AtomicBool::new(false)),
+            stalled: Arc::new(watch::channel(false).0),
+            stalled_inputs: Arc::new(AtomicU32::new(0)),
             probe_silent: AtomicBool::new(false),
             work_probe_silent: AtomicBool::new(false),
             strays: Mutex::new(None),
@@ -168,6 +174,18 @@ impl GatedHost {
     /// does not take it).
     pub fn refuse_input(&self, refuse: bool) {
         self.mute.store(refuse, Ordering::SeqCst);
+    }
+
+    /// While `stall` holds, typing into a run does not return (a host that stopped reading);
+    /// what was being typed goes in once it is released.
+    pub fn stall_input(&self, stall: bool) {
+        self.stalled.send_replace(stall);
+    }
+
+    /// How many inputs found their run stalled so far (each waits, or was given up).
+    #[must_use]
+    pub fn stalled_inputs(&self) -> u32 {
+        self.stalled_inputs.load(Ordering::SeqCst)
     }
 
     /// While `silent` holds, the look at a run's background shells gives no answer (a probe
@@ -246,6 +264,8 @@ impl SessionHost for GatedHost {
             refused: Arc::clone(&self.refused),
             deaf: Arc::clone(&self.deaf),
             mute: Arc::clone(&self.mute),
+            stalled: Arc::clone(&self.stalled),
+            stalled_inputs: Arc::clone(&self.stalled_inputs),
         });
         Ok(attached)
     }
@@ -314,11 +334,19 @@ struct RefusingWriter {
     refused: Arc<watch::Sender<u32>>,
     deaf: Arc<AtomicBool>,
     mute: Arc<AtomicBool>,
+    stalled: Arc<watch::Sender<bool>>,
+    stalled_inputs: Arc<AtomicU32>,
 }
 
 #[async_trait]
 impl RunWriter for RefusingWriter {
     async fn input(&mut self, bytes: &[u8]) -> AppResult<()> {
+        let mut stalled = self.stalled.subscribe();
+        if *stalled.borrow() {
+            self.stalled_inputs.fetch_add(1, Ordering::SeqCst);
+        }
+        // The sender lives as long as its host: an error here is the test's end.
+        let _ = stalled.wait_for(|stalled| !*stalled).await;
         if self.mute.load(Ordering::SeqCst) {
             return Err(yulius_app::error::AppError::Upstream(
                 "the terminal takes no input".into(),

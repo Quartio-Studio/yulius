@@ -55,9 +55,11 @@ pub(crate) const CHECK_START_GRACE_MS: i64 = 20_000;
 /// turn only after a moment (review of slice 9b, F5). A check that could not be typed is tried
 /// again after it (F3), and no restart for new tools begins within it (SPEC-688 SCF-003).
 pub(crate) const CHECK_GAP_MS: i64 = 30_000;
-/// How long a due check waits for the Superagent's terminal while something else writes to it:
-/// the watch that types it also sees the session's limits, and must not stand still.
-const WRITER_WAIT: Duration = Duration::from_secs(5);
+/// How long the Cockpit's watch waits for the session's terminal with a check: for whatever
+/// else writes to it, and for the check's paste and Enter, together. The watch also sees the
+/// session's limits and restarts it, and must not stand still behind a terminal that takes no
+/// input (SPEC-688 SCF-005).
+const TYPING_WAIT: Duration = Duration::from_secs(5);
 /// The key prefix of the notices for overdue checks (SPEC-688 SCF-006): nothing else uses it.
 pub const OVERDUE_NOTICE_PREFIX: &str = "check-overdue:";
 /// The longest wait between two starts tried for a Superagent that would not start (F6).
@@ -396,9 +398,17 @@ impl App {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match why {
-            Some(why) => waiting.insert(superagent, why),
-            None => waiting.remove(&superagent),
-        };
+            // The gap after a try that failed is the wait before the next one: the reason
+            // stays what the terminal said.
+            Some(CheckWait::Gap)
+                if matches!(waiting.get(&superagent), Some(CheckWait::NotTyped(_))) => {}
+            Some(why) => {
+                waiting.insert(superagent, why);
+            }
+            None => {
+                waiting.remove(&superagent);
+            }
+        }
     }
 
     /// Why the due checks of the Superagent of `user` in `sandbox` have not run, as a clause:
@@ -410,17 +420,17 @@ impl App {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&(user.to_owned(), sandbox.to_owned()))
-            .map(CheckWait::text);
+            .map(|found| (found.text(), matches!(found, CheckWait::NotRunning(_))));
         let running = match (UserId::parse(user), SandboxId::parse(sandbox)) {
             (Ok(user), Ok(sandbox)) => self.running_cockpit(&user, &sandbox).is_some(),
             _ => false,
         };
         match found {
-            Some(found) => found,
-            None if running => {
-                "its session's watch types it at its next look, within seconds".into()
-            }
-            None => CheckWait::NotRunning("it is started within a minute".into()).text(),
+            // What a watch found is of a Superagent that runs; why one was not started is of
+            // one that does not.
+            Some((found, not_started)) if not_started != running => found,
+            _ if running => "its session's watch types it at its next look, within seconds".into(),
+            _ => CheckWait::NotRunning("it is started within a minute".into()).text(),
         }
     }
 
@@ -547,17 +557,24 @@ impl App {
         superagent_only(caller)?;
         let asked: DeleteArgs = parse(args)?;
         let name = asked.name.trim();
-        {
+        let none_left = {
             let mut checks = self.superagent_checks.lock();
+            let mine =
+                |c: &Check| c.user == caller.user.as_str() && c.sandbox == caller.sandbox.as_str();
             let before = checks.len();
-            checks.retain(|c| {
-                !(c.user == caller.user.as_str()
-                    && c.sandbox == caller.sandbox.as_str()
-                    && c.name == name)
-            });
+            checks.retain(|c| !(mine(c) && c.name == name));
             if checks.len() == before {
                 return Err(AppError::NotFound);
             }
+            !checks.iter().any(mine)
+        };
+        if none_left {
+            // Nothing of this Superagent waits any more.
+            let superagent = (
+                caller.user.as_str().to_owned(),
+                caller.sandbox.as_str().to_owned(),
+            );
+            self.note_wait(superagent, None);
         }
         self.save_superagent_checks();
         self.forget_overdue(caller.user.as_str(), caller.sandbox.as_str(), name)
@@ -569,11 +586,17 @@ impl App {
     /// Types the Superagent's first due check into its session, if it may take one now
     /// (CHK-003): called by its watch when no turn of its process is open. Not in the first
     /// seconds after its start (its prompt box is not up yet), nor within [`CHECK_GAP_MS`] of
-    /// the last check typed, nor while its person holds its prompt box (checked again with the
-    /// terminal held, so no keystroke comes between). The next interval counts from now, and
-    /// the whole intervals it was due for are counted as missed (SPEC-688 SCF-005); a check
-    /// that could not be typed stays due and is tried again after the gap. What a due check
-    /// waits for is recorded for `superagent_checks`.
+    /// the last check typed or tried, nor while its person holds its prompt box (checked again
+    /// with the terminal held, so no keystroke comes between). The next interval counts from
+    /// now, and the whole intervals it was due for are counted as missed (SPEC-688 SCF-005); a
+    /// check that could not be typed stays due since when it was and is tried again after the
+    /// gap. What a due check waits for is recorded for `superagent_checks`.
+    ///
+    /// The watch waits at most [`TYPING_WAIT`] for the terminal, for whatever else writes to
+    /// it and for the check's own paste and Enter together. A terminal that took no input for
+    /// that long is let go of, as after a resize it did not take (SPEC-623): the write may
+    /// have stopped inside a frame, so nothing more is written to that connection, and the
+    /// shell's reader connects anew once its host answers again.
     pub(crate) async fn type_due_check(&self, runtime: &ShellRuntime) {
         use std::sync::atomic::Ordering;
         if runtime.global {
@@ -586,6 +609,10 @@ impl App {
             now,
         ) {
             self.note_check_wait(runtime, Some(wait));
+            crate::race::reached(
+                crate::race::Point::CockpitCheckNotReady,
+                std::path::Path::new(&runtime.info().folder),
+            );
             return;
         }
         let quiet = || {
@@ -614,8 +641,12 @@ impl App {
             self.note_check_wait(runtime, None);
             return;
         }
-        // Bounded: a terminal that takes no input must not stop the watch (SPEC-688 SCF-005).
-        let Ok(mut writer) = tokio::time::timeout(WRITER_WAIT, runtime.writer.lock()).await else {
+        // Bounded as a whole: a terminal that takes no input must not stop the watch
+        // (SPEC-688 SCF-005).
+        let deadline = tokio::time::Instant::now() + TYPING_WAIT;
+        let Ok(mut writer) = tokio::time::timeout_at(deadline, runtime.writer.lock()).await else {
+            // A try: the next one comes after the gap.
+            runtime.check_typed_ms.store(now, Ordering::SeqCst);
             let busy = CheckWait::NotTyped("something else is writing to it".into());
             self.note_check_wait(runtime, Some(busy));
             return;
@@ -642,16 +673,27 @@ impl App {
         // Whether the paste went in: once it did, a failed Enter is not pasted again (its text is
         // in the prompt box already; review of slice 9b, G2).
         let mut pasted = false;
-        let typed = async {
+        let typing = async {
             let writer = writer
                 .as_mut()
-                .ok_or_else(|| AppError::Conflict("the Superagent has ended".into()))?;
+                .ok_or_else(|| AppError::Conflict("its terminal is not connected".into()))?;
             writer.input(&check_paste(&due)).await?;
             pasted = true;
             tokio::time::sleep(SUBMIT_DELAY).await;
             writer.input(b"\r").await
-        }
-        .await;
+        };
+        let typed = match tokio::time::timeout_at(deadline, typing).await {
+            Ok(typed) => typed,
+            Err(_) => {
+                // The write may have stopped inside a frame: nothing more goes to this
+                // connection (dropped, its write side closes).
+                *writer = None;
+                Err(AppError::Upstream(format!(
+                    "it took no input for {} seconds",
+                    TYPING_WAIT.as_secs()
+                )))
+            }
+        };
         drop(writer);
         match typed {
             Ok(()) => {
@@ -909,6 +951,15 @@ impl App {
                     c.user == *user && sandbox.as_ref().is_none_or(|s| c.sandbox == *s)
                 })
             });
+            self.superagent_checks
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|(user, sandbox), _| {
+                    !gone
+                        .iter()
+                        .any(|(u, s)| u == user && s.as_ref().is_none_or(|s| s == sandbox))
+                });
             self.save_superagent_checks();
         }
         started

@@ -327,6 +327,9 @@ pub enum Point {
     /// An idle Cockpit finished looking for stray processes, including a probe with no usable
     /// answer. The path is its transcript.
     CockpitStraysProbed,
+    /// A Cockpit's watch found that its Superagent takes no check now: in its first seconds, or
+    /// within the gap after the last check or try (SPEC-688 SCF-005). The path is its folder.
+    CockpitCheckNotReady,
     /// A Cockpit's restart for new tools is due and its conversation idle, and it is held for a
     /// check typed moments ago (SPEC-688 SCF-003). The path is its conversation's transcript,
     /// or its folder while it has none.
