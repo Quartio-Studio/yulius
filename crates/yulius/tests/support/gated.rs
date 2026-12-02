@@ -85,6 +85,8 @@ pub struct GatedHost {
     stalled: Arc<watch::Sender<bool>>,
     /// Inputs that found their run stalled, so far.
     stalled_inputs: Arc<AtomicU32>,
+    /// Attaches that connected, so far.
+    attaches: AtomicU32,
     /// The look at a run's background shells gives no answer.
     probe_silent: AtomicBool,
     /// The look at a run's background work (shells and `yulius wait`) gives no answer.
@@ -112,6 +114,7 @@ impl GatedHost {
             mute: Arc::new(AtomicBool::new(false)),
             stalled: Arc::new(watch::channel(false).0),
             stalled_inputs: Arc::new(AtomicU32::new(0)),
+            attaches: AtomicU32::new(0),
             probe_silent: AtomicBool::new(false),
             work_probe_silent: AtomicBool::new(false),
             strays: Mutex::new(None),
@@ -180,6 +183,12 @@ impl GatedHost {
     /// what was being typed goes in once it is released.
     pub fn stall_input(&self, stall: bool) {
         self.stalled.send_replace(stall);
+    }
+
+    /// How many times a run was connected to so far (its start, and each time anew).
+    #[must_use]
+    pub fn attaches(&self) -> u32 {
+        self.attaches.load(Ordering::SeqCst)
     }
 
     /// How many inputs found their run stalled so far (each waits, or was given up).
@@ -258,6 +267,7 @@ impl SessionHost for GatedHost {
     async fn attach(&self, run_dir: &Path, token: &[u8; 32]) -> AppResult<AttachedRun> {
         self.attach.pass().await;
         let mut attached = self.inner.attach(run_dir, token).await?;
+        self.attaches.fetch_add(1, Ordering::SeqCst);
         attached.writer = Box::new(RefusingWriter {
             inner: attached.writer,
             refusing: Arc::clone(&self.refusing),

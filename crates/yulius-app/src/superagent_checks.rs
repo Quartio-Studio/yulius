@@ -698,6 +698,8 @@ impl App {
         match typed {
             Ok(()) => {
                 tracing::info!(shell = %runtime.id(), check = %due.name, missed = due.missed_runs.saturating_sub(before.missed_runs), "a Superagent's check was typed");
+                // What an earlier try said is over: its next due check waits for the gap.
+                self.note_check_wait(runtime, None);
             }
             Err(err) if pasted => {
                 tracing::warn!(shell = %runtime.id(), check = %due.name, error = %err, "a Superagent's check was pasted but not sent: it waits in its prompt box");

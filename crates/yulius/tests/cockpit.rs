@@ -8372,13 +8372,24 @@ fn within_the_gap(f: &Fixture) -> Arc<std::sync::atomic::AtomicBool> {
 
 /// Waits until the Superagent's check says that it waits for `why`.
 async fn waits_for(f: &Fixture, token: &str, why: &str) -> TestResult {
-    eventually(&format!("the check to wait for {why:?}"), WAIT, || async {
-        shown_check(f, token).await.is_ok_and(|check| {
-            check["waiting_for"]
-                .as_str()
-                .is_some_and(|said| said.contains(why))
-        })
-    })
+    nth_waits_for(f, token, 0, why).await
+}
+
+/// Waits until the Superagent's `nth` check says that it waits for `why`.
+async fn nth_waits_for(f: &Fixture, token: &str, nth: usize, why: &str) -> TestResult {
+    eventually(
+        &format!("check {nth} to wait for {why:?}"),
+        WAIT,
+        || async {
+            cockpit_tool(f, token, "superagent_checks", json!({}))
+                .await
+                .is_ok_and(|(listed, _)| {
+                    listed["checks"][nth]["waiting_for"]
+                        .as_str()
+                        .is_some_and(|said| said.contains(why))
+                })
+        },
+    )
     .await
 }
 
@@ -8735,11 +8746,12 @@ async fn a_due_check_waits_for_the_turn_a_superagent_redoes_after_a_limit_move()
     std::fs::write(&transcript, &text)?;
     f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
     held_by_a_turn(&f, &token).await?;
-    // The limit cuts the turn; the Superagent moves to the other subscription to redo it.
+    // The limit cuts the turn (ten seconds ago: its record is older than the process that
+    // follows); the Superagent moves to the other subscription to redo it.
     text.push_str(&limit_record(
         "new-limit",
         "r1",
-        30 * 60 + 10,
+        30 * 60 - 10,
         1_791_400_000,
     ));
     std::fs::write(&transcript, &text)?;
@@ -8879,6 +8891,41 @@ async fn a_check_that_could_not_be_typed_stays_due_since_when_it_was() -> TestRe
     Ok(())
 }
 
+/// SPEC-688 SCF-005 (review of slice 3): what a failed try said ends when a check is typed.
+/// The Superagent's next due check then waits for the gap after that check, and says so.
+#[tokio::test]
+async fn a_typed_check_ends_what_a_failed_try_said() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let (set, is_error) = cockpit_tool(
+        &f,
+        &token,
+        "superagent_check_set",
+        json!({"name": "logs", "every_minutes": 30, "prompt": "Read the logs."}),
+    )
+    .await?;
+    assert!(!is_error, "{set}");
+    f.gate.refuse_input(true);
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    nth_waits_for(&f, &token, 1, "terminal did not take it").await?;
+
+    f.gate.refuse_input(false);
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check \"disk\"").await?;
+    nth_waits_for(
+        &f,
+        &token,
+        1,
+        "another check was typed in the last 30 seconds",
+    )
+    .await?;
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check \"logs\"").await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// SPEC-688 SCF-005 (review of slice 3): a terminal that takes no input does not stop the
 /// watch, which also sees the session's usage limits and restarts it. A check whose own paste
 /// stalls is given up after five seconds: it stays due since when it was and says why, the
@@ -8891,6 +8938,7 @@ async fn a_terminal_that_takes_no_input_does_not_stop_the_watch() -> TestResult 
     let f = fixture().await?;
     let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
     let set = shown_check(&f, &token).await?;
+    let connected = f.gate.attaches();
     f.gate.stall_input(true);
     f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
     waits_for(&f, &token, "it took no input for 5 seconds").await?;
@@ -8902,6 +8950,12 @@ async fn a_terminal_that_takes_no_input_does_not_stop_the_watch() -> TestResult 
         1,
         "its paste, and nothing after it"
     );
+    // Nothing more is written to the connection that write stopped in: the shell connects to
+    // its host anew.
+    eventually("the shell to connect anew", WAIT, || {
+        ready(f.gate.attaches() > connected)
+    })
+    .await?;
     // The watch goes on: its next look finds the gap after that try.
     let again = within_the_gap(&f);
     eventually("the watch to look again", WAIT, || {
@@ -9112,9 +9166,16 @@ async fn a_check_whose_superagent_cannot_be_started_says_why() -> TestResult {
                 .to_owned()
         })
     };
+    // While it runs, its watch says what a check of it waits for: here its first seconds.
+    let looked = within_the_gap(&f);
+    eventually("the watch to look", WAIT, || {
+        ready(looked.load(Ordering::SeqCst))
+    })
+    .await?;
     f.h.app.end_all_shells().await;
     f.h.store.execute_for_tests("DELETE FROM accounts").await?;
     f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    // Ended, it is not said to be starting still.
     assert!(
         waits(&f)?.contains("the Superagent is not running: it is started within a minute"),
         "before the minute's tick: {}",
