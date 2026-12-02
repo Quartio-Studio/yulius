@@ -59,13 +59,15 @@ added one rule: a red after-merge gate stops the merge queue until the branch is
   - While the queue is stopped, each task a failure is attributed to is told at once, in its
     running session, also when its own work is finished: its tests, the run, the armed pull
     requests that wait, and to repair first in a small pull request of its own. Told once per
-    task, failing revisions and red verdict: a repair that leaves the gate red is told so.
+    task and failing revisions; a red verdict that judges a repair of its tells it that the
+    gate is still red, and one that judged nothing of its says nothing again.
   - No other working task is assigned the repair, and the project's people get no notice per
     failing test: tasks repairing the branch for one another is what the stop was made to end.
   - A breaker that cannot act asks its person with one notice that waits for a decision: at
     once when it is parked, ended or gone; after 10 staging ticks when it cannot take the
     message; and, once told, when its turn ended with nothing of the repair on its way (2
-    ticks; 60 with background work left running; 10 for a merged repair no gate run judges).
+    ticks; 60 with background work left running). A repair of its that merged asks only when
+    no gate run judges it for 10 ticks, whatever became of the task since.
   - A failure no task is named for asks the project's owner once, after 10 ticks, also while
     its range is still narrowed.
   - A gate run of the branch that is queued or running decides first: while one is, no tick

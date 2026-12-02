@@ -309,10 +309,10 @@ impl MergeStop {
 }
 
 impl MergeStop {
-    /// What task `number` is told of once (SPEC-688 GRR-001): the revisions that first showed
-    /// the failures its merges brought in, each once and sorted, and the run of the newest red
-    /// verdict. A later red verdict (a repair that did not repair) is told again. Empty when
-    /// none of the failures is its.
+    /// The revisions that first showed the failures task `number`'s merges brought in, each
+    /// once and sorted: what that task is told of once (SPEC-688 GRR-001), until a red verdict
+    /// judges a repair of its ([`MergeStop::run`] is then a newer run). Empty when none of the
+    /// failures is its.
     #[must_use]
     pub fn breaker_key(&self, number: u32) -> String {
         let mut revisions: Vec<&str> = self
@@ -321,12 +321,9 @@ impl MergeStop {
             .filter(|failure| failure.merge_task == Some(number))
             .map(|failure| failure.revision.as_str())
             .collect();
-        if revisions.is_empty() {
-            return String::new();
-        }
         revisions.sort_unstable();
         revisions.dedup();
-        format!("{}@{}", revisions.join(","), self.run)
+        revisions.join(",")
     }
 
     /// The failures attributed to `task` (`None`: to no task) in words, by the revision that
@@ -975,16 +972,16 @@ mod tests {
                 .contains("#105 of task #5 and 3 more)"),
             "at most five are named"
         );
-        // Told once per task, failing revisions and red verdict: a repair that did not repair
-        // brings a newer red run, and the task is told that the gate is still red.
-        assert_eq!(stop.breaker_key(412), "0123456789abcdef@ci_9");
-        assert_eq!(stop.breaker_key(9), "0123456789abcdef@ci_9");
+        // Told once per task and failing revisions; a repair that did not repair brings a
+        // newer red run, and the task is told that the gate is still red.
+        assert_eq!(stop.breaker_key(412), "0123456789abcdef");
+        assert_eq!(stop.breaker_key(9), "0123456789abcdef");
         assert_eq!(stop.breaker_key(3), "", "no failure of its own");
         let later = MergeStop {
             run: "ci_12".to_owned(),
             ..stop.clone()
         };
-        assert_ne!(later.breaker_key(412), stop.breaker_key(412));
+        assert_eq!(later.breaker_key(412), stop.breaker_key(412));
         let again = later.breaker_message(412, "dev", &[], true);
         for said in [
             "the after-merge gate of `dev` is still red after its newest run",

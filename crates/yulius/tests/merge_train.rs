@@ -6301,7 +6301,7 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
     };
     let breaker = number(3).await?;
     // #3's merge made the revision whose after-merge gate is red, and its session was told.
-    red_gate(&f, "tests::broken", Some("t3")).await?;
+    let red = red_gate(&f, "tests::broken", Some("t3")).await?;
     let routes = app
         .config
         .data_dir
@@ -6309,7 +6309,7 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
     let told = app.merge_stop(&sandbox).await.ok_or("stopped")?;
     std::fs::write(
         &routes,
-        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker)}}}})
+        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker), "landed": red}}}})
             .to_string(),
     )?;
     for (n, worktree) in (1u32..).zip(&worktrees) {
@@ -6395,7 +6395,16 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
         "the merged revision's gate run is on its way: {judging:?}"
     );
     assert!(app.merge_stop(&sandbox).await.is_some(), "not judged yet");
-    for _ in 0..20 {
+    for minute in 0..20 {
+        // Its person closes the task whose repair merged: still nobody is asked while the
+        // gate judges that repair (review round 2 of slice 2).
+        if minute == 10 {
+            f.h.store
+                .execute_for_tests("UPDATE tasks SET status = 'closed' WHERE id = 't3'")
+                .await?;
+            let closed = f.h.store.task(&TaskId::parse("t3")?).await?.ok_or("t3")?;
+            assert!(closed.status.is_resting(), "{:?}", closed.status);
+        }
         f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
         app.watch_prs(&bounds).await;
         assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
@@ -6429,7 +6438,8 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
 
 /// SPEC-688 GRR-003 (review round 1 of slice 2): a repair that merged and that no gate run
 /// judges is no silent end. Nobody is asked within the grace of ten ticks; then its person is
-/// asked to have it judged, once; the request ends when a gate run is on its way.
+/// asked to have it judged, once; the request ends when a gate run is on its way. (What the
+/// breaker had landed when it was told is the merge that made the red revision.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace() -> TestResult {
     let f = fixture().await?;
@@ -6443,13 +6453,13 @@ async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace
             .await?
             .ok_or("task")?
             .number;
-    red_gate(&f, "tests::broken", Some("t1")).await?;
+    let red = red_gate(&f, "tests::broken", Some("t1")).await?;
     let told = app.merge_stop(&sandbox).await.ok_or("stopped")?;
     std::fs::write(
         app.config
             .data_dir
             .join(yulius_app::stop_routing::ROUTES_FILE),
-        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker)}}}})
+        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker), "landed": red}}}})
             .to_string(),
     )?;
     f.record_passed(&app, 1, &git(&worktree, &["rev-parse", "HEAD"])?)
@@ -6473,8 +6483,8 @@ async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace
     }
     assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
     let request = format!(
-        "Task #{breaker}'s merge turned the gate of `dev` red, and the task merged a repair that \
-         no gate run has judged"
+        "Task #{breaker}'s merge turned the gate of `dev` red, and the task merged a repair, and \
+         no verdict of the gate on it is known"
     );
     assert_eq!(asked().await?, std::slice::from_ref(&request));
     assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
@@ -6484,6 +6494,51 @@ async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace
     app.ci_sync_sandbox(&sandbox).await?;
     assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
     assert!(asked().await?.is_empty(), "a gate run judges it now");
+    Ok(())
+}
+
+/// SPEC-688 GRR-003 (review round 2 of slice 2): a breaker whose session takes no message asks
+/// its person after the grace of ten ticks, once, with that reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_breaker_whose_session_takes_no_message_asks_its_person_after_the_grace() -> TestResult {
+    let f = fixture().await?;
+    let app = f.h.app.clone();
+    let sandbox = app.deps.store.sandbox(&f.sandbox).await?.ok_or("s1")?;
+    f.advance_dev_with("yulius.toml", &merge_first_toml(""))?;
+    f.task(1, &[("c.txt", "x\n")]).await?;
+    let breaker =
+        f.h.store
+            .task(&TaskId::parse("t1")?)
+            .await?
+            .ok_or("task")?
+            .number;
+    // Its merge made the red revision, and its session (none is attached here) takes nothing.
+    red_gate(&f, "tests::broken", Some("t1")).await?;
+    let asked = || async {
+        BoxResult::Ok(
+            app.deps
+                .store
+                .notices_by_prefix(Some(&f.sandbox), "merge-stop:", app.now())
+                .await?
+                .into_iter()
+                .map(|notice| notice.title)
+                .collect::<Vec<_>>(),
+        )
+    };
+    for tick in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
+        assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0, "not told");
+        assert!(asked().await?.is_empty(), "tick {tick}: within the grace");
+    }
+    assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(
+        asked().await?,
+        [format!(
+            "Task #{breaker}'s merge turned the gate of `dev` red, and the task does not take a \
+             message now"
+        )]
+    );
+    assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(asked().await?.len(), 1, "asked once");
     Ok(())
 }
 
