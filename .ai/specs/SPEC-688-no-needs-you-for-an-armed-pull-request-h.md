@@ -128,8 +128,10 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   of its own", delivered with `repairs_gate: true`. It is typed also when the task's own work is
   finished (a merged delivery, every step done), into its running session; the usual holds of a
   session (a person typing or a draft, a starting session) defer it to the next tick. Told once
-  per task, failing revisions and red verdict, kept across restarts: a later red verdict (a
-  repair that did not repair) tells it that the gate is still red, with the new run.
+  per task and failing revisions, kept across restarts. When a red verdict judges a repair of
+  its (the revision its pull request landed as, or a later one), it is told that the gate is
+  still red, with the new run; a red verdict that judged nothing of its (another task's
+  revision, an older one, a narrowing run) tells it nothing again.
 - **GRR-002 No second owner.** While the queue is stopped, no other task is assigned the repair
   (SPEC-612 GF-004 and SPEC-676 RGS-009 apply where no stop is in force), and the project's
   people get no per-test "nobody repairs" notices (SPEC-624 NTC-010): the stop's routing says it
@@ -146,11 +148,15 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   - when it was told and its turn ended with nothing of the repair on its way (no pull
     request of its open, no merge of its armed): 2 ticks after that (it said the failure is
     not its change's, or did nothing); 60 ticks when it left background work running, which
-    may be the repair's tests; and, when a pull request of its merged since it was told (its
-    repair), only if no gate run judges it for 10 ticks.
+    may be the repair's tests;
+  - when a pull request of its merged since it was told (its repair, known from its delivery,
+    also before the landed revision is confirmed): only if no gate run judges it for 10
+    ticks, whatever became of the task since (closed by its person, parked).
 
   A gate run of the branch that is queued or running decides first: while one is, nobody is
-  asked about a told breaker. The request goes to the task's owner (the project's owner when
+  asked about a told breaker whose repair merged or whose turn ended (a request already
+  posted stays). A breaker that ended with no repair merged is asked about at once all the
+  same. The request goes to the task's owner (the project's owner when
   the task is gone or its owner disabled; the project's people when that person is disabled
   too). It stays as posted while its cause holds, also when the ticks are counted anew after a
   restart of Yulius, and is removed when the breaker is told or works on the repair again, is
@@ -211,6 +217,7 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - [x] Slice 2: a breaker that cannot act asks its person, an unnamed gate the project's owner, once; both end when the gate is green
 - [x] Slice 2: the reproduction (a red merge, two armed pull requests, the repair, both merge, no Needs you) and merge_queue's routing
 - [x] Slice 2: documents and the independent review of slice 2, answered
+- [x] Slice 2: the second review's findings (a repair judged whatever became of its task, a newer verdict told only after a repair, what was told kept at once, the remaining states tested)
 - [ ] Slice 3: the check that never fired reproduced (tests, and the real Claude Code on a resumed session)
 - [ ] Slice 3: a due check is typed at a closed turn of the running process; background work is bounded; the watch is kept alive
 - [ ] Slice 3: superagent_checks shows missed runs and why; an overdue check is told once
@@ -312,9 +319,19 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   minutes its gate ran, and a stop nobody was named for was never routed. Rejected: counting
   from the merge (the gate takes minutes, and longer behind other suites); asking while the
   narrowing runs (it invites a second repair of one failure).
-- **The told key names the red run** (`MergeStop::breaker_key`). A repair that did not repair
-  brings a newer red verdict, and the breaker is told that the gate is still red rather than
-  its person asked. Accepted: with two breakers, each newer red verdict tells both once more.
+- **A red verdict tells a breaker again only when it judged its repair** (review round 2 of
+  slice 2): the verdict's revision is the one the breaker's pull request landed as, or a later
+  one. The stop's run follows every red verdict, also another task's revision and each run of
+  a narrowing; those are noted with what was told and say nothing, so a task at its repair gets
+  no second message and a posted request is not taken away. Rejected: the run in the told key
+  (the first form of this rule: one narrowing told a breaker four times), and a set of told
+  runs (it still tells for verdicts that judged nothing of the breaker's).
+- **A repair is known from the breaker's delivery**: its pull request merged since it was told.
+  Not from the landed revision, which a merge found on GitHub gets only when confirmed, and
+  not from the task's state: a task whose repair merged is closed by its person or parked
+  after half an hour, and its repair is judged all the same.
+- **A posted request keeps its words.** Replacing a notice rings again, so its detail (the run,
+  the merges that wait) is from when it was posted; `merge_queue` has the stop as it is.
 - **A request stays while its cause holds.** The ticks are counted in memory and anew after a
   restart; a posted request is in the store and is not removed for a count that started over.
 - **Background work a told breaker left gets an hour**, as a background agent is waited for
@@ -403,10 +420,12 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     GRR-001 to GRR-003, GRR-005), real PTY sessions: the breaker, whose own work is finished,
     gets its message at the first tick (its test, the run, `repairs_gate: true`), and once; two
     working tasks are assigned nothing. Its turn ends with no pull request of the repair: its
-    owner is asked at the second tick, once. An open pull request of the repair takes the
-    request away. Its repair merged, nobody is asked while no verdict has come; a red verdict
-    on the merged revision tells it once that the gate is still red, with the new run. A
-    passed rerun ends the stop, and nothing stays routed.
+    owner is asked at the second tick, once. A red rerun that judged nothing of its tells it
+    nothing again and leaves that request the same notice. An open pull request of the repair
+    takes the request away. Its repair merged, nobody is asked while no verdict has come; a
+    red verdict of the older revision says nothing; the red verdict on the merged revision
+    tells it once that the gate is still red, with the new run. A passed rerun ends the stop,
+    and nothing stays routed.
   - `staging::a_stopped_queue_asks_the_person_who_can_act_once` (AC-5; GRR-002 to GRR-006): no
     notice per failing test under a stop; an ended breaker's owner is asked at once and once; a
     breaker with no session, and a failure no task is named for, after ten ticks (the
@@ -414,9 +433,15 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     about which task; a second server on the same data keeps the same notices at its first
     tick; all of it is gone at the first tick after the gate passed.
   - `staging::each_state_of_a_breaker_asks_its_person_at_its_time` (GRR-003, AC-5): parked,
-    archived and deleted at once; not started and waiting for a person after ten ticks, each
-    with its reason; a disabled owner's request goes to the project's owner, and with that
-    person disabled to the project's people.
+    archived and deleted at once; not started, waiting for a person, paused and holding a
+    typed prompt after ten ticks, each with its reason; a disabled owner's request goes to the
+    project's owner, and with that person disabled to the project's people.
+  - `staging::an_ended_breaker_whose_repair_merged_waits_for_its_verdict` (GRR-003): a told
+    breaker whose delivery says merged (no landed revision recorded) and whose task is
+    closed is asked nothing about in twelve ticks of a running gate run, and at the tenth
+    tick without one about a repair nobody judges.
+  - `merge_train::a_breaker_whose_session_takes_no_message_asks_its_person_after_the_grace`
+    (GRR-003): nothing for nine ticks, the request at the tenth, once.
   - `staging::an_unnamed_failure_asks_the_owner_once_no_gate_run_is_on_its_way` (GRR-004): a
     stop whose range is still narrowed is routed; nobody is asked in twelve ticks while the
     narrowing run runs; with it cancelled the owner is asked at the tenth tick; the notice
@@ -431,9 +456,10 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   - `merge_train::a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you` (AC-6):
     the reproduction. A merge turned the gate red, two armed pull requests wait for two hours
     of watch, merge pass and staging tick, the breaker's repair merges through the stopped
-    queue, three ticks pass before its gate run is queued and twenty while it runs, the gate
-    passes and both merge in the order they were armed. No task shows "Needs you", the audit
-    log has no stall request and the routing asked nobody, at every round.
+    queue, three ticks pass before its gate run is queued and twenty while it runs (its
+    person closes the breaker's task in the tenth), the gate passes and both merge in the
+    order they were armed. No task shows "Needs you", the audit log has no stall request and
+    the routing asked nobody, at every round.
   - `merge_train::a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace`
     (GRR-003): nobody is asked for nine ticks, its person at the tenth, once; the request ends
     when the merged revision's gate run is queued.
@@ -442,7 +468,8 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     the sixtieth.
   - `task_message::the_breakers_message_is_typed_once_its_person_cleared_their_text`
     (GRR-001, GRR-003), a real session: a person's text holds the message and the task is
-    flagged; cleared, the next tick types it and the flag ends; nobody is asked.
+    flagged; left for ten ticks, its person is asked with that reason; cleared, the next tick
+    types the message, and the flag and the request end.
   - `antigravity_armed_merge::a_merge_the_red_gate_holds_is_told_once_in_its_live_session`
     proves the slice 2 rules for a held task: no assignment under a stop, the request for
     the unnamed failure at the tenth tick, gone when the gate is green.
@@ -472,7 +499,30 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   - Untested states: the tests above. Nits: the field's comment, the routing view's `task`,
     a warning for an unreadable routes file. This Plan's fourth slice 2 item is ticked with
     the commit that answers the review.
-- Mutation checks by hand, each restored; all thirty mutants fail the named test:
+- The review of slice 2, round 2: approve at 2e1fad1cd (merged as #1870), with four minor
+  findings and four nits in own code, answered in a pull request of their own:
+  - A newer red verdict told a breaker again whatever it judged, and took a posted request
+    away (one narrowing told a breaker four times). It is told again only when the verdict
+    judged a repair of its; other verdicts are noted and say nothing (GRR-001).
+  - A told breaker whose repair merged and whose task ended was asked about at once while
+    its repair's gate ran. A merged repair is judged whatever became of its task (GRR-003).
+  - What was told was recorded after steps that can fail. It is read before the message and
+    saved with it.
+  - Four reasons had no test: paused, a held prompt, a session that takes no message, a
+    person's unsent text that stays. The tests above.
+  - Nits: a repair whose landed revision is not confirmed read as no repair (it is known
+    from the delivery); a comment on the stop's run; a posted request keeps its words (a
+    Decision says why). The Plan's item for this answer is ticked with the commit that holds
+    it.
+- Mutation checks by hand, each restored; all thirty-eight mutants fail the named test at
+  the head the third review round reads (two of the forty written were replaced by later
+  ones as the code changed):
+  - ten for the second review's findings: an ended breaker with a merged repair asked at
+    once; any newer red verdict telling a repaired breaker again; a verdict that judged its
+    repair not told; a landing known only from its revision; what was told not saved at once;
+    a verdict that judged nothing of its not noted; a paused breaker, and one holding a typed
+    prompt, typed into; a person's unsent text read as an empty box; a session that takes no
+    message never asked about;
   - the twelve of the first round, on the code as it is now: a finished breaker typed into
     as a plain machine notice, what was told not recognized, a told breaker that stopped
     never asked about, an open pull request of the repair still asking, a working task still
@@ -480,19 +530,19 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     grace, no grace for an unnamed failure, a request posted again each tick, the stop's end
     removing nothing, the people's per-test notices under a stop, the pages hiding a failure
     nobody was told of (the first `staging` test); a refused hold forgotten (`pr_watch`);
-  - eighteen for the review's findings: a merged repair asking although a gate run judges
-    it, a merged repair read as stopped (the reproduction); a merged repair nobody judges
-    never asked about; a later red verdict not told; the stop read only with attributed
-    failures, an unnamed failure asked about while it is narrowed; a breaker's and the
+  - sixteen for the first review's findings: a merged repair asking although a gate run
+    judges it (the reproduction); a merged repair nobody judges never asked about; the stop
+    read only with attributed failures, an unnamed failure asked about while it is narrowed; a
+    breaker's and the
     unnamed request removed after a restart; an unreadable stop ending the routing; Yulius's
     own flag read as a wait; background work no reason to wait, and waited for without end;
     a disabled owner asked; leftover requests never looked for; the pages hiding every
     failure once one breaker was told; a parked and an archived breaker waiting for the
     grace; `merge_queue` not saying which task a request is about.
-- At the head the second review round reads: `scripts/cargo nextest run -p yulius
-  --no-fail-fast`: 3600 passed, 26 skipped; `scripts/cargo nextest run --workspace --exclude
+- At the head the third review round reads: `scripts/cargo nextest run -p yulius
+  --no-fail-fast`: 3602 passed, 26 skipped; `scripts/cargo nextest run --workspace --exclude
   yulius --no-fail-fast`: 2846 passed, 2 skipped; `scripts/dev quick`, `scripts/dev lint` and
-  `scripts/dev docs`: exit 0; `python3 scripts/repository_tests.py`: 76 passed. Yulius CI
-  passed at the first reviewed head fe270ab3e (run f3e88bcb).
+  `scripts/dev docs`: exit 0; `python3 scripts/repository_tests.py`: 1 passed. Yulius CI
+  passed at both reviewed heads of #1870 (fe270ab3e: run f3e88bcb; 2e1fad1cd: run a46e4cbb).
 - Not run: the security scan (Vidoc is turned off for this project). No web asset changed in
   this slice, so the e2e suite is left to Yulius CI.
