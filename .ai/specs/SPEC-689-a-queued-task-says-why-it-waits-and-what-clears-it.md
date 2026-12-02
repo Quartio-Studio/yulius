@@ -106,8 +106,8 @@ hand, notices to administrators.
 - [x] Every queued task's summary says why it waits and names each holder's state
 - [x] tasks_list and task_get carry the reason, the hold and the supertask mark
 - [x] The task page and the list show the server's reason for a held task
-- [ ] The supertask's rule stays as it was: the change to what it waits for is taken out again
-- [ ] A queued task that nothing holds says what kept it from starting
+- [x] The supertask's rule stays as it was: the change to what it waits for is taken out again
+- [x] A queued task that nothing holds says what kept it from starting
 - [ ] Documents and the independent review of what remains, answered
 
 ## Acceptance criteria
@@ -194,3 +194,47 @@ hand, notices to administrators.
   queue stands until a restart, which is true: a probe test with a start that panics left two
   tasks queued over three more calls for a pass. That is so on `dev` too; making the runner
   survive it is another change (#1872).
+
+## Evidence
+
+After the rescope of 2026-12-02, at the head merged with `dev` (`73ef11409`).
+
+- **The reported state, before any change** (2026-12-01, code of `e6b87c063`, in-memory instance
+  with the Superagent's tools): a session of another person that waits for them, a supertask of
+  theirs, a task of theirs and one of the asker's. `tasks_list` and `task_get` answered
+  `status: queued`, `shows: queued`, `waits_for: []` and no `queue_reason` for all three;
+  `task_start_now` answered "the task is queued, not waiting in a chain or prepared" for the
+  asker's own task: the report's words. That is the red of QWT-001 to QWT-003.
+- **The reported state as a test (AC-1)**: `queue_wait::real::
+  a_project_behind_a_session_that_waits_for_its_person_says_why`, with real sessions: the
+  supertask and the task after it stay queued over queue passes, a restart and eight hours, and
+  each says why; stopping the idle session starts the supertask.
+- **Green**: `scripts/cargo nextest run -p yulius -p yulius-app --no-fail-fast` → 4384 passed,
+  26 skipped (the whole integration binary and the app's unit tests). `queue_wait::` has 11
+  tests, 2 of them with real sessions; SPEC-071's own `supertask::` tests are unchanged and
+  green. The four tests that hold a start at a probe point: 40 of 40 under `--stress-count 40`.
+- **The rule (AC-2)**: `git diff origin/dev -- crates/yulius-app/src/supertask.rs` leaves
+  `holders` and the two flags of `supertask_holders_among` as they are; `background.rs`,
+  `finish.rs`, `supervisor.rs`, `supervisor/end.rs` and `supervisor/watch.rs` have no diff.
+  `queue_wait::the_supertasks_rule_is_as_it_was` holds it at 0, 30 minutes and 8 hours.
+- **Mutation checks by hand**, each restored (`target/evidence-673/mutants-rescope.py`): 27 of
+  27 killed. The first run killed 26: dropping the update from the slow start's condition lived,
+  because the test reached its update check with the session limit full, so the limit answered
+  first. `an_update_keeps_its_reason_while_a_start_does_not_return` checks it with sessions
+  free and kills it. They cover the words of a hold, each term of what goes on after a turn, a
+  holder's words never deciding the hold, the publish on a changed sentence, the slow start's
+  three conditions and five minutes, the note of a start and its end, both tellings and their
+  once-only, the number kept from another project, and the tools' four fields.
+- **Web**: `cd e2e && E2E_TELEMETRY_DISABLED=1 npx e2e run` → 104 files passed, 1 skipped; 1391
+  tests passed, 1 skipped. Web mutation checks by hand: 8 of 8 killed (the bar, the strip, the
+  row detail, the activity line, the blank terminal's sentence, the mock's words and states).
+- `scripts/dev quick`, `scripts/dev lint` and `scripts/cargo doc --locked --workspace
+  --all-features --no-deps` passed.
+- **A pass that dies** (the last Decision): a temporary test made a start panic inside the
+  pass. Both queued tasks stayed queued over three more calls for a pass; after five minutes
+  they said that the start had not returned. The same runner is on `dev`: filed as #1872.
+- **Outside this change**: #1872 above; `brokered_commands::
+  a_restart_loses_a_running_run_and_removes_its_files` failed once in an earlier full run and
+  passed 15 of 15 alone (a race of a brokered run's own executor): filed as #1871.
+- Not run here: `scripts/dev ci` as a whole (Yulius CI's) and the Vidoc scan (turned off for
+  this project: disabled, not passed). Not testable from here: the tasks of the other project.
