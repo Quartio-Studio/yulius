@@ -346,8 +346,9 @@ it waits (`queue_reason`): a supertask's hold with each holder's state and what 
 (`supertask.rs`), an update, the session limit, or, when nothing holds it and a start of the
 queue's pass has not returned for five minutes, that start (`queue_starts.rs`; the pass starts
 its tasks one after the other). One decision gives these (`Unheld` in `parking.rs`), for the
-task's own reason and for what a task held by a queued supertask says of it. A person's start
-needs a usable
+task's own reason and for what a task held by a queued supertask says of it. The queued tasks'
+pages are told when it changes: by the queue's pass (a hold's sentence, a slow start) and when
+an update's hold goes on or off (no pass runs during it). A person's start needs a usable
 subscription. The pool places the run (`choose_account`): a subscription of the task's provider that
 can run its model, else the model's fallback (Opus 5.5 for a Fable model), else the task waits for
 the earliest reset. The run records the model it was launched with, and limits bind that model.

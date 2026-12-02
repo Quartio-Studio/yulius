@@ -10,8 +10,8 @@
 //! Contract:
 //! - owner: the queue's pass, which notes each start before it begins it and forgets it when it
 //!   returned (a pass that died leaves its note: the queue stands until a restart, and says so);
-//! - read by every queued task's summary (`App::queue_reason_of`), after a supertask's hold, an
-//!   update and the session limit, which have their own reasons;
+//! - read by every queued task's summary (`App::queue_reason_of`) and by what a task held by a
+//!   queued supertask says of it (`App::unheld`), after a hold, an update and the session limit;
 //! - the queued tasks' pages are told when that changes: once when a start became slow, by the
 //!   next call for a pass (`App::drain_queue`, every minute), and once when none is slow any
 //!   more, by the pass. A slow start that returned counts as said, told or not: any publish may
