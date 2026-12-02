@@ -205,6 +205,12 @@ pub trait DeliveryStore: Send + Sync {
         opening_base: Option<&str>,
         landing: Option<&crate::delivery::evidence::Landing>,
     ) -> crate::error::AppResult<bool>;
+    /// The newest landing recorded for this task, whatever its delivery is at now: the pull
+    /// request that merged (none for a landing recorded without one) and the landed revision.
+    async fn latest_landing(
+        &self,
+        task: &yulius_domain::ids::TaskId,
+    ) -> crate::error::AppResult<Option<(Option<u64>, String)>>;
     /// SHA for this task's recorded PR. A confirmed GitHub landing can recover a legacy row.
     async fn landed_sha(
         &self,
