@@ -6823,6 +6823,9 @@ class TermSession {
     // ?still=1: the agent prints no more of its script after the first screen, so a test that reads
     // or points at its lines finds them where they were drawn however slowly it runs (SPEC-412).
     this.still = params.get('still') === '1';
+    // ?blank=1: a task that has not started has no session yet, so its screen is blank as on the
+    // server, and the view says over it what the task waits for (SPEC-689 QWT-004).
+    this.blank = params.get('blank') === '1';
     this.script = SCRIPT_CLAUDE;
     this.scriptIndex = 0;
     this.timer = null;
@@ -6923,6 +6926,7 @@ class TermSession {
 
   snapshot() {
     if (this.parkedScreen) return this.parkedScreen.text;
+    if (this.blank && !hasStarted(this.task)) return `${E}2J${E}H`;
     const bottom = this.regionBottom();
     const end = this.lines.length - this.scroll;
     const visible = this.lines.slice(Math.max(0, end - bottom), end).map((line) => this.drawn(line));
