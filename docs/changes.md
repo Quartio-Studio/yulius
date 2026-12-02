@@ -4,10 +4,12 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-02
+
+- Every queued task says why it waits and what clears the wait, on its page, in the list and in `tasks_list` and `task_get` (a task's, the Superagent's, the remote MCP's). A task queued behind a supertask used to show no reason in the tools at all; it now names the supertask and says what that task is doing ("is working", "waits for its person, @login", "itself waits for #3") and that it starts when the supertask is done, parked, stopped or closed. A queued supertask says the same of the tasks it waits for. A queued task that nothing holds says so as well when the queue itself stands: it starts its tasks one after the other, and when one start has not returned for five minutes the tasks behind it name it. What makes a task wait is unchanged.
+
 ## 2026-12-01
 
-- A project's queued tasks no longer wait for hours behind a session nobody works in. A supertask waited for every live session of its project that was not Done, also one whose turn had ended and that only waited for its person; with an open plan such a session is never parked, so the supertask, and every task queued after it, stood still with free sessions. A session whose turn ended, with nothing going on by itself, now stops holding a supertask after the grace period of parking (`YULIUS_PARK_AFTER_MINUTES`, 30 minutes by default).
-- Every queued task says why it waits, on its page and in `tasks_list` and `task_get` (a task's, the Superagent's, the remote MCP's): the supertask it is queued after, what that task is doing ("is working", "waits for its person, @login", "itself waits for #3") and what clears the wait. A supertask's hold used to show no reason in the tools at all.
 - A task whose armed pull request waits only because the integration branch's after-merge gate is red no longer shows "Needs you" after 20 minutes, and gets no check-in or "stalled" mark for it: it shows "Waiting for the gate repair by #N" (the task the failure is attributed to), its agent is told once to keep its hands off (no re-arming, no merge of the integration branch, no push), and it merges by itself when the gate is green. A request already open for it ends at the watch's next pass. `tasks_list`, `task_get` and `merge_queue` say the same, and a task that waits so is not asked to repair the gate.
 
 ## 2026-11-30

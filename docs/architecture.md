@@ -341,10 +341,11 @@ before it is queued; each of these moves is a compare-and-set.
 
 Every run starts through `App::start_run`: a new task, the queue, a released chain or rule, Start
 now, Continue and the capacity loop. It applies the supertask hold, then the session limit; a start
-that must wait is stored with the task (`tasks.queued_start`). A supertask waits for the project's
-runs that work (`WorkFacts::works`, `supertask.rs`): a session whose turn ended, with nothing going
-on by itself, holds it for parking's grace period only. Every queued task's summary says why it
-waits (`queue_reason`: the hold with each holder's state, an update, the session limit). A person's start needs a usable
+that must wait is stored with the task (`tasks.queued_start`). Every queued task's summary says why
+it waits (`queue_reason`): a supertask's hold with each holder's state and what clears it
+(`supertask.rs`), an update, the session limit, or, when nothing holds it and a start of the
+queue's pass has not returned for five minutes, that start (`queue_starts.rs`; the pass starts
+its tasks one after the other). A person's start needs a usable
 subscription. The pool places the run (`choose_account`): a subscription of the task's provider that
 can run its model, else the model's fallback (Opus 5.5 for a Fable model), else the task waits for
 the earliest reset. The run records the model it was launched with, and limits bind that model.

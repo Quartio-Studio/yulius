@@ -65,8 +65,7 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 - **How a task starts**: now; after another task; when a rule over other tasks holds ("#12 done and
   #13 done", built from picked conditions); after all current tasks; prepared, until the person
   presses Start now or at a chosen time; or as a **supertask** for broad work, which waits for the
-  project's working tasks and then runs alone. A session that only waits for a person stops
-  holding a supertask half an hour after its turn ended. How a waiting task starts can still change. A task
+  project's running tasks and then runs alone. How a waiting task starts can still change. A task
   that waits for another starts only when that one has really finished, not while its green pull
   request waits in the merge queue. The Tasks page's **Graph** shows the queue, chains, rules and
   holds.
@@ -75,7 +74,8 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   Agents claim the paths they work on (`scope_claim`), and an overlap names the holding task.
 - **Waiting and parking.** A queued task says what it waits for, on its page and in `tasks_list`
   and `task_get`: a free session ("8 of 8 in use"), an update, or the supertask it is queued
-  after, with what that task is doing and what clears the wait. A message sent
+  after, with what that task is doing and what clears the wait; when nothing holds it and the
+  queue itself stands at a start that does not return, it says which. A message sent
   to a task that has not started is added to its request. A task whose turn ended and that waits
   for a person is **parked** after 30 idle minutes: its process ends and frees the session slot,
   and it keeps its place, last screen, question and pull request. Writing to it or Resume continues
