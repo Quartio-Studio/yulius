@@ -68,9 +68,10 @@ Code (2.1.333) against a local stand-in API. Each path is reproduced by a test:
   killed in the middle of a turn and started again with `--continue` writes no closing record
   for that turn. The conversation ends in the prompt, and the new process sits idle at its
   prompt box. The watch reads the conversation from its start, so a Superagent started again
-  after a cut (a usage limit's move, a reboot, its person's restart, or Yulius starting it for
-  a due check, CHK-004) read as in a turn, and no check was typed until its person's next turn
-  ended.
+  after a cut (a reboot, its person's restart, or Yulius starting it for a due check, CHK-004)
+  read as in a turn, and no check was typed until its person's next turn ended. A move past a
+  usage limit is the other case: that start redoes the cut turn (SPEC-074 SUP-004), so its
+  process is in a turn from its start (review of slice 3).
 - **Background work held a check, and an agent without an end record for good.** Claude Code
   2.1.3xx launches every sub-agent in the background. In this project's 251 task transcripts
   819 of 821 such launches have their end record, and the probe shows that a resumed Claude
@@ -195,6 +196,10 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **SCF-001 Only the running process counts.** The Cockpit's watch reads a turn or background
   work as open only from records written since its process started; a record without a time
   counts once the transcript's history is read. What an earlier process left open is history.
+  One exception: a process started to redo the turn its predecessor was cut in (a move past a
+  usage limit, SPEC-074 SUP-004) is in that turn from its start, while the conversation's
+  history ends in an open turn and until a record of the new process closes it. That it was
+  started so is kept with the shell's record, so a Yulius that adopts it reads the same.
 - **SCF-002 Background work is bounded.** For the restart for new tools (SPEC-186 SAV-006),
   background agents and workflows count until their end record, until a turn's closing record
   says Claude Code waits for none (`turn_duration` without a pending count), or 60 minutes after
@@ -215,13 +220,20 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   cannot be read, it is not running and why it was not started, its terminal did not take
   it); `missed_runs` counts the whole intervals that passed without a run since the check was
   set, kept with the check. A check that could not be typed stays due since when it was (it
-  used to move a minute ahead), and is tried again after the 30 seconds. The watch waits at
-  most 5 seconds for the session's terminal, so a terminal that takes no input does not stop
-  it.
+  used to move a minute ahead), says what the terminal said until the next try or the next
+  check typed, and is tried again after the 30 seconds. The watch waits at most 5 seconds for
+  the session's terminal, for whatever else writes to it and for the check's own paste and
+  Enter together, so a terminal that takes no input does not stop it. A terminal that took no
+  input for that long is let go of, as after a resize it did not take (SPEC-623): nothing
+  more is written to that connection, and the shell connects to its host anew. Of a
+  Superagent that is not running `waiting_for` says why it was not started, never what its
+  watch last found.
 - **SCF-006 An overdue check is told once.** A check due for more than one interval posts one
   notice for its person (kind Needs you, with the check's name, since when and why). It is
   removed when the check runs, is set again or is deleted, and posted again only for a later
-  overdue stretch (key `check-overdue:<name>`, no expiry).
+  overdue stretch (key `check-overdue:<name>`, no expiry). A Yulius that just started tells
+  none at its first tick: its sessions' watches have not looked yet, and a check that its
+  downtime made overdue is typed within seconds; one still overdue a minute later is told.
 - **SCF-007 Recovery.** The new fields are optional in `superagent-checks.json`: a file written
   before this change reads as before, and a restart of Yulius keeps what was counted and told.
 
@@ -266,10 +278,13 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **AC-7** (SCF-001 to SCF-003) A Superagent started again with a transcript that ends in an
   open turn, or in a background agent with no end record, types its due check; so does one
   with a Monitor running, and one whose restart cannot start. A turn of the running process
-  that is open holds the check.
+  that is open holds the check, and so does the turn a process redoes after a move past a
+  usage limit, also for a Yulius that adopts it then.
 - **AC-8** (SCF-005, SCF-006, SCF-007) A check held by an open turn shows `waiting_for` and, once
   overdue by more than an interval, one notice; when it runs, `missed_runs` has grown, the
-  notice is gone; a second server on the same data reads the same.
+  notice is gone; a second server on the same data reads the same. A check set again starts
+  afresh and takes its notice along, a deleted one too. A terminal that takes no input, or
+  that something else writes to, holds the watch five seconds at most.
 - **AC-9** A check fires on time across an idle session and across a restart of Yulius and of
   the Superagent.
 
@@ -394,6 +409,25 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   on.
 - **An open turn of the running process always holds a check.** Typing there could answer a
   permission prompt on screen. The bound for that wait is the person: the overdue notice.
+- **A process started to redo a turn is marked at its start** (review of slice 3). Every record
+  of the redone turn is older than the process, and Claude Code's own first record of the
+  redo opens nothing in the watch's eyes, so the start itself is what says "in a turn": where
+  it decides to continue the interrupted turn it marks the shell, and the mark counts only
+  while the history read ends in an open turn. Rejected: reading Claude Code's hidden
+  "Continue from where you left off." record as a prompt (its text is no contract, and the
+  reducer ignores such records for every reader); reading every resumed process whose history
+  ends open as in a turn (that is the second path of the incident: a plain resume sits idle).
+- **A check's typing is bounded in place, and a terminal that took no input is let go of**
+  (review of slice 3). The watch gives the terminal five seconds in all; past them the write
+  may have stopped inside a frame, so that connection is closed and the shell's reader
+  connects anew, which is what a resize that timed out does (SPEC-623). Rejected: typing in a
+  task of its own that the watch does not wait for (it would hold the terminal for as long as
+  the stall lasts, and ending the session and Yulius's own shutdown wait for the terminal:
+  aborting the watch would no longer free it); giving up the write and keeping the connection
+  (the next write would follow half a frame).
+- **A failed try's reason stays until the next try or the next check typed** (review of slice
+  3). The gap after it is the wait before the next try, not another reason; a busy terminal
+  counts as a try, so it is asked again after the gap and not at every look.
 - No new ADR: ADR-0482 (the stop), ADR-0450 (the repair owner) and ADR-0335 (the checks) are
   refined in place with these rules.
 

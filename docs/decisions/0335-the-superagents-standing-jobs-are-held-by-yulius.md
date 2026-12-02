@@ -31,7 +31,8 @@ The conversation itself survives a restart (it is resumed); the schedulers do no
   usually up by then, and a check swallowed by a slower start comes again at its next
   interval), nor within 30 seconds of the last check typed into it; whether its person holds
   the prompt box is checked again with its terminal held, so no keystroke comes between. A
-  check that could not be typed stays due and is tried again after those 30 seconds.
+  check that could not be typed stays due since when it was and is tried again after those 30
+  seconds.
 - **What holds a check is bounded and said**
   ([SPEC-688](../../.ai/specs/SPEC-688-no-needs-you-for-an-armed-pull-request-h.md), after a
   check set on 2026-12-01 never ran while its session was idle, and an older one had been due
@@ -39,14 +40,24 @@ The conversation itself survives a restart (it is resumed); the schedulers do no
   pending restart:
   - Only records the running process wrote open a turn or count as background work. The
     conversation is read from its start, and a turn that was cut with an earlier process has
-    no closing record: Claude Code 2.1.333 writes none when it resumes.
+    no closing record: Claude Code 2.1.333 writes none when it resumes. One exception: a
+    process started to redo the turn a usage limit cut (SPEC-074 SUP-004) is in that turn
+    from its start, until a record of its own closes it; the shell's record keeps that it was
+    started so, for a Yulius that adopts it.
   - Background work (a Monitor, an agent, a workflow) does not hold a check: typing a prompt
     cuts none of it. For the restart for new tools it still counts, an agent or workflow at
     most an hour without a word of its end.
   - A restart for new tools that waits or cannot start (no subscription to start on) does not
     hold a check; it is only not begun within 30 seconds of a check typed.
   - `superagent_checks` says for a due check since when and what it waits for, and counts the
-    runs it missed. A check overdue by more than its interval tells its person once.
+    runs it missed. A check overdue by more than its interval tells its person once; not at
+    the first tick of a Yulius that just started, when a check its downtime made overdue is
+    about to be typed.
+  - The watch gives the session's terminal five seconds for a check, for whatever else writes
+    to it and for the paste and Enter together: it also sees the session's usage limits and
+    restarts it, and must not stand still. A terminal that took no input for that long is let
+    go of, as after a resize it did not take (SPEC-623): the write may have stopped inside a
+    frame, so the shell connects to its host anew.
   - Every minute, a running Superagent whose watch ended gets a new one.
 - **Started when not running.** Every minute, the Superagent of a due check that is not running
   (after a reboot, after its person ended it, or before its panel was ever opened) is started as
