@@ -19,6 +19,7 @@ use yulius_domain::task::{Activity, TaskStatus};
 use crate::context::App;
 use crate::error::AppResult;
 use crate::model::TaskRecord;
+use crate::parking::Unheld;
 
 /// One other task of the project, as the rule sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,8 +125,14 @@ pub(crate) enum HolderState {
     WaitsPerson(String),
     /// A person paused it in a turn.
     Paused,
-    /// Queued with nothing to wait for but a session.
+    /// A queued supertask that nothing holds: an update holds every start.
+    WaitsUpdate,
+    /// The same at the session limit.
     WaitsSession,
+    /// The same while a start of the queue has not returned.
+    WaitsStart,
+    /// The same with nothing to wait for: it starts at the queue's next pass.
+    Next,
     /// A queued supertask that waits for these tasks itself.
     WaitsFor(Vec<u32>),
 }
@@ -154,7 +161,10 @@ impl Holder {
             HolderState::NeedsPerson(login) => format!("#{n} needs its person, @{login}"),
             HolderState::WaitsPerson(login) => format!("#{n} waits for its person, @{login}"),
             HolderState::Paused => format!("#{n} is paused by a person"),
+            HolderState::WaitsUpdate => format!("#{n} waits for the Yulius update to finish"),
             HolderState::WaitsSession => format!("#{n} waits for a free session"),
+            HolderState::WaitsStart => format!("#{n} {}", crate::queue_starts::SLOW_START_HELD),
+            HolderState::Next => format!("#{n} is next to start"),
             HolderState::WaitsFor(numbers) => {
                 format!("#{n} itself waits for {}", numbers_text(numbers))
             }
@@ -475,7 +485,7 @@ impl App {
             Doing::Paused => HolderState::Paused,
             Doing::NeedsPerson => HolderState::NeedsPerson(self.login_of(&holder.owner).await),
             Doing::WaitsPerson => HolderState::WaitsPerson(self.login_of(&holder.owner).await),
-            // A queued supertask: what it waits for itself, else only a session.
+            // A queued supertask: what it waits for itself, else what its own reason says.
             Doing::Queued => {
                 let own = match memo.known(&holder.id) {
                     Some(own) => own,
@@ -488,10 +498,14 @@ impl App {
                         own
                     }
                 };
-                if own.is_empty() {
-                    HolderState::WaitsSession
-                } else {
-                    HolderState::WaitsFor(own)
+                if !own.is_empty() {
+                    return HolderState::WaitsFor(own);
+                }
+                match self.unheld(holder).await {
+                    Unheld::Update => HolderState::WaitsUpdate,
+                    Unheld::Session(..) => HolderState::WaitsSession,
+                    Unheld::SlowStart(_) => HolderState::WaitsStart,
+                    Unheld::Nothing => HolderState::Next,
                 }
             }
         }
@@ -700,7 +714,10 @@ mod tests {
             HolderState::NeedsPerson("carol".into()),
             HolderState::WaitsPerson("carol".into()),
             HolderState::Paused,
+            HolderState::WaitsUpdate,
             HolderState::WaitsSession,
+            HolderState::WaitsStart,
+            HolderState::Next,
             HolderState::WaitsFor(vec![1, 2, 3, 4, 5]),
         ]
         .into_iter()
@@ -717,7 +734,10 @@ mod tests {
                 "#7 needs its person, @carol",
                 "#7 waits for its person, @carol",
                 "#7 is paused by a person",
+                "#7 waits for the Yulius update to finish",
                 "#7 waits for a free session",
+                "#7 waits for a start of the queue that has not returned for over 5 min",
+                "#7 is next to start",
                 "#7 itself waits for #1, #2, #3 and 2 more",
             ]
         );

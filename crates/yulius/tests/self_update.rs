@@ -1298,6 +1298,77 @@ async fn an_update_s_pause_is_in_the_task_summary_and_published() -> TestResult 
     Ok(())
 }
 
+/// What the `task.updated` events received so far said that `task` waits for (`queue_reason`).
+fn published_reasons(
+    rx: &mut tokio::sync::broadcast::Receiver<yulius_app::events::Envelope>,
+    task: &str,
+) -> Vec<String> {
+    let mut seen = Vec::new();
+    while let Ok(envelope) = rx.try_recv() {
+        if let yulius_contracts::events::UiEvent::TaskUpdated { task: told } = envelope.event
+            && told.id == task
+        {
+            seen.push(told.queue_reason.unwrap_or_default());
+        }
+    }
+    seen
+}
+
+/// SPEC-689 QWT-001, QWT-002 (review round 5): a queued task's page hears that it waits for the
+/// update when the hold goes on, in its own reason and in what a task held by a queued
+/// supertask says of it, and what is next when the hold ends without a restart. No queue pass
+/// runs while the update holds the starts, so nothing else would tell it.
+#[tokio::test]
+async fn an_update_s_hold_is_told_to_the_queued_tasks_pages() -> TestResult {
+    let (i, _host) = freezing_instance().await?;
+    two_tasks(&i).await?;
+    // In another project a supertask is queued, which nothing holds, and a task after it.
+    let alice = i.h.store.user_by_login("alice").await?.ok_or("alice")?.id;
+    seed_sandbox(&i.h, "s2", "other", alice.as_str()).await?;
+    let queued = TaskStatus::Queued;
+    let sup = seed_task(&i.h, "t-sup", "s2", alice.as_str(), queued, None).await?;
+    i.h.store
+        .execute_for_tests("UPDATE tasks SET supertask = 1 WHERE id = 't-sup'")
+        .await?;
+    seed_task(&i.h, "t-held", "s2", alice.as_str(), queued, None).await?;
+    let held = |doing: &str| {
+        format!(
+            "Queued after supertask #{n}, which runs alone in this project. #{n} {doing}. It \
+             starts when #{n} is done, parked, stopped or closed.",
+            n = sup.number
+        )
+    };
+    let mut rx = i.h.app.events.subscribe();
+    let mut held_rx = i.h.app.events.subscribe();
+
+    built(&i).await?;
+    assert_eq!(
+        published_reasons(&mut rx, "t-sup")
+            .last()
+            .map(String::as_str),
+        Some("Waiting for the Yulius update to finish")
+    );
+    assert_eq!(
+        published_reasons(&mut held_rx, "t-held").last(),
+        Some(&held("waits for the Yulius update to finish"))
+    );
+
+    // Cancelled: the hold ends without a restart, and the pages hear what is next.
+    let r = post(&i, "/api/admin/update/cancel", None, &i.admin).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        published_reasons(&mut rx, "t-sup")
+            .first()
+            .map(String::as_str),
+        Some("Starting: a session is free")
+    );
+    assert_eq!(
+        published_reasons(&mut held_rx, "t-held").first(),
+        Some(&held("is next to start"))
+    );
+    Ok(())
+}
+
 /// A task a person paused stays frozen through an update: the
 /// install, the restart, the release one by one and every sweep leave its run frozen, while the
 /// other task thaws; the restarted server freezes it again.
