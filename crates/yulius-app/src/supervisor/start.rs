@@ -812,7 +812,7 @@ impl App {
                 )
                 .await;
             // Pages that said that this start had not returned say what is next.
-            self.queue_starts.end(&task.id);
+            self.queue_starts.end(&task.id, self.now().0);
             self.tell_slow_starts().await;
             if let Err(err) = started {
                 tracing::warn!(error = %err, task = %task.id, "queued task failed to start");

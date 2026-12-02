@@ -1,6 +1,6 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, mock } from './support.ts';
+import { axeViolations, failOnPageErrors, mock, touchTask } from './support.ts';
 
 failOnPageErrors();
 
@@ -46,6 +46,23 @@ test('Supertask is a start choice; the supertask and a task after it say what th
   await expect(browser.locator('.attention-bar')).toHaveText(new RegExp(`^Queued after supertask #${supertask}, which runs alone in this project\\. #${supertask} itself waits for #6, #9, #10 and \\d+ more\\. It starts when #${supertask} is done, parked, stopped or closed\\.`));
   // The list's row says the same in its words for the tooltip and screen readers.
   await expect(browser.locator('.task-row:has-text("Fix the footer link")').first()).toContainText(`#${supertask} itself waits for #6, #9, #10 and `);
+
+  // Once nothing holds the supertask, the task after it says what the supertask's own reason
+  // says: it is next to start, or what else it waits for (SPEC-689 QWT-002).
+  const after = await browser.evaluate(() => Number(location.hash.match(/\/t\/(\d+)$/)?.[1]));
+  const says = (doing: string) => `Queued after supertask #${supertask}, which runs alone in this project. #${supertask} ${doing}. It starts when #${supertask} is done, parked, stopped or closed.`;
+  const full = 'Waiting for a free session: 8 of 8 in use';
+  const late = 'A session is free, but this task\'s start has not returned for over 5 min. The queue goes on when that start returns or Yulius is restarted; Yulius\'s log may say what it waits for.';
+  for (const [own, doing] of [
+    [null, 'is next to start'],
+    [full, 'waits for a free session'],
+    ['Waiting for the Yulius update to finish', 'waits for the Yulius update to finish'],
+    [late, 'waits for a start of the queue that has not returned for over 5 min'],
+  ] as const) {
+    await touchTask(browser, 'sb_studio', supertask, { heldBy: [], queue_reason: own });
+    await touchTask(browser, 'sb_studio', after, {});
+    await expect(browser.locator('.attention-bar')).toContainText(says(doing));
+  }
 });
 
 test('Supertask and a chain exclude each other in the start menu', async ({ app, screen }) => {
