@@ -3,7 +3,9 @@
 ## Status
 
 Accepted. Specified in [SPEC-071](../../.ai/specs/SPEC-071-somewhere-here-the-user-should-be-able-t.md)
-(task #67, SPEC-001 TSK-018).
+(task #67, SPEC-001 TSK-018). On 2026-12-02
+[SPEC-689](../../.ai/specs/SPEC-689-a-queued-task-says-why-it-waits-and-what-clears-it.md) (task
+#673) added what a held task says; the rule itself is as decided here.
 
 ## Context
 
@@ -34,8 +36,10 @@ resumed by the capacity loop after a pause before they started. All of them end 
   is still queued under the launch lock, and a start of a task that already runs does nothing.
 - The scope is the project (sandbox). Other projects keep running; they only share the session
   limit.
-- A queued task's summary carries `held_by` (the numbers it waits for). The queue publishes a
-  held task when that list changes.
+- A queued task's summary carries `held_by` (the numbers it waits for) and `queue_reason`, one
+  sentence from the server that names each holder with what it is doing and says what clears the
+  wait; `tasks_list` and `task_get` carry both, and mark a supertask. The queue publishes a held
+  task when that sentence changes (SPEC-689 QWT-002, QWT-003).
 
 ## Alternatives
 
@@ -48,11 +52,18 @@ resumed by the capacity loop after a pause before they started. All of them end 
   starting, so the two would deadlock. It is refused instead.
 - **Deriving the labels in the browser.** That duplicates the rule (Done, working, numbers) in
   JavaScript, which would drift.
+- **Ending a hold when its holder only waits for a person** (after parking's grace period; built
+  in SPEC-689 and taken out again on 2026-12-02 at the owner's word). A supertask would start
+  beside a session whose person may come back to it at any moment, which is what "the whole app
+  should not change" forbids. The hold is the intent; what was missing was its explanation, so a
+  held task now says which task holds it, what that task is doing and what clears the wait.
 
 ## Consequences
 
 - A supertask can wait as long as a running task that needs a person stays open: that is the
-  intent ("the whole app should not change"), and the label names the tasks it waits for.
+  intent ("the whole app should not change"), and the label names the tasks it waits for. Its
+  reason says of each what it is doing ("waits for its person, @login") and that the wait ends
+  when they are done, parked, stopped or closed (SPEC-689).
 - The order among a project's supertasks is fixed by task number, so no cycle is possible: the
   earlier one never waits for a later one unless that one is already working.
 - Each start of a task in a project that has supertasks reads the project's tasks and live

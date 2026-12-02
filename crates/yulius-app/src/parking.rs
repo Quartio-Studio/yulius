@@ -544,30 +544,28 @@ pub(crate) async fn audit_parked(app: &App, task: &TaskRecord) {
     }
 }
 
-/// What a queued task waits for (SPEC-512 PRK-007), when it is not a supertask's hold (the
-/// task says that itself, `held_by`): an update, or a free session while `in_use` of `limit` are
-/// taken; `None` when it starts at the queue's next pass.
+/// What a queued task waits for (SPEC-512 PRK-007, SPEC-689 QWT-001), never empty: a supertask's
+/// `hold` (`supertask::hold_reason`), an update, a free session while `in_use` of
+/// `limit` are taken, or nothing: it starts at the queue's next pass.
 #[must_use]
-pub fn queue_reason(update: bool, held: bool, in_use: u32, limit: u32) -> Option<String> {
-    if held {
-        None
+pub fn queue_reason(update: bool, hold: Option<String>, in_use: u32, limit: u32) -> String {
+    if let Some(hold) = hold {
+        hold
     } else if update {
-        Some("Waiting for the Yulius update to finish".into())
+        "Waiting for the Yulius update to finish".into()
     } else if in_use >= limit {
-        Some(format!(
-            "Waiting for a free session: {in_use} of {limit} in use"
-        ))
+        format!("Waiting for a free session: {in_use} of {limit} in use")
     } else {
-        Some("Starting: a session is free".into())
+        "Starting: a session is free".into()
     }
 }
 
 impl App {
-    /// [`queue_reason`] for `task` now: `None` unless it is queued.
+    /// [`queue_reason`] for `task` now, held by `holders`: `None` unless it is queued.
     pub(crate) async fn queue_reason_of(
         &self,
         task: &TaskRecord,
-        held_by: &[u32],
+        holders: &[crate::supertask::Holder],
     ) -> Option<String> {
         if task.status != TaskStatus::Queued {
             return None;
@@ -577,12 +575,24 @@ impl App {
             task.id.as_str().as_ref(),
         );
         let in_use = self.sessions_in_use().await.unwrap_or(u32::MAX);
-        queue_reason(
-            self.update_holds_starts(),
-            !held_by.is_empty(),
+        let (update, limit) = (self.update_holds_starts(), self.max_live_sessions());
+        // Nothing holds it, but a start of the queue has not returned for five minutes: it
+        // waits for that start, and says so (SPEC-689 QWT-006).
+        if !update
+            && holders.is_empty()
+            && in_use < limit
+            && let Some(kept) =
+                self.queue_starts
+                    .not_started(&task.id, &task.sandbox_id, self.now().0)
+        {
+            return Some(kept);
+        }
+        Some(queue_reason(
+            update,
+            crate::supertask::hold_reason(task.supertask, holders),
             in_use,
-            self.max_live_sessions(),
-        )
+            limit,
+        ))
     }
 }
 
@@ -590,25 +600,29 @@ impl App {
 mod tests {
     use super::*;
 
-    /// PRK-007: a queued task says what it waits for; a supertask's hold says it itself.
+    /// PRK-007, SPEC-689 QWT-001: a queued task always says what it waits for; a supertask's
+    /// hold comes first, then an update, then the session limit.
     #[test]
     fn a_queued_task_says_what_it_waits_for() {
         assert_eq!(
-            queue_reason(false, false, 8, 8).as_deref(),
-            Some("Waiting for a free session: 8 of 8 in use")
+            queue_reason(false, None, 8, 8),
+            "Waiting for a free session: 8 of 8 in use"
         );
         assert_eq!(
-            queue_reason(false, false, 9, 8).as_deref(),
-            Some("Waiting for a free session: 9 of 8 in use")
+            queue_reason(false, None, 9, 8),
+            "Waiting for a free session: 9 of 8 in use"
         );
         assert_eq!(
-            queue_reason(true, false, 1, 8).as_deref(),
-            Some("Waiting for the Yulius update to finish")
+            queue_reason(true, None, 1, 8),
+            "Waiting for the Yulius update to finish"
         );
-        assert_eq!(queue_reason(true, true, 8, 8), None);
         assert_eq!(
-            queue_reason(false, false, 2, 8).as_deref(),
-            Some("Starting: a session is free")
+            queue_reason(true, Some("Queued after supertask #7".into()), 8, 8),
+            "Queued after supertask #7"
+        );
+        assert_eq!(
+            queue_reason(false, None, 2, 8),
+            "Starting: a session is free"
         );
     }
 

@@ -102,6 +102,7 @@ mod preview;
 mod production_branch;
 mod production_protection;
 mod projects;
+mod queue_wait;
 mod queued_messages;
 mod rebalance;
 mod recovery;

@@ -188,7 +188,7 @@ impl App {
     async fn task_summary_with(
         &self,
         task: &TaskRecord,
-        project: Option<&[TaskRecord]>,
+        project: Option<(&[TaskRecord], &crate::supertask::HoldMemo)>,
         steps: &[StepRecord],
         requested: Option<&std::collections::HashSet<String>>,
         sync_wait: bool,
@@ -216,15 +216,17 @@ impl App {
             tracing::warn!(error = %err, task = %task.id, "harness draw not read");
             false
         });
-        let held_by = if task.status == TaskStatus::Queued {
+        // What keeps a queued task from starting, each with what it is doing (SPEC-689 QWT-002).
+        let holders = if task.status == TaskStatus::Queued {
             match project {
-                Some(project) => self.supertask_holders_among(task, project).await,
-                None => self.supertask_holders(task).await,
+                Some((project, memo)) => self.supertask_holds_among(task, project, memo).await,
+                None => self.supertask_holds(task).await,
             }
             .unwrap_or_default()
         } else {
             Vec::new()
         };
+        let held_by: Vec<u32> = holders.iter().map(|holder| holder.number).collect();
         let idle_run = matches!(task.status, TaskStatus::Running | TaskStatus::Parked)
             && task.activity.is_some_and(Activity::is_idle);
         let owned_requested;
@@ -319,7 +321,7 @@ impl App {
             auto: self.auto_choice_view(&task.id).await,
             supertask: task.supertask,
             start_at: self.prepared_start_at(task).await.map(rfc3339),
-            queue_reason: self.queue_reason_of(task, &held_by).await,
+            queue_reason: self.queue_reason_of(task, &holders).await,
             held_by,
             background_shells: (task.status == TaskStatus::Running
                 && task.activity.is_some_and(Activity::is_idle))
@@ -350,7 +352,8 @@ impl App {
                 .then(|| self.pr_stalled(&task.id))
                 .flatten(),
             overlaps: if task.status.holds_claims() {
-                self.claim_overlaps(task, project).await
+                self.claim_overlaps(task, project.map(|(tasks, _)| tasks))
+                    .await
             } else {
                 Vec::new()
             },
@@ -717,7 +720,9 @@ impl App {
         self.require_for(ctx, &sid, Action::View).await?;
         let tasks = self.deps.store.tasks(&sid, archived).await?;
         // Unarchived, the list is the project the summaries need; archived ones wait for nothing.
-        let project = (!archived).then_some(tasks.as_slice());
+        // What the hold rule works out of it is kept for the whole list (SPEC-689).
+        let holds = crate::supertask::HoldMemo::default();
+        let project = (!archived).then_some((tasks.as_slice(), &holds));
         let requests = tokio::sync::OnceCell::new();
         let mut parked = self
             .parked_list_statuses(tasks.iter().map(|task| (task, &requests)).collect())
@@ -758,7 +763,7 @@ impl App {
     async fn display_summary(
         &self,
         task: &TaskRecord,
-        project: Option<&[TaskRecord]>,
+        project: Option<(&[TaskRecord], &crate::supertask::HoldMemo)>,
         mut status: Option<crate::sandboxes::ParkedStatus>,
         requested: Option<&std::collections::HashSet<String>>,
         sync_wait: bool,

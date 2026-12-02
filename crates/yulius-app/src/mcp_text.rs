@@ -923,6 +923,16 @@ fn task_line(task: &Value) -> Option<String> {
         Some(activity) if activity != status => format!("{status} ({activity})"),
         _ => status.to_owned(),
     });
+    // It runs alone in its project (SPEC-071), and what a queued task waits for (SPEC-689
+    // QWT-003); `task_get` says the latter under "Waits for".
+    if task.get("supertask").and_then(Value::as_bool) == Some(true) {
+        parts.push("supertask".to_owned());
+    }
+    if task.get("waits_for").is_none()
+        && let Some(reason) = text(task, "queue_reason")
+    {
+        parts.push(format!("waits: {reason}"));
+    }
     if let Some(harness) = text(task, "harness").filter(|h| *h != "claude") {
         parts.push(format!("agent {harness}"));
     }

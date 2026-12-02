@@ -949,7 +949,7 @@ impl App {
 
     /// An armed merge or an untold staging request still needs the task's session.
     /// A failed store read defers completion until the outstanding work can be checked.
-    async fn delivery_will_wake_task(&self, task: &TaskId) -> bool {
+    pub(crate) async fn delivery_will_wake_task(&self, task: &TaskId) -> bool {
         self.merge_is_armed(task)
             || !matches!(self.deps.store.task_staging_wait(task).await, Ok(None))
     }
