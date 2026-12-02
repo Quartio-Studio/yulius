@@ -564,8 +564,6 @@ pub trait CiStore: Send + Sync {
         available: &[TaskId],
         breakers: &[u32],
     ) -> AppResult<Vec<crate::ci::RepairRecipient>>;
-    /// The task that owns the project's integration repair now, when one does.
-    async fn gate_repair_owner(&self, sandbox: &SandboxId) -> AppResult<Option<TaskId>>;
     /// Confirm the recipient and assignment immediately before typing, or acknowledge delivery.
     async fn gate_repair_due(
         &self,

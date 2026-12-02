@@ -34,6 +34,74 @@ pub(crate) async fn recorded_gate(
     .await
 }
 
+/// Makes `task`'s merge (its pull request `pr`) the revision whose after-merge gate is red on a
+/// merge-first project: `yulius.toml` in the sandbox's clone says so, the new commit is the
+/// integration head and the task's landing, and its full suite fails `delivery::gate`. Returns
+/// the revision and the task's delivery as recorded.
+pub(crate) async fn breaks_the_gate(
+    app: &yulius_app::context::App,
+    data: &std::path::Path,
+    sandbox: &SandboxId,
+    task: &yulius_domain::ids::TaskId,
+    pr: u64,
+) -> BoxResult<(String, yulius_app::delivery::DeliveryRecord)> {
+    use yulius_app::delivery::{
+        DeliveryRecord,
+        evidence::{Landing, LandingSource},
+    };
+    use yulius_domain::delivery::DeliveryStage;
+    let repo = data.join("sandboxes").join(sandbox.as_str()).join("repo");
+    std::fs::write(
+        repo.join("yulius.toml"),
+        "[cd.dev]\nmerge_first = true\ndeploy = \"d\"\nverify = \"v\"\nrollback = \"r\"\n\
+         migrations = \"none\"\n[cd.prod]\n",
+    )?;
+    crate::support::git(&repo, &["add", "yulius.toml"])?;
+    crate::support::git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "merge-first",
+        ],
+    )?;
+    let sha = crate::support::git(&repo, &["rev-parse", "HEAD"])?;
+    crate::support::git(&repo, &["update-ref", "refs/remotes/origin/dev", &sha])?;
+    let landing = Landing {
+        branch: "dev".into(),
+        head: sha.clone(),
+        sha: sha.clone(),
+        source: LandingSource::MergeCommand,
+    };
+    let merged = DeliveryRecord {
+        task_id: task.clone(),
+        pr_number: Some(pr),
+        stage: DeliveryStage::MergedIntegration,
+        updated_at: app.now(),
+    };
+    if !app
+        .deps
+        .store
+        .transition_with_landing(&DeliveryStage::None, &merged, None, Some(&landing))
+        .await?
+    {
+        return Err("the task has a delivery already".into());
+    }
+    recorded_gate(
+        app,
+        sandbox,
+        &sha,
+        RunState::Failed,
+        Some("---- delivery::gate stdout ----\nassertion failed\n"),
+    )
+    .await?;
+    Ok((sha, merged))
+}
+
 /// [`recorded_gate`] as run `id` (a rerun of the same revision).
 pub(crate) async fn recorded_gate_as(
     app: &yulius_app::context::App,

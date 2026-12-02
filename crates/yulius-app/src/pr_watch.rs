@@ -1755,7 +1755,7 @@ impl App {
             None => false,
         };
         // SPEC-688 GHW-001: an armed, green merge the stopped queue holds waits for the repair
-        // of the red gate, and for nothing else (`App::gate_holds`).
+        // of the red gate, and for nothing else (`App::gate_holds`; its own run is read above).
         let gate_hold = match armed_merge.filter(|_| armed_green) {
             Some(merge) => {
                 if !stops.contains_key(sandbox.id.as_str()) {
@@ -1763,7 +1763,7 @@ impl App {
                     stops.insert(sandbox.id.as_str().to_owned(), stop);
                 }
                 match stops.get(sandbox.id.as_str()).and_then(Option::as_ref) {
-                    Some(stop) if self.gate_holds(&sandbox, task, pr, merge, stop).await => {
+                    Some(stop) if self.gate_holds_passed(&sandbox, task, merge, stop).await => {
                         Some(GateHold {
                             tasks: stop.breakers(),
                             note: stop.waiting_note(pr, &integration),
@@ -2599,11 +2599,20 @@ impl App {
 /// the armed-green PR wait clock so blocked typing never resets the stall bound (SPEC-580).
 fn untold(told: Told, next: &Told) -> Told {
     if told.pr == next.pr {
+        // A hold by the red gate is remembered also when its notice could not be typed
+        // (SPEC-688 GHW-002): its end then restarts the stall and check-in clocks.
+        let (progress, progress_ms) = if next.progress.ends_with(HELD_PROGRESS) {
+            (next.progress.clone(), next.progress_ms)
+        } else {
+            (told.progress.clone(), told.progress_ms)
+        };
         Told {
             armed_green_key: next.armed_green_key.clone(),
             armed_green_since_ms: next.armed_green_since_ms,
             armed_check_in_ms: next.armed_check_in_ms,
             armed_needs_you_at: next.armed_needs_you_at,
+            progress,
+            progress_ms,
             ..told
         }
     } else {
@@ -3744,6 +3753,55 @@ mod tests {
             decide(&free(655), &ended, &bounds)
                 .0
                 .is_some_and(|text| text.contains("Check-in while it is open"))
+        );
+    }
+
+    /// SPEC-688 GHW-002 (review round 2 of slice 1): a hold whose notice the session's writer
+    /// refused throughout (a person's draft in the prompt box) is remembered as a hold all the
+    /// same: its end restarts the stall and check-in clocks.
+    #[test]
+    fn a_hold_whose_notice_was_refused_restarts_the_clocks_at_its_end() {
+        let bounds = WatchBounds::default();
+        let free = |minutes: i64| PrFacts {
+            now_ms: minutes * MIN,
+            ci_busy: false,
+            idle: false,
+            progress: "r1:passed|||armed".to_owned(),
+            status: "The merge is armed.".to_owned(),
+            ..facts(Vec::new())
+        };
+        let held = |minutes: i64| PrFacts {
+            progress: "r1:passed|||armed|gate".to_owned(),
+            events: vec![event("gate", "0123456789abcdef")],
+            gate_hold: Some(GateHold {
+                tasks: Vec::new(),
+                note: "Pull request #7 waits.".to_owned(),
+                notice: "The gate is red.".to_owned(),
+            }),
+            ..free(minutes)
+        };
+        // Watched before the gate turned red; then each pass decides the notice and its typing
+        // is refused, so the watch keeps what `untold` gives.
+        let (_, mut kept) = decide(&free(10), &Told::default(), &bounds);
+        for minutes in [20, 80, 200] {
+            let (text, next) = decide(&held(minutes), &kept, &bounds);
+            assert!(
+                text.is_some(),
+                "the notice is still to type at {minutes} min"
+            );
+            kept = untold(kept, &next);
+            assert_eq!(kept.keys.get("gate"), None, "not told");
+        }
+        let (text, ended) = decide(&free(210), &kept, &bounds);
+        assert_eq!(
+            text, None,
+            "nothing stalls in the minute the gate turns green"
+        );
+        assert_eq!(decide(&free(269), &ended, &bounds).0, None);
+        assert!(
+            decide(&free(270), &ended, &bounds)
+                .0
+                .is_some_and(|text| text.contains("no progress for 60 min"))
         );
     }
 

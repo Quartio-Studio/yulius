@@ -52,16 +52,27 @@ added one rule: a red after-merge gate stops the merge queue until the branch is
     request the stall opened before ends.
   - The task shows that it waits for the gate's repair, with the tasks the failures are
     attributed to.
-  - A task with an armed merge the stop does not let through is no repair worker: it is
-    neither assigned the repair nor told who owns it. The task that already owns the repair
-    stays its owner. When every worker waits so, the project's people hear that nobody repairs.
 - **A repair merges.** The task marks it with `delivery_merge`'s `repairs_gate: true`, or Yulius
   names its task as the merge owner of an open failure. Both are audited.
-- **The breaker repairs first.**
-  - The repair assignment prefers the task that brought in an open failure among the available
-    workers. The incumbent keeps the repair.
-  - While the queue is stopped, the assignment says that merges wait for the repair and how to
-    mark it.
+- **The breaker repairs first, or a person is asked** (SPEC-688, replacing the first form of
+  this rule, which preferred the breaker among the working tasks).
+  - While the queue is stopped, each task a failure is attributed to is told at once, in its
+    running session, also when its own work is finished: its tests, the run, the armed pull
+    requests that wait, and to repair first in a small pull request of its own. Told once per
+    task, failing revisions and red verdict: a repair that leaves the gate red is told so.
+  - No other working task is assigned the repair, and the project's people get no notice per
+    failing test: tasks repairing the branch for one another is what the stop was made to end.
+  - A breaker that cannot act asks its person with one notice that waits for a decision: at
+    once when it is parked, ended or gone; after 10 staging ticks when it cannot take the
+    message; and, once told, when its turn ended with nothing of the repair on its way (2
+    ticks; 60 with background work left running; 10 for a merged repair no gate run judges).
+  - A failure no task is named for asks the project's owner once, after 10 ticks, also while
+    its range is still narrowed.
+  - A gate run of the branch that is queued or running decides first: while one is, no tick
+    counts for a told breaker or an unnamed failure. A repair that merged is being judged
+    then, and an attribution narrowed.
+  - A posted request stays while its cause holds, also across a restart. The stop's end
+    removes these notices; a stop that cannot be read changes nothing.
 - **It resumes by itself** at the first pass after a later verdict, or a rerun, passes.
 - The CI tab of the CI/CD page shows the stop: its failures, its run, and the waiting pull
   requests.
@@ -92,7 +103,8 @@ added one rule: a red after-merge gate stops the merge queue until the branch is
   until it is rerun or quarantined: the CI tab offers the rerun.
 - A failure whose job later runs skip (its `paths` no longer match) stops nothing. It would
   otherwise hold every merge until a change touched that job's paths again.
-- When no task repairs the gate, the queue stays stopped until a person reruns the run or starts
-  a task. The CI tab says that nobody is working on the repair.
+- When the breaker cannot repair the gate, the queue stays stopped until its person continues
+  it, reruns the run or starts a task: the request says which, and the CI tab shows the
+  failures until a breaker was told.
 - A person's own Merge of a green pull request on the task page is not held. Their armed merge
   waits like any other.

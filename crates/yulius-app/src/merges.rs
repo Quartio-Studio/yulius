@@ -146,6 +146,7 @@ impl App {
                 })).collect::<Vec<_>>(),
                 "run": stop.run,
                 "attributed_to": stop.breakers(),
+                "routing": self.stop_routing_view(&record).await?,
             });
         }
         if let Some(wait) = self.github_wait() {

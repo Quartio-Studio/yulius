@@ -1508,10 +1508,11 @@ impl HeldSession {
 /// SPEC-688 GHW-002, GHW-003, GHW-006, live PTY: an armed green pull request the red after-merge
 /// gate holds gets one notice typed into its session, with the hands-off words, and nothing
 /// after it, although every bound of the watch passes: no armed-merge check-in, no "Needs you",
-/// no check-in, no stall. It is assigned no repair (a waiting task is no repair worker), and
-/// after the grace the project's people hear that nobody repairs. What was told is kept for a
-/// restart. Once the gate is green nothing names the red gate any more, although the merge
-/// pass's note still does; red again at the same armed head, it is told again.
+/// no check-in, no stall. It is assigned no repair, the people get no notice per failing test,
+/// and for a failure no task is named for the project's owner is asked once after the grace
+/// (GRR-002, GRR-004), a request that ends when the gate is green (GRR-005). What was told is
+/// kept for a restart. Once the gate is green nothing names the red gate any more, although
+/// the merge pass's note still does; red again at the same armed head, it is told again.
 #[test]
 fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
     use crate::support::eventually;
@@ -1573,30 +1574,41 @@ fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
             Some(Vec::new()),
             "no task is named for this failure: {summary:?}"
         );
-        // A waiting task is no repair worker (GHW-006): the project's only task with work left
-        // is not assigned the repair, and after the grace the people hear that nobody repairs.
+        // While the queue is stopped no task is assigned the repair (GRR-002): the waiting task
+        // hears nothing more, the people get no notice per failing test, and for this failure,
+        // which no task is named for, the project's owner is asked once after the grace
+        // (GRR-004).
         let store = &app.deps.store;
-        let people = || async {
-            BoxResult::Ok(
-                store
-                    .notices_by_prefix(Some(&held.project.id), "gate:", app.now())
-                    .await?
-                    .into_iter()
-                    .map(|notice| notice.title)
-                    .collect::<Vec<_>>(),
-            )
+        let notices = |prefix: &'static str| {
+            let (store, project, now) = (store, &held.project.id, app.now());
+            async move {
+                BoxResult::Ok(
+                    store
+                        .notices_by_prefix(Some(project), prefix, now)
+                        .await?
+                        .into_iter()
+                        .map(|notice| (notice.title, notice.user.is_some(), notice.decision))
+                        .collect::<Vec<_>>(),
+                )
+            }
         };
         for _ in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
             assert_eq!(app.tell_gate_repairs(&held.project).await?, 0);
         }
-        assert_eq!(store.gate_repair_owner(&held.project.id).await?, None);
-        assert_eq!(people().await?, Vec::<String>::new(), "within the grace");
-        assert_eq!(app.tell_gate_repairs(&held.project).await?, 0);
-        assert_eq!(
-            people().await?,
-            ["Integration gate: tests::broken fails"],
-            "after the grace"
-        );
+        assert_eq!(notices("merge-stop:").await?, [], "within the grace");
+        for _ in 0..2 {
+            assert_eq!(app.tell_gate_repairs(&held.project).await?, 0);
+            assert_eq!(
+                notices("merge-stop:").await?,
+                [(
+                    "The gate of `dev` is red and no task is named for it".to_owned(),
+                    true,
+                    true
+                )],
+                "asked once, the project's owner, a decision"
+            );
+        }
+        assert_eq!(notices("gate:").await?, [], "no notice per failing test");
         let shown = screen(app, id);
         assert!(!shown.contains("own this repair"), "{shown}");
         // Kept for a restart of Yulius: the watch reads back what it told.
@@ -1631,6 +1643,9 @@ fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
         held.gate(RunState::Passed, "ci-rerun").await?;
         let typed = app.watch_prs(&bounds).await;
         assert!(typed.is_empty(), "the hold's end types nothing: {typed:?}");
+        // The request to the project's owner ends by itself (GRR-005).
+        assert_eq!(app.tell_gate_repairs(&held.project).await?, 0);
+        assert_eq!(notices("merge-stop:").await?, [], "green: nobody is asked");
         assert_eq!(held.summary().await?.gate_wait, None);
         let next = held.typed(&bounds, "").await?;
         assert!(
@@ -1646,54 +1661,6 @@ fn a_merge_the_red_gate_holds_is_told_once_in_its_live_session() -> TestResult {
             "{again}"
         );
 
-        let _ = stop(app, id).await;
-        Ok(())
-    })
-}
-
-/// SPEC-688 GHW-006 (review round 1): the task that owns the repair stays its owner when it arms
-/// the repair without marking it. Its merge waits like any other, but no second task is told it
-/// owns the repair.
-#[test]
-fn the_repairs_owner_stays_its_owner_when_it_arms_unmarked() -> TestResult {
-    use crate::support::eventually;
-    use crate::support::live::pool::{runtime, screen, stop};
-
-    let rt = runtime()?;
-    rt.block_on(async {
-        let held = HeldSession::start("RepairOwner").await?;
-        let (app, id) = (&held.app, &held.id);
-        held.gate(RunState::Failed, "ci-red").await?;
-        // The project's only worker is assigned the repair.
-        assert_eq!(app.tell_gate_repairs(&held.project).await?, 1);
-        eventually("the assignment on screen", Duration::from_secs(15), || {
-            let shown = screen(app, id);
-            async move { shown.contains("You own this repair") }
-        })
-        .await?;
-        let store = &app.deps.store;
-        assert_eq!(
-            store.gate_repair_owner(&held.project.id).await?.as_ref(),
-            Some(id)
-        );
-        // It arms its repair without `repairs_gate`: held like any merge, still the owner.
-        held.arm().await?;
-        assert!(
-            app.merge_stop(&held.project)
-                .await
-                .is_some_and(|stop| !stop.lets_through(1, false)),
-            "the stop does not let it through"
-        );
-        assert_eq!(
-            app.tell_gate_repairs(&held.project).await?,
-            0,
-            "told already"
-        );
-        assert_eq!(
-            store.gate_repair_owner(&held.project.id).await?.as_ref(),
-            Some(id),
-            "no second owner"
-        );
         let _ = stop(app, id).await;
         Ok(())
     })
