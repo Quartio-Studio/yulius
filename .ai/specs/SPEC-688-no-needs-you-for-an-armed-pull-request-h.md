@@ -687,10 +687,11 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   every tick, and one that is only due read as overdue; the notice staying after the check
   ran; an ended watch not started again; a check that could not be typed moving ahead, and
   not saying so; and the three of the routing's leftovers above.
-- At the head the review reads: `scripts/cargo nextest run -p yulius --no-fail-fast`: 3627
-  passed, 26 skipped; `scripts/cargo nextest run --workspace --exclude yulius --no-fail-fast`:
-  2859 passed, 2 skipped; `scripts/dev quick`, `scripts/dev lint` and `scripts/dev docs`:
-  exit 0; `python3 scripts/repository_tests.py`: 24 passed.
+- At the head the review reads (with `dev` at be3dd584a merged in; the mutants ran before
+  that merge): `scripts/cargo nextest run -p yulius --no-fail-fast`: 3631 passed, 26 skipped;
+  `scripts/cargo nextest run --workspace --exclude yulius --no-fail-fast`: 2860 passed, 2
+  skipped; `scripts/dev quick`, `scripts/dev lint` and `scripts/dev docs`: exit 0; `python3
+  scripts/repository_tests.py`: 24 passed.
 - Not tested: the bound of five seconds on the wait for a Superagent's terminal (nothing in
   the harness holds a terminal's writer); the instance's own logs and state of 2026-12-01,
   which a task's sandbox cannot read, so the cause is named as likely, not as proven. Not
