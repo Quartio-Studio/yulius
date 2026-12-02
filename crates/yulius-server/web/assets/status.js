@@ -232,11 +232,13 @@ export function statusInfo(task) {
   if (status === 'queued') {
     // Held by a supertask (SPEC-071): a supertask waits for the project's running tasks, any
     // other task for the supertask.
+    // What it waits for, in the server's sentence (SPEC-512 PRK-007; a hold's too, with what each
+    // holder is doing and what clears it: SPEC-689 QWT-004).
+    const detail = task.queue_reason || undefined;
     const held = heldBy(task);
-    if (held.length && task.supertask) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Supertask · waits for ${numbers(held)}`, group: 'working' };
-    if (held.length) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Queued after supertask #${held[0]}`, group: 'working' };
-    // What it waits for, when the server says (SPEC-512 PRK-007).
-    return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: 'Queued', group: 'working', detail: task.queue_reason || undefined };
+    if (held.length && task.supertask) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Supertask · waits for ${numbers(held)}`, group: 'working', detail };
+    if (held.length) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Queued after supertask #${held[0]}`, group: 'working', detail };
+    return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: 'Queued', group: 'working', detail };
   }
   if (status === 'starting') return { glyph: '◌', icon: 'st-starting', tone: 'queued', label: 'Starting', group: 'working' };
   // The pool moves the session to another subscription at a turn end (ROT-003): under the hood,
@@ -384,8 +386,9 @@ export function activityLine(task, info = statusInfo(task)) {
   }
   if (task.status === 'prepared') return preparedLine(task);
   if (task.status === 'waiting_capacity') return pausedLine(task);
-  if (task.status === 'queued' && heldBy(task).length) return supertaskLine(task);
+  // The server's sentence first: it says what each holder is doing (SPEC-689 QWT-004).
   if (task.status === 'queued' && task.queue_reason) return task.queue_reason;
+  if (task.status === 'queued' && heldBy(task).length) return supertaskLine(task);
   if (info.group === 'ended' && steps.total) return `${info.label} · ${steps.done || 0}/${steps.total} steps`;
   return info.label;
 }
@@ -395,7 +398,7 @@ export function preparedLine(task) {
   return task.start_at ? `It starts by itself ${whenLabel(task.start_at)}.` : 'It starts when you press Start now.';
 }
 
-/** Why a queued task waits for a supertask, in a sentence (SPEC-071). */
+/** Why a queued task waits for a supertask, in a sentence (SPEC-071): what the page says when the server sent none. */
 export function supertaskLine(task) {
   const held = heldBy(task);
   if (task.supertask) return `It starts once ${numbers(held)} ${held.length === 1 ? 'finishes' : 'finish'}, then runs alone; the project's other tasks wait for it.`;

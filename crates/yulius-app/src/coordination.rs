@@ -186,6 +186,11 @@ impl App {
         pr_hint: Option<u64>,
     ) -> AppResult<Value> {
         let mut brief = self.task_brief_plain(task, steps).await?;
+        // A supertask runs alone in its project (SPEC-071): readers of a hold see which task
+        // is one (SPEC-689 QWT-003).
+        if task.supertask {
+            brief["supertask"] = json!(true);
+        }
         // Where the task list shows it, and why it waits for a person or is held (SPEC-487
         // QST-001): what its page says, so nobody has to paste it.
         // What it runs on (SPEC-487 SUB-002): its live run's subscription, and the model and
