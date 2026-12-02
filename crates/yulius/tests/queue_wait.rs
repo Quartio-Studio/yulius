@@ -620,14 +620,9 @@ async fn a_start_that_does_not_return_is_what_the_queued_tasks_wait_for() -> Tes
 }
 
 /// QWT-006: a wait with a cause keeps its own reason while a start of the queue does not
-/// return: a supertask's hold, the session limit and an update each say what they said before.
+/// return: a supertask's hold and the session limit each say what they said before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn a_wait_with_a_cause_keeps_its_own_reason() -> TestResult {
-    use yulius_app::ports::store_ext::UpdateStore;
-    use yulius_app::updates::UpdateRunRecord;
-    use yulius_domain::time::Timestamp;
-    use yulius_domain::update::RunState;
-
     let (h, alice, carol) = people(harness_configured(|c| c.max_live_sessions = 2)?).await?;
     add_sandbox(&h, "s2", "shop", 20100).await?;
     h.github
@@ -667,7 +662,30 @@ async fn a_wait_with_a_cause_keeps_its_own_reason() -> TestResult {
         reason(&h, &alice, &slow).await?,
         "Waiting for a free session: 2 of 2 in use"
     );
-    // During an update.
+    go_on.send(())?;
+    Ok(())
+}
+
+/// QWT-006: so does an update. With sessions free and nothing else to wait for, a queued task
+/// whose start has not returned says that the update holds it, once one began.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn an_update_keeps_its_reason_while_a_start_does_not_return() -> TestResult {
+    use yulius_app::ports::store_ext::UpdateStore;
+    use yulius_app::updates::UpdateRunRecord;
+    use yulius_domain::time::Timestamp;
+    use yulius_domain::update::RunState;
+
+    let (h, alice, _carol) = world().await?;
+    let slow = seed_task(&h, "t-slow", "s1", "u-alice", TaskStatus::Queued, None).await?;
+    let (reached, go_on) = hold_point(Point::StartPreflightFinished, slow.id.as_str());
+    h.app.drain_queue().await;
+    point_reached(reached).await?;
+    later(&h, 15 * MINUTE);
+    assert_eq!(
+        reason(&h, &alice, &slow).await?,
+        slow_start_reason(SlowStart::Own).as_str(),
+        "nothing else holds it"
+    );
     let now = Timestamp(1);
     h.store
         .insert_update_run(&UpdateRunRecord {
