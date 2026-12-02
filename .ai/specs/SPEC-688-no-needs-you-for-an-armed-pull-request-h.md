@@ -149,9 +149,11 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     request of its open, no merge of its armed): 2 ticks after that (it said the failure is
     not its change's, or did nothing); 60 ticks when it left background work running, which
     may be the repair's tests;
-  - when a pull request of its merged since it was told (its repair, known from its delivery,
-    also before the landed revision is confirmed): only if no gate run judges it for 10
-    ticks, whatever became of the task since (closed by its person, parked).
+  - when a pull request of its merged since it was told (its repair: the newest of the
+    task's landings, also when its next pull request is open already, or a merge its delivery
+    shows before the landed revision is confirmed): only if no verdict on it is known and no
+    gate run judges it for 10 ticks, whatever became of the task since (closed by its person,
+    parked).
 
   A gate run of the branch that is queued or running decides first: while one is, nobody is
   asked about a told breaker whose repair merged or whose turn ended (a request already
@@ -320,16 +322,26 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   from the merge (the gate takes minutes, and longer behind other suites); asking while the
   narrowing runs (it invites a second repair of one failure).
 - **A red verdict tells a breaker again only when it judged its repair** (review round 2 of
-  slice 2): the verdict's revision is the one the breaker's pull request landed as, or a later
-  one. The stop's run follows every red verdict, also another task's revision and each run of
-  a narrowing; those are noted with what was told and say nothing, so a task at its repair gets
-  no second message and a posted request is not taken away. Rejected: the run in the told key
-  (the first form of this rule: one narrowing told a breaker four times), and a set of told
-  runs (it still tells for verdicts that judged nothing of the breaker's).
-- **A repair is known from the breaker's delivery**: its pull request merged since it was told.
-  Not from the landed revision, which a merge found on GitHub gets only when confirmed, and
-  not from the task's state: a task whose repair merged is closed by its person or parked
-  after half an hour, and its repair is judged all the same.
+  slice 2): the verdict's revision is the one the breaker's repair landed as, or a later one.
+  The stop's run follows every red verdict, also another task's revision and each run of a
+  narrowing; those say nothing, so a task at its repair gets no second message and a posted
+  request is not taken away. The question is asked at each tick, of the stop as it reads
+  then, and nothing is noted about a verdict that judged nothing (review of #1873: such a
+  note was final, and a breaker whose landing the delivery did not show at that tick never
+  heard). Only what was judged for a breaker that could not be told is kept, so an older
+  verdict read later does not take its person's request back. Rejected: the run in the told
+  key (the first form of this rule: one narrowing told a breaker four times), and a set of
+  told runs (it still tells for verdicts that judged nothing of the breaker's).
+- **A repair is the newest of the task's landings**, read from what it landed and not from the
+  pull request its delivery is at: a task opens its next pull request by itself at a turn's
+  end, and its repair is judged all the same. A merge the delivery shows before its landed
+  revision is confirmed counts under the same name (`#N`), so the confirmation is no second
+  landing. Nor is it read from the task's state: a task whose repair merged is closed by its
+  person or parked after half an hour.
+- **A routes file of the first form reads as what it says.** #1870 kept the red run in the
+  told key and the landed revision beside it. Such a record is the same failures, told
+  already: its key is read without the run and kept in the form of now, so an update with a
+  stop in force tells nobody twice.
 - **A posted request keeps its words.** Replacing a notice rings again, so its detail (the run,
   the merges that wait) is from when it was posted; `merge_queue` has the stop as it is.
 - **A request stays while its cause holds.** The ticks are counted in memory and anew after a
@@ -439,7 +451,18 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   - `staging::an_ended_breaker_whose_repair_merged_waits_for_its_verdict` (GRR-003): a told
     breaker whose delivery says merged (no landed revision recorded) and whose task is
     closed is asked nothing about in twelve ticks of a running gate run, and at the tenth
-    tick without one about a repair nobody judges.
+    tick without one about a repair no verdict is known of. That request ends when a run
+    starts again; a red verdict on the confirmed landing asks about the ended task at once,
+    once, and what was judged is kept.
+  - `parking::a_repairs_red_verdict_is_told_although_the_task_opened_its_next_pull_request`
+    and `parking::a_repairs_red_verdict_seen_before_its_merge_is_recorded_is_told_when_it_is`
+    (GRR-001), real sessions: the breaker is told once that the gate is still red, with the
+    run, although its delivery is at its next pull request, and although the verdict was
+    seen before the merge was recorded; nobody is asked about an unjudged repair.
+  - `parking::a_routes_file_with_the_run_in_its_key_tells_nobody_again` (GRR-001): a record
+    as #1870 wrote it is read as told, and kept in the form of now.
+  - `delivery::tests::the_newest_landing_of_a_task_outlives_its_next_pull_request` (the
+    store's read behind it).
   - `merge_train::a_breaker_whose_session_takes_no_message_asks_its_person_after_the_grace`
     (GRR-003): nothing for nine ticks, the request at the tenth, once.
   - `staging::an_unnamed_failure_asks_the_owner_once_no_gate_run_is_on_its_way` (GRR-004): a
@@ -503,7 +526,7 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   findings and four nits in own code, answered in a pull request of their own:
   - A newer red verdict told a breaker again whatever it judged, and took a posted request
     away (one narrowing told a breaker four times). It is told again only when the verdict
-    judged a repair of its; other verdicts are noted and say nothing (GRR-001).
+    judged a repair of its; other verdicts say nothing (GRR-001).
   - A told breaker whose repair merged and whose task ended was asked about at once while
     its repair's gate ran. A merged repair is judged whatever became of its task (GRR-003).
   - What was told was recorded after steps that can fail. It is read before the message and
@@ -514,15 +537,29 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     from the delivery); a comment on the stop's run; a posted request keeps its words (a
     Decision says why). The Plan's item for this answer is ticked with the commit that holds
     it.
-- Mutation checks by hand, each restored; all thirty-eight mutants fail the named test at
-  the head the third review round reads (two of the forty written were replaced by later
-  ones as the code changed):
-  - ten for the second review's findings: an ended breaker with a merged repair asked at
-    once; any newer red verdict telling a repaired breaker again; a verdict that judged its
-    repair not told; a landing known only from its revision; what was told not saved at once;
-    a verdict that judged nothing of its not noted; a paused breaker, and one holding a typed
-    prompt, typed into; a person's unsent text read as an empty box; a session that takes no
-    message never asked about;
+- The review of #1873 (the pull request of those answers): request changes, one major and
+  three minor findings in own code, answered in it:
+  - Major: a red verdict that judged the repair was noted as judging nothing whenever the
+    task's delivery did not show the landing at that tick (its next pull request open; the
+    merge recorded after the verdict), and the note was final. What a task landed is the
+    newest of its landings, and the question is asked at each tick with nothing noted.
+  - Minor: a routes file of #1870's form told every breaker once more (it reads as told);
+    the module's contract still named the red verdict in the key (corrected); no test for a
+    repair judged red while its breaker has ended (added to the `staging` test above).
+  - Nits: the reason for a repair without a known verdict says so ("no verdict of the gate
+    on it is known"); what was judged for a breaker that could not be told is kept, so a
+    request does not come and go with an older verdict read later.
+- Mutation checks by hand, each restored; all forty-one mutants fail the named test at the
+  head the review reads (mutants of earlier rounds whose code changed were rewritten for the
+  code as it is, or replaced):
+  - thirteen for the second review's findings and the review of #1873: an ended breaker with
+    a merged repair asked at once; any newer red verdict telling a repaired breaker again; a
+    verdict that judged its repair not told; what was told not saved at once; what a task
+    landed read from the pull request its delivery is at; an unconfirmed merge read as no
+    landing; a record with the run in its key told again; what was judged for an ended
+    breaker not kept; a repair judged red waited for as if no verdict came; a paused
+    breaker, and one holding a typed prompt, typed into; a person's unsent text read as an
+    empty box; a session that takes no message never asked about;
   - the twelve of the first round, on the code as it is now: a finished breaker typed into
     as a plain machine notice, what was told not recognized, a told breaker that stopped
     never asked about, an open pull request of the repair still asking, a working task still
@@ -539,10 +576,11 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     a disabled owner asked; leftover requests never looked for; the pages hiding every
     failure once one breaker was told; a parked and an archived breaker waiting for the
     grace; `merge_queue` not saying which task a request is about.
-- At the head the third review round reads: `scripts/cargo nextest run -p yulius
-  --no-fail-fast`: 3602 passed, 26 skipped; `scripts/cargo nextest run --workspace --exclude
-  yulius --no-fail-fast`: 2846 passed, 2 skipped; `scripts/dev quick`, `scripts/dev lint` and
-  `scripts/dev docs`: exit 0; `python3 scripts/repository_tests.py`: 1 passed. Yulius CI
-  passed at both reviewed heads of #1870 (fe270ab3e: run f3e88bcb; 2e1fad1cd: run a46e4cbb).
+- At the head the second review round of #1873 reads: `scripts/cargo nextest run -p yulius
+  --no-fail-fast`: 3605 passed, 26 skipped; `scripts/cargo nextest run --workspace --exclude
+  yulius --no-fail-fast`: 2847 passed, 2 skipped; `scripts/dev quick`, `scripts/dev lint` and
+  `scripts/dev docs`: exit 0; `python3 scripts/repository_tests.py`: 23 passed. Yulius CI
+  passed at both reviewed heads of #1870 (fe270ab3e: run f3e88bcb; 2e1fad1cd: run a46e4cbb)
+  and at the first of #1873 (010e2bca9: run 8d9e474b).
 - Not run: the security scan (Vidoc is turned off for this project). No web asset changed in
   this slice, so the e2e suite is left to Yulius CI.
