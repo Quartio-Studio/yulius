@@ -704,7 +704,15 @@ impl App {
     /// none while an update pauses tasks. One pass runs at a time; a call during a pass makes it
     /// go once more (ADR-0054), so a burst of run ends costs at most two passes.
     pub async fn drain_queue(self: &Arc<Self>) {
-        if self.update_holds_starts() || self.supertask_holds.begin_drain() {
+        if self.update_holds_starts() {
+            return;
+        }
+        if self.supertask_holds.begin_drain() {
+            // A pass runs. When a start of it has not returned for five minutes, the queued
+            // tasks' pages say so, once (SPEC-689 QWT-006).
+            if self.queue_starts.tell(self.now().0) {
+                self.publish_queued().await;
+            }
             return;
         }
         let app = self.clone();
@@ -786,9 +794,13 @@ impl App {
             } else {
                 RunStart::Fresh { prompt: None }
             };
+            // Noted while it runs: no queued task starts until it returns, and after five
+            // minutes they say that they wait for it (SPEC-689 QWT-006).
+            self.queue_starts
+                .begin(&task.id, &task.sandbox_id, task.number, self.now().0);
             // Only while it is still queued, checked under the launch lock: a task stopped or
             // started meanwhile is not resumed here.
-            if let Err(err) = self
+            let started = self
                 .start_run_if(
                     &task.id,
                     start,
@@ -797,10 +809,29 @@ impl App {
                     None,
                     None,
                 )
-                .await
-            {
+                .await;
+            // Their pages said that this start had not returned: now they say what is next.
+            if self.queue_starts.end(&task.id) {
+                self.publish_queued().await;
+            }
+            if let Err(err) = started {
                 tracing::warn!(error = %err, task = %task.id, "queued task failed to start");
             }
+        }
+    }
+
+    /// Publishes every queued task: what they wait for changed for all of them at once.
+    async fn publish_queued(&self) {
+        let Ok(queued) = self
+            .deps
+            .store
+            .tasks_with_status(&[TaskStatus::Queued])
+            .await
+        else {
+            return;
+        };
+        for task in queued {
+            self.publish_task(&task.id).await;
         }
     }
 

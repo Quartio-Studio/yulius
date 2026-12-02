@@ -1,4 +1,4 @@
-//! What the tools say of a queued task (SPEC-689 QWT-004): the Superagent's and a task's
+//! What the tools say of a queued task (SPEC-689 QWT-003): the Superagent's and a task's
 //! `tasks_list` and `task_get`, as records and as the text an agent reads.
 
 use axum::http::{Method, StatusCode};
@@ -71,7 +71,7 @@ async fn the_tools_say_why_a_queued_task_waits() -> TestResult {
     f.h.app.drain_queue_now().await;
     let after = format!(
         "Queued after supertask #{s}, which runs alone in this project. #{s} itself waits for \
-         #{idle}. It starts when #{s} is done, stopped or closed.",
+         #{idle}. It starts when #{s} is done, parked, stopped or closed.",
         s = s.number,
         idle = idle.number
     );
@@ -90,14 +90,13 @@ async fn the_tools_say_why_a_queued_task_waits() -> TestResult {
     let (brief, _) = cockpit_tool(&f, &token, "task_get", json!({"number": s.number})).await?;
     assert_eq!(brief["supertask"], json!(true), "{brief}");
     assert_eq!(brief["held_by"], json!([idle.number]), "{brief}");
-    let waits = brief["queue_reason"].as_str().ok_or("a reason")?.to_owned();
-    assert!(
-        waits.starts_with(&format!(
-            "Supertask: it starts once #{} finishes, then runs alone.",
-            idle.number
-        )) && waits.contains("waits for its person, @carol"),
-        "{waits}"
+    let waits = format!(
+        "Supertask: it starts once #{idle} is done, parked, stopped or closed, then runs alone. \
+         #{idle} waits for its person, @carol.",
+        idle = idle.number
     );
+    assert_eq!(brief["queue_reason"], json!(waits), "{brief}");
+    assert_eq!(brief["waits_for"], json!([waits]), "{brief}");
 
     // tasks_list, as records.
     let (list, is_error) = cockpit_tool(&f, &token, "tasks_list", json!({})).await?;
@@ -129,7 +128,7 @@ async fn the_tools_say_why_a_queued_task_waits() -> TestResult {
         "{listed}"
     );
     assert!(
-        line(s.number)?.contains(" · queued · supertask · waits: Supertask: it starts once "),
+        line(s.number)?.contains(&format!(" · queued · supertask · waits: {waits} · ")),
         "{listed}"
     );
     let one = said(&f, &token, "task_get", json!({"number": mine.number})).await?;

@@ -924,7 +924,7 @@ fn task_line(task: &Value) -> Option<String> {
         _ => status.to_owned(),
     });
     // It runs alone in its project (SPEC-071), and what a queued task waits for (SPEC-689
-    // QWT-004); `task_get` says the latter under "Waits for".
+    // QWT-003); `task_get` says the latter under "Waits for".
     if task.get("supertask").and_then(Value::as_bool) == Some(true) {
         parts.push("supertask".to_owned());
     }

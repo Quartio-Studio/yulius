@@ -1,5 +1,6 @@
-//! Why a queued task waits (SPEC-689): a supertask waits for work, not for a session that waits
-//! for a person, and every queued task says what it waits for.
+//! Why a queued task waits (SPEC-689): every queued task says what it waits for and what clears
+//! the wait, in its summary, the project's list and the tools. The rule that makes a task wait
+//! behind a supertask is as it was (SPEC-071); only what is said of it is new.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -10,14 +11,16 @@ use serde_json::{Value, json};
 use crate::support::host::ScriptedHost;
 use crate::support::{
     Creds, Harness, HarnessOptions, TestResult, add_sandbox, call, harness_configured,
-    harness_with, perms, seed_live_attempt, seed_task, user_with_token,
+    harness_with, hold_point, perms, point_reached, seed_live_attempt, seed_task, user_with_token,
 };
 use yulius_app::model::TaskRecord;
 use yulius_app::ports::session::BackgroundProbe;
-use yulius_app::ports::store::TaskStore;
+use yulius_app::ports::store::{AttemptUpdate, TaskStore};
+use yulius_app::queue_starts::{SlowStart, slow_start_reason};
+use yulius_app::race::Point;
 use yulius_app::supervisor::RunStart;
-use yulius_domain::ids::TaskId;
-use yulius_domain::task::{Activity, TaskStatus};
+use yulius_domain::ids::{AttemptId, TaskId};
+use yulius_domain::task::{Activity, AttemptState, StopReason, TaskStatus};
 
 mod real;
 mod tools;
@@ -27,8 +30,7 @@ type Error = Box<dyn std::error::Error>;
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 
-/// Sandbox `s1` where alice and carol may write, with free sessions and the default grace
-/// period (30 minutes).
+/// Sandbox `s1` where alice and carol may write, with free sessions.
 async fn world() -> Result<(Harness, Creds, Creds), Error> {
     people(harness_configured(|c| c.max_live_sessions = 24)?).await
 }
@@ -73,8 +75,6 @@ async fn world_probed(
 /// can be asked about.
 async fn idle_probed(h: &Harness, id: &str) -> Result<TaskRecord, Error> {
     use yulius_app::model::{AttemptRecord, LaunchKind};
-    use yulius_domain::ids::AttemptId;
-    use yulius_domain::task::AttemptState;
     let task = seed_task(h, id, "s1", "u-carol", TaskStatus::Running, None).await?;
     h.store
         .insert_attempt(&AttemptRecord {
@@ -193,128 +193,34 @@ async fn held_by(h: &Harness, creds: &Creds, task: &TaskRecord) -> Result<Value,
     Ok(summary(h, creds, task).await?["held_by"].clone())
 }
 
+/// The task's `queue_reason`, as its summary says it.
+async fn reason(h: &Harness, creds: &Creds, task: &TaskRecord) -> Result<Value, Error> {
+    Ok(summary(h, creds, task).await?["queue_reason"].clone())
+}
+
+/// The row of `task` in its project's list, as `creds`'s person reads it.
+async fn listed(h: &Harness, creds: &Creds, task: &TaskRecord) -> Result<Value, Error> {
+    let list = call(
+        &h.router,
+        Method::GET,
+        "/api/sandboxes/s1/tasks",
+        None,
+        creds,
+    )
+    .await?;
+    Ok(list
+        .body
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == task.id.as_str()))
+        .cloned()
+        .ok_or("listed")?)
+}
+
 fn later(h: &Harness, ms: i64) {
     h.clock.0.fetch_add(ms, Ordering::SeqCst);
 }
 
-/// SPEC-689 QWT-001 (AC-2): a session whose turn ended, in which nothing goes on by itself, holds
-/// a supertask for the grace period and no longer: whether Yulius could park it (here it could
-/// not: its plan is open) does not matter.
-#[tokio::test]
-async fn a_supertask_stops_waiting_for_a_session_that_waits_for_its_person() -> TestResult {
-    let (h, _alice, carol) = world().await?;
-    let idle = live(
-        &h,
-        "t-idle",
-        "u-carol",
-        TaskStatus::Running,
-        Some(Activity::Waiting),
-    )
-    .await?;
-    crate::support::pr_watch::leave_verification_step(&h.app, &idle.id).await?;
-    let s = supertask(&h, &carol).await?;
-    // Its turn just ended: its person may answer in a minute.
-    later(&h, 10 * MINUTE);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    assert_eq!(offered(&h, &s).await?, TaskStatus::Queued);
-    // Eight hours later nobody has written to it.
-    later(&h, 8 * HOUR);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-    assert_ne!(
-        offered(&h, &s).await?,
-        TaskStatus::Queued,
-        "the supertask is offered its session"
-    );
-    Ok(())
-}
-
-/// QWT-001 (AC-2): what works still holds a supertask, however long it lasts: a turn, a
-/// question in the terminal, a start, a move, a stop and a pause for capacity. (An ended turn
-/// that left something going on is the rule's unit test, `supertask.rs`.)
-#[tokio::test]
-async fn a_supertask_still_waits_for_everything_that_works() -> TestResult {
-    for (status, activity) in [
-        (TaskStatus::Running, Some(Activity::Working)),
-        (TaskStatus::Running, Some(Activity::NeedsAttention)),
-        (TaskStatus::Running, None),
-        (TaskStatus::Starting, None),
-        (TaskStatus::Switching, Some(Activity::Waiting)),
-        (TaskStatus::Stopping, Some(Activity::Waiting)),
-        (TaskStatus::WaitingCapacity, Some(Activity::Waiting)),
-    ] {
-        let (h, _alice, carol) = world().await?;
-        let works = live(&h, "t-works", "u-carol", status, activity).await?;
-        let s = supertask(&h, &carol).await?;
-        later(&h, 8 * HOUR);
-        assert_eq!(
-            held_by(&h, &carol, &s).await?,
-            json!([works.number]),
-            "{status:?} {activity:?}"
-        );
-        assert_eq!(
-            offered(&h, &s).await?,
-            TaskStatus::Queued,
-            "{status:?} {activity:?}"
-        );
-    }
-    Ok(())
-}
-
-/// QWT-001: with parking off (a grace period of 0) the hold still ends, after the default 30
-/// minutes; a Done session holds nothing from the start, as before.
-#[tokio::test]
-async fn the_hold_ends_after_thirty_minutes_when_parking_is_off() -> TestResult {
-    let h = harness_configured(|c| {
-        c.max_live_sessions = 24;
-        c.park_after_ms = 0;
-    })?;
-    crate::support::exhausted_subscription(&h).await?;
-    add_sandbox(&h, "s1", "studio", 20000).await?;
-    let carol = user_with_token(&h, "u-carol", "carol", false).await?;
-    h.github
-        .set_perm("carol", "Quartio-Studio/studio", perms("write"));
-    let idle = live(
-        &h,
-        "t-idle",
-        "u-carol",
-        TaskStatus::Running,
-        Some(Activity::Waiting),
-    )
-    .await?;
-    let done = live(
-        &h,
-        "t-done",
-        "u-carol",
-        TaskStatus::Running,
-        Some(Activity::Done),
-    )
-    .await?;
-    let s = supertask(&h, &carol).await?;
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    later(&h, 29 * MINUTE);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    later(&h, MINUTE);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-    assert_ne!(offered(&h, &s).await?, TaskStatus::Queued);
-    let _ = done;
-    Ok(())
-}
-
-/// QWT-002 (AC-3): the supertask's own hold is as it was: one that runs and waits for its person
-/// still holds the project's other tasks, however long.
-#[tokio::test]
-async fn a_supertask_that_waits_for_its_person_still_holds_its_project() -> TestResult {
-    let (h, alice, carol) = world().await?;
-    let s = running_supertask(&h, &carol, Activity::Waiting).await?;
-    crate::support::pr_watch::leave_verification_step(&h.app, &s.id).await?;
-    let b = create(&h, &alice, json!({"prompt": "Small fix"})).await?;
-    later(&h, 8 * HOUR);
-    assert_eq!(held_by(&h, &alice, &b).await?, json!([s.number]));
-    assert_eq!(offered(&h, &b).await?, TaskStatus::Queued);
-    Ok(())
-}
-
-/// SPEC-689 QWT-003 (AC-1, AC-4): every queued task's summary says why it waits and what
+/// SPEC-689 QWT-001, QWT-002 (AC-1): every queued task's summary says why it waits and what
 /// clears it, naming each holder by number with what it is doing, in the task's own summary and
 /// in the project's list alike; no task's title or request is in it.
 #[tokio::test]
@@ -333,43 +239,30 @@ async fn every_queued_task_says_why_it_waits() -> TestResult {
     let b = create(&h, &alice, json!({"prompt": "Small fix"})).await?;
     h.app.drain_queue_now().await;
     let waits = format!(
-        "Supertask: it starts once #{idle} finishes, then runs alone. #{idle} waits for its \
-         person, @carol. #{idle} stops holding it 30 min after its turn ended, or after the \
-         last keystroke in it.",
+        "Supertask: it starts once #{idle} is done, parked, stopped or closed, then runs alone. \
+         #{idle} waits for its person, @carol.",
         idle = idle.number
     );
     let after = format!(
         "Queued after supertask #{s}, which runs alone in this project. #{s} itself waits for \
-         #{idle}. It starts when #{s} is done, stopped or closed.",
+         #{idle}. It starts when #{s} is done, parked, stopped or closed.",
         s = s.number,
         idle = idle.number
     );
-    let listed = call(
-        &h.router,
-        Method::GET,
-        "/api/sandboxes/s1/tasks",
-        None,
-        &alice,
-    )
-    .await?;
-    let listed = listed.body.as_array().ok_or("a list")?.clone();
-    for (task, reason, holder) in [(&s, &waits, idle.number), (&b, &after, s.number)] {
+    for (task, said, holder) in [(&s, &waits, idle.number), (&b, &after, s.number)] {
         let own = summary(&h, &alice, task).await?;
         assert_eq!(own["status"], "queued", "{own}");
-        assert_eq!(own["queue_reason"], json!(reason), "#{}", task.number);
+        assert_eq!(own["queue_reason"], json!(said), "#{}", task.number);
         assert_eq!(own["held_by"], json!([holder]));
-        let row = listed
-            .iter()
-            .find(|row| row["id"] == task.id.as_str())
-            .ok_or("listed")?;
+        let row = listed(&h, &alice, task).await?;
         assert_eq!(row["queue_reason"], own["queue_reason"]);
         assert_eq!(row["held_by"], own["held_by"]);
         for words in ["Harden", "Small fix", "task t-idle"] {
-            assert!(!reason.contains(words), "{reason}");
+            assert!(!said.contains(words), "{said}");
         }
     }
     // The supertask runs: the task after it names it as working, and once its turn ended and it
-    // waits for its person, as that (QWT-002: it still holds).
+    // waits for its person, as that.
     h.store
         .transition_task(
             &s.id,
@@ -380,12 +273,11 @@ async fn every_queued_task_says_why_it_waits() -> TestResult {
         )
         .await?;
     seed_live_attempt(&h, s.id.as_str(), "tok-super").await?;
-    let reason = summary(&h, &alice, &b).await?["queue_reason"].clone();
     assert_eq!(
-        reason,
+        reason(&h, &alice, &b).await?,
         json!(format!(
             "Queued after supertask #{s}, which runs alone in this project. #{s} is working. \
-             It starts when #{s} is done, stopped or closed.",
+             It starts when #{s} is done, parked, stopped or closed.",
             s = s.number
         ))
     );
@@ -394,19 +286,219 @@ async fn every_queued_task_says_why_it_waits() -> TestResult {
         .await?;
     crate::support::pr_watch::leave_verification_step(&h.app, &s.id).await?;
     later(&h, 8 * HOUR);
-    let reason = summary(&h, &alice, &b).await?["queue_reason"].clone();
     assert_eq!(
-        reason,
+        reason(&h, &alice, &b).await?,
         json!(format!(
             "Queued after supertask #{s}, which runs alone in this project. #{s} waits for its \
-             person, @carol. It starts when #{s} is done, stopped or closed.",
+             person, @carol. It starts when #{s} is done, parked, stopped or closed.",
             s = s.number
         ))
     );
     Ok(())
 }
 
-/// QWT-003: a queue pass publishes a held task when what its holder is doing changed, not only
+/// QWT-005 (AC-2): the supertask's rule is as it was (SPEC-071). A supertask waits for a session
+/// whose turn ended and that waits for its person, however long, and says so; a Done session
+/// holds nothing; once the session's run ended the supertask is offered its session.
+#[tokio::test]
+async fn the_supertasks_rule_is_as_it_was() -> TestResult {
+    let (h, _alice, carol) = world().await?;
+    let idle = live(
+        &h,
+        "t-idle",
+        "u-carol",
+        TaskStatus::Running,
+        Some(Activity::Waiting),
+    )
+    .await?;
+    crate::support::pr_watch::leave_verification_step(&h.app, &idle.id).await?;
+    // A session whose goal was achieved holds nothing.
+    live(
+        &h,
+        "t-done",
+        "u-carol",
+        TaskStatus::Running,
+        Some(Activity::Done),
+    )
+    .await?;
+    let s = supertask(&h, &carol).await?;
+    for wait in [0, 30 * MINUTE, 8 * HOUR] {
+        later(&h, wait);
+        assert_eq!(
+            held_by(&h, &carol, &s).await?,
+            json!([idle.number]),
+            "after {wait} ms more"
+        );
+        assert_eq!(offered(&h, &s).await?, TaskStatus::Queued);
+    }
+    assert_eq!(
+        reason(&h, &carol, &s).await?,
+        json!(format!(
+            "Supertask: it starts once #{idle} is done, parked, stopped or closed, then runs \
+             alone. #{idle} waits for its person, @carol.",
+            idle = idle.number
+        ))
+    );
+    // The session is stopped and its run ends: nothing holds the supertask any more.
+    h.store
+        .transition_task(
+            &idle.id,
+            None,
+            TaskStatus::Stopped(StopReason::Cancelled),
+            None,
+            h.app.now(),
+        )
+        .await?;
+    assert_eq!(
+        held_by(&h, &carol, &s).await?,
+        json!([idle.number]),
+        "until its run ended"
+    );
+    assert!(
+        h.store
+            .transition_attempt(
+                &AttemptId::parse("a-t-idle")?,
+                AttemptState::Exited,
+                &AttemptUpdate {
+                    ended_at: Some(h.app.now()),
+                    ..AttemptUpdate::default()
+                },
+            )
+            .await?
+    );
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
+    assert_eq!(reason(&h, &carol, &s).await?, "Starting: a session is free");
+    assert_ne!(offered(&h, &s).await?, TaskStatus::Queued);
+    Ok(())
+}
+
+/// QWT-002: a holder whose turn ended reads as working while something of it still goes on (a
+/// background shell, a `yulius wait`, a staging outcome or pull request news its agent is still
+/// to be told), and as waiting for its person once nothing does. It holds either way (QWT-005).
+#[tokio::test]
+async fn a_holder_whose_ended_turn_left_something_going_on_reads_as_working() -> TestResult {
+    use yulius_app::delivery::DeliveryRecord;
+    use yulius_app::ports::store_ext::{DeliveryStore, StagingRequestRecord, StagingStore};
+    use yulius_app::pr_watch::WatchBounds;
+    use yulius_domain::delivery::DeliveryStage;
+    use yulius_domain::staging::StagingState;
+
+    let probe = Arc::new(Mutex::new(BackgroundProbe::default()));
+    let (h, _alice, carol) = world_probed(&probe).await?;
+    let idle = idle_probed(&h, "t-idle").await?;
+    let s = supertask(&h, &carol).await?;
+    let look = |shells: u32, waits: u32| {
+        *probe
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = BackgroundProbe {
+            shells,
+            waits,
+            ..BackgroundProbe::default()
+        };
+    };
+    let says = |doing: &str| {
+        json!(format!(
+            "Supertask: it starts once #{idle} is done, parked, stopped or closed, then runs \
+             alone. #{idle} {doing}.",
+            idle = idle.number
+        ))
+    };
+    let waits_for_person = says("waits for its person, @carol");
+    let working = says("is working");
+
+    h.app.probe_idle_shells(&idle.id).await;
+    assert_eq!(reason(&h, &carol, &s).await?, waits_for_person);
+    // A background shell, then a `yulius wait`.
+    for (shells, waits) in [(1, 0), (0, 1)] {
+        look(shells, waits);
+        h.app.probe_idle_shells(&idle.id).await;
+        assert_eq!(
+            reason(&h, &carol, &s).await?,
+            working,
+            "{shells} shells, {waits} waits"
+        );
+        look(0, 0);
+        h.app.probe_idle_shells(&idle.id).await;
+        assert_eq!(reason(&h, &carol, &s).await?, waits_for_person);
+    }
+    // A staging outcome its agent is still to be told.
+    let asked = StagingRequestRecord {
+        id: "sr_1".into(),
+        sandbox_id: idle.sandbox_id.clone(),
+        environment: "staging".into(),
+        task_id: Some(idle.id.clone()),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        state: StagingState::GateFailed,
+        ci_run_id: Some("ci-run-9".into()),
+        cd_run_id: None,
+        attempts: 0,
+        note: None,
+        requested_by: format!("task:{}", idle.number),
+        told: false,
+        created_at: h.app.now(),
+        updated_at: h.app.now(),
+    };
+    assert!(h.store.insert_staging_request(&asked).await?);
+    assert_eq!(reason(&h, &carol, &s).await?, working);
+    assert!(h.store.mark_staging_told(&asked).await?);
+    assert_eq!(reason(&h, &carol, &s).await?, waits_for_person);
+    // Its pull request merged and its agent was not told yet: Yulius has news for it.
+    let open = DeliveryRecord {
+        task_id: idle.id.clone(),
+        stage: DeliveryStage::PrOpen,
+        pr_number: Some(7),
+        updated_at: h.app.now(),
+    };
+    h.store
+        .transition_delivery(&DeliveryStage::None, &open)
+        .await?;
+    assert!(h.app.watch_prs(&WatchBounds::default()).await.is_empty());
+    assert_eq!(reason(&h, &carol, &s).await?, waits_for_person);
+    let merged = DeliveryRecord {
+        stage: DeliveryStage::MergedIntegration,
+        ..open
+    };
+    h.store
+        .transition_delivery(&DeliveryStage::PrOpen, &merged)
+        .await?;
+    assert_eq!(reason(&h, &carol, &s).await?, working);
+    // It held the supertask all along: the words changed, not the hold.
+    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
+    assert_eq!(offered(&h, &s).await?, TaskStatus::Queued);
+    Ok(())
+}
+
+/// QWT-002: a supertask queued behind an earlier supertask names it, with what it is doing; a
+/// task behind both names both, in the order in which they run.
+#[tokio::test]
+async fn a_supertask_behind_an_earlier_supertask_names_it() -> TestResult {
+    let (h, alice, carol) = world().await?;
+    let first = running_supertask(&h, &carol, Activity::NeedsAttention).await?;
+    let second = supertask(&h, &alice).await?;
+    let plain = create(&h, &alice, json!({"prompt": "Small fix"})).await?;
+    assert_eq!(held_by(&h, &alice, &second).await?, json!([first.number]));
+    assert_eq!(
+        reason(&h, &alice, &second).await?,
+        json!(format!(
+            "Supertask: it starts once #{first} is done, parked, stopped or closed, then runs \
+             alone. #{first} needs its person, @carol.",
+            first = first.number
+        ))
+    );
+    assert_eq!(
+        reason(&h, &alice, &plain).await?,
+        json!(format!(
+            "Queued after supertasks #{first} and #{second}, which run alone in this project, \
+             one after the other. #{first} needs its person, @carol; #{second} itself waits for \
+             #{first}. It starts when they are done, parked, stopped or closed.",
+            first = first.number,
+            second = second.number
+        ))
+    );
+    Ok(())
+}
+
+/// QWT-002: a queue pass publishes a held task when what its holder is doing changed, not only
 /// when the holders did: its page follows without a reload.
 #[tokio::test]
 async fn a_held_task_is_published_when_its_holder_does_something_else() -> TestResult {
@@ -429,249 +521,174 @@ async fn a_held_task_is_published_when_its_holder_does_something_else() -> TestR
             && task
                 .queue_reason
                 .as_deref()
-                .is_some_and(|reason| reason.contains("needs its person, @carol"))
+                .is_some_and(|said| said.contains("needs its person, @carol"))
         {
             return Ok(());
         }
     }
 }
 
-/// QWT-001: a keystroke in the idle session says its person is there: it holds the supertask
-/// again for the grace period.
-#[tokio::test]
-async fn a_keystroke_in_the_idle_session_holds_the_supertask_again() -> TestResult {
-    let (h, _alice, carol) = world().await?;
-    let idle = live(
+/// Waits until the page of each task was told its sentence (a task's `queue_reason`).
+async fn pages_told(
+    events: &mut tokio::sync::broadcast::Receiver<yulius_app::events::Envelope>,
+    expected: &[(&TaskRecord, &str)],
+) -> TestResult {
+    use yulius_contracts::events::UiEvent;
+    let mut waiting: Vec<(&str, &str)> = expected
+        .iter()
+        .map(|(task, said)| (task.id.as_str(), *said))
+        .collect();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !waiting.is_empty() {
+        let envelope = tokio::time::timeout_at(deadline, events.recv()).await??;
+        if let UiEvent::TaskUpdated { task } = envelope.event {
+            waiting.retain(|(id, said)| {
+                !(task.id == *id && task.queue_reason.as_deref() == Some(*said))
+            });
+        }
+    }
+    Ok(())
+}
+
+/// QWT-006 (AC-4): the queue starts its tasks one after the other. Here the start of the first
+/// queued task does not return (it is held before its launch): for five minutes every queued
+/// task says "Starting", then the first says that its own start has not returned, a task of its
+/// project behind it names it by number, and a task of another project learns no number. Their
+/// pages are told once, by the next call for a pass, and again when the start returned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_start_that_does_not_return_is_what_the_queued_tasks_wait_for() -> TestResult {
+    let (h, alice, _carol) = world().await?;
+    add_sandbox(&h, "s2", "shop", 20100).await?;
+    h.github
+        .set_perm("alice", "Quartio-Studio/shop", perms("write"));
+    // Queued as the store keeps a task that waited for a session.
+    let first = seed_task(&h, "t-first", "s1", "u-alice", TaskStatus::Queued, None).await?;
+    let (reached, go_on) = hold_point(Point::StartPreflightFinished, first.id.as_str());
+    // The queue's pass, as every caller asks for it: it begins the first task's start.
+    h.app.drain_queue().await;
+    point_reached(reached).await?;
+    // Two tasks are queued behind it: the pass does not come to them.
+    let behind = seed_task(&h, "t-behind", "s1", "u-alice", TaskStatus::Queued, None).await?;
+    let elsewhere = seed_task(&h, "t-elsewhere", "s2", "u-alice", TaskStatus::Queued, None).await?;
+    let own = slow_start_reason(SlowStart::Own);
+    let after_first = slow_start_reason(SlowStart::Of(first.number));
+    let after_another = slow_start_reason(SlowStart::Elsewhere);
+    for wait in [0, 5 * MINUTE - 1] {
+        later(&h, wait);
+        for task in [&first, &behind, &elsewhere] {
+            assert_eq!(
+                reason(&h, &alice, task).await?,
+                "Starting: a session is free",
+                "{} after {wait} ms more",
+                task.id
+            );
+        }
+    }
+    later(&h, 1);
+    let said = [
+        (&first, own.as_str()),
+        (&behind, after_first.as_str()),
+        (&elsewhere, after_another.as_str()),
+    ];
+    for (task, said) in said {
+        assert_eq!(reason(&h, &alice, task).await?, said, "{}", task.id);
+    }
+    assert_eq!(
+        listed(&h, &alice, &behind).await?["queue_reason"],
+        after_first.as_str()
+    );
+
+    // The tick asks for a pass again: one still runs, so the queued tasks' pages are told.
+    let mut events = h.app.events.subscribe();
+    h.app.drain_queue().await;
+    pages_told(&mut events, &said).await?;
+    // Once: the next call tells nobody.
+    h.app.drain_queue().await;
+    assert!(
+        matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ),
+        "told once per slow start"
+    );
+
+    // The start returns: the pages of the tasks still queued say what is next.
+    go_on.send(())?;
+    let starting = "Starting: a session is free";
+    pages_told(&mut events, &[(&behind, starting), (&elsewhere, starting)]).await?;
+    Ok(())
+}
+
+/// QWT-006: a wait with a cause keeps its own reason while a start of the queue does not
+/// return: a supertask's hold, the session limit and an update each say what they said before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_wait_with_a_cause_keeps_its_own_reason() -> TestResult {
+    use yulius_app::ports::store_ext::UpdateStore;
+    use yulius_app::updates::UpdateRunRecord;
+    use yulius_domain::time::Timestamp;
+    use yulius_domain::update::RunState;
+
+    let (h, alice, carol) = people(harness_configured(|c| c.max_live_sessions = 2)?).await?;
+    add_sandbox(&h, "s2", "shop", 20100).await?;
+    h.github
+        .set_perm("alice", "Quartio-Studio/shop", perms("write"));
+    // In `s1` a supertask works and holds a task; in `s2` a queued task's start does not return.
+    let s = running_supertask(&h, &carol, Activity::Working).await?;
+    let held = create(&h, &alice, json!({"prompt": "Small fix"})).await?;
+    let slow = seed_task(&h, "t-slow", "s2", "u-alice", TaskStatus::Queued, None).await?;
+    let (reached, go_on) = hold_point(Point::StartPreflightFinished, slow.id.as_str());
+    h.app.drain_queue().await;
+    point_reached(reached).await?;
+    later(&h, 15 * MINUTE);
+    assert_eq!(
+        reason(&h, &alice, &slow).await?,
+        slow_start_reason(SlowStart::Own).as_str(),
+        "nothing else holds it"
+    );
+    // Held by a supertask.
+    assert_eq!(
+        reason(&h, &alice, &held).await?,
+        json!(format!(
+            "Queued after supertask #{s}, which runs alone in this project. #{s} is working. \
+             It starts when #{s} is done, parked, stopped or closed.",
+            s = s.number
+        ))
+    );
+    // At the session limit: the supertask's session and one more.
+    live(
         &h,
-        "t-idle",
-        "u-carol",
+        "t-works",
+        "u-alice",
         TaskStatus::Running,
-        Some(Activity::Waiting),
+        Some(Activity::Working),
     )
     .await?;
-    let s = supertask(&h, &carol).await?;
-    later(&h, 8 * HOUR);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-    h.app
-        .record_typing(&idle.id, &yulius_domain::ids::UserId::parse("u-carol")?);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    later(&h, 29 * MINUTE);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    later(&h, MINUTE);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-    Ok(())
-}
-
-/// QWT-001 (AC-2): an ended turn that left something going on still works, however long ago it
-/// ended: a `yulius wait`, a staging outcome its agent is still to be told, and pull request
-/// news still due each keep the supertask waiting, and each lets it go once it is over.
-#[tokio::test]
-async fn an_ended_turn_that_left_something_going_on_still_holds() -> TestResult {
-    use yulius_app::delivery::DeliveryRecord;
-    use yulius_app::ports::store_ext::{DeliveryStore, StagingRequestRecord, StagingStore};
-    use yulius_app::pr_watch::WatchBounds;
-    use yulius_domain::delivery::DeliveryStage;
-    use yulius_domain::staging::StagingState;
-
-    let probe = Arc::new(Mutex::new(BackgroundProbe::default()));
-    let (h, _alice, carol) = world_probed(&probe).await?;
-    let idle = idle_probed(&h, "t-idle").await?;
-    let s = supertask(&h, &carol).await?;
-    later(&h, 8 * HOUR);
-    let look = |waits: u32| {
-        *probe
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = BackgroundProbe {
-            waits,
-            ..BackgroundProbe::default()
-        };
-    };
-    // Counted, and nothing goes on: it only waits for its person.
-    h.app.probe_idle_shells(&idle.id).await;
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-
-    // It waits in `yulius wait`.
-    look(1);
-    h.app.probe_idle_shells(&idle.id).await;
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    let waits = summary(&h, &carol, &s).await?["queue_reason"].to_string();
-    assert!(
-        waits.contains(&format!("#{} is working.", idle.number)),
-        "{waits}"
-    );
-    assert_eq!(offered(&h, &s).await?, TaskStatus::Queued);
-    look(0);
-    h.app.probe_idle_shells(&idle.id).await;
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-
-    // A staging outcome its agent is still to be told.
-    let asked = StagingRequestRecord {
-        id: "sr_1".into(),
-        sandbox_id: idle.sandbox_id.clone(),
-        environment: "staging".into(),
-        task_id: Some(idle.id.clone()),
-        revision: "0123456789abcdef0123456789abcdef01234567".into(),
-        state: StagingState::GateFailed,
-        ci_run_id: Some("ci-run-9".into()),
-        cd_run_id: None,
-        attempts: 0,
-        note: None,
-        requested_by: format!("task:{}", idle.number),
-        told: false,
-        created_at: h.app.now(),
-        updated_at: h.app.now(),
-    };
-    assert!(h.store.insert_staging_request(&asked).await?);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    assert!(h.store.mark_staging_told(&asked).await?);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-
-    // Its pull request merged and its agent was not told yet: Yulius has news for it.
-    let open = DeliveryRecord {
-        task_id: idle.id.clone(),
-        stage: DeliveryStage::PrOpen,
-        pr_number: Some(7),
-        updated_at: h.app.now(),
-    };
-    h.store
-        .transition_delivery(&DeliveryStage::None, &open)
-        .await?;
-    assert!(h.app.watch_prs(&WatchBounds::default()).await.is_empty());
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-    let merged = DeliveryRecord {
-        stage: DeliveryStage::MergedIntegration,
-        ..open
-    };
-    h.store
-        .transition_delivery(&DeliveryStage::PrOpen, &merged)
-        .await?;
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([idle.number]));
-    assert_eq!(offered(&h, &s).await?, TaskStatus::Queued);
-    Ok(())
-}
-
-/// QWT-002, QWT-003: a supertask queued behind an earlier supertask that waits for its person is
-/// promised no end of that wait: the earlier one holds until it is Done or ended. Only a working
-/// task that waits for its person stops holding after the grace period, and only that is said.
-#[tokio::test]
-async fn an_earlier_supertask_that_waits_for_its_person_promises_no_end() -> TestResult {
-    let (h, alice, carol) = world().await?;
-    let first = running_supertask(&h, &carol, Activity::Waiting).await?;
-    crate::support::pr_watch::leave_verification_step(&h.app, &first.id).await?;
-    let second = supertask(&h, &alice).await?;
-    assert_eq!(held_by(&h, &alice, &second).await?, json!([first.number]));
-    for wait in [0, 8 * HOUR] {
-        later(&h, wait);
-        assert_eq!(
-            summary(&h, &alice, &second).await?["queue_reason"],
-            json!(format!(
-                "Supertask: it starts once #{first} finishes, then runs alone. #{first} waits \
-                 for its person, @carol.",
-                first = first.number
-            )),
-            "after {wait} ms"
-        );
-        assert_eq!(held_by(&h, &alice, &second).await?, json!([first.number]));
-    }
-    Ok(())
-}
-
-/// QWT-001: while the server reattaches the runs the one before it left, a run it has not
-/// reached yet has no session here: nothing of it is known, so it is not taken for a session
-/// that only waits for its person. Here the look at the first run is held; the second, whose
-/// turn ended eight hours ago, holds the supertask until the reattaching is over.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_run_not_reattached_yet_is_not_taken_for_idle() -> TestResult {
-    use crate::support::{hold_point, point_reached};
-    use yulius_app::race::Point;
-    let (h, _alice, carol) = world().await?;
-    let mut runs = Vec::new();
-    for id in ["t-one", "t-two"] {
-        runs.push(
-            live(
-                &h,
-                id,
-                "u-carol",
-                TaskStatus::Running,
-                Some(Activity::Waiting),
-            )
-            .await?,
-        );
-    }
-    let s = supertask(&h, &carol).await?;
-    later(&h, 8 * HOUR);
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-    // The order in which the server looks at the runs it finds.
-    let looked_at = h.store.live_attempts().await?;
-    let of = |position: usize| {
-        let task = looked_at.get(position).map(|run| &run.task_id);
-        runs.iter()
-            .find(|run| Some(&run.id) == task)
-            .cloned()
-            .ok_or("a run")
-    };
-    let (first, second) = (of(0)?, of(1)?);
-
-    // The server starts again. This instance has no session host, so each run is found lost;
-    // the first one's loss is held as it is recorded.
-    let (reached, go_on) = hold_point(Point::LossRecorded, first.id.as_str());
-    let app = Arc::clone(&h.app);
-    let reattach = tokio::spawn(async move { app.reconcile().await });
-    point_reached(reached).await?;
     assert_eq!(
-        held_by(&h, &carol, &s).await?,
-        json!([second.number]),
-        "not looked at yet: not known, so it holds"
+        reason(&h, &alice, &slow).await?,
+        "Waiting for a free session: 2 of 2 in use"
+    );
+    // During an update.
+    let now = Timestamp(1);
+    h.store
+        .insert_update_run(&UpdateRunRecord {
+            id: "update-1".into(),
+            target_commit: "b".repeat(40),
+            from_commit: None,
+            summary: "next".into(),
+            state: RunState::Draining,
+            outcome: None,
+            error: None,
+            requested_by: "admin".into(),
+            created_at: now,
+            state_since: now,
+            finished_at: None,
+        })
+        .await?;
+    h.app.restore_update_hold().await;
+    assert_eq!(
+        reason(&h, &alice, &slow).await?,
+        "Waiting for the Yulius update to finish"
     );
     go_on.send(())?;
-    reattach.await??;
-    assert_eq!(held_by(&h, &carol, &s).await?, json!([]));
-    Ok(())
-}
-
-/// QWT-002 with QWT-001: while the runs a server before this one left are being reattached, a
-/// supertask whose goal was achieved is not taken for Done before it was looked at: its
-/// background work is not known, so it still holds its project. After the reattaching it holds
-/// nothing, as a Done supertask does.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_done_supertask_not_reattached_yet_still_holds() -> TestResult {
-    use crate::support::{hold_point, point_reached};
-    use yulius_app::race::Point;
-    let (h, alice, carol) = world().await?;
-    // Two supertasks whose goals were achieved: whichever the server looks at second is the
-    // one that is not known yet while the first is looked at.
-    let mut done = Vec::new();
-    for _ in 0..2 {
-        done.push(running_supertask(&h, &carol, Activity::Done).await?);
-    }
-    let looked_at = h.store.live_attempts().await?;
-    let of = |position: usize| {
-        let task = looked_at.get(position).map(|run| &run.task_id);
-        done.iter()
-            .find(|run| Some(&run.id) == task)
-            .cloned()
-            .ok_or("a run")
-    };
-    let (first, second) = (of(0)?, of(1)?);
-    let (reached, go_on) = hold_point(Point::LossRecorded, first.id.as_str());
-    let app = Arc::clone(&h.app);
-    let reattach = tokio::spawn(async move { app.reconcile().await });
-    point_reached(reached).await?;
-    // A task created now waits for the supertask that was not looked at yet.
-    let after = create(&h, &alice, json!({"prompt": "Small fix"})).await?;
-    assert_eq!(
-        offered(&h, &after).await?,
-        TaskStatus::Queued,
-        "not looked at yet: not taken for Done"
-    );
-    let held = held_by(&h, &alice, &after).await?;
-    assert!(
-        held.as_array()
-            .is_some_and(|numbers| numbers.contains(&json!(second.number))),
-        "{held}"
-    );
-    go_on.send(())?;
-    reattach.await??;
-    assert_eq!(held_by(&h, &alice, &after).await?, json!([]));
     Ok(())
 }

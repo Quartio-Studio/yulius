@@ -211,7 +211,9 @@ pub struct TaskSummary {
     /// While `queued`: what it waits for, never empty ("Waiting for a free session: 8 of 8 in
     /// use", "Waiting for the Yulius update to finish", "Starting: a session is free"; SPEC-512
     /// PRK-007), or, held by a supertask, a sentence that names each holder with what it is
-    /// doing and says what clears the wait (SPEC-689 QWT-003). Null when it is not queued.
+    /// doing and says what clears the wait (SPEC-689 QWT-002), or, with nothing to wait for, the
+    /// start of the queue that has not returned for five minutes (QWT-006). Null when it is not
+    /// queued.
     #[serde(default)]
     pub queue_reason: Option<String>,
     /// While `prepared` (SPEC-105): when it starts by itself, RFC 3339; null when it waits for a

@@ -216,7 +216,7 @@ impl App {
             tracing::warn!(error = %err, task = %task.id, "harness draw not read");
             false
         });
-        // What keeps a queued task from starting, each with what it is doing (SPEC-689 QWT-003).
+        // What keeps a queued task from starting, each with what it is doing (SPEC-689 QWT-002).
         let holders = if task.status == TaskStatus::Queued {
             match project {
                 Some((project, memo)) => self.supertask_holds_among(task, project, memo).await,

@@ -187,7 +187,7 @@ impl App {
     ) -> AppResult<Value> {
         let mut brief = self.task_brief_plain(task, steps).await?;
         // A supertask runs alone in its project (SPEC-071): readers of a hold see which task
-        // is one (SPEC-689 QWT-004).
+        // is one (SPEC-689 QWT-003).
         if task.supertask {
             brief["supertask"] = json!(true);
         }

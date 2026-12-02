@@ -662,10 +662,6 @@ impl App {
     /// # Errors
     /// Store failures.
     pub(crate) async fn reconcile_lost(self: &Arc<Self>) -> AppResult<Vec<(TaskId, TaskStatus)>> {
-        // Until every run was looked at, one without a session here is not known, not idle
-        // (SPEC-689 QWT-001). However this ends, the runs it could reattach have theirs then.
-        self.reattaching.store(true, Ordering::SeqCst);
-        let _reattached = Reattached(&self.reattaching);
         let store = &self.deps.store;
         // What the server before this one left live. Only these can be without a run for its
         // death: a task this server starts meanwhile (the queue does, as soon as a lost run frees
@@ -931,15 +927,6 @@ impl App {
         // left the file: no run of this server uses one yet (SPEC-503 CDX-006).
         self.sweep_codex_homes().await;
         Ok(lost)
-    }
-}
-
-/// Ends the reattaching of the runs a server before this one left, when dropped (SPEC-689).
-struct Reattached<'a>(&'a std::sync::atomic::AtomicBool);
-
-impl Drop for Reattached<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
     }
 }
 

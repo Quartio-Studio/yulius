@@ -50,8 +50,7 @@ test('Chains, rules and supertask holds are drawn left to right, one arrow per l
   // The archived #1 a rule names is a ghost node; nothing else from the closed past is drawn.
   await expect(browser.locator('.tg-node[data-number="1"]')).toHaveAttribute('class', /tg-ghost/);
   await expect(browser.locator('.tg-node[data-number="5"]')).toHaveCount(0);
-  // #11 (done, PR in review; its turn ended ten minutes ago, so it still holds the supertask:
-  // SPEC-689 QWT-001) is drawn faded, as context.
+  // #11 (done, PR in review) is held by the supertask: drawn faded, as context.
   await expect(browser.locator('.tg-node[data-number="11"]')).toHaveAttribute('class', /tg-context/);
   // #14 once ran after #13 but has started: what waits for what no longer includes it.
   await expect(browser.locator('.tg-node[data-number="14"]')).toHaveCount(0);

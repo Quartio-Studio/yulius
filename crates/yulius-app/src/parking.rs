@@ -544,7 +544,7 @@ pub(crate) async fn audit_parked(app: &App, task: &TaskRecord) {
     }
 }
 
-/// What a queued task waits for (SPEC-512 PRK-007, SPEC-689 QWT-003), never empty: a supertask's
+/// What a queued task waits for (SPEC-512 PRK-007, SPEC-689 QWT-001), never empty: a supertask's
 /// `hold` (`supertask::hold_reason`), an update, a free session while `in_use` of
 /// `limit` are taken, or nothing: it starts at the queue's next pass.
 #[must_use]
@@ -575,11 +575,23 @@ impl App {
             task.id.as_str().as_ref(),
         );
         let in_use = self.sessions_in_use().await.unwrap_or(u32::MAX);
+        let (update, limit) = (self.update_holds_starts(), self.max_live_sessions());
+        // Nothing holds it, but a start of the queue has not returned for five minutes: it
+        // waits for that start, and says so (SPEC-689 QWT-006).
+        if !update
+            && holders.is_empty()
+            && in_use < limit
+            && let Some(kept) =
+                self.queue_starts
+                    .not_started(&task.id, &task.sandbox_id, self.now().0)
+        {
+            return Some(kept);
+        }
         Some(queue_reason(
-            self.update_holds_starts(),
-            crate::supertask::hold_reason(task.supertask, holders, self.hold_grace_ms()),
+            update,
+            crate::supertask::hold_reason(task.supertask, holders),
             in_use,
-            self.max_live_sessions(),
+            limit,
         ))
     }
 }
@@ -588,7 +600,7 @@ impl App {
 mod tests {
     use super::*;
 
-    /// PRK-007, SPEC-689 QWT-003: a queued task always says what it waits for; a supertask's
+    /// PRK-007, SPEC-689 QWT-001: a queued task always says what it waits for; a supertask's
     /// hold comes first, then an update, then the session limit.
     #[test]
     fn a_queued_task_says_what_it_waits_for() {

@@ -126,7 +126,7 @@ function readOnlyText(sandbox) {
 function emptyTerminalMessage(task) {
   switch (task.status) {
     // What it waits for, when the server says (SPEC-512 PRK-007).
-    // A hold's sentence already says when it starts (SPEC-689 QWT-005).
+    // A sentence of the server already says when it starts (SPEC-689 QWT-004).
     case 'queued': return { title: 'Queued', text: !task.queue_reason ? 'The agent starts as soon as a session slot is free.' : /\.$/.test(task.queue_reason) ? task.queue_reason : `${task.queue_reason}. It starts by itself.`, busy: true };
     case 'starting': return { title: `Starting ${cliOf(task)}…`, text: 'The session appears here in a moment.', busy: true };
     case 'switching': return { title: 'Continuing…', text: 'The session picks up where it left off in a moment.', busy: true };
@@ -597,7 +597,7 @@ export function mountTaskView(ctx, sandbox, task) {
     } else if (current.status === 'queued' && heldBy(current).length) {
       // Held by a supertask (SPEC-071): it starts by itself; Cancel is the way out. The
       // server's sentence says what each holder is doing and what clears the wait (SPEC-689
-      // QWT-005).
+      // QWT-004).
       const held = heldBy(current);
       content = [icon('clock', { size: 16 }), h('span', { class: 'attention-text' }, ...(current.queue_reason
         ? [current.queue_reason]

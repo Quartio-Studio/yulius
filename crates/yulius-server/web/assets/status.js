@@ -233,7 +233,7 @@ export function statusInfo(task) {
     // Held by a supertask (SPEC-071): a supertask waits for the project's running tasks, any
     // other task for the supertask.
     // What it waits for, in the server's sentence (SPEC-512 PRK-007; a hold's too, with what each
-    // holder is doing: SPEC-689 QWT-005).
+    // holder is doing and what clears it: SPEC-689 QWT-004).
     const detail = task.queue_reason || undefined;
     const held = heldBy(task);
     if (held.length && task.supertask) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Supertask · waits for ${numbers(held)}`, group: 'working', detail };
@@ -386,7 +386,7 @@ export function activityLine(task, info = statusInfo(task)) {
   }
   if (task.status === 'prepared') return preparedLine(task);
   if (task.status === 'waiting_capacity') return pausedLine(task);
-  // The server's sentence first: it says what each holder is doing (SPEC-689 QWT-005).
+  // The server's sentence first: it says what each holder is doing (SPEC-689 QWT-004).
   if (task.status === 'queued' && task.queue_reason) return task.queue_reason;
   if (task.status === 'queued' && heldBy(task).length) return supertaskLine(task);
   if (info.group === 'ended' && steps.total) return `${info.label} · ${steps.done || 0}/${steps.total} steps`;

@@ -442,12 +442,6 @@ impl App {
 
     fn start_watcher(self: &Arc<Self>, task_id: &TaskId, attempt: &AttemptRecord) {
         let runtime = self.runtime(task_id);
-        // Before the watch reads as alive: a watched run with no start time would read as
-        // counted with nothing running (SPEC-689 QWT-001).
-        runtime.counted_ms.store(0, Ordering::SeqCst);
-        runtime
-            .watching_since_ms
-            .store(self.now().0, Ordering::SeqCst);
         runtime.watcher_alive.store(true, Ordering::SeqCst);
         runtime.hooks_seen.store(false, Ordering::SeqCst);
         runtime.at_limit.store(false, Ordering::SeqCst);

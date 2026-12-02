@@ -62,10 +62,6 @@ impl App {
 
     /// Starts recovery and periodic work; call once after the listeners are bound.
     pub fn start_background(self: &Arc<Self>) {
-        // The runs the server before this one left are reattached below: until then a live run
-        // without a session here is not known, so it holds a supertask (SPEC-689 QWT-001).
-        self.reattaching
-            .store(true, std::sync::atomic::Ordering::SeqCst);
         // When the previous server was last alive (SPEC-358 MSB-006).
         let outage = self.start_outage_watch();
         // No Superagent request is written until the saved ones are back (SPEC-487 XRQ-002).
