@@ -831,7 +831,7 @@ impl App {
     }
 
     /// Publishes every queued task: what they wait for changed for all of them at once.
-    async fn publish_queued(&self) {
+    pub(crate) async fn publish_queued(&self) {
         let Ok(queued) = self
             .deps
             .store

@@ -371,10 +371,11 @@ impl App {
     }
 
     /// Turns the hold on or off; the lists hear of every live task's pause when it changed
-    /// (SPEC-191 PAU-002).
+    /// (SPEC-191 PAU-002), and every queued task's page of what it waits for now (SPEC-689).
     async fn switch_hold(&self, on: bool) {
         if self.set_hold(on) {
             self.publish_live_tasks().await;
+            self.publish_queued().await;
         }
     }
 
