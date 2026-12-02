@@ -882,6 +882,30 @@ async fn an_ended_breaker_whose_repair_merged_waits_for_its_verdict() -> TestRes
     assert!(kept.contains("\"judged\":\"#7\""), "{kept}");
     assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
     assert_eq!(stop_requests(&f).await?, ended, "asked once");
+    // That run is started again: while it runs, the stop reads the older red verdict, which
+    // did not judge the repair, and a gate run is on its way. What was judged is kept, so the
+    // request is not taken away and posted a second time (second review of #1873).
+    let posted = || async {
+        BoxResult::Ok(
+            f.h.app
+                .deps
+                .store
+                .notices_by_prefix(Some(&sandbox.id), "merge-stop:", f.h.app.now())
+                .await?
+                .into_iter()
+                .map(|notice| notice.id)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let before = posted().await?;
+    f.h.store
+        .execute_for_tests(&format!(
+            "UPDATE ci_runs SET state = 'running' WHERE id = '{judging}'"
+        ))
+        .await?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(stop_requests(&f).await?, ended, "it was judged");
+    assert_eq!(posted().await?, before, "the same notice");
     Ok(())
 }
 

@@ -359,10 +359,11 @@ impl MergeStop {
         }
     }
 
-    /// What the task whose merge brought failures in is told, once per red verdict (SPEC-688
-    /// GRR-001): its failures, the run, the armed merges `waiting` on the repair (task number
-    /// and pull request), and to repair first in a small pull request of its own. `again`
-    /// says it was told of an earlier verdict of this stop: the gate is still red.
+    /// What the task whose merge brought failures in is told (SPEC-688 GRR-001), once and
+    /// again when a red verdict judged a repair of its: its failures, the run, the armed
+    /// merges `waiting` on the repair (task number and pull request), and to repair first in a
+    /// small pull request of its own. `again` says it was told before in this stop: the gate
+    /// is still red.
     #[must_use]
     pub fn breaker_message(
         &self,

@@ -263,7 +263,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 - It does not answer a permission menu in a task's terminal (it tells its person) and never sees a
   secret's value. A missing ability it reports with `ability_report`, which opens a ready issue.
 - A standing job ("check the disk every hour") is a scheduled check Yulius holds and types into the
-  Superagent when due, starting it if needed; a check a script can decide is a script watch.
+  Superagent when due, starting it if needed; a check a script can decide is a script watch. A
+  check waits only for an open turn or its person's text in the prompt box, says what it waits
+  for and how many runs it missed, and tells its person once when it is overdue by more than
+  its interval.
 - **Global Superagent** (the panel's All sandboxes tab, or `/superagent`): one per person across
   every sandbox they can see, turning "tell every running task to merge dev" into tasks, pull
   requests and messages in each, as the person. It works only through Yulius's tools; deploying,

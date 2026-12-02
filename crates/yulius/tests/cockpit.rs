@@ -4129,7 +4129,9 @@ async fn a_superagent_mid_turn_restarts_only_once_its_turn_ends() -> TestResult 
     let mut text = [
         prompt_record("u0", None, -60),
         answer_record("a0", "u0", -59),
-        prompt_record("u1", Some("a0"), -10),
+        // A turn this process opened, a second after it started: what an earlier process
+        // left open would be history (SPEC-688 SCF-001).
+        prompt_record("u1", Some("a0"), 1),
     ]
     .concat();
     std::fs::write(&transcript, &text)?;
@@ -4151,7 +4153,7 @@ async fn a_superagent_mid_turn_restarts_only_once_its_turn_ends() -> TestResult 
             .collect();
     assert_eq!(live, vec![id.clone()], "not restarted mid-turn");
 
-    text.push_str(&answer_record("a1", "u1", -5));
+    text.push_str(&answer_record("a1", "u1", 5));
     std::fs::write(&transcript, &text)?;
     other_cockpit(&g, &id).await?;
     g.h.app.end_all_shells().await;
@@ -4171,7 +4173,9 @@ async fn an_updates_restart_waits_for_text_left_in_the_prompt_box() -> TestResul
     let mut text = [
         prompt_record("u0", None, -60),
         answer_record("a0", "u0", -59),
-        prompt_record("u1", Some("a0"), -10),
+        // A turn this process opened, a second after it started: what an earlier process
+        // left open would be history (SPEC-688 SCF-001).
+        prompt_record("u1", Some("a0"), 1),
     ]
     .concat();
     std::fs::write(&transcript, &text)?;
@@ -4197,7 +4201,7 @@ async fn an_updates_restart_waits_for_text_left_in_the_prompt_box() -> TestResul
     .await?;
 
     // The turn ends: the Superagent is idle, but the person's text holds it.
-    text.push_str(&answer_record("a1", "u1", -5));
+    text.push_str(&answer_record("a1", "u1", 5));
     std::fs::write(&transcript, &text)?;
     eventually("the restart to be held by the draft", WAIT, || {
         ready(g.h.app.cockpit_refresh_state(&id) == "held")
@@ -8286,5 +8290,1079 @@ async fn the_superagents_notice_dismissal_is_audited() -> TestResult {
             .collect();
     let tools: Vec<&str> = audited.iter().filter_map(|d| d["tool"].as_str()).collect();
     assert_eq!(tools, ["notice_dismiss"], "{audited:?}");
+    Ok(())
+}
+
+/// A tool result that launched a background agent, as Claude Code 2.1.3xx writes it for every
+/// sub-agent (`toolUseResult` `{status: "async_launched", agentId}`).
+fn agent_launch_record(uuid: &str, parent: &str, secs: i64, agent: &str) -> String {
+    transcript_record(
+        "user",
+        uuid,
+        Some(parent),
+        secs,
+        &json!({"message": {"role": "user", "content": [{"tool_use_id": format!("toolu_{uuid}"),
+                "type": "tool_result", "content": "Async agent launched successfully."}]},
+            "toolUseResult": {"isAsync": true, "status": "async_launched", "agentId": agent,
+                "description": "Review"}}),
+    )
+}
+
+/// A tool result that started a Monitor living `minutes`.
+fn monitor_record(uuid: &str, parent: &str, secs: i64, task: &str, minutes: u64) -> String {
+    transcript_record(
+        "user",
+        uuid,
+        Some(parent),
+        secs,
+        &json!({"message": {"role": "user", "content": [{"tool_use_id": format!("toolu_{uuid}"),
+                "type": "tool_result",
+                "content": format!("Monitor started (task {task}, expires in {minutes}m)")}]},
+            "toolUseResult": {"taskId": task, "timeoutMs": minutes * 60_000, "persistent": false}}),
+    )
+}
+
+/// alice's Superagent with the check "disk" every 30 minutes: its id, its bearer and a socket
+/// that saw it ready.
+async fn superagent_with_a_check(
+    f: &Fixture,
+) -> Result<(String, String, Socket, String), Box<dyn std::error::Error>> {
+    let id = cockpit_id(f, &f.alice).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let token = f.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    let served = serve(f.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &id, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    let (set, is_error) = cockpit_tool(
+        f,
+        &token,
+        "superagent_check_set",
+        json!({"name": "disk", "every_minutes": 30, "prompt": "Check the disk."}),
+    )
+    .await?;
+    assert!(!is_error, "{set}");
+    Ok((id, token, socket, screen))
+}
+
+/// Waits until the Superagent's check says that it waits for an open turn of its session.
+async fn held_by_a_turn(f: &Fixture, token: &str) -> TestResult {
+    eventually("the check to wait for the open turn", WAIT, || async {
+        shown_check(f, token).await.is_ok_and(|check| {
+            check["waiting_for"]
+                .as_str()
+                .is_some_and(|why| why.contains("a turn of the session has been open since"))
+        })
+    })
+    .await
+}
+
+/// Set once the watch of Alice's Superagent next finds that it takes no check now: in its
+/// first seconds, or within the gap after the last check typed or tried.
+fn within_the_gap(f: &Fixture) -> Arc<std::sync::atomic::AtomicBool> {
+    let waited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = Arc::clone(&waited);
+    yulius_app::race::on(
+        yulius_app::race::Point::CockpitCheckNotReady,
+        &f.data.join("sandboxes/s1/repo"),
+        move || seen.store(true, std::sync::atomic::Ordering::SeqCst),
+    );
+    waited
+}
+
+/// Waits until the Superagent's check says that it waits for `why`.
+async fn waits_for(f: &Fixture, token: &str, why: &str) -> TestResult {
+    nth_waits_for(f, token, 0, why).await
+}
+
+/// Waits until the Superagent's `nth` check says that it waits for `why`.
+async fn nth_waits_for(f: &Fixture, token: &str, nth: usize, why: &str) -> TestResult {
+    eventually(
+        &format!("check {nth} to wait for {why:?}"),
+        WAIT,
+        || async {
+            cockpit_tool(f, token, "superagent_checks", json!({}))
+                .await
+                .is_ok_and(|(listed, _)| {
+                    listed["checks"][nth]["waiting_for"]
+                        .as_str()
+                        .is_some_and(|said| said.contains(why))
+                })
+        },
+    )
+    .await
+}
+
+/// The first of the Superagent's checks, as `superagent_checks` shows it.
+async fn shown_check(f: &Fixture, token: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    let (listed, is_error) = cockpit_tool(f, token, "superagent_checks", json!({})).await?;
+    assert!(!is_error, "{listed}");
+    Ok(listed["checks"][0].clone())
+}
+
+/// SPEC-688 SCF-001, AC-7 (the check of 2026-12-01 that never ran): what an earlier process of
+/// the Superagent left open in its conversation is history. A turn cut with that process (Claude
+/// Code writes no closing record for it when it resumes) and a background agent whose end was
+/// never recorded do not hold a due check of the process that runs now.
+#[tokio::test]
+async fn a_due_check_is_typed_whatever_an_earlier_process_left_open() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    // Ten minutes before this process started: a prompt, an agent launched in the background,
+    // and nothing after them.
+    std::fs::write(
+        project.join("conv-1.jsonl"),
+        [
+            prompt_record("u0", None, -600),
+            agent_launch_record("u1", "u0", -590, "a4ed8aab8c9658147"),
+        ]
+        .concat(),
+    )?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let check = shown_check(&f, &token).await?;
+    assert!(check["last_run_at"].is_string(), "{check}");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-003, AC-7: background work of the running process does not hold a due check.
+/// Its turn is closed, a Monitor and a background agent still run: typing a prompt cuts neither.
+#[tokio::test]
+async fn a_due_check_is_typed_beside_the_running_process_s_background_work() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    std::fs::write(
+        project.join("conv-1.jsonl"),
+        [
+            prompt_record("u0", None, 1),
+            monitor_record("u1", "u0", 2, "bppf4z917", 60),
+            agent_launch_record("u2", "u1", 3, "a4ed8aab8c9658147"),
+            answer_record("a0", "u2", 4),
+        ]
+        .concat(),
+    )?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let check = shown_check(&f, &token).await?;
+    assert!(check["last_run_at"].is_string(), "{check}");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-003, AC-7: a restart for new tools that cannot start (here: no subscription to
+/// start on) does not hold a due check. The Superagent keeps running as it is, and its check is
+/// typed: into a conversation whose last turn is closed, and by a Superagent that has no
+/// conversation yet.
+#[tokio::test]
+async fn a_due_check_is_typed_while_a_restart_cannot_start() -> TestResult {
+    typed_while_a_restart_cannot_start(true).await
+}
+
+/// As above, for a Superagent that has no conversation yet: its check starts one.
+#[tokio::test]
+async fn a_due_check_starts_a_conversation_while_a_restart_cannot_start() -> TestResult {
+    typed_while_a_restart_cannot_start(false).await
+}
+
+async fn typed_while_a_restart_cannot_start(conversation: bool) -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (id, _token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    if conversation {
+        let project = alice_project(&f)?;
+        std::fs::create_dir_all(&project)?;
+        std::fs::write(
+            project.join("conv-1.jsonl"),
+            [prompt_record("u0", None, 1), answer_record("a0", "u0", 2)].concat(),
+        )?;
+    }
+    predate_launch_digest(&f, &id)?;
+    f.h.app.stop_workspace_services().await;
+
+    // Yulius starts again, updated, and has no subscription to restart the Superagent on.
+    let g = fixture_with(false, Some(f.data.clone())).await?;
+    g.h.app.restore_superagent_checks();
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    let served = serve(g.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &id, &g.alice).await?;
+    let mut screen = String::new();
+    g.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    assert_ne!(
+        g.h.app.cockpit_refresh_state(&id),
+        "none",
+        "still to restart"
+    );
+    let live: Vec<String> =
+        g.h.app
+            .sandbox_shells(&sid())
+            .iter()
+            .map(|s| s.id().to_owned())
+            .collect();
+    assert_eq!(live, vec![id], "the same process");
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-003, SCF-005 to SCF-007, AC-7, AC-8: a turn of the running process that is open
+/// holds a due check, and `superagent_checks` says so: since when it is due, what it waits for
+/// and how many runs it missed. Due for more than one interval, its person is told once, also
+/// by a second server on the same data. When the turn ends the check is typed, the missed
+/// runs are kept with it and the notice is gone.
+#[tokio::test]
+async fn an_open_turn_holds_a_check_which_says_so_and_tells_its_person_once() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    // A turn this process opened five seconds after its start, and has not closed.
+    let mut text = prompt_record("u0", None, 5);
+    std::fs::write(&transcript, &text)?;
+    let overdue = || async {
+        Ok::<_, Box<dyn std::error::Error>>(
+            f.h.app
+                .deps
+                .store
+                .notices_by_prefix(Some(&sid()), "check-overdue:", f.h.app.now())
+                .await?
+                .into_iter()
+                .map(|notice| (notice.id, notice.title, notice.user, notice.detail))
+                .collect::<Vec<_>>(),
+        )
+    };
+
+    // Due, and held by the open turn.
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    eventually("the check to say what it waits for", WAIT, || async {
+        shown_check(&f, &token).await.is_ok_and(|check| {
+            check["waiting_for"]
+                .as_str()
+                .is_some_and(|why| why.contains("a turn of the session has been open since"))
+        })
+    })
+    .await?;
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["due_since"], check["next_at"], "{check}");
+    assert_eq!(check["missed_runs"], 0, "{check}");
+    assert!(check["last_run_at"].is_null(), "{check}");
+    assert!(!screen.contains("Yulius check"), "{screen}");
+    // A Yulius's first tick tells nothing, so the question is also asked outright.
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    assert_eq!(f.h.app.tell_overdue_checks().await, 0);
+    assert!(overdue().await?.is_empty(), "due, not overdue yet");
+
+    // Overdue by more than one interval: its person is told, once.
+    f.h.clock.0.fetch_add(61 * 60_000, Ordering::SeqCst);
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    let told = overdue().await?;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].1, "The Superagent's check \"disk\" is overdue");
+    assert_eq!(told[0].2.as_ref(), Some(&alice), "its person");
+    let detail = told[0].3.clone().unwrap_or_default();
+    assert!(
+        detail.contains("a turn of the session has been open since")
+            && detail.contains("every 30 minutes"),
+        "{detail}"
+    );
+    f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    assert_eq!(overdue().await?, told, "told once");
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["missed_runs"], 2, "two whole intervals: {check}");
+
+    // A second server on the same data reads what was counted and told (SCF-007), and its
+    // tick tells nobody again.
+    let saved = std::fs::read_to_string(f.data.join("superagent-checks.json"))?;
+    assert!(saved.contains("\"overdue_told\":true"), "{saved}");
+    let next = yulius_app::context::App::new(f.h.app.config.clone(), f.h.app.deps.clone());
+    next.restore_superagent_checks();
+    let caller = yulius_app::coordination::ProjectCaller {
+        sandbox: sid(),
+        user: alice.clone(),
+        task: None,
+        channel: yulius_app::coordination::Channel::Superagent,
+        actor: "cockpit:alice".into(),
+        detail: json!({"via": "cockpit"}),
+    };
+    let kept = next.tool_superagent_checks(&caller)?;
+    assert_eq!(kept["checks"][0]["missed_runs"], 2, "{kept}");
+    assert_eq!(kept["checks"][0]["due_since"], check["due_since"], "{kept}");
+    assert_eq!(next.tell_overdue_checks().await, 0);
+    assert_eq!(overdue().await?, told, "told once, by whichever server");
+
+    // The turn ends: the check is typed, its missed runs stay, the notice is gone.
+    text.push_str(&answer_record("a0", "u0", 10));
+    std::fs::write(&transcript, &text)?;
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    eventually("the notice to go", WAIT, || async {
+        overdue().await.is_ok_and(|told| told.is_empty())
+    })
+    .await?;
+    let check = shown_check(&f, &token).await?;
+    assert!(check["last_run_at"].is_string(), "{check}");
+    assert_eq!(check["missed_runs"], 2, "{check}");
+    assert!(check.get("due_since").is_none(), "{check}");
+    assert!(check.get("waiting_for").is_none(), "{check}");
+    let saved = std::fs::read_to_string(f.data.join("superagent-checks.json"))?;
+    assert!(saved.contains("\"missed_runs\":2"), "{saved}");
+    assert!(!saved.contains("overdue_told"), "{saved}");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 AC-9: a check fires on time across an idle session, across a restart of Yulius
+/// (the adopted Superagent takes it) and across a restart of the Superagent itself, whose
+/// earlier process was cut in the middle of a turn.
+#[tokio::test]
+async fn a_check_fires_across_an_idle_session_and_restarts() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+
+    // An idle session: due at its interval, typed; and again at the next.
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let first = shown_check(&f, &token).await?;
+    assert_eq!(first["missed_runs"], 0, "on time: {first}");
+    let mut text = [
+        prompt_record("u0", None, 30 * 60 + 1),
+        answer_record("a0", "u0", 30 * 60 + 2),
+    ]
+    .concat();
+    std::fs::write(&transcript, &text)?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    let seen = screen.matches("Yulius check").count();
+    wait_for_more(&mut socket, &mut screen, "Yulius check", seen).await?;
+
+    // Yulius restarts: the Superagent it adopts takes the next one.
+    text.push_str(&prompt_record("u1", Some("a0"), 60 * 60 + 1));
+    text.push_str(&answer_record("a1", "u1", 60 * 60 + 2));
+    std::fs::write(&transcript, &text)?;
+    f.h.app.stop_workspace_services().await;
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    g.h.clock
+        .0
+        .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+    g.h.app.restore_superagent_checks();
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    let served = serve(g.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &id, &g.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let seen = screen.matches("Yulius check").count();
+    g.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    wait_for_more(&mut socket, &mut screen, "Yulius check", seen).await?;
+
+    // The Superagent's process is cut in the middle of a turn (no closing record), and is not
+    // running when the next check is due: Yulius starts it, and the new process takes the check.
+    text.push_str(&prompt_record("u2", Some("a1"), 90 * 60 + 1));
+    std::fs::write(&transcript, &text)?;
+    g.h.app.end_all_shells().await;
+    assert!(g.h.app.sandbox_shells(&sid()).is_empty());
+    g.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    assert_eq!(g.h.app.tend_superagent_checks().await, 1, "started for it");
+    let again = cockpit_id(&g, &g.alice).await?;
+    assert_ne!(again, id, "a new process");
+    let mut socket = attach(served.addr, &again, &g.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    // Past its first seconds, in which its prompt box is not up yet.
+    g.h.clock.0.fetch_add(20_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let token = g.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    let last = shown_check(&g, &token).await?;
+    assert_eq!(last["missed_runs"], 0, "every run on time: {last}");
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-004: a running Superagent whose watch has ended (it is what types its checks
+/// and sees its limits) gets a new one at the next minute's tick.
+#[tokio::test]
+async fn a_superagent_whose_watch_ended_gets_it_back() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (id, _token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    assert!(f.h.app.end_cockpit_watch(&id).await, "its watch ran");
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0, "it runs");
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-001, SCF-003 (review of slice 3): a Superagent that moves past a usage limit is
+/// started to redo the turn the limit cut. It is in that turn from its start: Claude Code's
+/// first record after such a resume is its own hidden "Continue from where you left off."
+/// (59 seconds before its first answer in the real records of `yulius-harness/tests/observe.rs`),
+/// which opens no turn in the watch's eyes. A due check is not typed into the redone turn,
+/// nor is a restart for new tools begun (also by a Yulius that adopts it in that window),
+/// until a record of the new process closes it.
+#[tokio::test]
+async fn a_due_check_waits_for_the_turn_a_superagent_redoes_after_a_limit_move() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture_with(false, None).await?;
+    insert_account(&f.h, "acc-a", "token-a", 5.0).await?;
+    insert_account(&f.h, "acc-b", TOKEN, 60.0).await?;
+    let (id, token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    // A turn of this process: a prompt, the agent's tool call, its result.
+    let mut text = [
+        prompt_record("u1", None, 5),
+        transcript_record(
+            "assistant",
+            "a1",
+            Some("u1"),
+            6,
+            &json!({"message": {"id": "msg_a1", "role": "assistant", "model": "claude-opus-5-5",
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}]}}),
+        ),
+        transcript_record(
+            "user",
+            "r1",
+            Some("a1"),
+            7,
+            &json!({"message": {"role": "user", "content": [{"tool_use_id": "toolu_1",
+                "type": "tool_result", "content": "ok"}]}}),
+        ),
+    ]
+    .concat();
+    std::fs::write(&transcript, &text)?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    // The limit cuts the turn (ten seconds ago: its record is older than the process that
+    // follows); the Superagent moves to the other subscription to redo it.
+    text.push_str(&limit_record(
+        "new-limit",
+        "r1",
+        30 * 60 - 10,
+        1_791_400_000,
+    ));
+    std::fs::write(&transcript, &text)?;
+    let moved = other_cockpit(&f, &id).await?;
+    let served = serve(f.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &moved, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    assert_eq!(printed(&screen, "interrupted")?, "1", "started to redo it");
+    // The resumed Claude Code's first record: its hidden continue. No answer yet.
+    let mut text = std::fs::read_to_string(&transcript)?;
+    text.push_str(&transcript_record(
+        "user",
+        "u2",
+        Some("r1"),
+        30 * 60 + 11,
+        &json!({"isMeta": true, "message": {"role": "user", "content": [{"type": "text",
+            "text": "Continue from where you left off."}]}}),
+    ));
+    std::fs::write(&transcript, &text)?;
+    // Past the new process's first seconds: the check waits for the redone turn.
+    f.h.clock.0.fetch_add(21_000, Ordering::SeqCst);
+    let token = f.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    held_by_a_turn(&f, &token).await?;
+    assert!(!screen.contains("Yulius check"), "{screen}");
+
+    // An update of Yulius in that window: the Superagent it adopts is in that turn still, and
+    // its restart for new tools waits for the turn's end.
+    predate_launch_digest(&f, &moved)?;
+    f.h.app.stop_workspace_services().await;
+    let g = fixture_with(false, Some(f.data.clone())).await?;
+    insert_account(&g.h, "acc-b", TOKEN, 60.0).await?;
+    g.h.clock
+        .0
+        .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+    g.h.app.restore_superagent_checks();
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    eventually("the restart to wait for the redone turn", WAIT, || {
+        ready(g.h.app.cockpit_refresh_state(&moved) == "waiting")
+    })
+    .await?;
+    // The redone turn ends: the Superagent starts again for its new tools, with nothing to
+    // redo, and the check is typed into the new process past its first seconds.
+    text.push_str(&answer_record("a2", "u2", 30 * 60 + 70));
+    std::fs::write(&transcript, &text)?;
+    let restarted = other_cockpit(&g, &moved).await?;
+    let served = serve(g.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &restarted, &g.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    assert_eq!(printed(&screen, "interrupted")?, "none", "nothing to redo");
+    g.h.clock.0.fetch_add(20_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-005: a check that could not be typed (its terminal took no input) stays due
+/// since when it was, says so, and is typed after the gap once the terminal takes input. It
+/// used to move a minute ahead each time, as if it were not due.
+#[tokio::test]
+async fn a_check_that_could_not_be_typed_stays_due_since_when_it_was() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let set = shown_check(&f, &token).await?;
+    f.gate.refuse_input(true);
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    eventually("the check to say that it was not typed", WAIT, || async {
+        shown_check(&f, &token).await.is_ok_and(|check| {
+            check["waiting_for"]
+                .as_str()
+                .is_some_and(|why| why.contains("terminal did not take it"))
+        })
+    })
+    .await?;
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["due_since"], set["next_at"], "{check}");
+    assert_eq!(check["next_at"], set["next_at"], "{check}");
+    assert!(check["last_run_at"].is_null(), "{check}");
+    assert_eq!(check["missed_runs"], 0, "{check}");
+    assert!(!screen.contains("Yulius check"), "{screen}");
+    // The watch looks again within the gap before the next try: the reason stays what the
+    // terminal said, not that "another check was typed" (review of slice 3). So does the
+    // overdue notice say it.
+    let again = within_the_gap(&f);
+    eventually("the watch to look again within the gap", WAIT, || {
+        ready(again.load(Ordering::SeqCst))
+    })
+    .await?;
+    let check = shown_check(&f, &token).await?;
+    assert!(
+        check["waiting_for"]
+            .as_str()
+            .is_some_and(|why| why.contains("terminal did not take it")),
+        "{check}"
+    );
+    f.h.clock.0.fetch_add(61 * 60_000, Ordering::SeqCst);
+    let again = within_the_gap(&f);
+    eventually("the next try, and a look within its gap", WAIT, || {
+        ready(again.load(Ordering::SeqCst))
+    })
+    .await?;
+    assert_eq!(f.h.app.tell_overdue_checks().await, 1);
+    let told =
+        f.h.app
+            .deps
+            .store
+            .notices_by_prefix(Some(&sid()), "check-overdue:", f.h.app.now())
+            .await?;
+    let detail = told[0].detail.clone().unwrap_or_default();
+    assert!(
+        detail.contains("the session's terminal did not take it"),
+        "{detail}"
+    );
+
+    f.gate.refuse_input(false);
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let check = shown_check(&f, &token).await?;
+    assert!(check["last_run_at"].is_string(), "{check}");
+    assert!(check.get("waiting_for").is_none(), "{check}");
+    assert_eq!(
+        check["missed_runs"], 2,
+        "the two intervals it could not be typed"
+    );
+    eventually("the overdue notice to go", WAIT, || async {
+        f.h.app
+            .deps
+            .store
+            .notices_by_prefix(Some(&sid()), "check-overdue:", f.h.app.now())
+            .await
+            .is_ok_and(|told| told.is_empty())
+    })
+    .await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-005 (review of slice 3): what a failed try said ends when a check is typed.
+/// The Superagent's next due check then waits for the gap after that check, and says so.
+#[tokio::test]
+async fn a_typed_check_ends_what_a_failed_try_said() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let (set, is_error) = cockpit_tool(
+        &f,
+        &token,
+        "superagent_check_set",
+        json!({"name": "logs", "every_minutes": 30, "prompt": "Read the logs."}),
+    )
+    .await?;
+    assert!(!is_error, "{set}");
+    f.gate.refuse_input(true);
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    nth_waits_for(&f, &token, 1, "terminal did not take it").await?;
+
+    f.gate.refuse_input(false);
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check \"disk\"").await?;
+    nth_waits_for(
+        &f,
+        &token,
+        1,
+        "another check was typed in the last 30 seconds",
+    )
+    .await?;
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check \"logs\"").await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-005 (review of slice 3): a terminal that takes no input does not stop the
+/// watch, which also sees the session's usage limits and restarts it. A check whose own paste
+/// stalls is given up after five seconds: it stays due since when it was and says why, the
+/// watch looks again, and the terminal is let go of (the write may have stopped inside a
+/// frame), so the shell connects to its host anew. Once the terminal takes input the check is
+/// typed, once.
+#[tokio::test]
+async fn a_terminal_that_takes_no_input_does_not_stop_the_watch() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let set = shown_check(&f, &token).await?;
+    let connected = f.gate.attaches();
+    f.gate.stall_input(true);
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    waits_for(&f, &token, "it took no input for 5 seconds").await?;
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["due_since"], set["next_at"], "{check}");
+    assert!(check["last_run_at"].is_null(), "{check}");
+    assert_eq!(
+        f.gate.stalled_inputs(),
+        1,
+        "its paste, and nothing after it"
+    );
+    // Nothing more is written to the connection that write stopped in: the shell connects to
+    // its host anew.
+    eventually("the shell to connect anew", WAIT, || {
+        ready(f.gate.attaches() > connected)
+    })
+    .await?;
+    // The watch goes on: its next look finds the gap after that try.
+    let again = within_the_gap(&f);
+    eventually("the watch to look again", WAIT, || {
+        ready(again.load(Ordering::SeqCst))
+    })
+    .await?;
+    assert!(!screen.contains("Yulius check"), "{screen}");
+
+    // The terminal takes input again. The check is tried after each gap, and typed once the
+    // shell is connected to its host again.
+    f.gate.stall_input(false);
+    let mut typed = false;
+    for _try in 0..5 {
+        let again = within_the_gap(&f);
+        f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+        eventually("the next try", WAIT, || ready(again.load(Ordering::SeqCst))).await?;
+        typed = shown_check(&f, &token).await?["last_run_at"].is_string();
+        if typed {
+            break;
+        }
+    }
+    assert!(typed, "{}", shown_check(&f, &token).await?);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    assert_eq!(screen.matches("Yulius check").count(), 1, "{screen}");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-005 (review of slice 3): nor does a terminal that something else is writing to
+/// stop the watch. Here a key of its person is stuck in a terminal that takes no input, and
+/// holds it: the due check waits five seconds for the terminal, says why, is tried again only
+/// after the gap, and is typed once the terminal is free.
+#[tokio::test]
+async fn a_check_does_not_wait_for_a_terminal_that_something_else_writes_to() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    f.gate.stall_input(true);
+    socket
+        .send(Message::text(
+            json!({"type": "input", "data": "\r"}).to_string(),
+        ))
+        .await?;
+    eventually("the key to be stuck in the terminal", WAIT, || {
+        ready(f.gate.stalled_inputs() == 1)
+    })
+    .await?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    waits_for(&f, &token, "something else is writing to it").await?;
+    let again = within_the_gap(&f);
+    eventually("the watch to look again", WAIT, || {
+        ready(again.load(Ordering::SeqCst))
+    })
+    .await?;
+    assert_eq!(
+        f.gate.stalled_inputs(),
+        1,
+        "the check's paste was not begun"
+    );
+    assert!(shown_check(&f, &token).await?["last_run_at"].is_null());
+
+    f.gate.stall_input(false);
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-003 (review of slice 3): a check is not typed into a conversation that was
+/// written to since the watch read it. Here a prompt is written between the watch's read and
+/// its decision (at the pause point of its look for leftover processes): the check is not
+/// typed in that pass, and the next pass reads the open turn and holds it.
+#[tokio::test]
+async fn a_check_is_not_typed_into_a_conversation_written_to_since_it_was_read() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    let closed = [prompt_record("u0", None, 1), answer_record("a0", "u0", 2)].concat();
+    std::fs::write(&transcript, &closed)?;
+    // The watch has read it (its first look for leftover processes is over).
+    let looked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let looked = Arc::clone(&looked);
+        yulius_app::race::on(
+            yulius_app::race::Point::CockpitStraysProbed,
+            &transcript,
+            move || looked.store(true, Ordering::SeqCst),
+        );
+    }
+    eventually("the watch to read the conversation", WAIT, || {
+        ready(looked.load(Ordering::SeqCst))
+    })
+    .await?;
+    // Its person's prompt lands after the read of the pass in which the check is due.
+    {
+        let (written, mut text) = (transcript.clone(), closed.clone());
+        yulius_app::race::on(
+            yulius_app::race::Point::CockpitStraysProbed,
+            &transcript,
+            move || {
+                text.push_str(&prompt_record("u1", Some("a0"), 30 * 60 + 1));
+                std::fs::write(&written, &text).unwrap_or_else(|err| panic!("the prompt: {err}"));
+            },
+        );
+    }
+    f.h.clock.0.fetch_add(30 * 60_000 + 2_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert!(!screen.contains("Yulius check"), "{screen}");
+    // Its turn ends: typed.
+    let mut text = std::fs::read_to_string(&transcript)?;
+    text.push_str(&answer_record("a1", "u1", 30 * 60 + 5));
+    std::fs::write(&transcript, &text)?;
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-005, SCF-006 (review of slice 3): a check that is set again starts afresh,
+/// and one that is deleted is gone with its notice. Overdue and told, it is set again: the
+/// notice is removed and it is due an interval from now. Overdue and told once more, it runs
+/// late and keeps what it missed; set again, it has missed nothing. Overdue and told a third
+/// time, it is deleted: the notice is removed.
+#[tokio::test]
+async fn an_overdue_check_set_again_or_deleted_takes_its_notice_along() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    // A turn of this process stays open: the check cannot run.
+    let mut text = prompt_record("u0", None, 5);
+    std::fs::write(&transcript, &text)?;
+    let told = || async {
+        Ok::<_, Box<dyn std::error::Error>>(
+            f.h.app
+                .deps
+                .store
+                .notices_by_prefix(Some(&sid()), "check-overdue:", f.h.app.now())
+                .await?
+                .len(),
+        )
+    };
+    let set_again = || {
+        cockpit_tool(
+            &f,
+            &token,
+            "superagent_check_set",
+            json!({"name": "disk", "every_minutes": 30, "prompt": "Check the disk again."}),
+        )
+    };
+    // Overdue by more than its interval, held by the open turn, and its person told.
+    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert_eq!(f.h.app.tell_overdue_checks().await, 1);
+    assert_eq!(told().await?, 1);
+    let (set, is_error) = set_again().await?;
+    assert!(!is_error, "{set}");
+    assert_eq!(told().await?, 0, "set again: its notice is gone");
+    let check = shown_check(&f, &token).await?;
+    assert!(check.get("due_since").is_none(), "{check}");
+    assert_eq!(f.h.app.tell_overdue_checks().await, 0, "not overdue now");
+
+    // Overdue again: told again. Its turn ends, it runs two intervals late and keeps that;
+    // set again, it has missed nothing.
+    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert_eq!(
+        f.h.app.tell_overdue_checks().await,
+        1,
+        "overdue again: told again"
+    );
+    text.push_str(&answer_record("a0", "u0", 182 * 60 + 1));
+    std::fs::write(&transcript, &text)?;
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["missed_runs"], 2, "{check}");
+    eventually("the notice to go with the run", WAIT, || async {
+        told().await.is_ok_and(|told| told == 0)
+    })
+    .await?;
+    let (set, is_error) = set_again().await?;
+    assert!(!is_error, "{set}");
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["missed_runs"], 0, "set again: {check}");
+
+    // A new turn stays open. Overdue and told a third time, it is deleted.
+    text.push_str(&prompt_record("u1", Some("a0"), 182 * 60 + 10));
+    std::fs::write(&transcript, &text)?;
+    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert_eq!(f.h.app.tell_overdue_checks().await, 1);
+    assert_eq!(told().await?, 1);
+    let (deleted, is_error) = cockpit_tool(
+        &f,
+        &token,
+        "superagent_check_delete",
+        json!({"name": "disk"}),
+    )
+    .await?;
+    assert!(!is_error, "{deleted}");
+    assert_eq!(told().await?, 0, "deleted: its notice is gone");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-006 (review of slice 3): a Yulius that just started tells no overdue check at
+/// its first tick. Its sessions' watches have not looked yet, and a check that its downtime
+/// made overdue is typed within seconds. One that is still overdue a minute later is told.
+#[tokio::test]
+async fn a_yulius_that_just_started_tells_no_overdue_check_at_its_first_tick() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    // A turn of this process stays open: the check stays overdue.
+    std::fs::write(project.join("conv-1.jsonl"), prompt_record("u0", None, 5))?;
+    let told = || async {
+        Ok::<_, Box<dyn std::error::Error>>(
+            f.h.app
+                .deps
+                .store
+                .notices_by_prefix(Some(&sid()), "check-overdue:", f.h.app.now())
+                .await?
+                .len(),
+        )
+    };
+    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    assert_eq!(told().await?, 0, "its first tick");
+    f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    assert_eq!(told().await?, 1, "still overdue a minute later");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-005 (review of slice 3): a due check whose Superagent is not running says why
+/// it was not started: its start failed (here no subscription is left) and when it is tried
+/// again, or its person is disabled.
+#[tokio::test]
+async fn a_check_whose_superagent_cannot_be_started_says_why() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, _token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let caller = yulius_app::coordination::ProjectCaller {
+        sandbox: sid(),
+        user: alice.clone(),
+        task: None,
+        channel: yulius_app::coordination::Channel::Superagent,
+        actor: "cockpit:alice".into(),
+        detail: json!({"via": "cockpit"}),
+    };
+    let waits = |f: &Fixture| {
+        f.h.app.tool_superagent_checks(&caller).map(|shown| {
+            shown["checks"][0]["waiting_for"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+    };
+    // While it runs, its watch says what a check of it waits for: here its first seconds.
+    let looked = within_the_gap(&f);
+    eventually("the watch to look", WAIT, || {
+        ready(looked.load(Ordering::SeqCst))
+    })
+    .await?;
+    f.h.app.end_all_shells().await;
+    f.h.store.execute_for_tests("DELETE FROM accounts").await?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    // Ended, it is not said to be starting still.
+    assert!(
+        waits(&f)?.contains("the Superagent is not running: it is started within a minute"),
+        "before the minute's tick: {}",
+        waits(&f)?
+    );
+    assert_eq!(f.h.app.start_superagents_for_due_checks().await, 0);
+    let why = waits(&f)?;
+    assert!(
+        why.contains("the Superagent is not running: it could not be started (")
+            && why.contains("tried again at "),
+        "{why}"
+    );
+    f.h.store
+        .execute_for_tests("UPDATE users SET disabled_at = 1 WHERE id = 'u-alice'")
+        .await?;
+    // Past the wait after the failed start.
+    f.h.clock.0.fetch_add(5 * 60_000, Ordering::SeqCst);
+    assert_eq!(f.h.app.start_superagents_for_due_checks().await, 0);
+    let why = waits(&f)?;
+    assert!(
+        why.contains("the Superagent is not running: its person is disabled"),
+        "{why}"
+    );
+    Ok(())
+}
+
+/// SPEC-688 SCF-003: a restart for new tools is not begun within 30 seconds of a check typed.
+/// The check's turn shows in the conversation only after a moment, so a Superagent that
+/// reads idle right after a check (here the Monitor that held its restart expires ten seconds
+/// later) would be cut with the check in its prompt box. It starts again once those seconds
+/// have passed.
+#[tokio::test]
+async fn an_updates_restart_does_not_cut_a_check_just_typed() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (id, _token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    // Its turn is closed, and a Monitor runs until ten seconds past the check's time.
+    std::fs::write(
+        project.join("conv-1.jsonl"),
+        [
+            prompt_record("u0", None, 1),
+            transcript_record(
+                "user",
+                "u1",
+                Some("u0"),
+                2,
+                &json!({"message": {"role": "user", "content": [{"tool_use_id": "toolu_u1",
+                        "type": "tool_result",
+                        "content": "Monitor started (task bppf4z917, expires in 30m)"}]},
+                    "toolUseResult": {"taskId": "bppf4z917",
+                        "timeoutMs": 30 * 60_000 + 8_000, "persistent": false}}),
+            ),
+            answer_record("a0", "u1", 4),
+        ]
+        .concat(),
+    )?;
+    predate_launch_digest(&f, &id)?;
+    f.h.app.stop_workspace_services().await;
+
+    // Yulius starts again, updated: the Superagent is to restart once its Monitor is over.
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    g.h.app.restore_superagent_checks();
+    let served = serve(g.h.router.clone()).await?;
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    eventually("the restart to wait for the Monitor", WAIT, || {
+        ready(g.h.app.cockpit_refresh_state(&id) == "waiting")
+    })
+    .await?;
+    let mut socket = attach(served.addr, &id, &g.alice).await?;
+    let mut screen = String::new();
+    // The check is due and typed: background work does not hold it.
+    g.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    // Eleven seconds later the Monitor has expired: the Superagent reads idle, its restart is
+    // due, and it is held for the check.
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let held = Arc::clone(&held);
+        yulius_app::race::on(
+            yulius_app::race::Point::CockpitRestartHeld,
+            &project.join("conv-1.jsonl"),
+            move || held.store(true, Ordering::SeqCst),
+        );
+    }
+    g.h.clock.0.fetch_add(11_000, Ordering::SeqCst);
+    eventually("the restart to be held for the check", WAIT, || {
+        ready(held.load(Ordering::SeqCst))
+    })
+    .await?;
+    assert_eq!(g.h.app.cockpit_refresh_state(&id), "due");
+    let live: Vec<String> =
+        g.h.app
+            .sandbox_shells(&sid())
+            .iter()
+            .map(|s| s.id().to_owned())
+            .collect();
+    assert_eq!(live, vec![id.clone()], "not restarted over the check");
+    // Thirty seconds after the check: it starts again.
+    g.h.clock.0.fetch_add(19_000, Ordering::SeqCst);
+    other_cockpit(&g, &id).await?;
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-001, with the records the real Claude Code wrote (2.1.333, against a local
+/// stand-in API; its attachments and API request records left out, its paths shortened): it was
+/// killed in the middle of a turn and started again with `--continue`, and wrote no closing
+/// record for the turn that was cut. A Superagent that starts after it on that conversation
+/// types its due check; it used to read as in a turn until its person's next turn ended.
+#[tokio::test]
+async fn a_due_check_is_typed_after_claude_code_was_cut_in_a_turn_and_continued() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    // The conversation is of 2026-12-01; this Superagent starts five days after it.
+    f.h.clock.0.fetch_add(60 * 24 * 3_600_000, Ordering::SeqCst);
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    std::fs::write(
+        project.join("813a3e97-70ff-423a-a2f5-81c1aa827dcb.jsonl"),
+        include_str!("fixtures/claude/turn-cut-and-continued-2.1.333.jsonl"),
+    )?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let check = shown_check(&f, &token).await?;
+    assert!(check["last_run_at"].is_string(), "{check}");
+    f.h.app.end_all_shells().await;
     Ok(())
 }

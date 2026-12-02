@@ -1,0 +1,10 @@
+{"type":"mode","mode":"normal","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb"}
+{"type":"permission-mode","permissionMode":"default","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb"}
+{"type":"atis-latch","atis":"","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb"}
+{"parentUuid":null,"isSidechain":false,"promptId":"33bc3972-e557-4c79-b280-a35d024113f0","type":"user","message":{"role":"user","content":"long answer please"},"uuid":"c0952676-73c2-4678-ba05-a7b319204cd5","timestamp":"2026-12-01T18:53:54.486Z","permissionMode":"default","origin":{"kind":"human"},"promptSource":"typed","turnOrigin":"human","turnPosition":{"promptIndex":1,"turnIndex":1},"userType":"external","entrypoint":"cli","cwd":"/work","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb","version":"2.1.333","gitBranch":"HEAD"}
+{"type":"last-prompt","lastPrompt":"long answer please","leafUuid":"15585a27-64c1-4a82-88a2-05503da38670","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb"}
+{"type":"mode","mode":"normal","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb"}
+{"type":"permission-mode","permissionMode":"default","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb"}
+{"type":"atis-latch","atis":"","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb"}
+{"type":"cost-state","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb","totalCostUSD":0,"totalAPIDuration":0,"totalAPIDurationWithoutRetries":0,"totalToolDuration":0,"totalLinesAdded":0,"totalLinesRemoved":0,"totalDuration":12727,"startTime":1796151241542,"modelUsage":{},"hasUnknownModelCost":false}
+{"type":"cost-state","sessionId":"813a3e97-70ff-423a-a2f5-81c1aa827dcb","totalCostUSD":0,"totalAPIDuration":0,"totalAPIDurationWithoutRetries":0,"totalToolDuration":0,"totalLinesAdded":0,"totalLinesRemoved":0,"totalDuration":12732,"startTime":1796151241542,"modelUsage":{},"hasUnknownModelCost":false}

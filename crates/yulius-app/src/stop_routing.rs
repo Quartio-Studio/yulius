@@ -73,14 +73,20 @@ pub(crate) struct Told {
 
 impl Told {
     /// This record as it is kept now, when it was written while the key still held the red
-    /// run (`<revisions>@<run>`, #1870) and `landed` the landed revision: the same failures,
-    /// told already. `now` is what the breaker has landed now.
-    fn of_now(self, now: Option<&Landed>) -> Self {
+    /// run (`<revisions>@<run>`, #1870) and `landed` the landed revision of the pull request
+    /// its delivery was at: the same failures, told already. `now` is what the breaker has
+    /// landed now, `at_open` that its delivery is at a pull request that has not merged.
+    fn of_now(self, now: Option<&Landed>, at_open: bool) -> Self {
         let Some((revisions, _)) = self.key.split_once('@') else {
             return self;
         };
-        // The landing it was told with, if it is still its newest: named as landings are now.
-        let same = now.is_some_and(|now| now.sha == self.landed);
+        // The landing it was told with, named as landings are now: the one of that revision
+        // if it is still its newest; and, for a record without one (its pull request was open
+        // then) while that pull request is still open, the newest it has.
+        let same = now.is_some_and(|now| match &self.landed {
+            Some(_) => now.sha == self.landed,
+            None => at_open,
+        });
         Self {
             key: revisions.to_owned(),
             landed: if same {
@@ -161,6 +167,18 @@ pub(crate) struct HeldMerge {
     pub(crate) task: u32,
     /// Its pull request.
     pub(crate) pull_request: Option<u64>,
+}
+
+/// Whether landing `now` is a later one than `told`, what a breaker was told with: another
+/// one, and not an earlier pull request. A merge told while its landed revision was not
+/// confirmed can drop behind the newest recorded landing again (its task opened its next pull
+/// request first), and that older landing is no repair.
+fn is_later(now: &str, told: Option<&str>) -> bool {
+    let pull = |id: &str| id.strip_prefix('#').and_then(|n| n.parse::<u64>().ok());
+    match (pull(now), told.and_then(pull)) {
+        (Some(now), Some(told)) => now > told,
+        _ => Some(now) != told,
+    }
 }
 
 /// Whether a told breaker's person is asked, and after how many ticks in a row (GRR-003):
@@ -547,20 +565,24 @@ impl App {
             };
             let landed_id = landed.as_ref().map(|landed| landed.id.clone());
             // A record of the first form is read as what it says, and kept as of now.
-            let before = match before {
-                Some(was) if was.key.contains('@') => {
-                    let now = was.of_now(landed.as_ref());
+            let before = match (before, &task) {
+                (Some(was), Some(task)) if was.key.contains('@') => {
+                    let at_open = store
+                        .delivery(&task.id)
+                        .await?
+                        .is_some_and(|record| record.stage == DeliveryStage::PrOpen);
+                    let now = was.of_now(landed.as_ref(), at_open);
                     self.keep_told(&sandbox.id, number, now.clone());
                     Some(now)
                 }
-                other => other,
+                (before, _) => before,
             };
             // What it was told of these failures, and its repair: what it landed since.
             let told_of = before.as_ref().filter(|was| was.key == key);
             let repair = told_of.and_then(|was| {
                 landed
                     .as_ref()
-                    .filter(|landed| Some(&landed.id) != was.landed.as_ref())
+                    .filter(|landed| is_later(&landed.id, was.landed.as_deref()))
             });
             // Whether the red verdict the stop reads now judged that repair. Asked at each
             // tick, of the stop as it is: a verdict of another task's revision, an older one
@@ -845,7 +867,63 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUSY_TICKS, GATE_GRACE_TICKS, STOPPED_TICKS, Stopped, told_route};
+    use super::{
+        BUSY_TICKS, GATE_GRACE_TICKS, Landed, STOPPED_TICKS, Stopped, Told, is_later, told_route,
+    };
+
+    /// SPEC-688 GRR-001 (reviews of #1873): a repair is a later landing than the one a breaker
+    /// was told with, never an earlier pull request; and a record of the first form (the run
+    /// in its key, the landed revision beside it) reads as told with the landing it names, or,
+    /// without one, with the newest while its pull request is still open.
+    #[test]
+    fn a_repair_is_a_later_landing_and_a_first_form_record_reads_as_told() {
+        assert!(is_later("#10", Some("#9")));
+        assert!(!is_later("#9", Some("#10")), "an earlier pull request");
+        assert!(!is_later("#9", Some("#9")));
+        assert!(is_later("#9", None), "told before anything landed");
+        assert!(
+            is_later("#10", Some("0123abcd")),
+            "told with a bare revision"
+        );
+        assert!(!is_later("0123abcd", Some("0123abcd")));
+
+        let now = Landed {
+            id: "#9".into(),
+            sha: Some("aaaa".into()),
+        };
+        let first = |landed: Option<&str>| Told {
+            key: "rev1,rev2@ci_7".into(),
+            landed: landed.map(str::to_owned),
+            judged: None,
+        };
+        let told = |landed: Option<&str>| Told {
+            key: "rev1,rev2".into(),
+            landed: landed.map(str::to_owned),
+            judged: None,
+        };
+        assert_eq!(
+            first(Some("aaaa")).of_now(Some(&now), false),
+            told(Some("#9"))
+        );
+        assert_eq!(
+            first(Some("bbbb")).of_now(Some(&now), false),
+            told(Some("bbbb")),
+            "it landed something since: its repair"
+        );
+        assert_eq!(first(None).of_now(Some(&now), true), told(Some("#9")));
+        assert_eq!(
+            first(None).of_now(Some(&now), false),
+            told(None),
+            "its pull request merged since: its repair"
+        );
+        assert_eq!(first(None).of_now(None, true), told(None));
+        let kept = told(Some("#9"));
+        assert_eq!(
+            kept.clone().of_now(Some(&now), true),
+            kept,
+            "of now already"
+        );
+    }
 
     /// SPEC-688 GRR-003 (review round 1 of slice 2): a told breaker's person is asked only when
     /// nothing of the repair is on its way, and a gate run on its way decides first. A repair

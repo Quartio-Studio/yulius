@@ -4054,6 +4054,54 @@ fn a_repairs_red_verdict_seen_before_its_merge_is_recorded_is_told_when_it_is() 
     Ok(())
 }
 
+/// SPEC-688 GRR-001 (second review of #1873): a record of the first form that has no landed
+/// revision was written while the breaker's delivery was at an open pull request. What it had
+/// landed then is its newest landing, the merge that broke the gate: read so, it is no repair,
+/// and the breaker is not told that the gate is "still red" with no new verdict.
+#[test]
+fn a_first_form_record_without_a_landing_tells_nobody_again() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let b = ToldBreaker::start(&data).await?;
+        // Its repair's pull request is open, as when #1870 told it.
+        b.opens(10).await?;
+        let breaker = b
+            .app
+            .deps
+            .store
+            .task(&b.finished)
+            .await?
+            .ok_or("breaker")?
+            .number;
+        let stop = b.app.merge_stop(&b.project).await.ok_or("stopped")?;
+        let routes = data.join(yulius_app::stop_routing::ROUTES_FILE);
+        std::fs::write(
+            &routes,
+            json!({b.project.id.as_str(): {"told": {breaker.to_string():
+                {"key": format!("{}@{}", b.sha, stop.run), "landed": null}}}})
+            .to_string(),
+        )?;
+        // A server started on that file.
+        let next = App::new(b.app.config.clone(), b.app.deps.clone());
+        for _ in 0..2 {
+            assert_eq!(next.tell_gate_repairs(&b.project).await?, 0, "told already");
+        }
+        assert!(!screen(&b.app, &b.finished).contains("is still red"));
+        let kept = std::fs::read_to_string(&routes)?;
+        assert!(
+            kept.contains(&format!(
+                "\"{breaker}\":{{\"key\":\"{}\",\"landed\":\"#9\"}}",
+                b.sha
+            )),
+            "kept as of now: {kept}"
+        );
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
 /// SPEC-688 GRR-001 (review of #1873): a routes file written while the told key still held
 /// the red run (#1870) reads as what it says: the breaker was told of these failures. After an
 /// update with a stop in force nobody is told a second time, and the record is kept in the
@@ -4099,12 +4147,8 @@ fn a_routes_file_with_the_run_in_its_key_tells_nobody_again() -> TestResult {
             "{shown}"
         );
         let kept = std::fs::read_to_string(&routes)?;
-        assert!(
-            kept.contains(&format!(
-                "\"{breaker}\":{{\"key\":\"{sha}\",\"landed\":\"#9\"}}"
-            )),
-            "kept as of now: {kept}"
-        );
+        let of_now = format!("\"{breaker}\":{{\"key\":\"{sha}\",\"landed\":\"#9\"}}");
+        assert!(kept.contains(&of_now), "kept as of now: {kept}");
         Ok::<_, Error>(())
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));

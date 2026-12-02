@@ -716,6 +716,18 @@ section holds the details.
   `ck_` bearer. Its person tools run the function a page's route calls with the person's rights at
   the call; actions in other sandboxes and production releases wait for the person's answer from a
   browser session. [details](archive/architecture-until-2026-11-26.md#superagent-the-cockpit)
+- **Scheduled checks.** A Superagent's standing jobs are held by Yulius (`superagent_checks.rs`,
+  ADR-0335). The Cockpit's watch reads the conversation from its start, but counts a turn or
+  background work only from records the running process wrote: what an earlier process left
+  without its end is history, except the turn a process was started to redo after a usage
+  limit, which it is in from its start. It types a due check once no turn of that process is
+  open and the prompt box is quiet; background work and a restart for new tools that waits or
+  cannot start do not hold it. The typing has five seconds in all: a terminal that took no
+  input for that long is let go of, and the shell connects to its host anew.
+  `superagent_checks` says for a due check since when and what it waits
+  for, and counts missed runs; a check overdue by more than its interval posts one
+  `check-overdue:` notice; the minute's tick starts a Superagent that is not running and gives
+  a running one whose watch ended a new one (SPEC-688).
 - **The Global Superagent.** Its `gs_` bearer is served the remote MCP's tools on the internal
   listener, as its person, without `WITHHELD_TOOLS` (secret and variable changes, `cd_deploy` and
   `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).
