@@ -9074,8 +9074,9 @@ async fn a_terminal_that_takes_no_input_does_not_stop_the_watch() -> TestResult 
 /// SPEC-688 SCF-005 (second review of slice 3): a terminal that Yulius let go of is not a lost
 /// connection. A shell connects anew three times in its life for those, and a terminal that
 /// takes no input while a check is due is let go of at every try: the fourth used to end the
-/// Superagent. Until the terminal is connected again, a key is answered that it is
-/// reconnecting, not that the shell has ended.
+/// Superagent. After four, a connection that is lost still finds its reconnect. Until the
+/// terminal is connected again, a key is answered that it is reconnecting, not that the shell
+/// has ended.
 #[tokio::test]
 async fn a_terminal_let_go_of_spends_none_of_the_shells_reconnects() -> TestResult {
     use std::sync::atomic::Ordering;
@@ -9088,7 +9089,9 @@ async fn a_terminal_let_go_of_spends_none_of_the_shells_reconnects() -> TestResu
         if round == 4 {
             // The reconnect of this round is held, to type into the terminal meanwhile.
             f.gate.arm();
-            f.gate.reached().await;
+            tokio::time::timeout(WAIT, f.gate.reached())
+                .await
+                .map_err(|_| "the shell did not connect anew after the fourth try")?;
             socket
                 .send(Message::text(
                     json!({"type": "input", "data": "\r"}).to_string(),
@@ -9118,6 +9121,16 @@ async fn a_terminal_let_go_of_spends_none_of_the_shells_reconnects() -> TestResu
         }
     }
     assert!(shown_check(&f, &token).await?["last_run_at"].is_null());
+    // The reconnects of its life are all still there for a connection that is lost.
+    let connected = f.gate.attaches();
+    f.gate.lose_connection();
+    eventually(
+        "the shell to connect anew after a lost connection",
+        WAIT,
+        || ready(f.gate.attaches() > connected),
+    )
+    .await?;
+    assert_eq!(f.h.app.sandbox_shells(&sid()).len(), 1, "still running");
 
     // The terminal takes input again, a minute after its person's key: typed.
     f.gate.stall_input(false);

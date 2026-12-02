@@ -43,7 +43,9 @@ The conversation itself survives a restart (it is resumed); the schedulers do no
     no closing record: Claude Code 2.1.333 writes none when it resumes. One exception: a
     process started to redo the turn a usage limit cut (SPEC-074 SUP-004) is in that turn
     from its start, until a record of its own closes it; the shell's record keeps that it was
-    started so, for a Yulius that adopts it.
+    started so, for a Yulius that adopts it. The closing record Claude Code writes after the
+    limit's does not close that turn for it: a step back that failed leaves both, and Claude
+    Code redoes the turn all the same.
   - Background work (a Monitor, an agent, a workflow) does not hold a check: typing a prompt
     cuts none of it. For the restart for new tools it still counts, an agent or workflow at
     most an hour without a word of its end.
@@ -53,11 +55,13 @@ The conversation itself survives a restart (it is resumed); the schedulers do no
     runs it missed. A check overdue by more than its interval tells its person once; not at
     the first tick of a Yulius that just started, when a check its downtime made overdue is
     about to be typed.
-  - The watch gives the session's terminal five seconds for a check, for whatever else writes
-    to it and for the paste and Enter together: it also sees the session's usage limits and
-    restarts it, and must not stand still. A terminal that took no input for that long is let
-    go of, as after a resize it did not take (SPEC-623): the write may have stopped inside a
-    frame, so the shell connects to its host anew.
+  - The watch gives a terminal that something else writes to five seconds, and the check's
+    own paste and Enter five: it also sees the session's usage limits and restarts it, and
+    must not stand still. A terminal in which a write was cut is let go of, as after a resize
+    it did not take (SPEC-623): the write may have stopped inside a frame, so the shell
+    connects to its host anew. That reconnect is none of the three a shell has in its life
+    for a lost connection: a terminal that takes no input is let go of at every try, and the
+    fourth would end the Superagent.
   - Every minute, a running Superagent whose watch ended gets a new one.
 - **Started when not running.** Every minute, the Superagent of a due check that is not running
   (after a reboot, after its person ended it, or before its panel was ever opened) is started as
