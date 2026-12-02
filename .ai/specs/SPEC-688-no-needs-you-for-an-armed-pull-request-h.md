@@ -830,9 +830,9 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   - Minor: each let-go of a terminal spent one of the three reconnects a shell has in its
     life. With a terminal that takes no input while a check is due, the fourth try ended the
     Superagent (the reviewer's probe: the shell gone at try 4). Fixed:
-    `cockpit::a_terminal_let_go_of_spends_none_of_the_shells_reconnects` (four tries and the
-    same shell; a connection then lost on purpose still finds its reconnect; the check is
-    typed once the terminal takes input).
+    `cockpit::a_terminal_let_go_of_spends_none_of_the_shells_reconnects` (in its last form:
+    a let-go, then three connections lost on purpose that each find their reconnect, and a
+    fourth that ends the shell).
   - Minor: the redo mark held only while the history ends in an open turn, which a step back
     that failed does not leave. Fixed:
     `cockpit::a_due_check_waits_for_a_redone_turn_whose_step_back_failed` (a line cut short
@@ -860,6 +860,16 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   lint` and `scripts/dev docs`: exit 0; `python3 scripts/repository_tests.py`: 1 passed (the
   one test that reads what this change touches). The tests of the checks (23) ran five times
   pinned to two CPUs shared with four busy loops: no failure.
+- The review of #1876 (2026-12-02, at ae2b84d0b): approve, with no blocker and no major. One
+  minor in its own code: no test held that the mark of a let-go is spent by one reconnect
+  (its mutant, the mark never cleared, passed every test; a host that accepts and drops
+  would then be connected to for good). Answered in the same pull request, within what an
+  approval carries (16 product lines, the wording below): the reconnect test is now one
+  let-go and four lost connections, eight seconds where four stalled tries took 27 (its
+  nit), and a key and a resize meanwhile are both told that the terminal is reconnecting
+  (its nit); a budget that ends after the paste went in says that the Enter did not go in
+  (its nit). With these the follow-up's mutants are twenty-six, all failing the named test.
+  At that head: 3642 and 2863 tests passed, `scripts/dev quick`, `lint` and `docs` exit 0.
 - Not tested: a write that really stops inside a frame (the tests' host stalls before the
   real writer is called; the connection's close and the shell's reconnect in those tests are
   the real ones); that Claude Code redoes a turn whose limit records a failed step back left
