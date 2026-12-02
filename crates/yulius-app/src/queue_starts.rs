@@ -12,12 +12,15 @@
 //!   returned (a pass that died leaves its note: the queue stands until a restart, and says so);
 //! - read by every queued task's summary (`App::queue_reason_of`), after a supertask's hold, an
 //!   update and the session limit, which have their own reasons;
-//! - the queued tasks' pages are told once per slow start, by the next call that finds the pass
-//!   still running (`App::drain_queue`, every minute), and again when that start returned;
+//! - the queued tasks' pages are told when that changes: once when a start became slow, by the
+//!   next call for a pass (`App::drain_queue`, every minute), and once when none is slow any
+//!   more, by the pass. One telling at a time, each decided when its turn comes, so the last
+//!   one told is the last one decided;
 //! - bounded by the passes that run (one).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use yulius_domain::ids::{SandboxId, TaskId};
 
@@ -32,8 +35,6 @@ struct InFlight {
     number: u32,
     /// When the pass began it, in milliseconds.
     since: i64,
-    /// The queued tasks' pages were told that it is slow.
-    told: bool,
 }
 
 impl InFlight {
@@ -72,15 +73,25 @@ pub fn slow_start_reason(slow: SlowStart) -> String {
     )
 }
 
-/// The starts the queue's passes are in.
+/// The starts the queue's passes are in, and what the queued tasks' pages were told of them.
 #[derive(Default)]
-pub(crate) struct QueueStarts(Mutex<HashMap<TaskId, InFlight>>);
+pub(crate) struct QueueStarts {
+    starts: Mutex<HashMap<TaskId, InFlight>>,
+    /// Whether the pages were last told that a start is slow.
+    said_slow: AtomicBool,
+    /// Held while the pages are told.
+    telling: tokio::sync::Mutex<()>,
+}
 
 impl QueueStarts {
     fn starts(&self) -> std::sync::MutexGuard<'_, HashMap<TaskId, InFlight>> {
-        self.0
+        self.starts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn any_slow(&self, now: i64) -> bool {
+        self.starts().values().any(|start| start.slow(now))
     }
 
     /// The pass begins the start of `task`, number `number` of `sandbox`, at `now`.
@@ -91,28 +102,31 @@ impl QueueStarts {
                 sandbox: sandbox.clone(),
                 number,
                 since: now,
-                told: false,
             },
         );
     }
 
-    /// The start of `task` returned. True when the queued tasks' pages were told that it was
-    /// slow: what they wait for changed again.
-    pub(crate) fn end(&self, task: &TaskId) -> bool {
-        self.starts().remove(task).is_some_and(|start| start.told)
+    /// The start of `task` returned.
+    pub(crate) fn end(&self, task: &TaskId) {
+        self.starts().remove(task);
     }
 
-    /// Whether a start has not returned for [`SLOW_START_MS`] at `now` and the queued tasks'
-    /// pages were not told of it: they are told now, once per start.
+    /// Whether what the pages were last told differs from what is so at `now`: a start became
+    /// slow, or none is slow any more.
+    pub(crate) fn untold(&self, now: i64) -> bool {
+        self.any_slow(now) != self.said_slow.load(Ordering::SeqCst)
+    }
+
+    /// Waits for its turn to tell the pages; [`Self::tell`] is asked while it is held.
+    pub(crate) async fn telling(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.telling.lock().await
+    }
+
+    /// Decides one telling at `now`: true, once, when [`Self::untold`]; what is so then is what
+    /// the pages are told.
     pub(crate) fn tell(&self, now: i64) -> bool {
-        let mut tell = false;
-        for start in self.starts().values_mut() {
-            if start.slow(now) && !start.told {
-                start.told = true;
-                tell = true;
-            }
-        }
-        tell
+        let slow = self.any_slow(now);
+        self.said_slow.swap(slow, Ordering::SeqCst) != slow
     }
 
     /// What `task` of `sandbox`, queued with nothing to wait for, says at `now` of a start that
@@ -184,28 +198,43 @@ mod tests {
         // A clock that went back is no five minutes.
         assert_eq!(starts.not_started(&behind, &one, -1), None);
         // It returned: nobody waits for it, and a start begun again counts from then.
-        assert!(!starts.end(&first), "no page was told");
+        starts.end(&first);
         assert_eq!(starts.not_started(&behind, &one, i64::MAX), None);
         starts.begin(&first, &one, 7, 400_000);
         assert_eq!(starts.not_started(&first, &one, 699_999), None);
         assert!(starts.not_started(&first, &one, 700_000).is_some());
     }
 
-    /// QWT-006: the pages are told once per slow start, and its end says whether they were.
+    /// QWT-006: the pages are told when what they say changed, once each way: when a start
+    /// became slow, and when none is slow any more.
     #[test]
-    fn the_pages_are_told_once_per_slow_start() {
+    fn the_pages_are_told_once_each_way() {
         let starts = QueueStarts::default();
         let (one, first) = (sandbox("s-one"), id("t-first"));
-        assert!(!starts.tell(i64::MAX), "no start runs");
+        assert!(
+            !starts.untold(i64::MAX) && !starts.tell(i64::MAX),
+            "none runs"
+        );
         starts.begin(&first, &one, 7, 0);
-        assert!(!starts.tell(299_999), "in time");
+        assert!(!starts.untold(299_999) && !starts.tell(299_999), "in time");
+        assert!(starts.untold(300_000));
         assert!(starts.tell(300_000));
-        assert!(!starts.tell(360_000), "told once");
-        assert!(starts.end(&first), "the pages are told again");
-        assert!(!starts.end(&first), "it is forgotten");
-        // A start that returned in time was told to nobody; the next slow one is told afresh.
+        assert!(
+            !starts.untold(360_000) && !starts.tell(360_000),
+            "told once"
+        );
+        // It returned: the pages are told once more.
+        starts.end(&first);
+        assert!(starts.untold(360_000));
+        assert!(starts.tell(360_000));
+        assert!(
+            !starts.untold(420_000) && !starts.tell(420_000),
+            "told once"
+        );
+        // A start that returned in time is told to nobody; the next slow one is told afresh.
         starts.begin(&first, &one, 7, 400_000);
-        assert!(!starts.end(&first));
+        starts.end(&first);
+        assert!(!starts.tell(i64::MAX));
         starts.begin(&first, &one, 7, 400_000);
         assert!(starts.tell(700_000));
     }

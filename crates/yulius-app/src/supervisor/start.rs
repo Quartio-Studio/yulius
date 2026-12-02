@@ -707,12 +707,13 @@ impl App {
         if self.update_holds_starts() {
             return;
         }
+        // When a start of the running pass has not returned for five minutes, the queued tasks'
+        // pages say so (SPEC-689 QWT-006). On its own task: a caller waits for no publish.
+        if self.queue_starts.untold(self.now().0) {
+            let app = self.clone();
+            tokio::spawn(async move { app.tell_slow_starts().await });
+        }
         if self.supertask_holds.begin_drain() {
-            // A pass runs. When a start of it has not returned for five minutes, the queued
-            // tasks' pages say so, once (SPEC-689 QWT-006).
-            if self.queue_starts.tell(self.now().0) {
-                self.publish_queued().await;
-            }
             return;
         }
         let app = self.clone();
@@ -810,13 +811,22 @@ impl App {
                     None,
                 )
                 .await;
-            // Their pages said that this start had not returned: now they say what is next.
-            if self.queue_starts.end(&task.id) {
-                self.publish_queued().await;
-            }
+            // Pages that said that this start had not returned say what is next.
+            self.queue_starts.end(&task.id);
+            self.tell_slow_starts().await;
             if let Err(err) = started {
                 tracing::warn!(error = %err, task = %task.id, "queued task failed to start");
             }
+        }
+    }
+
+    /// Tells the queued tasks' pages when what they say of the queue's starts changed (SPEC-689
+    /// QWT-006): a start became slow, or none is slow any more. One telling at a time, decided
+    /// when its turn comes, so the pages end with what was decided last.
+    async fn tell_slow_starts(&self) {
+        let _telling = self.queue_starts.telling().await;
+        if self.queue_starts.tell(self.now().0) {
+            self.publish_queued().await;
         }
     }
 
