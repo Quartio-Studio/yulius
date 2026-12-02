@@ -790,7 +790,9 @@ async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
 /// nothing about while a gate run of the branch is on its way, also when its task ended since
 /// (closed here; a finished task is parked after half an hour) and when the landed revision of
 /// its repair is not confirmed yet (its delivery says merged). With no gate run for ten ticks
-/// its person is asked to have the repair judged, not told that the task "has ended".
+/// its person is asked to have the repair judged, not told that the task "has ended"; that
+/// request ends when a run is on its way, and a red verdict on the repair asks about the ended
+/// task at once.
 #[tokio::test]
 async fn an_ended_breaker_whose_repair_merged_waits_for_its_verdict() -> TestResult {
     use yulius_app::delivery::DeliveryRecord;
@@ -807,7 +809,7 @@ async fn an_ended_breaker_whose_repair_merged_waits_for_its_verdict() -> TestRes
     // It was told while it ran. Since then its repair merged and its person closed it.
     std::fs::write(
         f.h.app.config.data_dir.join("gate-routes.json"),
-        json!({"s1": {"told": {closed.to_string(): {"key": stop.breaker_key(closed), "run": stop.run}}}})
+        json!({"s1": {"told": {closed.to_string(): {"key": stop.breaker_key(closed), "landed": revision}}}})
             .to_string(),
     )?;
     assert!(
@@ -847,11 +849,39 @@ async fn an_ended_breaker_whose_repair_merged_waits_for_its_verdict() -> TestRes
         [(
             format!(
                 "Task #{closed}'s merge turned the gate of `dev` red, and the task merged a \
-                 repair that no gate run has judged"
+                 repair, and no verdict of the gate on it is known"
             ),
             Some(yulius_domain::ids::UserId::parse("u-alice")?)
         )]
     );
+    // Its person has the run started again: a verdict is on its way, and that request ends.
+    f.h.store
+        .execute_for_tests(&format!(
+            "UPDATE ci_runs SET state = 'running' WHERE id = '{judging}'"
+        ))
+        .await?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert!(stop_requests(&f).await?.is_empty(), "it is being judged");
+    // The landing is confirmed and the run judges the repair red. The task has ended and
+    // cannot be told that the gate is still red: its person is asked at once, once, and what
+    // was judged is kept with what it was told.
+    f.h.store
+        .execute_for_tests(&format!(
+            "INSERT INTO task_merges(task_id, sandbox_id, merged_sha, branch, pr_number, head_sha) \
+             VALUES ('closed', 's1', '{repair}', 'dev', 7, '{repair}')"
+        ))
+        .await?;
+    finish(&f, &judging, RunState::Failed, &["closed::broke"]).await?;
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    let ended = [(
+        format!("Task #{closed}'s merge turned the gate of `dev` red, and the task has ended"),
+        Some(yulius_domain::ids::UserId::parse("u-alice")?),
+    )];
+    assert_eq!(stop_requests(&f).await?, ended);
+    let kept = std::fs::read_to_string(f.h.app.config.data_dir.join("gate-routes.json"))?;
+    assert!(kept.contains("\"judged\":\"#7\""), "{kept}");
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(stop_requests(&f).await?, ended, "asked once");
     Ok(())
 }
 
@@ -1024,7 +1054,7 @@ async fn two_breakers_are_routed_apart_and_a_leftover_request_is_swept() -> Test
     let routes = f.h.app.config.data_dir.join("gate-routes.json");
     std::fs::write(
         &routes,
-        json!({"s1": {"told": {first.to_string(): {"key": stop.breaker_key(first), "run": stop.run}}}})
+        json!({"s1": {"told": {first.to_string(): {"key": stop.breaker_key(first), "landed": one}}}})
             .to_string(),
     )?;
     assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);

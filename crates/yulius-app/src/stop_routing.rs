@@ -4,9 +4,10 @@
 //!
 //! Contract, per project and staging tick (`App::route_merge_stop`):
 //! - each task the stop attributes a failure to (a breaker) gets one message in its running
-//!   session, also when its own work is finished; told once per task, failing revisions and
-//!   red verdict (a repair that did not repair is told that the gate is still red), kept in
-//!   [`ROUTES_FILE`] beside the database across restarts;
+//!   session, also when its own work is finished; told once per task and failing revisions,
+//!   kept in [`ROUTES_FILE`] beside the database across restarts. When a red verdict judges a
+//!   repair of its (what it landed since), it is told that the gate is still red; a verdict
+//!   that judged nothing of its says nothing again;
 //! - a breaker that cannot repair asks its person with one keyed notice that waits for a
 //!   decision: at once when it is parked, ended, archived or gone; after
 //!   [`GATE_GRACE_TICKS`] ticks when it is not running yet, paused, waiting for a person or its
@@ -60,14 +61,46 @@ pub const BUSY_TICKS: u32 = 60;
 pub(crate) struct Told {
     /// The failing revisions it was told of ([`MergeStop::breaker_key`]).
     pub(crate) key: String,
-    /// The run of the newest red verdict it was told of, or that came since and judged
-    /// nothing of its.
-    #[serde(default)]
-    pub(crate) run: String,
-    /// What it had landed then (`App::landed_of`): a later landing is its repair, which the
-    /// gate judges next.
-    #[serde(default)]
+    /// What it had landed then ([`Landed::id`]): a later landing is its repair, which the gate
+    /// judges next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) landed: Option<String>,
+    /// The later landing a red verdict judged, while the breaker could not be told so (it had
+    /// ended): kept, so that an older verdict read later does not take it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) judged: Option<String>,
+}
+
+impl Told {
+    /// This record as it is kept now, when it was written while the key still held the red
+    /// run (`<revisions>@<run>`, #1870) and `landed` the landed revision: the same failures,
+    /// told already. `now` is what the breaker has landed now.
+    fn of_now(self, now: Option<&Landed>) -> Self {
+        let Some((revisions, _)) = self.key.split_once('@') else {
+            return self;
+        };
+        // The landing it was told with, if it is still its newest: named as landings are now.
+        let same = now.is_some_and(|now| now.sha == self.landed);
+        Self {
+            key: revisions.to_owned(),
+            landed: if same {
+                now.map(|now| now.id.clone())
+            } else {
+                self.landed
+            },
+            judged: None,
+        }
+    }
+}
+
+/// What a breaker has landed: its newest merge into the integration branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Landed {
+    /// Its name in what was told: the pull request (`#N`), or the revision of a landing
+    /// recorded without one. The same before and after the landed revision is confirmed.
+    id: String,
+    /// The landed revision, once it is recorded.
+    sha: Option<String>,
 }
 
 /// What one project's stop was told, as saved.
@@ -141,7 +174,7 @@ fn told_route(stopped: Stopped, awaited: bool, was_asked: bool) -> Option<(&'sta
         // Its repair is being judged.
         Stopped::Merged if awaited => None,
         Stopped::Merged => Some((
-            "merged a repair that no gate run has judged",
+            "merged a repair, and no verdict of the gate on it is known",
             GATE_GRACE_TICKS,
         )),
         // The verdict on its way may end the stop: nobody is asked before it.
@@ -315,21 +348,31 @@ impl App {
         }
     }
 
-    /// What `task` has landed: the pull request of its delivery, once that is merged. Read from
-    /// the delivery, not from the landed revision, which a merge found on GitHub gets only
-    /// when it is confirmed.
-    async fn landed_of(&self, task: &TaskRecord) -> AppResult<Option<String>> {
-        Ok(self
-            .deps
-            .store
-            .delivery(&task.id)
-            .await?
-            .filter(|record| !matches!(record.stage, DeliveryStage::None | DeliveryStage::PrOpen))
-            .map(|record| {
-                record
+    /// What `task` has landed: the newest of its landings, whatever pull request its delivery
+    /// is at since (its next one may be open already). A merge its delivery shows and no
+    /// landing confirms yet is the newest, without a revision so far.
+    async fn landed_of(&self, task: &TaskRecord) -> AppResult<Option<Landed>> {
+        let store = &self.deps.store;
+        let newest = store.latest_landing(&task.id).await?;
+        let unconfirmed = store.delivery(&task.id).await?.filter(|record| {
+            !matches!(record.stage, DeliveryStage::None | DeliveryStage::PrOpen)
+                && !newest
+                    .as_ref()
+                    .is_some_and(|(pull, _)| *pull == record.pr_number)
+        });
+        Ok(match (unconfirmed, newest) {
+            (Some(record), _) => Some(Landed {
+                id: record
                     .pr_number
-                    .map_or_else(|| "merged".to_owned(), |pull| format!("#{pull}"))
-            }))
+                    .map_or_else(|| "merged".to_owned(), |pull| format!("#{pull}")),
+                sha: None,
+            }),
+            (None, Some((pull, sha))) => Some(Landed {
+                id: pull.map_or_else(|| sha.clone(), |pull| format!("#{pull}")),
+                sha: Some(sha),
+            }),
+            (None, None) => None,
+        })
     }
 
     /// What a told breaker that landed nothing since does about the repair now (GRR-003):
@@ -354,20 +397,18 @@ impl App {
         })
     }
 
-    /// Whether the newest red verdict of `stop` judged the repair of breaker `task`: the
-    /// revision its pull request landed as, or a later one. `None` while that cannot be told
-    /// (the landing is not confirmed yet, the run's record or the revision is not at hand).
+    /// Whether the red verdict `stop` reads now judged the repair `landed`: its run's revision
+    /// is the one the repair landed as, or a later one. `None` while that cannot be told (the
+    /// landed revision is not confirmed yet, the run's record or the revision is not at hand):
+    /// asked again at the next tick.
     async fn repair_judged(
         &self,
         sandbox: &SandboxRecord,
         stop: &MergeStop,
-        task: &TaskRecord,
+        landed: &Landed,
     ) -> AppResult<Option<bool>> {
         let store = &self.deps.store;
-        let Some(record) = store.delivery(&task.id).await? else {
-            return Ok(None);
-        };
-        let Some(landed) = store.landed_sha(&task.id, record.pr_number, None).await? else {
+        let Some(revision) = &landed.sha else {
             return Ok(None);
         };
         let run = match store.ci_run(&stop.run).await? {
@@ -377,11 +418,10 @@ impl App {
         let Some(run) = run else {
             return Ok(None);
         };
-        // A revision the clone has not fetched yet is asked again at the next tick.
         Ok(self
             .deps
             .git
-            .is_ancestor(&self.sandbox_repo(&sandbox.id), &landed, &run.sha)
+            .is_ancestor(&self.sandbox_repo(&sandbox.id), revision, &run.sha)
             .await
             .ok())
     }
@@ -505,31 +545,43 @@ impl App {
                 Some(task) => self.landed_of(task).await?,
                 None => None,
             };
-            // What it was told of these failures, and whether a pull request of its landed
-            // since: its repair.
+            let landed_id = landed.as_ref().map(|landed| landed.id.clone());
+            // A record of the first form is read as what it says, and kept as of now.
+            let before = match before {
+                Some(was) if was.key.contains('@') => {
+                    let now = was.of_now(landed.as_ref());
+                    self.keep_told(&sandbox.id, number, now.clone());
+                    Some(now)
+                }
+                other => other,
+            };
+            // What it was told of these failures, and its repair: what it landed since.
             let told_of = before.as_ref().filter(|was| was.key == key);
-            let repaired = told_of.is_some_and(|was| landed.is_some() && landed != was.landed);
-            // A red verdict came since it was told. Only one that judged its repair is news for
-            // it: another task's revision, an older one or a narrowing run is noted, with no
-            // second message into a task that is at its repair or waits for its verdict.
+            let repair = told_of.and_then(|was| {
+                landed
+                    .as_ref()
+                    .filter(|landed| Some(&landed.id) != was.landed.as_ref())
+            });
+            // Whether the red verdict the stop reads now judged that repair. Asked at each
+            // tick, of the stop as it is: a verdict of another task's revision, an older one
+            // or a narrowing run says nothing of it. Once it was judged it stays judged, also
+            // for a breaker that could not be told so.
             let mut judged = false;
-            if let Some(was) = told_of.filter(|was| was.run != stop.run) {
-                let verdict = match (&task, repaired) {
-                    (Some(task), true) => self.repair_judged(sandbox, stop, task).await?,
-                    _ => Some(false),
-                };
-                judged = verdict == Some(true);
-                if verdict == Some(false) {
+            if let (Some(was), Some(repair)) = (told_of, repair) {
+                judged = was.judged.as_ref() == Some(&repair.id);
+                if !judged && self.repair_judged(sandbox, stop, repair).await? == Some(true) {
+                    judged = true;
                     self.keep_told(
                         &sandbox.id,
                         number,
                         Told {
-                            run: stop.run.clone(),
+                            judged: Some(repair.id.clone()),
                             ..was.clone()
                         },
                     );
                 }
             }
+            let repaired = repair.is_some();
             // Told for the first time, or that its repair left the gate red.
             let tell = told_of.is_none() || judged;
             let (task, why, grace) = if repaired && !judged {
@@ -556,8 +608,8 @@ impl App {
                                 number,
                                 Told {
                                     key: key.clone(),
-                                    run: stop.run.clone(),
-                                    landed,
+                                    landed: landed_id,
+                                    judged: None,
                                 },
                             );
                             self.route_taken(&sandbox.id, who);
@@ -814,7 +866,7 @@ mod tests {
             assert_eq!(
                 told_route(Stopped::Merged, false, was_asked),
                 Some((
-                    "merged a repair that no gate run has judged",
+                    "merged a repair, and no verdict of the gate on it is known",
                     GATE_GRACE_TICKS
                 ))
             );

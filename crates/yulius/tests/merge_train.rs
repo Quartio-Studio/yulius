@@ -6301,7 +6301,7 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
     };
     let breaker = number(3).await?;
     // #3's merge made the revision whose after-merge gate is red, and its session was told.
-    red_gate(&f, "tests::broken", Some("t3")).await?;
+    let red = red_gate(&f, "tests::broken", Some("t3")).await?;
     let routes = app
         .config
         .data_dir
@@ -6309,7 +6309,7 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
     let told = app.merge_stop(&sandbox).await.ok_or("stopped")?;
     std::fs::write(
         &routes,
-        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker), "run": told.run}}}})
+        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker), "landed": red}}}})
             .to_string(),
     )?;
     for (n, worktree) in (1u32..).zip(&worktrees) {
@@ -6438,7 +6438,8 @@ async fn a_red_gate_two_waiting_merges_and_the_repair_end_without_a_needs_you() 
 
 /// SPEC-688 GRR-003 (review round 1 of slice 2): a repair that merged and that no gate run
 /// judges is no silent end. Nobody is asked within the grace of ten ticks; then its person is
-/// asked to have it judged, once; the request ends when a gate run is on its way.
+/// asked to have it judged, once; the request ends when a gate run is on its way. (What the
+/// breaker had landed when it was told is the merge that made the red revision.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace() -> TestResult {
     let f = fixture().await?;
@@ -6452,13 +6453,13 @@ async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace
             .await?
             .ok_or("task")?
             .number;
-    red_gate(&f, "tests::broken", Some("t1")).await?;
+    let red = red_gate(&f, "tests::broken", Some("t1")).await?;
     let told = app.merge_stop(&sandbox).await.ok_or("stopped")?;
     std::fs::write(
         app.config
             .data_dir
             .join(yulius_app::stop_routing::ROUTES_FILE),
-        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker), "run": told.run}}}})
+        json!({"s1": {"told": {breaker.to_string(): {"key": told.breaker_key(breaker), "landed": red}}}})
             .to_string(),
     )?;
     f.record_passed(&app, 1, &git(&worktree, &["rev-parse", "HEAD"])?)
@@ -6482,8 +6483,8 @@ async fn a_merged_repair_that_no_gate_run_judges_asks_its_person_after_the_grace
     }
     assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
     let request = format!(
-        "Task #{breaker}'s merge turned the gate of `dev` red, and the task merged a repair that \
-         no gate run has judged"
+        "Task #{breaker}'s merge turned the gate of `dev` red, and the task merged a repair, and \
+         no verdict of the gate on it is known"
     );
     assert_eq!(asked().await?, std::slice::from_ref(&request));
     assert_eq!(app.tell_gate_repairs(&sandbox).await?, 0);
