@@ -8636,6 +8636,112 @@ async fn a_superagent_whose_watch_ended_gets_it_back() -> TestResult {
     Ok(())
 }
 
+/// SPEC-688 SCF-005: a check that could not be typed (its terminal took no input) stays due
+/// since when it was, says so, and is typed after the gap once the terminal takes input. It
+/// used to move a minute ahead each time, as if it were not due.
+#[tokio::test]
+async fn a_check_that_could_not_be_typed_stays_due_since_when_it_was() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let set = shown_check(&f, &token).await?;
+    f.gate.refuse_input(true);
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    eventually("the check to say that it was not typed", WAIT, || async {
+        shown_check(&f, &token).await.is_ok_and(|check| {
+            check["waiting_for"]
+                .as_str()
+                .is_some_and(|why| why.contains("terminal did not take it"))
+        })
+    })
+    .await?;
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["due_since"], set["next_at"], "{check}");
+    assert_eq!(check["next_at"], set["next_at"], "{check}");
+    assert!(check["last_run_at"].is_null(), "{check}");
+    assert_eq!(check["missed_runs"], 0, "{check}");
+    assert!(!screen.contains("Yulius check"), "{screen}");
+
+    f.gate.refuse_input(false);
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let check = shown_check(&f, &token).await?;
+    assert!(check["last_run_at"].is_string(), "{check}");
+    assert!(check.get("waiting_for").is_none(), "{check}");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-003: a restart for new tools is not begun within 30 seconds of a check typed.
+/// The check's turn shows in the conversation only after a moment, so a Superagent that
+/// reads idle right after a check (here the Monitor that held its restart expires ten seconds
+/// later) would be cut with the check in its prompt box. It starts again once those seconds
+/// have passed.
+#[tokio::test]
+async fn an_updates_restart_does_not_cut_a_check_just_typed() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (id, _token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    // Its turn is closed, and a Monitor runs until ten seconds past the check's time.
+    std::fs::write(
+        project.join("conv-1.jsonl"),
+        [
+            prompt_record("u0", None, 1),
+            transcript_record(
+                "user",
+                "u1",
+                Some("u0"),
+                2,
+                &json!({"message": {"role": "user", "content": [{"tool_use_id": "toolu_u1",
+                        "type": "tool_result",
+                        "content": "Monitor started (task bppf4z917, expires in 30m)"}]},
+                    "toolUseResult": {"taskId": "bppf4z917",
+                        "timeoutMs": 30 * 60_000 + 8_000, "persistent": false}}),
+            ),
+            answer_record("a0", "u1", 4),
+        ]
+        .concat(),
+    )?;
+    predate_launch_digest(&f, &id)?;
+    f.h.app.stop_workspace_services().await;
+
+    // Yulius starts again, updated: the Superagent is to restart once its Monitor is over.
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    g.h.app.restore_superagent_checks();
+    let served = serve(g.h.router.clone()).await?;
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    eventually("the restart to wait for the Monitor", WAIT, || {
+        ready(g.h.app.cockpit_refresh_state(&id) == "waiting")
+    })
+    .await?;
+    let mut socket = attach(served.addr, &id, &g.alice).await?;
+    let mut screen = String::new();
+    // The check is due and typed: background work does not hold it.
+    g.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    // Eleven seconds later the Monitor has expired: the Superagent reads idle, and is not
+    // restarted over the check.
+    g.h.clock.0.fetch_add(11_000, Ordering::SeqCst);
+    eventually("the restart to be due", WAIT, || {
+        ready(g.h.app.cockpit_refresh_state(&id) == "due")
+    })
+    .await?;
+    let live: Vec<String> =
+        g.h.app
+            .sandbox_shells(&sid())
+            .iter()
+            .map(|s| s.id().to_owned())
+            .collect();
+    assert_eq!(live, vec![id.clone()], "not restarted over the check");
+    // Thirty seconds after the check: it starts again.
+    g.h.clock.0.fetch_add(19_000, Ordering::SeqCst);
+    other_cockpit(&g, &id).await?;
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// SPEC-688 SCF-001, with the records the real Claude Code wrote (2.1.333, against a local
 /// stand-in API; its attachments and API request records left out, its paths shortened): it was
 /// killed in the middle of a turn and started again with `--continue`, and wrote no closing

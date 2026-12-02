@@ -79,6 +79,8 @@ pub struct GatedHost {
     refused: Arc<watch::Sender<u32>>,
     /// Runs do not hear a request to end; `terminate` still ends them.
     deaf: Arc<AtomicBool>,
+    /// Runs take no input: what is typed into them fails.
+    mute: Arc<AtomicBool>,
     /// The look at a run's background shells gives no answer.
     probe_silent: AtomicBool,
     /// The look at a run's background work (shells and `yulius wait`) gives no answer.
@@ -103,6 +105,7 @@ impl GatedHost {
             refusing: Arc::new(AtomicBool::new(false)),
             refused: Arc::new(watch::channel(0).0),
             deaf: Arc::new(AtomicBool::new(false)),
+            mute: Arc::new(AtomicBool::new(false)),
             probe_silent: AtomicBool::new(false),
             work_probe_silent: AtomicBool::new(false),
             strays: Mutex::new(None),
@@ -159,6 +162,12 @@ impl GatedHost {
     /// ends it, as it ends a session that hangs.
     pub fn deafen(&self, deaf: bool) {
         self.deaf.store(deaf, Ordering::SeqCst);
+    }
+
+    /// While `refuse` holds, a run takes no input: typing into it fails (a terminal whose host
+    /// does not take it).
+    pub fn refuse_input(&self, refuse: bool) {
+        self.mute.store(refuse, Ordering::SeqCst);
     }
 
     /// While `silent` holds, the look at a run's background shells gives no answer (a probe
@@ -236,6 +245,7 @@ impl SessionHost for GatedHost {
             refusing: Arc::clone(&self.refusing),
             refused: Arc::clone(&self.refused),
             deaf: Arc::clone(&self.deaf),
+            mute: Arc::clone(&self.mute),
         });
         Ok(attached)
     }
@@ -303,11 +313,17 @@ struct RefusingWriter {
     refusing: Arc<AtomicBool>,
     refused: Arc<watch::Sender<u32>>,
     deaf: Arc<AtomicBool>,
+    mute: Arc<AtomicBool>,
 }
 
 #[async_trait]
 impl RunWriter for RefusingWriter {
     async fn input(&mut self, bytes: &[u8]) -> AppResult<()> {
+        if self.mute.load(Ordering::SeqCst) {
+            return Err(yulius_app::error::AppError::Upstream(
+                "the terminal takes no input".into(),
+            ));
+        }
         self.inner.input(bytes).await
     }
 

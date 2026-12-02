@@ -1181,17 +1181,17 @@ impl App {
         if runtime.refresh.load(Ordering::SeqCst) == REFRESH_NONE || now < *retry_from {
             return false;
         }
-        // A check just typed is not cut: its turn shows in the transcript only after a moment
-        // (SPEC-688 SCF-003).
-        if now.saturating_sub(runtime.check_typed_ms.load(Ordering::SeqCst)) < CHECK_GAP_MS {
-            return false;
-        }
         // Held by its person's draft, before anything costly (review of slice 9a, F5).
         if self.holds_draft(runtime) {
             runtime.refresh.store(REFRESH_HELD, Ordering::SeqCst);
             return false;
         }
         runtime.refresh.store(REFRESH_DUE, Ordering::SeqCst);
+        // A check just typed is not cut: its turn shows in the transcript only after a moment
+        // (SPEC-688 SCF-003).
+        if now.saturating_sub(runtime.check_typed_ms.load(Ordering::SeqCst)) < CHECK_GAP_MS {
+            return false;
+        }
         match self.refresh_cockpit(runtime, seen).await {
             Refresh::Ended => true,
             // The conversation moved on: the watch reads it and decides again.
