@@ -79,7 +79,8 @@ hand, notices to administrators.
   the task's "Waits for: …".
 - **QWT-004 The web shows it.** The task page's bar and the list's row detail show the server's
   `queue_reason` for a held task too (the row's label stays "Queued after supertask #N" /
-  "Supertask · waits for …"); a sentence of the server is shown as it is.
+  "Supertask · waits for …"); a sentence of the server is shown as it is, also over the
+  blank terminal of a task that has not started.
 - **QWT-005 The hold's rule is unchanged.** Who holds whom, and for how long, is as SPEC-071
   and ADR-0054 made it: a supertask waits for every live run of its project that is not Done,
   also one that only waits for its person, however long; a pending supertask holds its project.
@@ -92,9 +93,10 @@ hand, notices to administrators.
   or that of "a task of another project" (no number: it would mean another task here). Each ends
   "The queue goes on when that start returns or Yulius is restarted; Yulius's log may say what
   it waits for." Owner: the queue's pass, which notes a start before it begins it and forgets
-  it when it returned. The queued tasks' pages are told once per such start, by the next call
-  that finds the pass still running (the tick, every minute), and again when it returned.
-  Bounded by the passes that run (one).
+  it when it returned. The queued tasks' pages are told when that changes: once when a start
+  became slow, by the next call for a pass (the tick, every minute), and once when none is slow
+  any more, by the pass. One telling at a time, each decided when its turn comes, so a page
+  ends with what was decided last. Bounded by the passes that run (one).
 - **QWT-007 Documents.** ADR-0054, the product summary, the architecture document, the API
   reference and `docs/changes.md` say what is built.
 
@@ -128,8 +130,8 @@ hand, notices to administrators.
   project behind it names it by number, a task of another project learns no number. The next
   call for a pass tells their pages once; when the start returns they are told again. A hold,
   the session limit and an update keep their own reasons meanwhile.
-- **AC-5 (QWT-004, mock UI)** A held task's bar and row show the server's sentence; a queued
-  task's strip shows a slow start's sentence.
+- **AC-5 (QWT-004, mock UI)** A held task's bar, row and blank terminal show the server's
+  sentence; a queued task's strip shows a slow start's sentence.
 - `scripts/dev quick`, `scripts/dev lint`, the documentation build, the touched test binaries
   in full and the e2e suite pass.
 
@@ -142,7 +144,9 @@ hand, notices to administrators.
 - Unit tests beside the sentences (`supertask.rs`, `parking.rs`) and the in-flight start
   (`queue_starts.rs`).
 - `crates/yulius/tests/supertask.rs` (SPEC-071's own tests) unchanged and green.
-- e2e (mock): `supertask.e2e.ts`, `parked.e2e.ts`; `task-graph.e2e.ts` as on `dev`.
+- e2e (mock): `supertask.e2e.ts` (with `blank=1`, the mock's new option: a task that has not
+  started has a blank terminal, as on the server), `parked.e2e.ts`; `task-graph.e2e.ts` as on
+  `dev`.
 - Mutation checks by hand on the kept code.
 - Not testable from here: the tasks of the other project. Their reasons can be read there once
   this is promoted and deployed.
@@ -180,7 +184,13 @@ hand, notices to administrators.
   can produce it); a watch loop of its own with a notice (dropped with the notice).
 - **Five minutes.** A launch takes seconds and the first install of a provider's CLI about a
   minute; a start that is still running after five says nothing false by being named.
-- **Told by the next call for a pass.** The pass is what stands, so it cannot tell; every
-  caller that asks for a pass and finds one running (the tick, every minute) does, once.
+- **Told when it changes, by whoever sees it.** The pass is what stands, so it cannot say that
+  its start became slow: the next caller that asks for a pass (the tick, every minute) does, on
+  a task of its own, so no caller waits for a publish. The pass says that none is slow any
+  more, after each start that returned. What the pages were last told is kept, the tellings
+  take turns, and each decides when its turn comes: two that cross cannot leave a page with the
+  older line (the first form told on the edge, from both sides, and could).
 - **A pass that died is not repaired here.** Its note stays, so the queued tasks say that the
-  queue stands until a restart, which is true. Making the runner survive it is another change.
+  queue stands until a restart, which is true: a probe test with a start that panics left two
+  tasks queued over three more calls for a pass. That is so on `dev` too; making the runner
+  survive it is another change (#1872).
