@@ -133,9 +133,19 @@ struct Background {
 /// from its start, and holds what earlier processes of the same conversation wrote: a turn
 /// that was cut with its process has no closing record (Claude Code writes none when it
 /// resumes), and background work went with the process that started it.
-#[derive(Default)]
+///
+/// One process is in a turn it did not open: one started to redo the turn its predecessor
+/// was cut in (a move past a usage limit). Claude Code's first record of the redo is its own
+/// hidden prompt, which opens nothing here, and its first answer comes up to a minute later.
+/// That process reads as in the turn from its start, until a record of its closes it.
 struct TurnState {
-    /// Since when a turn of the running process is open (ms).
+    /// When the Cockpit's process started (ms): what was recorded before is history.
+    started_ms: i64,
+    /// The process was started to redo the turn its predecessor was cut in.
+    redoes: bool,
+    /// Whether the history, read so far, ends in an open turn.
+    history_open: bool,
+    /// Since when a turn the running process opened is open (ms).
     open_since: Option<i64>,
     /// Background work of the running process, by id.
     background: HashMap<String, Background>,
@@ -367,25 +377,40 @@ fn own_limit(observation: Observation) -> Option<(ReportedLimit, Option<Timestam
 }
 
 impl TurnState {
-    /// Takes `observation` in. `started_ms` is when the Cockpit's process started: a turn or
-    /// background work recorded before it is history. `live` says the transcript's history has
-    /// been read, so a record without a time is the running process's.
-    fn observe(&mut self, observation: &Observation, now: Timestamp, started_ms: i64, live: bool) {
+    /// The state of a process started at `started_ms`, before anything of its conversation is
+    /// read; `redoes` says it was started to redo the turn its predecessor was cut in.
+    fn of(started_ms: i64, redoes: bool) -> Self {
+        Self {
+            started_ms,
+            redoes,
+            history_open: false,
+            open_since: None,
+            background: HashMap::new(),
+        }
+    }
+
+    /// Takes `observation` in. A turn or background work recorded before the process started
+    /// is history. `live` says the transcript's history has been read, so a record without a
+    /// time is the running process's.
+    fn observe(&mut self, observation: &Observation, now: Timestamp, live: bool) {
+        let started_ms = self.started_ms;
         let own = |at: &Option<Timestamp>| at.map_or(live, |at| at.0 >= started_ms);
         match observation {
             Observation::UserTurn { at, .. } | Observation::AgentWork { at } => {
                 if own(at) {
                     self.open_since.get_or_insert(at.map_or(now.0, |at| at.0));
+                } else {
+                    self.history_open = true;
                 }
             }
             // As the task reducer reads them (`finish.rs`): a full context ends a turn (#213).
             Observation::TurnComplete { at: Some(_) }
             | Observation::TurnInterrupted { .. }
-            | Observation::ContextFull => self.open_since = None,
+            | Observation::ContextFull => self.close(),
             Observation::TurnEnded {
                 background_agents, ..
             } => {
-                self.open_since = None;
+                self.close();
                 // Claude Code counts the agents and workflows it still waits for, and writes
                 // no count when it waits for none: one whose end was never recorded ends here.
                 if background_agents.is_none_or(|pending| pending == 0) {
@@ -418,16 +443,24 @@ impl TurnState {
         }
     }
 
-    /// Since when a turn of the running process is open (ms), if one is.
+    /// A closing record: no turn is open, in the history read so far or of the process.
+    fn close(&mut self) {
+        self.open_since = None;
+        self.history_open = false;
+    }
+
+    /// Since when the running process is in a turn (ms), if it is: one it opened, or the one
+    /// it was started to redo, from its start, while the history still ends in that turn.
     fn open_since(&self) -> Option<i64> {
         self.open_since
+            .or((self.redoes && self.history_open).then_some(self.started_ms))
     }
 
     /// No turn open and no background work: the Cockpit may be started again, and its
     /// leftover processes are looked at.
     fn idle(&mut self, now: Timestamp) -> bool {
         self.background.retain(|_, work| work.until > now.0);
-        self.open_since.is_none() && self.background.is_empty()
+        self.open_since().is_none() && self.background.is_empty()
     }
 }
 
@@ -847,7 +880,9 @@ impl App {
         // Whether the watched conversation's history has been read: a limit without a readable
         // time counts only after it.
         let mut history_read = false;
-        let mut turn = TurnState::default();
+        // Started to redo the turn its predecessor was cut in, it is in that turn (SCF-001).
+        let redoes = runtime.redoes.load(Ordering::SeqCst);
+        let mut turn = TurnState::of(started.0, redoes);
         // A refresh that could not start is tried again from then on (ms).
         let mut refresh_from = 0_i64;
         // When its process tree was last probed for strays (ms).
@@ -898,7 +933,7 @@ impl App {
                     Ok(watch) => {
                         watched = Some((path, watch));
                         history_read = false;
-                        turn = TurnState::default();
+                        turn = TurnState::of(started.0, redoes);
                     }
                     Err(err) => {
                         tracing::debug!(error = %err, shell = %runtime.id(), "cockpit conversation not watchable");
@@ -932,7 +967,7 @@ impl App {
             };
             let now = self.now();
             for observation in &observations {
-                turn.observe(observation, now, started.0, history_read);
+                turn.observe(observation, now, history_read);
             }
             // New: recorded since the Cockpit was created and after the last limit it acted on,
             // and not reset already (SPEC-074 SUP-002).
@@ -1445,6 +1480,9 @@ impl App {
             .await?;
         let bearer = runtime.cockpit_token(self.deps.crypto.as_ref());
         let memory_base = crate::memory_guard::sandbox_memory_base(&self.sandbox_dir(&record.id));
+        runtime
+            .redoes
+            .store(continue_interrupted && resume.is_some(), Ordering::SeqCst);
         let mut plan = self.deps.harness.plan_cockpit(&CockpitLaunch {
             cwd: folder.clone(),
             sandbox_dir: self.sandbox_dir(&record.id),
@@ -1540,7 +1578,7 @@ mod tests {
 
     impl Observed<'_> {
         fn observe(&mut self, observation: &Observation, now: Timestamp) {
-            self.0.observe(observation, now, 0, true);
+            self.0.observe(observation, now, true);
         }
 
         fn idle(&mut self, now: Timestamp) -> bool {
@@ -1662,7 +1700,7 @@ mod tests {
     /// process's: its history is read (`live`), and it started at 0.
     #[test]
     fn a_conversation_is_idle_without_a_turn_or_background_work() {
-        let mut state = TurnState::default();
+        let mut state = TurnState::of(0, false);
         let now = Timestamp(1_000);
         let mut turn = Observed(&mut state);
         assert!(turn.idle(now), "nothing happened yet");
@@ -1755,25 +1793,24 @@ mod tests {
             expires_in_ms: None,
             at: Some(Timestamp(at)),
         };
-        let mut turn = TurnState::default();
-        turn.observe(&prompt(Some(9_999)), now, started, false);
-        turn.observe(&agent(9_999), now, started, false);
+        let mut turn = TurnState::of(started, false);
+        turn.observe(&prompt(Some(9_999)), now, false);
+        turn.observe(&agent(9_999), now, false);
         turn.observe(
             &Observation::AgentWork {
                 at: Some(Timestamp(9_999)),
             },
             now,
-            started,
             false,
         );
         assert_eq!(turn.open_since(), None, "cut with the earlier process");
         assert!(turn.idle(now), "its agent went with it");
-        turn.observe(&prompt(None), now, started, false);
+        turn.observe(&prompt(None), now, false);
         assert_eq!(turn.open_since(), None, "no time, while history is read");
 
-        turn.observe(&prompt(Some(started)), now, started, false);
+        turn.observe(&prompt(Some(started)), now, false);
         assert_eq!(turn.open_since(), Some(started), "this process's own turn");
-        turn.observe(&prompt(Some(15_000)), now, started, true);
+        turn.observe(&prompt(Some(15_000)), now, true);
         assert_eq!(
             turn.open_since(),
             Some(started),
@@ -1784,20 +1821,74 @@ mod tests {
                 at: Some(Timestamp(9_000)),
             },
             now,
-            started,
             true,
         );
         assert_eq!(turn.open_since(), None, "a closing record closes");
-        turn.observe(&prompt(None), now, started, true);
+        turn.observe(&prompt(None), now, true);
         assert_eq!(turn.open_since(), Some(now.0), "no time, read live: now");
-        turn.observe(
-            &Observation::TurnInterrupted { at: None },
+        turn.observe(&Observation::TurnInterrupted { at: None }, now, true);
+        turn.observe(&agent(started + 1), now, true);
+        assert!(!turn.idle(now), "this process's own agent");
+    }
+
+    /// SPEC-688 SCF-001 (review of slice 3): a process started to redo the turn its
+    /// predecessor was cut in is in that turn from its start, although every record of it is
+    /// history and Claude Code's hidden prompt for the redo opens nothing here. A record of
+    /// the process that closes the turn ends it. Started without that, the same history is
+    /// only history.
+    #[test]
+    fn a_process_started_to_redo_a_cut_turn_is_in_it_from_its_start() {
+        let started = 10_000;
+        let now = Timestamp(40_000);
+        let cut = [
+            Observation::UserTurn {
+                at: Some(Timestamp(5_000)),
+                wake: false,
+            },
+            Observation::AgentWork {
+                at: Some(Timestamp(6_000)),
+            },
+        ];
+        let mut resumed = TurnState::of(started, false);
+        let mut redoing = TurnState::of(started, true);
+        for record in &cut {
+            resumed.observe(record, now, false);
+            redoing.observe(record, now, false);
+        }
+        assert_eq!(resumed.open_since(), None, "idle at its prompt box");
+        assert!(resumed.idle(now));
+        assert_eq!(redoing.open_since(), Some(started), "in the redone turn");
+        assert!(!redoing.idle(now), "nor restarted for new tools");
+        // Its first answer, then the turn's end.
+        redoing.observe(
+            &Observation::AgentWork {
+                at: Some(Timestamp(35_000)),
+            },
             now,
-            started,
             true,
         );
-        turn.observe(&agent(started + 1), now, started, true);
-        assert!(!turn.idle(now), "this process's own agent");
+        assert_eq!(redoing.open_since(), Some(35_000));
+        redoing.observe(
+            &Observation::TurnEnded {
+                background_agents: None,
+                at: Some(Timestamp(39_000)),
+            },
+            now,
+            true,
+        );
+        assert_eq!(redoing.open_since(), None, "the redone turn ended");
+        assert!(redoing.idle(now));
+        // A history that ends in a closed turn leaves nothing to redo.
+        let mut nothing = TurnState::of(started, true);
+        nothing.observe(&cut[0], now, false);
+        nothing.observe(
+            &Observation::TurnComplete {
+                at: Some(Timestamp(7_000)),
+            },
+            now,
+            false,
+        );
+        assert_eq!(nothing.open_since(), None);
     }
 
     /// SPEC-688 SCF-002: a turn's closing record says how many agents and workflows Claude Code
@@ -1816,7 +1907,7 @@ mod tests {
             expires_in_ms: (!agent).then_some(60_000),
             at: Some(now),
         };
-        let mut state = TurnState::default();
+        let mut state = TurnState::of(0, false);
         let mut turn = Observed(&mut state);
         turn.observe(&launch("agent-1", true), now);
         turn.observe(&ended(Some(1)), now);

@@ -147,6 +147,9 @@ pub struct ShellRuntime {
     pub(crate) kind: ShellKind,
     /// The conversation a Cockpit was started to resume, and when its process was spawned.
     pub(crate) resumed: OnceLock<(String, Timestamp)>,
+    /// A Cockpit started to redo the turn its predecessor was cut in (a move past a usage
+    /// limit): it is in that turn from its start (SPEC-688 SCF-001). Kept with its record.
+    pub(crate) redoes: AtomicBool,
     /// The pool subscription a Cockpit runs on (SPEC-074 SUP-001); unknown for records written
     /// before it was kept.
     pub(crate) account: OnceLock<AccountId>,
@@ -274,6 +277,9 @@ struct ShellFile {
     /// A Global Superagent's record (absent for every other shell, SPEC-427).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     global: bool,
+    /// A Cockpit started to redo the turn its predecessor was cut in (SPEC-688 SCF-001).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    redoes: bool,
     /// Sealed host token, lowercase hex.
     token: String,
 }
@@ -881,6 +887,7 @@ impl App {
             )
             .then(|| runtime.typed_ms.load(Ordering::SeqCst)),
             global: runtime.global,
+            redoes: runtime.redoes.load(Ordering::SeqCst),
             token: hex_token(&sealed.0),
         };
         write_shell_file(&runtime.run_dir, &file).map_err(AppError::internal)
@@ -909,6 +916,7 @@ impl App {
             id: id.to_owned(),
             kind,
             resumed: OnceLock::new(),
+            redoes: AtomicBool::new(false),
             account: OnceLock::new(),
             model: OnceLock::new(),
             switching: AtomicBool::new(false),
@@ -1550,6 +1558,7 @@ impl App {
             id: file.id.clone(),
             kind: file.kind,
             resumed: OnceLock::new(),
+            redoes: AtomicBool::new(file.redoes),
             account,
             model: file.model.clone().map(OnceLock::from).unwrap_or_default(),
             switching: AtomicBool::new(false),

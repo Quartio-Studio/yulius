@@ -279,6 +279,10 @@ impl App {
         let resume = newest.filter(|id| Some(id) != unresumable.as_ref());
         let bearer = runtime.cockpit_token(self.deps.crypto.as_ref());
         debug_assert!(bearer.starts_with(GLOBAL_TOKEN_PREFIX));
+        runtime.redoes.store(
+            continue_interrupted && resume.is_some(),
+            std::sync::atomic::Ordering::SeqCst,
+        );
         let mut plan = self.deps.harness.plan_cockpit(&CockpitLaunch {
             cwd: folder.clone(),
             sandbox_dir: dir.clone(),

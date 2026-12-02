@@ -8345,6 +8345,18 @@ async fn superagent_with_a_check(
     Ok((id, token, socket, screen))
 }
 
+/// Waits until the Superagent's check says that it waits for an open turn of its session.
+async fn held_by_a_turn(f: &Fixture, token: &str) -> TestResult {
+    eventually("the check to wait for the open turn", WAIT, || async {
+        shown_check(f, token).await.is_ok_and(|check| {
+            check["waiting_for"]
+                .as_str()
+                .is_some_and(|why| why.contains("a turn of the session has been open since"))
+        })
+    })
+    .await
+}
+
 /// The first of the Superagent's checks, as `superagent_checks` shows it.
 async fn shown_check(f: &Fixture, token: &str) -> Result<Value, Box<dyn std::error::Error>> {
     let (listed, is_error) = cockpit_tool(f, token, "superagent_checks", json!({})).await?;
@@ -8652,6 +8664,111 @@ async fn a_superagent_whose_watch_ended_gets_it_back() -> TestResult {
     assert_eq!(f.h.app.tend_superagent_checks().await, 0, "it runs");
     read_until(&mut socket, &mut screen, "Yulius check").await?;
     f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-001, SCF-003 (review of slice 3): a Superagent that moves past a usage limit is
+/// started to redo the turn the limit cut. It is in that turn from its start: Claude Code's
+/// first record after such a resume is its own hidden "Continue from where you left off."
+/// (59 seconds before its first answer in the real records of `yulius-harness/tests/observe.rs`),
+/// which opens no turn in the watch's eyes. A due check is not typed into the redone turn,
+/// nor is a restart for new tools begun (also by a Yulius that adopts it in that window),
+/// until a record of the new process closes it.
+#[tokio::test]
+async fn a_due_check_waits_for_the_turn_a_superagent_redoes_after_a_limit_move() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture_with(false, None).await?;
+    insert_account(&f.h, "acc-a", "token-a", 5.0).await?;
+    insert_account(&f.h, "acc-b", TOKEN, 60.0).await?;
+    let (id, token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    // A turn of this process: a prompt, the agent's tool call, its result.
+    let mut text = [
+        prompt_record("u1", None, 5),
+        transcript_record(
+            "assistant",
+            "a1",
+            Some("u1"),
+            6,
+            &json!({"message": {"id": "msg_a1", "role": "assistant", "model": "claude-opus-5-5",
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}]}}),
+        ),
+        transcript_record(
+            "user",
+            "r1",
+            Some("a1"),
+            7,
+            &json!({"message": {"role": "user", "content": [{"tool_use_id": "toolu_1",
+                "type": "tool_result", "content": "ok"}]}}),
+        ),
+    ]
+    .concat();
+    std::fs::write(&transcript, &text)?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    // The limit cuts the turn; the Superagent moves to the other subscription to redo it.
+    text.push_str(&limit_record(
+        "new-limit",
+        "r1",
+        30 * 60 + 10,
+        1_791_400_000,
+    ));
+    std::fs::write(&transcript, &text)?;
+    let moved = other_cockpit(&f, &id).await?;
+    let served = serve(f.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &moved, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    assert_eq!(printed(&screen, "interrupted")?, "1", "started to redo it");
+    // The resumed Claude Code's first record: its hidden continue. No answer yet.
+    let mut text = std::fs::read_to_string(&transcript)?;
+    text.push_str(&transcript_record(
+        "user",
+        "u2",
+        Some("r1"),
+        30 * 60 + 11,
+        &json!({"isMeta": true, "message": {"role": "user", "content": [{"type": "text",
+            "text": "Continue from where you left off."}]}}),
+    ));
+    std::fs::write(&transcript, &text)?;
+    // Past the new process's first seconds: the check waits for the redone turn.
+    f.h.clock.0.fetch_add(21_000, Ordering::SeqCst);
+    let token = f.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    held_by_a_turn(&f, &token).await?;
+    assert!(!screen.contains("Yulius check"), "{screen}");
+
+    // An update of Yulius in that window: the Superagent it adopts is in that turn still, and
+    // its restart for new tools waits for the turn's end.
+    predate_launch_digest(&f, &moved)?;
+    f.h.app.stop_workspace_services().await;
+    let g = fixture_with(false, Some(f.data.clone())).await?;
+    insert_account(&g.h, "acc-b", TOKEN, 60.0).await?;
+    g.h.clock
+        .0
+        .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+    g.h.app.restore_superagent_checks();
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    eventually("the restart to wait for the redone turn", WAIT, || {
+        ready(g.h.app.cockpit_refresh_state(&moved) == "waiting")
+    })
+    .await?;
+    // The redone turn ends: the Superagent starts again for its new tools, with nothing to
+    // redo, and the check is typed into the new process past its first seconds.
+    text.push_str(&answer_record("a2", "u2", 30 * 60 + 70));
+    std::fs::write(&transcript, &text)?;
+    let restarted = other_cockpit(&g, &moved).await?;
+    let served = serve(g.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &restarted, &g.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    assert_eq!(printed(&screen, "interrupted")?, "none", "nothing to redo");
+    g.h.clock.0.fetch_add(20_000, Ordering::SeqCst);
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    g.h.app.end_all_shells().await;
     Ok(())
 }
 
