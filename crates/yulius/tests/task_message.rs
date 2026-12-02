@@ -3003,6 +3003,17 @@ fn the_breakers_message_is_typed_once_its_person_cleared_their_text() -> TestRes
         // Eleven minutes after their last key: the message waits and the task is flagged; a
         // second tick leaves it so.
         clock.shift(-2 * MINUTE);
+        let requests = || async {
+            Ok::<_, Error>(
+                app.deps
+                    .store
+                    .notices_by_prefix(Some(&project.id), "merge-stop:", app.now())
+                    .await?
+                    .into_iter()
+                    .map(|notice| notice.title)
+                    .collect::<Vec<_>>(),
+            )
+        };
         for _ in 0..2 {
             assert_eq!(app.tell_gate_repairs(&project).await?, 0);
             assert_eq!(
@@ -3010,6 +3021,20 @@ fn the_breakers_message_is_typed_once_its_person_cleared_their_text() -> TestRes
                 held_message_flag()
             );
         }
+        // Their text stays for the grace of ten ticks: they are asked, with that reason.
+        for _ in 3..yulius_app::notice_producers::GATE_GRACE_TICKS {
+            assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+            assert!(requests().await?.is_empty(), "within the grace");
+        }
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        assert_eq!(
+            requests().await?,
+            [format!(
+                "Task #{}'s merge turned the gate of `dev` red, and the task has its person's \
+                 unsent text in its prompt box",
+                task.number
+            )]
+        );
 
         // They clear it and send nothing; past the minute the tick types the message.
         app.terminal_input(&ctx, &attach, b"\x15", false).await?;
@@ -3030,12 +3055,10 @@ fn the_breakers_message_is_typed_once_its_person_cleared_their_text() -> TestRes
         assert_eq!(support::attention(&app, id.as_str()).await?, Value::Null);
         let shown = screen(&app, &id);
         assert!(!shown.contains("ECHO: half a thought"), "{shown}");
-        let asked = app
-            .deps
-            .store
-            .notices_by_prefix(Some(&project.id), "merge-stop:", app.now())
-            .await?;
-        assert!(asked.is_empty(), "nobody is asked: {asked:?}");
+        assert!(
+            requests().await?.is_empty(),
+            "told: the request for its person's text is gone"
+        );
         app.terminal_leave(&attach).await;
         stop(&app, &id).await
     })?;

@@ -90,7 +90,8 @@ impl App {
         }
         // The history first: a branch that is not red needs no look at the file.
         let red = self.integration_red(sandbox).await?;
-        // A red run to read and run again: the last one listed, the newest red verdict's.
+        // A red run to read and run again: the last one listed. That is the newest verdict the
+        // history's replay reached, or, while a range is narrowed, the last one it holds back.
         let Some(run) = red.last().map(|notice| notice.run_id.clone()) else {
             return Ok(None);
         };

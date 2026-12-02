@@ -3639,6 +3639,21 @@ fn the_task_that_turned_the_gate_red_is_told_at_once_although_it_finished() -> T
         assert_eq!(asked[0].2.as_ref(), Some(&caller.user), "its owner");
         assert_eq!(app.tell_gate_repairs(&project).await?, 0);
         assert_eq!(requests().await?, asked, "asked once");
+        // A red verdict that judged nothing of its (here a rerun of the same revision) is no
+        // news for it: it is not told again, and its person's request stays the one it was
+        // (review round 2 of slice 2).
+        let rerun = crate::support::staging::recorded_gate_as(
+            &app,
+            &project.id,
+            &sha,
+            RunState::Failed,
+            Some("---- delivery::gate stdout ----\nassertion failed\n"),
+            "ci-rerun-red".into(),
+        )
+        .await?;
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0, "not told again");
+        assert_eq!(requests().await?, asked, "the same request");
+        assert!(!screen(&app, &finished).contains("is still red"));
         for worker in &workers {
             assert!(!screen(&app, worker).contains("this repair"));
         }
@@ -3661,9 +3676,10 @@ fn the_task_that_turned_the_gate_red_is_told_at_once_although_it_finished() -> T
                 .unwrap_or_default()
         };
         assert!(
-            routes().contains(&format!("\"{breaker}\":{{\"key\":\"{sha}@"))
-                && routes().contains(&format!("\"landed\":\"{sha}\"")),
-            "kept for a restart: {}",
+            routes().contains(&format!(
+                "\"{breaker}\":{{\"key\":\"{sha}\",\"run\":\"{rerun}\",\"landed\":\"#9\"}}"
+            )),
+            "kept for a restart, with the run noted since: {}",
             routes()
         );
         // The repair merges. Until the gate judges the merged revision nobody is asked: the
@@ -3709,6 +3725,24 @@ fn the_task_that_turned_the_gate_red_is_told_at_once_although_it_finished() -> T
             assert_eq!(app.tell_gate_repairs(&project).await?, 0);
             assert!(requests().await?.is_empty(), "its repair is not judged yet");
         }
+        // A red verdict of the older revision comes first (its rerun): it did not judge the
+        // repair, so the task is not told that the gate is "still red".
+        crate::support::staging::recorded_gate_as(
+            &app,
+            &project.id,
+            &sha,
+            RunState::Failed,
+            Some("---- delivery::gate stdout ----\nassertion failed\n"),
+            "ci-older-red".into(),
+        )
+        .await?;
+        assert_eq!(
+            app.tell_gate_repairs(&project).await?,
+            0,
+            "not its repair's"
+        );
+        assert!(requests().await?.is_empty());
+        assert!(!screen(&app, &finished).contains("is still red"));
         // The gate judges the merged revision, and the test still fails: the task is told that
         // the gate is still red, with the new run, once.
         let again = crate::support::staging::recorded_gate(
@@ -3728,8 +3762,9 @@ fn the_task_that_turned_the_gate_red_is_told_at_once_although_it_finished() -> T
         .await?;
         assert!(screen(&app, &finished).contains(&again), "the new run");
         assert!(
-            routes().contains(&format!("@{again}\""))
-                && routes().contains(&format!("\"landed\":\"{repaired}\"")),
+            routes().contains(&format!(
+                "\"key\":\"{sha}\",\"run\":\"{again}\",\"landed\":\"#10\""
+            )),
             "{}",
             routes()
         );

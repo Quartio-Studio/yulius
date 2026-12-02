@@ -647,11 +647,12 @@ async fn number_of(f: &Fixture, id: &str) -> BoxResult<u32> {
         .number)
 }
 
-/// SPEC-688 GRR-003, AC-5 (review round 1 of slice 2: the states no test had): a breaker that
-/// only a person brings back (parked, archived) asks at once; one that may still take the
-/// message by itself (not started yet, waiting for a person) asks after the grace of ten ticks,
-/// each with its reason. A breaker whose owner is disabled asks the project's owner, and with
-/// that person disabled too the request goes to the project's people.
+/// SPEC-688 GRR-003, AC-5 (reviews of slice 2: the states no test had): a breaker that only a
+/// person brings back (parked, archived, deleted) asks at once; one that may still take the
+/// message by itself (not started yet, waiting for a person, paused, holding a typed prompt for
+/// a decision) asks after the grace of ten ticks, each with its reason. A breaker whose owner
+/// is disabled asks the project's owner, and with that person disabled too the request goes
+/// to the project's people.
 #[tokio::test]
 async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
     use yulius_app::ports::store::UserStore as _;
@@ -663,6 +664,36 @@ async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
     agent(&f, "archived").await?;
     support::seed_task(&f.h, "queued", "s1", "u-alice", TaskStatus::Queued, None).await?;
     agent(&f, "flagged").await?;
+    agent(&f, "paused").await?;
+    agent(&f, "held").await?;
+    f.h.app
+        .deps
+        .store
+        .set_person_pause(
+            &TaskId::parse("paused")?,
+            &alice,
+            &yulius_domain::ids::AttemptId::parse("a-paused")?,
+            f.h.app.now(),
+        )
+        .await?;
+    f.h.app
+        .deps
+        .store
+        .insert_hold(&yulius_app::intake::HoldRecord {
+            id: "scope-decision".into(),
+            task_id: TaskId::parse("held")?,
+            class: yulius_domain::intake::PromptClass::NewScope,
+            prompt: "Support another platform".into(),
+            prompt_sha256: "0".repeat(64),
+            percent: 91,
+            typed_by: Some(alice.clone()),
+            state: yulius_app::intake::hold_state::PENDING.into(),
+            created_at: f.h.app.now(),
+            resolved_by: None,
+            resolved_at: None,
+            new_task_id: None,
+        })
+        .await?;
     support::seed_task(&f.h, "bobs", "s1", "u-bob", TaskStatus::Closed, None).await?;
     support::seed_task(&f.h, "gone", "s1", "u-bob", TaskStatus::Closed, None).await?;
     f.h.store
@@ -674,7 +705,9 @@ async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
         .await?;
     // Each task's merge breaks one more test of the gate.
     let mut failing: Vec<String> = Vec::new();
-    for task in ["parked", "archived", "queued", "flagged", "bobs", "gone"] {
+    for task in [
+        "parked", "archived", "queued", "flagged", "paused", "held", "bobs", "gone",
+    ] {
         let revision = land(&f, task, task).await?;
         failing.push(format!("{task}::broke"));
         let names: Vec<&str> = failing.iter().map(String::as_str).collect();
@@ -696,6 +729,7 @@ async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
         number_of(&f, "flagged").await?,
         number_of(&f, "bobs").await?,
     );
+    let (paused, held) = (number_of(&f, "paused").await?, number_of(&f, "held").await?);
     let mut at_once = vec![
         (title(parked, "is parked"), Some(alice.clone())),
         (title(archived, "is archived"), Some(alice.clone())),
@@ -715,6 +749,11 @@ async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
     after_grace.push((title(queued, "is not running yet"), Some(alice.clone())));
     after_grace.push((
         title(flagged, "waits for a person itself"),
+        Some(alice.clone()),
+    ));
+    after_grace.push((title(paused, "is paused"), Some(alice.clone())));
+    after_grace.push((
+        title(held, "holds a typed prompt for a decision"),
         Some(alice.clone()),
     ));
     after_grace.sort();
@@ -743,6 +782,75 @@ async fn each_state_of_a_breaker_asks_its_person_at_its_time() -> TestResult {
         stop_requests(&g).await?,
         [(title(bobs, "has ended"), None)],
         "for the project's people"
+    );
+    Ok(())
+}
+
+/// SPEC-688 GRR-003 (review round 2 of slice 2): a told breaker whose repair merged is asked
+/// nothing about while a gate run of the branch is on its way, also when its task ended since
+/// (closed here; a finished task is parked after half an hour) and when the landed revision of
+/// its repair is not confirmed yet (its delivery says merged). With no gate run for ten ticks
+/// its person is asked to have the repair judged, not told that the task "has ended".
+#[tokio::test]
+async fn an_ended_breaker_whose_repair_merged_waits_for_its_verdict() -> TestResult {
+    use yulius_app::delivery::DeliveryRecord;
+    use yulius_domain::delivery::DeliveryStage;
+    let f = fixture(&staging_toml()).await?;
+    let repo = f.h.app.config.data_dir.join("sandboxes/s1/repo");
+    let sandbox = sandbox(&f).await?;
+    support::seed_task(&f.h, "closed", "s1", "u-alice", TaskStatus::Closed, None).await?;
+    let revision = land(&f, "closed", "closed").await?;
+    named_gate(&f, &revision, &["closed::broke"]).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    let closed = number_of(&f, "closed").await?;
+    let stop = stop_now(&f, &sandbox).await.ok_or("stopped")?;
+    // It was told while it ran. Since then its repair merged and its person closed it.
+    std::fs::write(
+        f.h.app.config.data_dir.join("gate-routes.json"),
+        json!({"s1": {"told": {closed.to_string(): {"key": stop.breaker_key(closed), "run": stop.run}}}})
+            .to_string(),
+    )?;
+    assert!(
+        f.h.app
+            .deps
+            .store
+            .transition_delivery(
+                &DeliveryStage::None,
+                &DeliveryRecord {
+                    task_id: TaskId::parse("closed")?,
+                    pr_number: Some(7),
+                    stage: DeliveryStage::MergedIntegration,
+                    updated_at: f.h.app.now(),
+                },
+            )
+            .await?
+    );
+    let repair = f.push("dev", &[("repair", Some("yes"))])?;
+    let judging = gate(&f, &repair, RunState::Running).await?;
+    crate::support::git(&repo, &["fetch", "-q", "origin"])?;
+    for _ in 0..12 {
+        assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+        assert!(
+            stop_requests(&f).await?.is_empty(),
+            "the gate judges its repair"
+        );
+    }
+    // The run is cancelled, and nothing judges the repair: asked after the grace, once.
+    finish(&f, &judging, RunState::Cancelled, &[]).await?;
+    for _ in 1..yulius_app::notice_producers::GATE_GRACE_TICKS {
+        assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+        assert!(stop_requests(&f).await?.is_empty(), "within the grace");
+    }
+    assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
+    assert_eq!(
+        stop_requests(&f).await?,
+        [(
+            format!(
+                "Task #{closed}'s merge turned the gate of `dev` red, and the task merged a \
+                 repair that no gate run has judged"
+            ),
+            Some(yulius_domain::ids::UserId::parse("u-alice")?)
+        )]
     );
     Ok(())
 }
@@ -916,7 +1024,8 @@ async fn two_breakers_are_routed_apart_and_a_leftover_request_is_swept() -> Test
     let routes = f.h.app.config.data_dir.join("gate-routes.json");
     std::fs::write(
         &routes,
-        json!({"s1": {"told": {first.to_string(): {"key": stop.breaker_key(first)}}}}).to_string(),
+        json!({"s1": {"told": {first.to_string(): {"key": stop.breaker_key(first), "run": stop.run}}}})
+            .to_string(),
     )?;
     assert_eq!(f.h.app.tell_gate_repairs(&sandbox).await?, 0);
     let title = |number: u32| {
