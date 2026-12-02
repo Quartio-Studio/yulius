@@ -409,14 +409,20 @@ quarantined test. The state is read at most every 15 s per project. While it is 
 - the repair is the breaker's or a person's, never another working task's (SPEC-688,
   `stop_routing.rs`). Each staging tick tells every task the stop attributes a failure to, in
   its running session, also when its own work is finished: its tests, the run, the armed pull
-  requests that wait, "repair it first, in a small pull request of its own". Told once per task
-  and failing revisions (`<data>/gate-routes.json`). A breaker that cannot act asks its person
-  with one keyed notice that waits for a decision (`merge-stop:task-N`): at once when it is
-  parked, ended or gone, after 10 ticks when it cannot take the message, and 2 ticks after its
-  turn ended with no pull request of the repair open. A failure no task is named for asks the
-  project's owner after 10 ticks (`merge-stop:unnamed`). The repair assignment among working
-  tasks and the per-test `gate:` notices stay where no stop is in force, and the stop's end
-  removes the routing's notices and forgets what was told;
+  requests that wait, "repair it first, in a small pull request of its own". Told once per
+  task, failing revisions and red verdict (`<data>/gate-routes.json`): a repair that did not
+  repair is told that the gate is still red. A breaker that cannot act asks its person with
+  one keyed notice that waits for a decision (`merge-stop:task-N`): at once when it is parked,
+  ended or gone; after 10 ticks when it cannot take the message; and, once told, when its turn
+  ended with nothing of the repair on its way (after 2 ticks, after 60 with background work
+  left running, after 10 for a merged repair that no gate run judges). A failure no task is
+  named for asks the project's owner after 10 ticks (`merge-stop:unnamed`), also while its
+  range is still narrowed. A gate run of the branch that is queued or running decides first:
+  its ticks do not count for a told breaker or an unnamed failure. A posted request stays
+  while its cause holds, also across a restart; a stop that cannot be read defers the tick.
+  The repair assignment among working tasks and the per-test `gate:` notices stay where no
+  stop is in force, and the stop's end removes the routing's notices and forgets what was
+  told;
 - a held merge asks nobody (SPEC-688). A merge is held when the stop does not let it through,
   its own run passed and its head does not conflict with the integration branch
   (`App::gate_holds`). The pull request watch reads that from the same stop

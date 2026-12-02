@@ -164,6 +164,8 @@ With a merge-first staging target (a dev-stage `[cd.<name>]` with `merge_first =
   work and also when your own work is finished: a small pull request of its own, delivered
   with `repairs_gate: true`. If the failure is not your change's, say so and end your turn:
   Yulius asks your person. While the queue is stopped, nobody else is assigned that repair.
+  Once your repair merged, ask for staging as after any merge: the gate judges the merged
+  revision, and Yulius tells you again, with the new run, if it is still red.
 - Production is promoted only from the revision staging verified.
 
 A merge deploys nothing by itself. CD (deployment) is its own mechanism, like CI: the project's `[cd.dev]`
