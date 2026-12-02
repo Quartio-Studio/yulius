@@ -16,6 +16,8 @@ Queue one new candidate suite at a time in branch order and reuse eligible branc
 
 Choose the lowest-numbered available running project task for the red branch. Eligibility excludes tasks waiting for a person, parked tasks, and completed merged deliveries. Retain the assignee while it stays eligible, including when additional failures appear. Persist the assignment and each worker’s receipt together with the failure details so an unchanged inherited test needs no new instruction. Identify the introducing merge separately for every test. When the owner leaves, assign its remaining work to the next eligible task. A held terminal or browser request excludes the worker from a new assignment. Peers hear the assignee’s name once its session received the instruction. When nobody is at work, CI and Status show the failures and offer people a rerun of the latest affected revision or a new task.
 
+While a red gate stops the merge queue (ADR-0482), no working task is chosen: the task whose merge brought the failure in is told, or a person is asked (SPEC-688). The choice above applies where no stop is in force.
+
 ## Alternatives
 
 Holding all candidates for a designated fixing task misses fixes from other tasks and new failures. Comparing job names alone assigns independent test failures in the same shard to the earlier owner.

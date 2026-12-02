@@ -13,6 +13,7 @@ use yulius_domain::spec_format::parse_yulius_toml_stop_on_red_gate;
 
 use crate::context::App;
 use crate::delivery::delivery_profile;
+use crate::error::AppResult;
 use crate::model::SandboxRecord;
 
 /// How long a project's stop is kept before it is read again (ms).
@@ -63,32 +64,49 @@ impl App {
         stop
     }
 
-    /// [`App::merge_stop`] read now, not from what was kept.
+    /// [`App::merge_stop`] read now, not from what was kept. A stop that cannot be read stops
+    /// nothing for the queue (the module's contract).
     pub(crate) async fn read_merge_stop(&self, sandbox: &SandboxRecord) -> Option<MergeStop> {
-        if sandbox.is_playground() {
-            return None;
+        match self.try_read_merge_stop(sandbox).await {
+            Ok(stop) => stop,
+            Err(err) => {
+                tracing::warn!(sandbox = %sandbox.slug, error = %err, "the merge queue's stop could not be read");
+                None
+            }
         }
+    }
+
+    /// The merge queue's stop in `sandbox`, read now, for a reader that must tell "no stop" from
+    /// "not known" (the stop's routing, which would otherwise forget what it told; SPEC-688).
+    ///
+    /// # Errors
+    /// The gate history or the project's file could not be read.
+    pub(crate) async fn try_read_merge_stop(
+        &self,
+        sandbox: &SandboxRecord,
+    ) -> AppResult<Option<MergeStop>> {
+        if sandbox.is_playground() {
+            return Ok(None);
+        }
+        // The history first: a branch that is not red needs no look at the file.
+        let red = self.integration_red(sandbox).await?;
+        // A red run to read and run again: the last one listed, the newest red verdict's.
+        let Some(run) = red.last().map(|notice| notice.run_id.clone()) else {
+            return Ok(None);
+        };
         let branch = delivery_profile(sandbox).integration_branch;
         let repo = self.sandbox_repo(&sandbox.id);
-        let text = self
+        let Some(text) = self
             .deps
             .git
             .show_file(&repo, &format!("origin/{branch}"), "yulius.toml")
-            .await
-            .ok()
-            .flatten()?;
-        if !parse_yulius_toml_stop_on_red_gate(&text).unwrap_or(false) {
-            return None;
-        }
-        let red = match self.integration_red(sandbox).await {
-            Ok(red) => red,
-            Err(err) => {
-                tracing::warn!(sandbox = %sandbox.slug, error = %err, "the merge queue's stop could not be read");
-                return None;
-            }
+            .await?
+        else {
+            return Ok(None);
         };
-        // A red run to read and run again: the last one listed.
-        let run = red.last()?.run_id.clone();
+        if !parse_yulius_toml_stop_on_red_gate(&text).unwrap_or(false) {
+            return Ok(None);
+        }
         let quarantined = self.quarantined_names(sandbox).await;
         let names: Vec<&str> = quarantined.iter().map(String::as_str).collect();
         let failures = red
@@ -99,7 +117,26 @@ impl App {
                 merge_task: notice.merge_task,
             })
             .collect();
-        MergeStop::of(failures, &names, &run)
+        Ok(MergeStop::of(failures, &names, &run))
+    }
+
+    /// Whether a gate run of `sandbox`'s integration branch is queued or running (a run of the
+    /// branch, or of one of its merged revisions for staging): a verdict is on its way, which
+    /// may end the stop, name its breaker or judge a repair (SPEC-688 GRR-003, GRR-004).
+    ///
+    /// # Errors
+    /// Store failures.
+    pub(crate) async fn gate_verdict_awaited(&self, sandbox: &SandboxRecord) -> AppResult<bool> {
+        use yulius_domain::ci::CiRef;
+        let branch = delivery_profile(sandbox).integration_branch;
+        Ok(self.deps.store.active_ci_runs().await?.iter().any(|run| {
+            run.sandbox_id == sandbox.id
+                && match &run.reference {
+                    CiRef::Branch(name) => *name == branch,
+                    CiRef::Candidate(_) => true,
+                    _ => false,
+                }
+        }))
     }
 
     /// Whether the own run of pull request `pr` at `head` passed, or the project requires no
@@ -132,8 +169,19 @@ impl App {
         merge: &crate::agent_wait::ArmedMerge,
         stop: &MergeStop,
     ) -> bool {
+        self.armed_head_passed(sandbox, pr, &merge.head).await
+            && self.gate_holds_passed(sandbox, task, merge, stop).await
+    }
+
+    /// [`Self::gate_holds`] for a merge whose own run the caller already read as passed.
+    pub(crate) async fn gate_holds_passed(
+        &self,
+        sandbox: &SandboxRecord,
+        task: &crate::model::TaskRecord,
+        merge: &crate::agent_wait::ArmedMerge,
+        stop: &MergeStop,
+    ) -> bool {
         !stop.lets_through(task.number, merge.repair)
-            && self.armed_head_passed(sandbox, pr, &merge.head).await
             && self.local_conflict(task, sandbox, &merge.head).await != Some(true)
     }
 

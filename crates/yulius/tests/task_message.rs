@@ -2972,6 +2972,77 @@ fn a_flag_of_a_held_message_does_not_stop_the_pull_request_watch() -> TestResult
     Ok(())
 }
 
+/// SPEC-688 GRR-001 (review round 1 of slice 2): text a person left in the prompt box of the
+/// task whose merge turned the gate red holds the repair message, and eleven minutes later the
+/// task is flagged for it. That flag is Yulius's own, no wait of the task's: the person clears
+/// their text and sends nothing, and past the minute the next tick types the message. The
+/// routing used to read its own flag as "waits for a person itself", so the message was never
+/// typed and the person was asked with that reason.
+#[test]
+fn the_breakers_message_is_typed_once_its_person_cleared_their_text() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let (app, clock, id, caller) = idle_full_screen(&data, 13 * MINUTE).await?;
+        let task = app.deps.store.task(&id).await?.ok_or("task")?;
+        let project = app
+            .deps
+            .store
+            .sandbox(&task.sandbox_id)
+            .await?
+            .ok_or("project")?;
+        crate::support::staging::breaks_the_gate(&app, &data, &project.id, &id, 9).await?;
+        let (ctx, attach) = full_screen_terminal(&app, &caller, &id).await?;
+        app.terminal_input(&ctx, &attach, b"half a thought", false)
+            .await?;
+        eventually("the draft in the box", Duration::from_secs(30), || async {
+            screen(&app, &id).contains("❯ half a thought")
+        })
+        .await?;
+
+        // Eleven minutes after their last key: the message waits and the task is flagged; a
+        // second tick leaves it so.
+        clock.shift(-2 * MINUTE);
+        for _ in 0..2 {
+            assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+            assert_eq!(
+                support::attention(&app, id.as_str()).await?,
+                held_message_flag()
+            );
+        }
+
+        // They clear it and send nothing; past the minute the tick types the message.
+        app.terminal_input(&ctx, &attach, b"\x15", false).await?;
+        eventually("the cleared box", Duration::from_secs(30), || async {
+            fixture_box_empty(&app, &id)
+        })
+        .await?;
+        clock.shift(-MINUTE + 1_000);
+        assert_eq!(
+            app.tell_gate_repairs(&project).await?,
+            1,
+            "the message was not typed into the task Yulius flagged itself"
+        );
+        eventually("the message read", Duration::from_secs(30), || async {
+            screen(&app, &id).contains("Repair it first")
+        })
+        .await?;
+        assert_eq!(support::attention(&app, id.as_str()).await?, Value::Null);
+        let shown = screen(&app, &id);
+        assert!(!shown.contains("ECHO: half a thought"), "{shown}");
+        let asked = app
+            .deps
+            .store
+            .notices_by_prefix(Some(&project.id), "merge-stop:", app.now())
+            .await?;
+        assert!(asked.is_empty(), "nobody is asked: {asked:?}");
+        app.terminal_leave(&attach).await;
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
 /// SPEC-480 AC7 (DRF-006; review round 1): the wake after an outage is given up ten minutes
 /// after the start, so at its last pass a wake that a person's draft holds tells them, however
 /// young their keystroke is: here two minutes, at which an earlier pass says nothing. The task
