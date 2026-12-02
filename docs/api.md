@@ -567,11 +567,15 @@ supertask #7, which runs alone in this project. #7 is working. It starts when #7
 stopped or closed." A queued supertask says the same of the working tasks and earlier supertasks
 it waits for ("Supertask: it starts once #3 and #5 are done, parked, stopped or closed, then runs
 alone. #3 is working; #5 waits for its person, @login."). A holder's state is one of: is working
-(a turn runs, or its ended turn left a background shell, a `yulius wait` or news its agent is
-still to be told), is starting, is being stopped, is moving to another subscription, waits for a
-subscription with capacity, needs its person (it asks in its terminal), waits for its person (its
-turn ended), is paused by a person (in a turn), waits for a free session, itself waits for other
-tasks. Up to four holders are spelled out; past that the first three and a count. People are
+(a turn runs, or its ended turn left a background shell, a `yulius wait`, an armed merge, a
+staging outcome or pull request news its agent is still to be told), is starting, is being
+stopped, is moving to another subscription, waits for a subscription with capacity, needs its
+person (it asks in its terminal), waits for its person (its turn ended), is paused by a person
+(in a turn), itself waits for other tasks (a queued supertask). A queued supertask that nothing
+holds is said to wait for what its own reason names: waits for the Yulius update to finish,
+waits for a free session, waits for a start of the queue that has not returned for over 5 min,
+or is next to start. Up to four holders are spelled out; past that the first three and a
+count. People are
 named by login, tasks by number, and no title or request is in it. The rule that makes a task
 wait is SPEC-071's, unchanged. The queue starts its tasks one after the other: while one of its
 starts has not returned for five minutes, a queued task that nothing else holds (a session free,

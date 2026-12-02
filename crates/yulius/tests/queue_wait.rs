@@ -619,6 +619,139 @@ async fn a_start_that_does_not_return_is_what_the_queued_tasks_wait_for() -> Tes
     Ok(())
 }
 
+/// QWT-006 (review round 4): a page may draw the slow start's line with any publish, before a
+/// call for a pass tells the pages. When the start then returns, the pages are told what is next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_slow_start_that_nobody_told_of_is_told_when_it_returns() -> TestResult {
+    let (h, alice, _carol) = world().await?;
+    let first = seed_task(&h, "t-first", "s1", "u-alice", TaskStatus::Queued, None).await?;
+    let (reached, go_on) = hold_point(Point::StartPreflightFinished, first.id.as_str());
+    h.app.drain_queue().await;
+    point_reached(reached).await?;
+    let behind = seed_task(&h, "t-behind", "s1", "u-alice", TaskStatus::Queued, None).await?;
+    later(&h, 5 * MINUTE);
+    // A read of the task says the line, as a page drawn by some other publish would; no call
+    // for a pass came since the five minutes passed.
+    assert_eq!(
+        reason(&h, &alice, &behind).await?,
+        slow_start_reason(SlowStart::Of(first.number)).as_str()
+    );
+    let mut events = h.app.events.subscribe();
+    go_on.send(())?;
+    pages_told(&mut events, &[(&behind, "Starting: a session is free")]).await?;
+    Ok(())
+}
+
+/// A queued supertask of carol that nothing holds, and a task of alice queued after it, both as
+/// the store keeps them (no pass of the queue has offered them a session).
+async fn supertask_and_held(h: &Harness) -> Result<(TaskRecord, TaskRecord), Error> {
+    seed_task(h, "t-sup", "s1", "u-carol", TaskStatus::Queued, None).await?;
+    h.store
+        .execute_for_tests("UPDATE tasks SET supertask = 1 WHERE id = 't-sup'")
+        .await?;
+    let s = h
+        .store
+        .task(&TaskId::parse("t-sup")?)
+        .await?
+        .ok_or("task")?;
+    let held = seed_task(h, "t-held", "s1", "u-alice", TaskStatus::Queued, None).await?;
+    Ok((s, held))
+}
+
+/// The sentence of a task held by supertask `n`, which is `doing` this.
+fn held_after(n: u32, doing: &str) -> Value {
+    json!(format!(
+        "Queued after supertask #{n}, which runs alone in this project. #{n} {doing}. It starts \
+         when #{n} is done, parked, stopped or closed."
+    ))
+}
+
+/// QWT-002 (review round 4): a queued supertask that nothing holds is said to wait for what its
+/// own reason names. With a session free it is next to start; while its start does not return,
+/// the task it holds says that, and not that it waits for a session it could have.
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_held_task_says_what_its_queued_supertask_waits_for() -> TestResult {
+    let (h, alice, _carol) = world().await?;
+    let (s, held) = supertask_and_held(&h).await?;
+    assert_eq!(reason(&h, &alice, &s).await?, "Starting: a session is free");
+    assert_eq!(
+        reason(&h, &alice, &held).await?,
+        held_after(s.number, "is next to start")
+    );
+    // The queue's pass begins the supertask's start, which does not return.
+    let (reached, go_on) = hold_point(Point::StartPreflightFinished, s.id.as_str());
+    h.app.drain_queue().await;
+    point_reached(reached).await?;
+    later(&h, 5 * MINUTE);
+    assert_eq!(
+        reason(&h, &alice, &s).await?,
+        slow_start_reason(SlowStart::Own).as_str()
+    );
+    assert_eq!(
+        reason(&h, &alice, &held).await?,
+        held_after(
+            s.number,
+            "waits for a start of the queue that has not returned for over 5 min"
+        )
+    );
+    go_on.send(())?;
+    Ok(())
+}
+
+/// QWT-002 (review round 4): at the session limit that supertask waits for a free session, and
+/// while an update holds every start for the update, which comes first as in its own reason.
+#[tokio::test]
+async fn a_held_task_names_the_session_or_the_update_its_supertask_waits_for() -> TestResult {
+    use yulius_app::ports::store_ext::UpdateStore;
+    use yulius_app::updates::UpdateRunRecord;
+    use yulius_domain::time::Timestamp;
+    use yulius_domain::update::RunState;
+
+    let (h, alice, _carol) = people(harness_configured(|c| c.max_live_sessions = 1)?).await?;
+    add_sandbox(&h, "s2", "shop", 20100).await?;
+    // The one session is taken by a task of another project, which holds no supertask here.
+    let busy = seed_task(&h, "t-busy", "s2", "u-alice", TaskStatus::Running, None).await?;
+    seed_live_attempt(&h, "t-busy", "tok-t-busy").await?;
+    h.store
+        .set_activity(&busy.id, Some(Activity::Working), h.app.now())
+        .await?;
+    let (s, held) = supertask_and_held(&h).await?;
+    assert_eq!(
+        reason(&h, &alice, &s).await?,
+        "Waiting for a free session: 1 of 1 in use"
+    );
+    assert_eq!(
+        reason(&h, &alice, &held).await?,
+        held_after(s.number, "waits for a free session")
+    );
+    let now = Timestamp(1);
+    h.store
+        .insert_update_run(&UpdateRunRecord {
+            id: "update-1".into(),
+            target_commit: "b".repeat(40),
+            from_commit: None,
+            summary: "next".into(),
+            state: RunState::Draining,
+            outcome: None,
+            error: None,
+            requested_by: "admin".into(),
+            created_at: now,
+            state_since: now,
+            finished_at: None,
+        })
+        .await?;
+    h.app.restore_update_hold().await;
+    assert_eq!(
+        reason(&h, &alice, &s).await?,
+        "Waiting for the Yulius update to finish"
+    );
+    assert_eq!(
+        reason(&h, &alice, &held).await?,
+        held_after(s.number, "waits for the Yulius update to finish")
+    );
+    Ok(())
+}
+
 /// QWT-006: a wait with a cause keeps its own reason while a start of the queue does not
 /// return: a supertask's hold and the session limit each say what they said before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

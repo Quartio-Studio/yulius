@@ -10,12 +10,13 @@
 //! Contract:
 //! - owner: the queue's pass, which notes each start before it begins it and forgets it when it
 //!   returned (a pass that died leaves its note: the queue stands until a restart, and says so);
-//! - read by every queued task's summary (`App::queue_reason_of`), after a supertask's hold, an
-//!   update and the session limit, which have their own reasons;
+//! - read by every queued task's summary (`App::queue_reason_of`) and by what a task held by a
+//!   queued supertask says of it (`App::unheld`), after a hold, an update and the session limit;
 //! - the queued tasks' pages are told when that changes: once when a start became slow, by the
 //!   next call for a pass (`App::drain_queue`, every minute), and once when none is slow any
-//!   more, by the pass. One telling at a time, each decided when its turn comes, so the last
-//!   one told is the last one decided;
+//!   more, by the pass. A slow start that returned counts as said, told or not: any publish may
+//!   have drawn its line on a page. One telling at a time, each decided when its turn comes, so
+//!   the last one told is the last one decided;
 //! - bounded by the passes that run (one).
 
 use std::collections::HashMap;
@@ -73,11 +74,17 @@ pub fn slow_start_reason(slow: SlowStart) -> String {
     )
 }
 
+/// What a task held by a queued supertask says of it while that supertask, which nothing holds,
+/// waits for such a start: "#7 waits for …" (QWT-002).
+pub(crate) const SLOW_START_HELD: &str =
+    "waits for a start of the queue that has not returned for over 5 min";
+
 /// The starts the queue's passes are in, and what the queued tasks' pages were told of them.
 #[derive(Default)]
 pub(crate) struct QueueStarts {
     starts: Mutex<HashMap<TaskId, InFlight>>,
-    /// Whether the pages were last told that a start is slow.
+    /// Whether the pages may say that a start is slow: they were last told so, or a slow start
+    /// returned since the last telling.
     said_slow: AtomicBool,
     /// Held while the pages are told.
     telling: tokio::sync::Mutex<()>,
@@ -106,9 +113,17 @@ impl QueueStarts {
         );
     }
 
-    /// The start of `task` returned.
-    pub(crate) fn end(&self, task: &TaskId) {
-        self.starts().remove(task);
+    /// The start of `task` returned at `now`. A slow one may be on a page that any publish drew
+    /// since, whether a telling said so or not: it counts as said, so the next telling says
+    /// what is next.
+    pub(crate) fn end(&self, task: &TaskId, now: i64) {
+        if self
+            .starts()
+            .remove(task)
+            .is_some_and(|start| start.slow(now))
+        {
+            self.said_slow.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Whether what the pages were last told differs from what is so at `now`: a start became
@@ -198,7 +213,7 @@ mod tests {
         // A clock that went back is no five minutes.
         assert_eq!(starts.not_started(&behind, &one, -1), None);
         // It returned: nobody waits for it, and a start begun again counts from then.
-        starts.end(&first);
+        starts.end(&first, 301_000);
         assert_eq!(starts.not_started(&behind, &one, i64::MAX), None);
         starts.begin(&first, &one, 7, 400_000);
         assert_eq!(starts.not_started(&first, &one, 699_999), None);
@@ -224,7 +239,7 @@ mod tests {
             "told once"
         );
         // It returned: the pages are told once more.
-        starts.end(&first);
+        starts.end(&first, 360_000);
         assert!(starts.untold(360_000));
         assert!(starts.tell(360_000));
         assert!(
@@ -233,10 +248,24 @@ mod tests {
         );
         // A start that returned in time is told to nobody; the next slow one is told afresh.
         starts.begin(&first, &one, 7, 400_000);
-        starts.end(&first);
-        assert!(!starts.tell(i64::MAX));
+        starts.end(&first, 699_999);
+        assert!(!starts.untold(i64::MAX) && !starts.tell(i64::MAX));
         starts.begin(&first, &one, 7, 400_000);
         assert!(starts.tell(700_000));
+    }
+
+    /// QWT-006 (review round 4): a slow start that no telling spoke of may still be on a page
+    /// some other publish drew. When it returns, the pages are told what is next, once.
+    #[test]
+    fn a_slow_start_that_returns_untold_is_still_told_of() {
+        let starts = QueueStarts::default();
+        let (one, first) = (sandbox("s-one"), id("t-first"));
+        starts.begin(&first, &one, 7, 0);
+        assert!(starts.untold(300_000), "slow, and nobody told");
+        starts.end(&first, 300_000);
+        assert!(starts.untold(300_000));
+        assert!(starts.tell(300_000), "the pages say what is next");
+        assert!(!starts.untold(300_000) && !starts.tell(300_000), "once");
     }
 
     /// QWT-006: when two starts are slow, a task waits for the older one, and for its own first.

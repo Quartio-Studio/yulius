@@ -1,6 +1,6 @@
 ---
 yulius-task: 568ba34e-7773-4cd8-b787-9dfb3b627ede
-status: in-progress
+status: done
 ---
 
 # SPEC-689 A queued task says why it waits and what clears it
@@ -68,10 +68,12 @@ hand, notices to administrators.
   request news its agent is still to be told), is starting, is being stopped, is moving to
   another subscription, waits for a subscription with capacity, needs its person (it asks in its
   terminal), waits for its person (its turn ended; both with the owner's login), is paused by a
-  person, waits for a free session, or itself waits for other tasks (a queued supertask). At
-  most four holders are spelled out; past that the first three and a count. No title, prompt or
-  other text of a task is in it. A queue pass publishes a held task when its sentence changed,
-  so its page follows what its holder does.
+  person, or itself waits for other tasks (a queued supertask). A queued supertask that nothing
+  holds is said to wait for what its own reason names (QWT-001, QWT-006): the Yulius update, a
+  free session, a start of the queue that has not returned for over 5 min; else it "is next to
+  start". At most four holders are spelled out; past that the first three and a count. No
+  title, prompt or other text of a task is in it. A queue pass publishes a held task when its
+  sentence changed, so its page follows what its holder does.
 - **QWT-003 The tools say the same.** `tasks_list` and `task_get` of a task's agent, the
   Superagent and the remote MCP carry for a queued task `queue_reason`, `held_by` (the numbers,
   when held) and, in `task_get`, `waits_for` with that sentence; every task's brief says
@@ -95,8 +97,9 @@ hand, notices to administrators.
   it waits for." Owner: the queue's pass, which notes a start before it begins it and forgets
   it when it returned. The queued tasks' pages are told when that changes: once when a start
   became slow, by the next call for a pass (the tick, every minute), and once when none is slow
-  any more, by the pass. One telling at a time, each decided when its turn comes, so a page
-  ends with what was decided last. Bounded by the passes that run (one).
+  any more, by the pass. A slow start that returned counts as said, told or not: any publish
+  may have drawn its line on a page. One telling at a time, each decided when its turn comes,
+  so a page ends with what was decided last. Bounded by the passes that run (one).
 - **QWT-007 Documents.** ADR-0054, the product summary, the architecture document, the API
   reference and `docs/changes.md` say what is built.
 
@@ -108,7 +111,7 @@ hand, notices to administrators.
 - [x] The task page and the list show the server's reason for a held task
 - [x] The supertask's rule stays as it was: the change to what it waits for is taken out again
 - [x] A queued task that nothing holds says what kept it from starting
-- [ ] Documents and the independent review of what remains, answered
+- [x] Documents and the independent review of what remains, answered
 
 ## Acceptance criteria
 
@@ -128,10 +131,17 @@ hand, notices to administrators.
 - **AC-4 (QWT-006)** A queued task whose start is held before its launch says "Starting" for
   five minutes of the test clock, then that its own start has not returned; a task of its
   project behind it names it by number, a task of another project learns no number. The next
-  call for a pass tells their pages once; when the start returns they are told again. A hold,
-  the session limit and an update keep their own reasons meanwhile.
+  call for a pass tells their pages once; when the start returns they are told again, also when
+  no call for a pass had told them. A hold, the session limit and an update keep their own
+  reasons meanwhile.
 - **AC-5 (QWT-004, mock UI)** A held task's bar, row and blank terminal show the server's
   sentence; a queued task's strip shows a slow start's sentence.
+- **AC-6 (QWT-002, review round 4)** A task held by a queued supertask that nothing holds says
+  what that supertask waits for: it "is next to start" with a session free, "waits for a free
+  session" at the limit, "waits for the Yulius update to finish" during an update (also at the
+  limit), and "waits for a start of the queue that has not returned for over 5 min" while its
+  start hangs. In memory and in the mock. When an update's hold goes on or off, the queued
+  tasks' pages are told what they wait for now (review round 5).
 - `scripts/dev quick`, `scripts/dev lint`, the documentation build, the touched test binaries
   in full and the e2e suite pass.
 
@@ -190,6 +200,30 @@ hand, notices to administrators.
   more, after each start that returned. What the pages were last told is kept, the tellings
   take turns, and each decides when its turn comes: two that cross cannot leave a page with the
   older line (the first form told on the edge, from both sides, and could).
+- **A queued supertask that nothing holds says what its own reason says** (review round 4).
+  The tasks it holds said "waits for a free session" of it always: also while an update held
+  every start, and while its own start hung with sessions free. One decision (`Unheld` in
+  `parking.rs`) now gives a task's own reason and the words of the tasks it holds, in the same
+  order: the update, the session limit, a start that has not returned, else "is next to start".
+  Alternative: neutral words for all four ("is next to start"), which would hide what the
+  supertask waits for where Yulius knows it.
+- **A slow start that returned counts as said** (review round 4). A page can draw the slow
+  start's line with any publish between the five minutes and the next call for a pass. Told
+  only on a change of "a start is slow", that page kept the line when the start returned before
+  such a call (at most a minute's window). The pass now tells the pages whenever a slow start
+  returned.
+- **An update's hold is told to the queued tasks' pages** (review round 5). No pass runs while
+  an update holds the starts, and the hold's switch told only the live tasks' pages (SPEC-191
+  PAU-002). A queued task's page so kept "Starting: a session is free" for the hold's time, and
+  a task held by a queued supertask its earlier words; after a cancelled update at the session
+  limit the update's line stayed. That was so for a queued task's own reason before this
+  change; the new words made it one more case. The switch publishes the queued tasks as well.
+- **No memo for what a queued supertask waits for** (review round 5). A task such a supertask
+  holds reads the session count once for it, in a list and in the queue's pass: local reads,
+  bounded by queued tasks times live sessions, of the order of reading what each running
+  holder is doing (QWT-002). In a list every queued task read that count for its own reason
+  before this change, and a held task no longer does. A memo would keep four more states in
+  step with the reason for the time of one read: not worth it without a measurement.
 - **A pass that died is not repaired here.** Its note stays, so the queued tasks say that the
   queue stands until a restart, which is true: a probe test with a start that panics left two
   tasks queued over three more calls for a pass. That is so on `dev` too; making the runner
@@ -238,3 +272,50 @@ After the rescope of 2026-12-02, at the head merged with `dev` (`73ef11409`).
   passed 15 of 15 alone (a race of a brokered run's own executor): filed as #1871.
 - Not run here: `scripts/dev ci` as a whole (Yulius CI's) and the Vidoc scan (turned off for
   this project: disabled, not passed). Not testable from here: the tasks of the other project.
+- **Delivered**: pull request #1869, merged into `dev` at `c06f94c6b` from head `92a2e0749`,
+  whose own Yulius CI run passed.
+
+Second delivery: the answers to review round 4, on `dev` at `c06f94c6b`.
+
+- **Review round 4** (independent, fresh session) approved head `92a2e0749`: "I found no
+  blocker and no major. One minor and two nits are below." All three are in this change's own
+  code and are answered here, test-first:
+  - minor, `supertask.rs`: "A holder that is a queued supertask with nothing holding it always
+    reads "#N waits for a free session"." Red: `queue_wait::
+    a_held_task_says_what_its_queued_supertask_waits_for` and `queue_wait::
+    a_held_task_names_the_session_or_the_update_its_supertask_waits_for` failed with "#1 waits
+    for a free session" where "#1 is next to start" and "#1 waits for the Yulius update to
+    finish" were expected. Green with `Unheld` (the Decision above); AC-6.
+  - nit, `queue_starts.rs`: "If the start then returns before any `drain_queue` call,
+    `said_slow` is still false and the pass does not tell that page again." Red: `queue_wait::
+    a_slow_start_that_nobody_told_of_is_told_when_it_returns` waited 20 s for the page and
+    failed. Green: a slow start that returned counts as said.
+  - nit, `docs/api.md`: "The list of what counts as "is working" leaves out the armed merge
+    and the staging outcome." Both are named now, with the new words of a queued supertask.
+- **Green**: `scripts/cargo nextest run -p yulius -p yulius-app --no-fail-fast` → 4388 passed,
+  26 skipped. `queue_wait::` has 14 tests. The seven tests that hold a start at a probe point
+  or read a held task's sentence: 40 of 40 under `--stress-count 40`.
+- **Mutation checks by hand** on the changed and new code, each restored
+  (`target/evidence-673/mutants-round4.py`): 14 of 14 killed (the order of the update, the
+  limit and the slow start; each of the four words of a queued supertask; its own holders
+  first; a start's end forgotten, told and counted as said only when slow). In the mock: 5 of 5.
+- **Web**: the whole e2e suite → 104 files passed, 1 skipped; 1391 tests passed, 1 skipped.
+  `supertask.e2e.ts` reads the four words on the held task's bar.
+- `scripts/dev quick`, `scripts/dev lint` and the documentation build passed.
+- **The rule (AC-2)** is untouched by this delivery too: `holders`, `waits_or_runs` and
+  `supertask_holders_among` have no diff against `dev`.
+- **Review round 5** (independent, fresh session) approved head `8421dacf3`: "no blocker, no
+  major, no minor; two nits in own code." Both are answered after it, in nine product lines
+  (an approval carries across twenty), on a clean merge of `dev` (`1b1b7d041`):
+  - "the new words "#S waits for the Yulius update to finish" reach a held task's page only
+    through some other publish." Red: `self_update::
+    an_update_s_hold_is_told_to_the_queued_tasks_pages` got no event for the queued supertask
+    when the hold went on. Green: the hold's switch publishes the queued tasks too; the test
+    also holds what the pages hear when the update is cancelled.
+  - "`unheld(holder)` runs `sessions_in_use` once per task the queued supertask holds": kept,
+    for the reason in the Decision above. "`queue_starts.rs:13` names `queue_reason_of` as the
+    only reader of `not_started`": the line names both readers now.
+- **Green after it**: `scripts/cargo nextest run -p yulius -p yulius-app --no-fail-fast` → 4394
+  passed, 26 skipped (with `dev`'s own new tests); `scripts/dev quick`, `scripts/dev lint` and
+  the documentation build passed. No web file changed after the e2e run above.
+- The Vidoc scan is turned off for this project: disabled, not passed.

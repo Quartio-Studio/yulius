@@ -645,7 +645,15 @@ function mockHoldReason(db, task) {
     if (t.status === 'stopping') return `#${n} is being stopped`;
     if (t.status === 'switching') return `#${n} is moving to another subscription`;
     if (t.status === 'waiting_capacity') return `#${n} waits for a subscription with capacity`;
-    if (t.status === 'queued') return (t.heldBy || []).length ? `#${n} itself waits for ${mockNumbers(t.heldBy)}` : `#${n} waits for a free session`;
+    if (t.status === 'queued' && (t.heldBy || []).length) return `#${n} itself waits for ${mockNumbers(t.heldBy)}`;
+    // A queued supertask that nothing holds: what its own reason says (the server's `Unheld`).
+    if (t.status === 'queued') {
+      const own = t.queue_reason || '';
+      if (own.startsWith('Waiting for the Yulius update')) return `#${n} waits for the Yulius update to finish`;
+      if (own.startsWith('Waiting for a free session')) return `#${n} waits for a free session`;
+      if (own.startsWith('A session is free, but')) return `#${n} waits for a start of the queue that has not returned for over 5 min`;
+      return `#${n} is next to start`;
+    }
     const who = (t.owner || t.created_by).login;
     if (mockTurnEnded(t)) return `#${n} waits for its person, @${who}`;
     if (t.pause && t.pause.by === 'person') return `#${n} is paused by a person`;
