@@ -99,13 +99,15 @@ async fn type_within(
     };
     let (typed, cut) = match tokio::time::timeout(budget, typing).await {
         Ok(typed) => (typed, false),
-        Err(_) => (
-            Err(AppError::Upstream(format!(
-                "it took no input for {} seconds",
-                budget.as_secs()
-            ))),
-            writing,
-        ),
+        Err(_) => {
+            let secs = budget.as_secs();
+            let said = if pasted {
+                format!("its Enter did not go in within {secs} seconds")
+            } else {
+                format!("it took no input for {secs} seconds")
+            };
+            (Err(AppError::Upstream(said)), writing)
+        }
     };
     let ended = match typed {
         Ok(()) => Typed::Sent,
@@ -1099,14 +1101,23 @@ mod tests {
         assert_eq!(lasted, budget);
 
         // The Enter never ends: cut, and the paste is in.
+        let enter_missing = "its Enter did not go in within 5 seconds";
         let (ended, cut, took, _) = typed(at_once, None).await;
-        assert!(matches!(ended, Typed::Pasted(_)) && cut, "{ended:?}");
+        assert!(
+            matches!(&ended, Typed::Pasted(err) if err.to_string() == enter_missing),
+            "{ended:?}"
+        );
+        assert!(cut);
         assert_eq!(took, vec![paste.clone()]);
 
         // A paste that took nearly all of it: the budget ends in the pause, which cuts nothing.
         let slow = budget.checked_sub(Duration::from_millis(100));
         let (ended, cut, took, lasted) = typed(slow, at_once).await;
-        assert!(matches!(ended, Typed::Pasted(_)) && !cut, "{ended:?}");
+        assert!(
+            matches!(&ended, Typed::Pasted(err) if err.to_string() == enter_missing),
+            "{ended:?}"
+        );
+        assert!(!cut);
         assert_eq!(took, vec![paste]);
         assert_eq!(lasted, budget);
 

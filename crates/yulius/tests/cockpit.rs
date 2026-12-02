@@ -9072,72 +9072,70 @@ async fn a_terminal_that_takes_no_input_does_not_stop_the_watch() -> TestResult 
 }
 
 /// SPEC-688 SCF-005 (second review of slice 3): a terminal that Yulius let go of is not a lost
-/// connection. A shell connects anew three times in its life for those, and a terminal that
-/// takes no input while a check is due is let go of at every try: the fourth used to end the
-/// Superagent. After four, a connection that is lost still finds its reconnect. Until the
-/// terminal is connected again, a key is answered that it is reconnecting, not that the shell
-/// has ended.
+/// connection. A shell connects anew three times in its life for those and ends at the
+/// fourth. A let-go buys one reconnect of its own and no more: after it three lost
+/// connections still find theirs, and the fourth ends the shell. Until the terminal is
+/// connected again, a key or a resize is answered that it is reconnecting, not that the
+/// shell has ended.
 #[tokio::test]
 async fn a_terminal_let_go_of_spends_none_of_the_shells_reconnects() -> TestResult {
     use std::sync::atomic::Ordering;
     let f = fixture().await?;
-    let (id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
-    f.gate.stall_input(true);
-    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
-    for round in 1..=4_u32 {
-        let connected = f.gate.attaches();
-        if round == 4 {
-            // The reconnect of this round is held, to type into the terminal meanwhile.
-            f.gate.arm();
-            tokio::time::timeout(WAIT, f.gate.reached())
-                .await
-                .map_err(|_| "the shell did not connect anew after the fourth try")?;
-            socket
-                .send(Message::text(
-                    json!({"type": "input", "data": "\r"}).to_string(),
-                ))
-                .await?;
-            let refused = read_message(&mut socket, "error").await?;
-            assert_eq!(
-                refused["message"], "the shell's terminal is reconnecting: try again in a moment",
-                "{refused}"
-            );
-            f.gate.release();
-        }
-        // The try stalled and was given up after five seconds; the shell connects anew.
-        eventually("the shell to connect anew", WAIT, || {
-            ready(f.gate.attaches() > connected)
-        })
-        .await?;
-        let live: Vec<String> =
-            f.h.app
-                .sandbox_shells(&sid())
-                .iter()
-                .map(|s| s.id().to_owned())
-                .collect();
-        assert_eq!(live, vec![id.clone()], "after {round} tries");
-        if round < 4 {
-            f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
-        }
-    }
-    assert!(shown_check(&f, &token).await?["last_run_at"].is_null());
-    // The reconnects of its life are all still there for a connection that is lost.
+    let (id, _token, mut socket, _screen) = superagent_with_a_check(&f).await?;
+    let live = |f: &Fixture| -> Vec<String> {
+        f.h.app
+            .sandbox_shells(&sid())
+            .iter()
+            .map(|s| s.id().to_owned())
+            .collect()
+    };
+    // The check's paste stalls and is given up after five seconds: its terminal is let go
+    // of. The reconnect is held, to type into the terminal meanwhile.
     let connected = f.gate.attaches();
+    f.gate.stall_input(true);
+    f.gate.arm();
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    tokio::time::timeout(WAIT, f.gate.reached())
+        .await
+        .map_err(|_| "the shell did not connect anew after the let-go")?;
+    for frame in [
+        json!({"type": "input", "data": "\r"}),
+        json!({"type": "resize", "cols": 91, "rows": 31}),
+    ] {
+        socket.send(Message::text(frame.to_string())).await?;
+        let refused = read_message(&mut socket, "error").await?;
+        assert_eq!(
+            refused["message"], "the shell's terminal is reconnecting: try again in a moment",
+            "{frame}: {refused}"
+        );
+    }
+    f.gate.release();
+    eventually("the shell to connect anew", WAIT, || {
+        ready(f.gate.attaches() > connected)
+    })
+    .await?;
+    f.gate.stall_input(false);
+
+    // The let-go spent none of the three: as many lost connections find their reconnect.
+    for lost in 1..=3_u32 {
+        let connected = f.gate.attaches();
+        f.gate.lose_connection();
+        eventually(
+            "the shell to connect anew after a lost connection",
+            WAIT,
+            || ready(f.gate.attaches() > connected),
+        )
+        .await?;
+        assert_eq!(live(&f), vec![id.clone()], "after {lost} lost connections");
+    }
+    // And it bought one reconnect only: the fourth lost connection ends the shell.
     f.gate.lose_connection();
     eventually(
-        "the shell to connect anew after a lost connection",
+        "the shell to end at the fourth lost connection",
         WAIT,
-        || ready(f.gate.attaches() > connected),
+        || ready(live(&f).is_empty()),
     )
     .await?;
-    assert_eq!(f.h.app.sandbox_shells(&sid()).len(), 1, "still running");
-
-    // The terminal takes input again, a minute after its person's key: typed.
-    f.gate.stall_input(false);
-    f.h.clock.0.fetch_add(61_000, Ordering::SeqCst);
-    tried_until_typed(&f, &token).await?;
-    read_until(&mut socket, &mut screen, "Yulius check").await?;
-    f.h.app.end_all_shells().await;
     Ok(())
 }
 
