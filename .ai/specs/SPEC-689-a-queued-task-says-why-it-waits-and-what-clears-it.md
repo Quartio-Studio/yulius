@@ -68,8 +68,11 @@ hand, notices to administrators.
   request news its agent is still to be told), is starting, is being stopped, is moving to
   another subscription, waits for a subscription with capacity, needs its person (it asks in its
   terminal), waits for its person (its turn ended; both with the owner's login), is paused by a
-  person, waits for a free session, or itself waits for other tasks (a queued supertask). At
-  most four holders are spelled out; past that the first three and a count. No title, prompt or
+  person, or itself waits for other tasks (a queued supertask). A queued supertask that nothing
+  holds is said to wait for what its own reason names (QWT-001, QWT-006): the Yulius update, a
+  free session, a start of the queue that has not returned for over 5 min; else it "is next to
+  start". At most four holders are spelled out; past that the first three and a count. No
+  title, prompt or
   other text of a task is in it. A queue pass publishes a held task when its sentence changed,
   so its page follows what its holder does.
 - **QWT-003 The tools say the same.** `tasks_list` and `task_get` of a task's agent, the
@@ -95,8 +98,9 @@ hand, notices to administrators.
   it waits for." Owner: the queue's pass, which notes a start before it begins it and forgets
   it when it returned. The queued tasks' pages are told when that changes: once when a start
   became slow, by the next call for a pass (the tick, every minute), and once when none is slow
-  any more, by the pass. One telling at a time, each decided when its turn comes, so a page
-  ends with what was decided last. Bounded by the passes that run (one).
+  any more, by the pass. A slow start that returned counts as said, told or not: any publish
+  may have drawn its line on a page. One telling at a time, each decided when its turn comes,
+  so a page ends with what was decided last. Bounded by the passes that run (one).
 - **QWT-007 Documents.** ADR-0054, the product summary, the architecture document, the API
   reference and `docs/changes.md` say what is built.
 
@@ -190,6 +194,18 @@ hand, notices to administrators.
   more, after each start that returned. What the pages were last told is kept, the tellings
   take turns, and each decides when its turn comes: two that cross cannot leave a page with the
   older line (the first form told on the edge, from both sides, and could).
+- **A queued supertask that nothing holds says what its own reason says** (review round 4).
+  The tasks it holds said "waits for a free session" of it always: also while an update held
+  every start, and while its own start hung with sessions free. One decision (`Unheld` in
+  `parking.rs`) now gives a task's own reason and the words of the tasks it holds, in the same
+  order: the update, the session limit, a start that has not returned, else "is next to start".
+  Alternative: neutral words for all four ("is next to start"), which would hide what the
+  supertask waits for where Yulius knows it.
+- **A slow start that returned counts as said** (review round 4). A page can draw the slow
+  start's line with any publish between the five minutes and the next call for a pass. Told
+  only on a change of "a start is slow", that page kept the line when the start returned before
+  such a call (at most a minute's window). The pass now tells the pages whenever a slow start
+  returned.
 - **A pass that died is not repaired here.** Its note stays, so the queued tasks say that the
   queue stands until a restart, which is true: a probe test with a start that panics left two
   tasks queued over three more calls for a pass. That is so on `dev` too; making the runner
