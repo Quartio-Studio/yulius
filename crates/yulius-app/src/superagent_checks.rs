@@ -6,11 +6,15 @@
 //! - a check is its Superagent's (person and sandbox): a name, an interval of 5 minutes to a day
 //!   and a prompt, at most [`MAX_CHECKS`] each, kept in [`CHECKS_FILE`] beside the database and
 //!   read back at a start;
-//! - when one is due and its Superagent is idle (no turn, no draft, nobody typed in the last
-//!   minute), Yulius types its prompt into the session, labelled as a check of Yulius's, and
-//!   counts the next interval from then; one at a time;
+//! - when one is due and no turn of its Superagent's running process is open (and no draft,
+//!   nobody typed in the last minute), Yulius types its prompt into the session, labelled as a
+//!   check of Yulius's, and counts the next interval from then; one at a time. Background work
+//!   and a restart that waits do not hold it (SPEC-688 SCF-003);
 //! - when one is due and its Superagent is not running, Yulius starts it as opening its panel
-//!   would, with its person's rights at that moment.
+//!   would, with its person's rights at that moment;
+//! - a check that is due and not run says since when and what it waits for, counts the runs
+//!   it missed, and tells its person once when it is overdue by more than its interval
+//!   (SPEC-688 SCF-005, SCF-006).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,12 +23,15 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use yulius_domain::ids::{SandboxId, UserId};
+use yulius_domain::notice::{Expiry, NoticeKey, NoticeTone};
+use yulius_domain::notify::NoticeKind;
 use yulius_domain::time::Timestamp;
 
 use crate::auth::{AuthContext, rfc3339};
 use crate::context::App;
 use crate::coordination::{Channel, ProjectCaller};
 use crate::error::{AppError, AppResult};
+use crate::notices::NewNotice;
 use crate::shells::ShellRuntime;
 
 /// The file beside the database that keeps the checks.
@@ -45,10 +52,14 @@ const SUBMIT_DELAY: Duration = Duration::from_millis(300);
 /// (review of slice 9b, F2).
 pub(crate) const CHECK_START_GRACE_MS: i64 = 20_000;
 /// The least time between two checks typed into one Superagent: its transcript shows the first
-/// turn only after a moment (review of slice 9b, F5).
+/// turn only after a moment (review of slice 9b, F5). A check that could not be typed is tried
+/// again after it (F3), and no restart for new tools begins within it (SPEC-688 SCF-003).
 pub(crate) const CHECK_GAP_MS: i64 = 30_000;
-/// When a check could not be typed, it is tried again after this long (F3).
-const CHECK_RETRY_MS: i64 = 60_000;
+/// How long a due check waits for the Superagent's terminal while something else writes to it:
+/// the watch that types it also sees the session's limits, and must not stand still.
+const WRITER_WAIT: Duration = Duration::from_secs(5);
+/// The key prefix of the notices for overdue checks (SPEC-688 SCF-006): nothing else uses it.
+pub const OVERDUE_NOTICE_PREFIX: &str = "check-overdue:";
 /// The longest wait between two starts tried for a Superagent that would not start (F6).
 const START_BACKOFF_MAX_MS: i64 = 60 * 60_000;
 
@@ -64,6 +75,72 @@ struct Check {
     next_at: i64,
     #[serde(default)]
     last_run_at: Option<i64>,
+    /// The whole intervals that passed without a run, since the check was set (SPEC-688
+    /// SCF-005). Absent in a file written before it, and while it is zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    missed_runs: u64,
+    /// Its person was told that it is overdue, for the stretch it is overdue now (SCF-006).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    overdue_told: bool,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+/// Why a due check is not typed yet, as `superagent_checks` says it (SPEC-688 SCF-005).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CheckWait {
+    /// A turn of the session's running process is open, since then (ms).
+    Turn(i64),
+    /// Its person holds the prompt box: text not sent, or a keystroke in the last minute.
+    PromptBox,
+    /// The session is starting: its first seconds, or its conversation is still being read.
+    Starting,
+    /// Another check was typed less than [`CHECK_GAP_MS`] ago.
+    Gap,
+    /// The session's conversation cannot be read, so whether a turn is open cannot be told.
+    Unreadable,
+    /// The terminal did not take it.
+    NotTyped(String),
+    /// The Superagent is not running, and why it was not started.
+    NotRunning(String),
+}
+
+impl CheckWait {
+    fn text(&self) -> String {
+        match self {
+            Self::Turn(since) => format!(
+                "a turn of the session has been open since {}: the check is typed when it ends",
+                rfc3339(Timestamp(*since))
+            ),
+            Self::PromptBox => "its person holds the prompt box (text not sent yet, or typing \
+                                in the last minute)"
+                .into(),
+            Self::Starting => "the session is starting".into(),
+            Self::Gap => "another check was typed in the last 30 seconds".into(),
+            Self::Unreadable => "the session's conversation cannot be read".into(),
+            Self::NotTyped(why) => {
+                format!("the session's terminal did not take it ({why}): tried again shortly")
+            }
+            Self::NotRunning(why) => format!("the Superagent is not running: {why}"),
+        }
+    }
+}
+
+/// A Superagent's start for a due check that failed.
+#[derive(Clone)]
+struct FailedStart {
+    /// When to try again (ms).
+    next_try: i64,
+    /// How many failed in a row.
+    failed: u32,
+    /// What the last one said.
+    said: String,
 }
 
 /// Every Superagent's checks.
@@ -72,8 +149,11 @@ pub struct SuperagentChecks {
     checks: Mutex<Vec<Check>>,
     /// Serializes the writes of [`CHECKS_FILE`] (review of slice 9b, F1).
     file: Mutex<()>,
-    /// Per person and sandbox, after a start that failed: when to try again, and how many failed.
-    backoff: Mutex<HashMap<(String, String), (i64, u32)>>,
+    /// Per person and sandbox, after a start that failed.
+    backoff: Mutex<HashMap<(String, String), FailedStart>>,
+    /// Per person and sandbox: why its due checks wait, as its watch or the minute's tick last
+    /// found (not kept: a restart finds it again within a second).
+    waiting: Mutex<HashMap<(String, String), CheckWait>>,
 }
 
 impl SuperagentChecks {
@@ -128,16 +208,21 @@ fn sound(check: &Check) -> bool {
         && !check.name.chars().any(char::is_control)
 }
 
-/// Whether a Superagent takes a check now: past its first seconds and the gap after the last
-/// check (review of slice 9b, F2, F5).
-fn ready_for_check(started_ms: i64, check_typed_ms: i64, now_ms: i64) -> bool {
-    now_ms.saturating_sub(started_ms) >= CHECK_START_GRACE_MS
-        && now_ms.saturating_sub(check_typed_ms) >= CHECK_GAP_MS
+/// Why a Superagent takes no check now, if so: in its first seconds, or within the gap after
+/// the last check (review of slice 9b, F2, F5).
+fn not_ready_for_check(started_ms: i64, check_typed_ms: i64, now_ms: i64) -> Option<CheckWait> {
+    if now_ms.saturating_sub(started_ms) < CHECK_START_GRACE_MS {
+        Some(CheckWait::Starting)
+    } else if now_ms.saturating_sub(check_typed_ms) < CHECK_GAP_MS {
+        Some(CheckWait::Gap)
+    } else {
+        None
+    }
 }
 
-/// Whether a Superagent whose start failed (`backoff`: when to try again, how many failed) waits.
-fn backing_off(backoff: Option<(i64, u32)>, now_ms: i64) -> bool {
-    backoff.is_some_and(|(next_try, _)| next_try > now_ms)
+/// Whether a Superagent whose start failed (`next_try`: when to try again) waits.
+fn backing_off(next_try: Option<i64>, now_ms: i64) -> bool {
+    next_try.is_some_and(|next_try| next_try > now_ms)
 }
 
 /// How long to wait after the `failed`-th start that failed: 2, 4, … minutes, at most an hour.
@@ -160,14 +245,43 @@ fn check_paste(check: &Check) -> Vec<u8> {
     .into_bytes()
 }
 
-fn view(check: &Check) -> Value {
-    json!({
+/// The whole intervals `check` has been due without a run, at `now_ms`.
+fn overdue_runs(check: &Check, now_ms: i64) -> u64 {
+    u64::try_from(now_ms.saturating_sub(check.next_at) / every_ms(check)).unwrap_or(0)
+}
+
+/// Whether `check` is overdue by more than its interval at `now_ms` (SPEC-688 SCF-006).
+fn overdue(check: &Check, now_ms: i64) -> bool {
+    now_ms.saturating_sub(check.next_at) > every_ms(check)
+}
+
+/// The key of the notice that says `name` is overdue.
+fn overdue_key(name: &str) -> NoticeKey {
+    NoticeKey::lossy(OVERDUE_NOTICE_PREFIX, name)
+}
+
+/// What `superagent_checks` shows of `check` at `now_ms` (SPEC-688 SCF-005): while it is due
+/// and not run, since when and what it waits for (`waiting`), and the runs it missed with the
+/// ones it is missing now.
+fn view(check: &Check, now_ms: i64, waiting: &str) -> Value {
+    let due = check.next_at <= now_ms;
+    let missed =
+        check
+            .missed_runs
+            .saturating_add(if due { overdue_runs(check, now_ms) } else { 0 });
+    let mut shown = json!({
         "name": check.name,
         "every_minutes": check.every_minutes,
         "prompt": check.prompt,
         "next_at": rfc3339(Timestamp(check.next_at)),
         "last_run_at": check.last_run_at.map(|at| rfc3339(Timestamp(at))),
-    })
+        "missed_runs": missed,
+    });
+    if due {
+        shown["due_since"] = json!(rfc3339(Timestamp(check.next_at)));
+        shown["waiting_for"] = json!(waiting);
+    }
+    shown
 }
 
 impl App {
@@ -260,21 +374,87 @@ impl App {
         }
     }
 
-    /// `superagent_checks` (CHK-001): the Superagent's checks, with when each runs next and ran
-    /// last.
+    /// Records why the due checks of `runtime`'s Superagent wait (SPEC-688 SCF-005), or with
+    /// `None` that none waits.
+    pub(crate) fn note_check_wait(&self, runtime: &ShellRuntime, why: Option<CheckWait>) {
+        if runtime.global {
+            return;
+        }
+        self.note_wait(
+            (
+                runtime.creator().as_str().to_owned(),
+                runtime.sandbox().as_str().to_owned(),
+            ),
+            why,
+        );
+    }
+
+    fn note_wait(&self, superagent: (String, String), why: Option<CheckWait>) {
+        let mut waiting = self
+            .superagent_checks
+            .waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match why {
+            Some(why) => waiting.insert(superagent, why),
+            None => waiting.remove(&superagent),
+        };
+    }
+
+    /// Why the due checks of the Superagent of `user` in `sandbox` have not run, as a clause:
+    /// what its watch or the minute's tick last found, or that one of them looks next.
+    fn check_wait_text(&self, user: &str, sandbox: &str) -> String {
+        let found = self
+            .superagent_checks
+            .waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(user.to_owned(), sandbox.to_owned()))
+            .map(CheckWait::text);
+        let running = match (UserId::parse(user), SandboxId::parse(sandbox)) {
+            (Ok(user), Ok(sandbox)) => self.running_cockpit(&user, &sandbox).is_some(),
+            _ => false,
+        };
+        match found {
+            Some(found) => found,
+            None if running => {
+                "its session's watch types it at its next look, within seconds".into()
+            }
+            None => CheckWait::NotRunning("it is started within a minute".into()).text(),
+        }
+    }
+
+    /// `superagent_checks` (CHK-001, SPEC-688 SCF-005): the Superagent's checks, with when each
+    /// runs next and ran last, the runs it missed, and for one that is due and not run since
+    /// when and what it waits for.
     ///
     /// # Errors
     /// `Forbidden` for anyone but a Superagent.
     pub fn tool_superagent_checks(&self, caller: &ProjectCaller) -> AppResult<Value> {
         superagent_only(caller)?;
+        let now = self.now().0;
+        let waiting = self.check_wait_text(caller.user.as_str(), caller.sandbox.as_str());
         let checks: Vec<Value> = self
             .superagent_checks
             .lock()
             .iter()
             .filter(|c| c.user == caller.user.as_str() && c.sandbox == caller.sandbox.as_str())
-            .map(view)
+            .map(|check| view(check, now, &waiting))
             .collect();
         Ok(json!({"checks": checks}))
+    }
+
+    /// Removes the notice that said `name` of this Superagent is overdue (SPEC-688 SCF-006).
+    async fn forget_overdue(&self, user: &str, sandbox: &str, name: &str) {
+        let (Ok(user), Ok(sandbox)) = (UserId::parse(user), SandboxId::parse(sandbox)) else {
+            return;
+        };
+        if let Err(err) = self
+            .remove_notice(Some(&sandbox), Some(&user), &overdue_key(name))
+            .await
+        {
+            tracing::warn!(error = %err, check = %name, "an overdue check's notice was not removed");
+        }
     }
 
     /// `superagent_check_set` (CHK-001): creates or replaces the check of that name; it runs
@@ -310,7 +490,7 @@ impl App {
         }
         let now = self.now().0;
         let every_ms = i64::from(asked.every_minutes) * 60_000;
-        {
+        let was_told = {
             let mut checks = self.superagent_checks.lock();
             let mine =
                 |c: &Check| c.user == caller.user.as_str() && c.sandbox == caller.sandbox.as_str();
@@ -318,6 +498,9 @@ impl App {
                 existing.every_minutes = asked.every_minutes;
                 existing.prompt = prompt;
                 existing.next_at = now.saturating_add(every_ms);
+                // Set again, it counts afresh (SPEC-688 SCF-005).
+                existing.missed_runs = 0;
+                std::mem::take(&mut existing.overdue_told)
             } else {
                 if checks.iter().filter(|c| mine(c)).count() >= MAX_CHECKS {
                     return Err(AppError::Capacity(format!(
@@ -333,15 +516,22 @@ impl App {
                     created_at: now,
                     next_at: now.saturating_add(every_ms),
                     last_run_at: None,
+                    missed_runs: 0,
+                    overdue_told: false,
                 });
+                false
             }
-        }
+        };
         self.save_superagent_checks();
+        if was_told {
+            self.forget_overdue(caller.user.as_str(), caller.sandbox.as_str(), &name)
+                .await;
+        }
         self.audit_check(caller, "set", &name).await;
         Ok(json!({
             "check": name,
             "next_at": rfc3339(Timestamp(now.saturating_add(every_ms))),
-            "note": "Kept by Yulius: it is typed into this session when due and the session is idle, also after a restart; a Superagent that is not running is started for it.",
+            "note": "Kept by Yulius: it is typed into this session when due and no turn of it is open, also after a restart; a Superagent that is not running is started for it. superagent_checks says when one is due and what it waits for.",
         }))
     }
 
@@ -370,27 +560,32 @@ impl App {
             }
         }
         self.save_superagent_checks();
+        self.forget_overdue(caller.user.as_str(), caller.sandbox.as_str(), name)
+            .await;
         self.audit_check(caller, "delete", name).await;
         Ok(json!({"deleted": name}))
     }
 
     /// Types the Superagent's first due check into its session, if it may take one now
-    /// (CHK-003): called by its watch when its conversation is idle. Not in the first seconds
-    /// after its start (its prompt box is not up yet), nor within [`CHECK_GAP_MS`] of the last
-    /// check typed, nor while its person holds its prompt box (checked again with the terminal
-    /// held, so no keystroke comes between). The next interval counts from now; a check that
-    /// could not be typed is tried again a minute later.
+    /// (CHK-003): called by its watch when no turn of its process is open. Not in the first
+    /// seconds after its start (its prompt box is not up yet), nor within [`CHECK_GAP_MS`] of
+    /// the last check typed, nor while its person holds its prompt box (checked again with the
+    /// terminal held, so no keystroke comes between). The next interval counts from now, and
+    /// the whole intervals it was due for are counted as missed (SPEC-688 SCF-005); a check
+    /// that could not be typed stays due and is tried again after the gap. What a due check
+    /// waits for is recorded for `superagent_checks`.
     pub(crate) async fn type_due_check(&self, runtime: &ShellRuntime) {
         use std::sync::atomic::Ordering;
         if runtime.global {
             return;
         }
         let now = self.now().0;
-        if !ready_for_check(
+        if let Some(wait) = not_ready_for_check(
             runtime.started_ms(),
             runtime.check_typed_ms.load(Ordering::SeqCst),
             now,
         ) {
+            self.note_check_wait(runtime, Some(wait));
             return;
         }
         let quiet = || {
@@ -401,6 +596,7 @@ impl App {
             )
         };
         if !quiet() {
+            self.note_check_wait(runtime, Some(CheckWait::PromptBox));
             return;
         }
         let mine = |c: &Check| {
@@ -415,18 +611,28 @@ impl App {
             checks.iter().any(|c| mine(c) && c.next_at <= now)
         };
         if !is_due {
+            self.note_check_wait(runtime, None);
             return;
         }
-        let mut writer = runtime.writer.lock().await;
+        // Bounded: a terminal that takes no input must not stop the watch (SPEC-688 SCF-005).
+        let Ok(mut writer) = tokio::time::timeout(WRITER_WAIT, runtime.writer.lock()).await else {
+            let busy = CheckWait::NotTyped("something else is writing to it".into());
+            self.note_check_wait(runtime, Some(busy));
+            return;
+        };
         if !quiet() {
+            self.note_check_wait(runtime, Some(CheckWait::PromptBox));
             return;
         }
+        // The check as it was before this run, to put back if it cannot be typed.
         let (due, before) = {
             let mut checks = self.superagent_checks.lock();
             let Some(check) = checks.iter_mut().find(|c| mine(c) && c.next_at <= now) else {
                 return;
             };
-            let before = check.last_run_at;
+            let before = check.clone();
+            check.missed_runs = check.missed_runs.saturating_add(overdue_runs(check, now));
+            check.overdue_told = false;
             check.last_run_at = Some(now);
             check.next_at = now.saturating_add(every_ms(check));
             (check.clone(), before)
@@ -449,32 +655,128 @@ impl App {
         drop(writer);
         match typed {
             Ok(()) => {
-                tracing::info!(shell = %runtime.id(), check = %due.name, "a Superagent's check was typed")
+                tracing::info!(shell = %runtime.id(), check = %due.name, missed = due.missed_runs.saturating_sub(before.missed_runs), "a Superagent's check was typed");
             }
             Err(err) if pasted => {
                 tracing::warn!(shell = %runtime.id(), check = %due.name, error = %err, "a Superagent's check was pasted but not sent: it waits in its prompt box");
             }
             Err(err) => {
-                tracing::warn!(shell = %runtime.id(), check = %due.name, error = %err, "a Superagent's check was not typed: tried again in a minute");
+                tracing::warn!(shell = %runtime.id(), check = %due.name, error = %err, "a Superagent's check was not typed: it stays due and is tried again after the gap");
                 {
                     let mut checks = self.superagent_checks.lock();
-                    // Not a check replaced meanwhile (review of slice 9b, G3).
+                    // Not a check replaced meanwhile (review of slice 9b, G3). It stays due
+                    // since when it was (SPEC-688 SCF-005), not from a minute after this try.
                     if let Some(check) = checks
                         .iter_mut()
                         .find(|c| mine(c) && c.name == due.name && c.prompt == due.prompt)
                     {
-                        check.last_run_at = before;
-                        check.next_at = now.saturating_add(CHECK_RETRY_MS);
+                        *check = before;
                     }
                 }
                 self.save_superagent_checks();
+                self.note_check_wait(runtime, Some(CheckWait::NotTyped(err.to_string())));
+                return;
             }
+        }
+        // It ran: an overdue stretch is over, and its notice with it (SPEC-688 SCF-006).
+        if before.overdue_told {
+            self.forget_overdue(&due.user, &due.sandbox, &due.name)
+                .await;
         }
     }
 
+    /// Tells each person once of a check of theirs that is overdue by more than its interval
+    /// (SPEC-688 SCF-006): one notice of kind Needs you per check, with since when it is due
+    /// and what it waits for. It stays until the check runs, is set again or is deleted, and
+    /// is posted again only for a later overdue stretch; `overdue_told` is kept with the
+    /// check, so a restart of Yulius tells nothing twice. Returns how many were told now.
+    /// Part of the minute's tick ([`App::tend_superagent_checks`]); public for tests.
+    pub async fn tell_overdue_checks(&self) -> usize {
+        let now = self.now().0;
+        let late: Vec<Check> = self
+            .superagent_checks
+            .lock()
+            .iter()
+            .filter(|check| !check.overdue_told && overdue(check, now))
+            .cloned()
+            .collect();
+        let mut told = 0;
+        for check in late {
+            let (Ok(user), Ok(sandbox)) =
+                (UserId::parse(&check.user), SandboxId::parse(&check.sandbox))
+            else {
+                continue;
+            };
+            let slug = match self.deps.store.sandbox(&sandbox).await {
+                Ok(Some(record)) if record.removed_at.is_none() => record.slug,
+                // A sandbox that is gone takes its checks with it at the next start tried.
+                _ => continue,
+            };
+            let waits = self.check_wait_text(&check.user, &check.sandbox);
+            let notice = NewNotice {
+                to: Some(user),
+                detail: Some(format!(
+                    "It was due at {} (every {} minutes) and has not run: {waits}. It runs by \
+                     itself once that ends; `superagent_checks` shows it.",
+                    rfc3339(Timestamp(check.next_at)),
+                    check.every_minutes
+                )),
+                link: Some(format!("/s/{slug}")),
+                expiry: Some(Expiry::Never),
+                ..NewNotice::new(
+                    Some(sandbox),
+                    overdue_key(&check.name),
+                    NoticeKind::NeedsYou,
+                    NoticeTone::Warn,
+                    format!("The Superagent's check \"{}\" is overdue", check.name),
+                )
+            };
+            if let Err(err) = self.post_notice(notice).await {
+                tracing::warn!(error = %err, check = %check.name, "an overdue check was not told: tried again in a minute");
+                continue;
+            }
+            // Still the same check, and still overdue: it ran or was set again meanwhile
+            // otherwise, and took the notice away or does so at its next run.
+            let stale = {
+                let mut checks = self.superagent_checks.lock();
+                match checks.iter_mut().find(|c| {
+                    c.user == check.user && c.sandbox == check.sandbox && c.name == check.name
+                }) {
+                    Some(kept) if kept.next_at == check.next_at => {
+                        kept.overdue_told = true;
+                        false
+                    }
+                    _ => true,
+                }
+            };
+            if stale {
+                self.forget_overdue(&check.user, &check.sandbox, &check.name)
+                    .await;
+            } else {
+                told += 1;
+            }
+        }
+        if told > 0 {
+            self.save_superagent_checks();
+        }
+        told
+    }
+
+    /// The minute's tick of the checks (public for tests): a running Superagent whose watch
+    /// ended gets it back (SPEC-688 SCF-004), a Superagent that is not running is started for
+    /// a due check (CHK-004), and a check overdue by more than its interval is told to its
+    /// person once (SCF-006). Returns how many Superagents were started.
+    pub async fn tend_superagent_checks(self: &Arc<Self>) -> usize {
+        self.revive_cockpit_watches();
+        let started = self.start_superagents_for_due_checks().await;
+        self.tell_overdue_checks().await;
+        started
+    }
+
     /// Starts the Superagent of each due check that is not running (CHK-004), as its panel
-    /// would, with its person's rights now; returns how many were started. Called every
-    /// minute; public for tests.
+    /// would, with its person's rights now; returns how many were started. Why one was not
+    /// started is kept for `superagent_checks` (SPEC-688 SCF-005). Called every minute by
+    /// [`App::tend_superagent_checks`]; public for tests.
     pub async fn start_superagents_for_due_checks(self: &Arc<Self>) -> usize {
         let now = self.now().0;
         let mut wanted: Vec<(String, String)> = self
@@ -496,16 +798,26 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&key)
-                .copied();
-            if backing_off(waiting, now) {
-                continue;
-            }
+                .cloned();
+            let not_started =
+                |why: String| self.note_wait(key.clone(), Some(CheckWait::NotRunning(why)));
             let (Ok(user_id), Ok(sandbox_id)) = (UserId::parse(&user), SandboxId::parse(&sandbox))
             else {
                 gone.push((user, Some(sandbox)));
                 continue;
             };
+            // A running one's watch says what its checks wait for.
             if self.running_cockpit(&user_id, &sandbox_id).is_some() {
+                continue;
+            }
+            if let Some(start) = &waiting
+                && backing_off(Some(start.next_try), now)
+            {
+                not_started(format!(
+                    "it could not be started ({}); tried again at {}",
+                    start.said,
+                    rfc3339(Timestamp(start.next_try))
+                ));
                 continue;
             }
             // A person or a sandbox that is gone takes its checks with it (F6).
@@ -526,6 +838,7 @@ impl App {
                 Err(_) => continue,
             }
             if person.disabled_at.is_some() {
+                not_started("its person is disabled".into());
                 continue;
             }
             let ctx = AuthContext {
@@ -534,7 +847,7 @@ impl App {
                 session_hash: None,
                 token: None,
             };
-            let backoff = || {
+            let backoff = |said: String| {
                 let mut map = self
                     .superagent_checks
                     .backoff
@@ -542,13 +855,18 @@ impl App {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let failed = map
                     .get(&key)
-                    .map_or(0, |(_, failed)| *failed)
+                    .map_or(0, |start| start.failed)
                     .saturating_add(1);
+                let next_try = now.saturating_add(backoff_wait(failed));
                 map.insert(
                     key.clone(),
-                    (now.saturating_add(backoff_wait(failed)), failed),
+                    FailedStart {
+                        next_try,
+                        failed,
+                        said,
+                    },
                 );
-                failed
+                (failed, next_try)
             };
             match self.cockpit_open(&ctx, sandbox_id.as_str()).await {
                 Ok(_) => {
@@ -557,10 +875,17 @@ impl App {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove(&key);
+                    // Its watch says what its checks wait for from now on.
+                    self.note_wait(key.clone(), None);
                     started += 1;
                 }
                 Err(err) => {
-                    if backoff() == 1 {
+                    let (failed, next_try) = backoff(err.to_string());
+                    not_started(format!(
+                        "it could not be started ({err}); tried again at {}",
+                        rfc3339(Timestamp(next_try))
+                    ));
+                    if failed == 1 {
                         tracing::info!(user = %user, sandbox = %sandbox, error = %err, "a Superagent was not started for its check: tried again later");
                     } else {
                         tracing::debug!(user = %user, sandbox = %sandbox, error = %err, "a Superagent was again not started for its check");
@@ -593,8 +918,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::{
-        CHECK_GAP_MS, CHECK_START_GRACE_MS, Check, QUIET_AFTER_TYPING_MS, START_BACKOFF_MAX_MS,
-        backing_off, backoff_wait, may_type_check, ready_for_check, sound,
+        CHECK_GAP_MS, CHECK_START_GRACE_MS, Check, CheckWait, QUIET_AFTER_TYPING_MS,
+        START_BACKOFF_MAX_MS, backing_off, backoff_wait, may_type_check, not_ready_for_check,
+        overdue, overdue_runs, sound, view,
     };
 
     /// Review of slice 9b, F2, F5, F6, F8: no check in a Superagent's first seconds nor right
@@ -602,18 +928,23 @@ mod tests {
     /// out of bounds is not trusted.
     #[test]
     fn checks_wait_their_turn_and_are_checked_when_read() {
-        assert!(!ready_for_check(
-            100_000,
-            0,
-            100_000 + CHECK_START_GRACE_MS - 1
-        ));
-        assert!(ready_for_check(100_000, 0, 100_000 + CHECK_START_GRACE_MS));
+        assert_eq!(
+            not_ready_for_check(100_000, 0, 100_000 + CHECK_START_GRACE_MS - 1),
+            Some(CheckWait::Starting)
+        );
+        assert_eq!(
+            not_ready_for_check(100_000, 0, 100_000 + CHECK_START_GRACE_MS),
+            None
+        );
         let late = 10 * CHECK_START_GRACE_MS;
-        assert!(!ready_for_check(0, late, late + CHECK_GAP_MS - 1));
-        assert!(ready_for_check(0, late, late + CHECK_GAP_MS));
+        assert_eq!(
+            not_ready_for_check(0, late, late + CHECK_GAP_MS - 1),
+            Some(CheckWait::Gap)
+        );
+        assert_eq!(not_ready_for_check(0, late, late + CHECK_GAP_MS), None);
         assert!(!backing_off(None, 5));
-        assert!(backing_off(Some((10, 1)), 5));
-        assert!(!backing_off(Some((10, 1)), 10));
+        assert!(backing_off(Some(10), 5));
+        assert!(!backing_off(Some(10), 10));
         assert_eq!(backoff_wait(1), 120_000);
         assert_eq!(backoff_wait(2), 240_000);
         assert_eq!(backoff_wait(40), START_BACKOFF_MAX_MS);
@@ -626,11 +957,77 @@ mod tests {
             created_at: 0,
             next_at: 0,
             last_run_at: None,
+            missed_runs: 0,
+            overdue_told: false,
         };
         assert!(sound(&check(5, "disk", "p")));
         assert!(!sound(&check(0, "disk", "p")), "every tick");
         assert!(!sound(&check(5, "a\tb", "p")));
         assert!(!sound(&check(5, "disk", " ")));
+    }
+
+    /// SPEC-688 SCF-005 to SCF-007: a check that is due and not run says since when and what
+    /// it waits for, and counts the whole intervals it has been due for with the runs it missed
+    /// before; one that is not due says neither. It is overdue once due for more than its
+    /// interval. The new fields are absent from a kept check until they say something, and a
+    /// check kept before them reads with none missed and nobody told.
+    #[test]
+    fn a_due_check_says_what_it_waits_for_and_counts_what_it_missed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let minute = 60_000_i64;
+        let mut check: Check = serde_json::from_value(serde_json::json!({
+            "user": "u", "sandbox": "s", "name": "disk", "every_minutes": 30, "prompt": "p",
+            "created_at": 0, "next_at": 30 * minute}))?;
+        assert_eq!((check.missed_runs, check.overdue_told), (0, false));
+        let kept = serde_json::to_string(&check)?;
+        assert!(
+            !kept.contains("missed_runs") && !kept.contains("overdue_told"),
+            "{kept}"
+        );
+
+        let shown = view(&check, 29 * minute, "its turn");
+        assert_eq!(shown["missed_runs"], 0);
+        assert!(shown.get("due_since").is_none() && shown.get("waiting_for").is_none());
+
+        let shown = view(&check, 30 * minute, "its turn");
+        assert_eq!(shown["due_since"], shown["next_at"]);
+        assert_eq!(shown["waiting_for"], "its turn");
+        assert_eq!(shown["missed_runs"], 0, "due, and not late by an interval");
+        assert!(
+            !overdue(&check, 60 * minute),
+            "one interval is not more than one"
+        );
+        assert!(overdue(&check, 60 * minute + 1));
+        assert_eq!(overdue_runs(&check, 118 * minute), 2);
+
+        check.missed_runs = 3;
+        check.overdue_told = true;
+        assert_eq!(view(&check, 118 * minute, "x")["missed_runs"], 5);
+        assert_eq!(
+            view(&check, 0, "x")["missed_runs"],
+            3,
+            "kept when it is not due"
+        );
+        let kept = serde_json::to_string(&check)?;
+        assert!(
+            kept.contains("\"missed_runs\":3") && kept.contains("\"overdue_told\":true"),
+            "{kept}"
+        );
+        for (wait, said) in [
+            (
+                CheckWait::Turn(1_791_331_200_000),
+                "open since 2026-10-07T00:00:00Z",
+            ),
+            (CheckWait::PromptBox, "holds the prompt box"),
+            (CheckWait::Starting, "is starting"),
+            (CheckWait::Gap, "another check"),
+            (CheckWait::Unreadable, "cannot be read"),
+            (CheckWait::NotTyped("busy".into()), "did not take it (busy)"),
+            (CheckWait::NotRunning("why".into()), "is not running: why"),
+        ] {
+            assert!(wait.text().contains(said), "{said}: {}", wait.text());
+        }
+        Ok(())
     }
 
     /// SPEC-487 CHK-003: a check is typed only into a prompt box nobody holds: no draft, and no

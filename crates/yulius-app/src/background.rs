@@ -72,12 +72,13 @@ impl App {
         self.start_watch_scheduler();
         let checks = Arc::clone(self);
         tokio::spawn(async move {
-            // A Superagent that is not running is started for a due check (CHK-004).
+            // A Superagent that is not running is started for a due check (CHK-004); one
+            // whose watch ended gets it back, and an overdue check is told (SPEC-688).
             let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 every.tick().await;
-                checks.start_superagents_for_due_checks().await;
+                checks.tend_superagent_checks().await;
             }
         });
         let app = Arc::clone(self);

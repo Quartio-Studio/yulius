@@ -39,6 +39,7 @@ use crate::error::{AppError, AppResult};
 use crate::model::{SandboxRecord, UserRecord};
 use crate::ports::harness::{CockpitLaunch, Observation, TranscriptWatch, WatchFrom};
 use crate::shells::{COCKPIT_NOT_MOVED, COCKPIT_TOKEN_PREFIX, ShellInfo, ShellKind, ShellRuntime};
+use crate::superagent_checks::{CHECK_GAP_MS, CheckWait};
 
 /// The Cockpit's display name.
 pub const COCKPIT_NAME: &str = "Cockpit";
@@ -112,13 +113,32 @@ enum Refresh {
     Failed,
 }
 
+/// How long a background agent or workflow counts without a record of its end (SPEC-688
+/// SCF-002), as for a task's proactive switch (SPEC-079 BGW-004): one lost with a notification
+/// that never came would otherwise count for as long as its process lives.
+pub(crate) const BACKGROUND_WORK_MAX_MS: i64 = 60 * 60_000;
+
+/// One piece of background work Claude Code waits for.
+struct Background {
+    /// When it stops counting (ms): a Monitor's expiry, or the bound of an agent or workflow.
+    until: i64,
+    /// A background agent or workflow, which a turn's closing record counts; not a Monitor.
+    agent: bool,
+}
+
 /// Whether a Cockpit's conversation is idle, from its transcript: no turn open and no background
 /// work (a Monitor stream, a background agent) Claude Code waits for (SPEC-186 SAV-006).
+///
+/// Only what the running process recorded counts (SPEC-688 SCF-001). The transcript is read
+/// from its start, and holds what earlier processes of the same conversation wrote: a turn
+/// that was cut with its process has no closing record (Claude Code writes none when it
+/// resumes), and background work went with the process that started it.
 #[derive(Default)]
 struct TurnState {
-    open: bool,
-    /// Background work by id, with when a Monitor expires (ms; `None`: until it ends).
-    background: HashMap<String, Option<i64>>,
+    /// Since when a turn of the running process is open (ms).
+    open_since: Option<i64>,
+    /// Background work of the running process, by id.
+    background: HashMap<String, Background>,
 }
 
 /// The length of a conversation's transcript (0 when it cannot be read).
@@ -347,24 +367,49 @@ fn own_limit(observation: Observation) -> Option<(ReportedLimit, Option<Timestam
 }
 
 impl TurnState {
-    fn observe(&mut self, observation: &Observation, now: Timestamp) {
+    /// Takes `observation` in. `started_ms` is when the Cockpit's process started: a turn or
+    /// background work recorded before it is history. `live` says the transcript's history has
+    /// been read, so a record without a time is the running process's.
+    fn observe(&mut self, observation: &Observation, now: Timestamp, started_ms: i64, live: bool) {
+        let own = |at: &Option<Timestamp>| at.map_or(live, |at| at.0 >= started_ms);
         match observation {
-            Observation::UserTurn { .. } | Observation::AgentWork { .. } => self.open = true,
+            Observation::UserTurn { at, .. } | Observation::AgentWork { at } => {
+                if own(at) {
+                    self.open_since.get_or_insert(at.map_or(now.0, |at| at.0));
+                }
+            }
             // As the task reducer reads them (`finish.rs`): a full context ends a turn (#213).
             Observation::TurnComplete { at: Some(_) }
             | Observation::TurnInterrupted { .. }
-            | Observation::TurnEnded { .. }
-            | Observation::ContextFull => self.open = false,
+            | Observation::ContextFull => self.open_since = None,
+            Observation::TurnEnded {
+                background_agents, ..
+            } => {
+                self.open_since = None;
+                // Claude Code counts the agents and workflows it still waits for, and writes
+                // no count when it waits for none: one whose end was never recorded ends here.
+                if background_agents.is_none_or(|pending| pending == 0) {
+                    self.background.retain(|_, work| !work.agent);
+                }
+            }
             Observation::BackgroundStarted {
                 id,
+                agent,
                 expires_in_ms,
                 at,
-                ..
             } => {
-                let started = at.unwrap_or(now).0;
-                let expires = expires_in_ms
-                    .map(|ms| started.saturating_add(i64::try_from(ms).unwrap_or(i64::MAX)));
-                self.background.insert(id.clone(), expires);
+                if own(at) {
+                    let lasts = expires_in_ms.map_or(BACKGROUND_WORK_MAX_MS, |ms| {
+                        i64::try_from(ms).unwrap_or(i64::MAX)
+                    });
+                    self.background.insert(
+                        id.clone(),
+                        Background {
+                            until: at.unwrap_or(now).0.saturating_add(lasts),
+                            agent: *agent,
+                        },
+                    );
+                }
             }
             Observation::BackgroundEnded { id } => {
                 self.background.remove(id);
@@ -373,10 +418,16 @@ impl TurnState {
         }
     }
 
+    /// Since when a turn of the running process is open (ms), if one is.
+    fn open_since(&self) -> Option<i64> {
+        self.open_since
+    }
+
+    /// No turn open and no background work: the Cockpit may be started again, and its
+    /// leftover processes are looked at.
     fn idle(&mut self, now: Timestamp) -> bool {
-        self.background
-            .retain(|_, expires| expires.is_none_or(|at| at > now.0));
-        !self.open && self.background.is_empty()
+        self.background.retain(|_, work| work.until > now.0);
+        self.open_since.is_none() && self.background.is_empty()
     }
 }
 
@@ -736,6 +787,49 @@ impl App {
         }
     }
 
+    /// Starts the watch of each live Cockpit whose watch has ended again (SPEC-688 SCF-004):
+    /// the watch types its checks, sees its usage limits and restarts it after an update, and
+    /// ends before its Cockpit only by a fault. Returns how many were started.
+    pub(crate) fn revive_cockpit_watches(self: &Arc<Self>) -> usize {
+        let mut revived = 0;
+        for runtime in self.live_cockpits() {
+            let ended = runtime.watch.lock().is_ok_and(|watch| {
+                watch
+                    .as_ref()
+                    .is_some_and(tokio::task::JoinHandle::is_finished)
+            });
+            if ended && runtime.is_live() {
+                tracing::warn!(shell = %runtime.id(), "the Superagent's watch had ended: started again");
+                self.start_cockpit_watch(&runtime);
+                revived += 1;
+            }
+        }
+        revived
+    }
+
+    /// Ends the watch of the live Cockpit `shell` as a fault would (tests); whether it had one.
+    pub async fn end_cockpit_watch(&self, shell: &str) -> bool {
+        let Some(runtime) = self.shell(shell) else {
+            return false;
+        };
+        let ended = runtime.watch.lock().is_ok_and(|watch| {
+            watch.as_ref().is_some_and(|task| {
+                task.abort();
+                true
+            })
+        });
+        while ended
+            && !runtime.watch.lock().is_ok_and(|watch| {
+                watch
+                    .as_ref()
+                    .is_none_or(tokio::task::JoinHandle::is_finished)
+            })
+        {
+            tokio::task::yield_now().await;
+        }
+        ended
+    }
+
     async fn watch_cockpit(self: Arc<Self>, runtime: Arc<ShellRuntime>) {
         // A Global Superagent's conversations are in its own folder (SPEC-427 GSA-002).
         let home = if runtime.global {
@@ -819,10 +913,9 @@ impl App {
                 {
                     return;
                 }
-                // Idle, with no conversation: a due check may start one (SPEC-487 CHK-003).
-                if runtime.refresh.load(Ordering::SeqCst) == REFRESH_NONE {
-                    self.type_due_check(&runtime).await;
-                }
+                // No conversation, so no turn is open: a due check may start one (SPEC-487
+                // CHK-003). A restart that could not start does not hold it (SPEC-688 SCF-003).
+                self.type_due_check(&runtime).await;
                 continue;
             };
             // Its length before the poll: everything up to it is read by the poll, so a prompt
@@ -832,12 +925,14 @@ impl App {
                 Ok(observations) => observations,
                 Err(err) => {
                     tracing::debug!(error = %err, shell = %runtime.id(), "cockpit conversation poll failed");
+                    // Whether a turn is open cannot be told: a due check waits, and says so.
+                    self.note_check_wait(&runtime, Some(CheckWait::Unreadable));
                     continue;
                 }
             };
             let now = self.now();
             for observation in &observations {
-                turn.observe(observation, now);
+                turn.observe(observation, now, started.0, history_read);
             }
             // New: recorded since the Cockpit was created and after the last limit it acted on,
             // and not reset already (SPEC-074 SUP-002).
@@ -891,13 +986,17 @@ impl App {
                     runtime.refresh.store(REFRESH_WAITING, Ordering::SeqCst);
                 }
             }
-            // Idle, nothing to restart for: a due check is typed (SPEC-487 CHK-003).
-            if history_read
-                && turn.idle(now)
-                && runtime.refresh.load(Ordering::SeqCst) == REFRESH_NONE
-            {
+            // A due check is typed once no turn of this process is open (SPEC-487 CHK-003,
+            // SPEC-688 SCF-003). Background work and a restart that waits or could not start
+            // do not hold it: typing a prompt cuts neither.
+            if !history_read {
+                self.note_check_wait(&runtime, Some(CheckWait::Starting));
+            } else if let Some(since) = turn.open_since() {
+                self.note_check_wait(&runtime, Some(CheckWait::Turn(since)));
+            } else if still_idle(Some((watched_path.as_path(), polled_len))) {
                 self.type_due_check(&runtime).await;
             }
+            // Written to since it was read: a prompt may have come, and the next pass reads it.
         }
     }
 
@@ -1080,6 +1179,11 @@ impl App {
     ) -> bool {
         let now = self.now().0;
         if runtime.refresh.load(Ordering::SeqCst) == REFRESH_NONE || now < *retry_from {
+            return false;
+        }
+        // A check just typed is not cut: its turn shows in the transcript only after a moment
+        // (SPEC-688 SCF-003).
+        if now.saturating_sub(runtime.check_typed_ms.load(Ordering::SeqCst)) < CHECK_GAP_MS {
             return false;
         }
         // Held by its person's draft, before anything costly (review of slice 9a, F5).
@@ -1421,6 +1525,20 @@ mod tests {
         TurnState, draft_holds, own_limit, read_box_keys, settled,
     };
 
+    /// A [`TurnState`] read as the running process's own, with its history read: every record
+    /// counts.
+    struct Observed<'a>(&'a mut TurnState);
+
+    impl Observed<'_> {
+        fn observe(&mut self, observation: &Observation, now: Timestamp) {
+            self.0.observe(observation, now, 0, true);
+        }
+
+        fn idle(&mut self, now: Timestamp) -> bool {
+            self.0.idle(now)
+        }
+    }
+
     /// SPEC-487 SES-002 (review of slice 9a, F2 to F4): Enter and Ctrl-C empty the prompt box;
     /// a paste's line breaks (also across the frames a long paste is split into), Alt-Enter and
     /// a backslash before Enter are text; Esc, Tab and arrows type nothing.
@@ -1531,11 +1649,13 @@ mod tests {
     }
 
     /// SPEC-186 SAV-006: a conversation is idle with no turn open and no background work Claude
-    /// Code waits for; a Monitor stops counting once it expires.
+    /// Code waits for; a Monitor stops counting once it expires. The records are the running
+    /// process's: its history is read (`live`), and it started at 0.
     #[test]
     fn a_conversation_is_idle_without_a_turn_or_background_work() {
-        let mut turn = TurnState::default();
+        let mut state = TurnState::default();
         let now = Timestamp(1_000);
+        let mut turn = Observed(&mut state);
         assert!(turn.idle(now), "nothing happened yet");
         turn.observe(
             &Observation::UserTurn {
@@ -1581,6 +1701,11 @@ mod tests {
             !turn.idle(Timestamp(100_000)),
             "an agent runs until it ends"
         );
+        assert!(
+            turn.idle(Timestamp(now.0 + super::BACKGROUND_WORK_MAX_MS)),
+            "or for an hour without a word of its end (SPEC-688 SCF-002)"
+        );
+        turn.observe(&agent, now);
         turn.observe(
             &Observation::BackgroundEnded {
                 id: "agent-1".into(),
@@ -1601,6 +1726,101 @@ mod tests {
         );
         turn.observe(&Observation::ContextFull, now);
         assert!(turn.idle(now), "a full context ends the turn");
+    }
+
+    /// SPEC-688 SCF-001: only the running process opens a turn or holds background work. A
+    /// prompt and a background agent an earlier process recorded (before this one started) are
+    /// history, also when nothing ever closed them; a record without a time counts once the
+    /// history is read. A closing record closes whatever its time.
+    #[test]
+    fn what_an_earlier_process_left_open_is_history() {
+        let started = 10_000;
+        let now = Timestamp(20_000);
+        let prompt = |at: Option<i64>| Observation::UserTurn {
+            at: at.map(Timestamp),
+            wake: false,
+        };
+        let agent = |at: i64| Observation::BackgroundStarted {
+            id: "agent-1".into(),
+            agent: true,
+            expires_in_ms: None,
+            at: Some(Timestamp(at)),
+        };
+        let mut turn = TurnState::default();
+        turn.observe(&prompt(Some(9_999)), now, started, false);
+        turn.observe(&agent(9_999), now, started, false);
+        turn.observe(
+            &Observation::AgentWork {
+                at: Some(Timestamp(9_999)),
+            },
+            now,
+            started,
+            false,
+        );
+        assert_eq!(turn.open_since(), None, "cut with the earlier process");
+        assert!(turn.idle(now), "its agent went with it");
+        turn.observe(&prompt(None), now, started, false);
+        assert_eq!(turn.open_since(), None, "no time, while history is read");
+
+        turn.observe(&prompt(Some(started)), now, started, false);
+        assert_eq!(turn.open_since(), Some(started), "this process's own turn");
+        turn.observe(&prompt(Some(15_000)), now, started, true);
+        assert_eq!(
+            turn.open_since(),
+            Some(started),
+            "open since its first record"
+        );
+        turn.observe(
+            &Observation::TurnComplete {
+                at: Some(Timestamp(9_000)),
+            },
+            now,
+            started,
+            true,
+        );
+        assert_eq!(turn.open_since(), None, "a closing record closes");
+        turn.observe(&prompt(None), now, started, true);
+        assert_eq!(turn.open_since(), Some(now.0), "no time, read live: now");
+        turn.observe(
+            &Observation::TurnInterrupted { at: None },
+            now,
+            started,
+            true,
+        );
+        turn.observe(&agent(started + 1), now, started, true);
+        assert!(!turn.idle(now), "this process's own agent");
+    }
+
+    /// SPEC-688 SCF-002: a turn's closing record says how many agents and workflows Claude Code
+    /// still waits for, and nothing when it waits for none: an agent whose end was never
+    /// recorded ends there. A count keeps it; a Monitor ends only by its own end or expiry.
+    #[test]
+    fn a_turn_s_end_that_waits_for_no_agent_ends_the_agents() {
+        let now = Timestamp(1_000);
+        let ended = |pending: Option<u32>| Observation::TurnEnded {
+            background_agents: pending,
+            at: Some(now),
+        };
+        let launch = |id: &str, agent: bool| Observation::BackgroundStarted {
+            id: id.into(),
+            agent,
+            expires_in_ms: (!agent).then_some(60_000),
+            at: Some(now),
+        };
+        let mut state = TurnState::default();
+        let mut turn = Observed(&mut state);
+        turn.observe(&launch("agent-1", true), now);
+        turn.observe(&ended(Some(1)), now);
+        assert!(!turn.idle(now), "Claude Code waits for it");
+        turn.observe(&ended(None), now);
+        assert!(turn.idle(now), "it waits for none");
+        turn.observe(&launch("agent-2", true), now);
+        turn.observe(&ended(Some(0)), now);
+        assert!(turn.idle(now), "nor with a count of none");
+        turn.observe(&launch("monitor-1", false), now);
+        turn.observe(&ended(None), now);
+        assert!(!turn.idle(now), "a Monitor is not an agent");
+        assert!(turn.idle(Timestamp(now.0 + 60_000)), "it expires");
     }
 
     /// Review round 1: a conversation that grew after it was found idle (a prompt sent meanwhile)
