@@ -206,7 +206,8 @@ pub struct ShellRuntime {
     /// When its person's last keystroke frame came, and when a draft's mark was last kept.
     pub(crate) last_key_ms: AtomicI64,
     pub(crate) draft_saved_ms: AtomicI64,
-    /// When Yulius last typed one of its checks into this Cockpit (SPEC-487 CHK-003).
+    /// When Yulius last typed one of its checks into this Cockpit, or tried to (SPEC-487
+    /// CHK-003).
     pub(crate) check_typed_ms: AtomicI64,
     /// The task that forwards the host's output; aborted when the server lets go of the shell.
     pump: Mutex<Option<JoinHandle<()>>>,

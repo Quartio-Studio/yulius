@@ -9078,16 +9078,104 @@ async fn a_check_is_not_typed_into_a_conversation_written_to_since_it_was_read()
 
 /// SPEC-688 SCF-005, SCF-006 (review of slice 3): a check that is set again starts afresh,
 /// and one that is deleted is gone with its notice. Overdue and told, it is set again: the
-/// notice is removed, it is due an interval from now and has missed nothing. Overdue and told
-/// once more, it is deleted: the notice is removed.
+/// notice is removed and it is due an interval from now. Overdue and told once more, it runs
+/// late and keeps what it missed; set again, it has missed nothing. Overdue and told a third
+/// time, it is deleted: the notice is removed.
 #[tokio::test]
 async fn an_overdue_check_set_again_or_deleted_takes_its_notice_along() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (_id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    // A turn of this process stays open: the check cannot run.
+    let mut text = prompt_record("u0", None, 5);
+    std::fs::write(&transcript, &text)?;
+    let told = || async {
+        Ok::<_, Box<dyn std::error::Error>>(
+            f.h.app
+                .deps
+                .store
+                .notices_by_prefix(Some(&sid()), "check-overdue:", f.h.app.now())
+                .await?
+                .len(),
+        )
+    };
+    let set_again = || {
+        cockpit_tool(
+            &f,
+            &token,
+            "superagent_check_set",
+            json!({"name": "disk", "every_minutes": 30, "prompt": "Check the disk again."}),
+        )
+    };
+    // Overdue by more than its interval, held by the open turn, and its person told.
+    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert_eq!(f.h.app.tell_overdue_checks().await, 1);
+    assert_eq!(told().await?, 1);
+    let (set, is_error) = set_again().await?;
+    assert!(!is_error, "{set}");
+    assert_eq!(told().await?, 0, "set again: its notice is gone");
+    let check = shown_check(&f, &token).await?;
+    assert!(check.get("due_since").is_none(), "{check}");
+    assert_eq!(f.h.app.tell_overdue_checks().await, 0, "not overdue now");
+
+    // Overdue again: told again. Its turn ends, it runs two intervals late and keeps that;
+    // set again, it has missed nothing.
+    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert_eq!(
+        f.h.app.tell_overdue_checks().await,
+        1,
+        "overdue again: told again"
+    );
+    text.push_str(&answer_record("a0", "u0", 182 * 60 + 1));
+    std::fs::write(&transcript, &text)?;
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["missed_runs"], 2, "{check}");
+    eventually("the notice to go with the run", WAIT, || async {
+        told().await.is_ok_and(|told| told == 0)
+    })
+    .await?;
+    let (set, is_error) = set_again().await?;
+    assert!(!is_error, "{set}");
+    let check = shown_check(&f, &token).await?;
+    assert_eq!(check["missed_runs"], 0, "set again: {check}");
+
+    // A new turn stays open. Overdue and told a third time, it is deleted.
+    text.push_str(&prompt_record("u1", Some("a0"), 182 * 60 + 10));
+    std::fs::write(&transcript, &text)?;
+    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    assert_eq!(f.h.app.tell_overdue_checks().await, 1);
+    assert_eq!(told().await?, 1);
+    let (deleted, is_error) = cockpit_tool(
+        &f,
+        &token,
+        "superagent_check_delete",
+        json!({"name": "disk"}),
+    )
+    .await?;
+    assert!(!is_error, "{deleted}");
+    assert_eq!(told().await?, 0, "deleted: its notice is gone");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-006 (review of slice 3): a Yulius that just started tells no overdue check at
+/// its first tick. Its sessions' watches have not looked yet, and a check that its downtime
+/// made overdue is typed within seconds. One that is still overdue a minute later is told.
+#[tokio::test]
+async fn a_yulius_that_just_started_tells_no_overdue_check_at_its_first_tick() -> TestResult {
     use std::sync::atomic::Ordering;
     let f = fixture().await?;
     let (_id, token, _socket, _screen) = superagent_with_a_check(&f).await?;
     let project = alice_project(&f)?;
     std::fs::create_dir_all(&project)?;
-    // A turn of this process stays open: the check cannot run.
+    // A turn of this process stays open: the check stays overdue.
     std::fs::write(project.join("conv-1.jsonl"), prompt_record("u0", None, 5))?;
     let told = || async {
         Ok::<_, Box<dyn std::error::Error>>(
@@ -9099,44 +9187,13 @@ async fn an_overdue_check_set_again_or_deleted_takes_its_notice_along() -> TestR
                 .len(),
         )
     };
-    // Overdue by more than its interval, held by the open turn, and its person told.
     f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
     held_by_a_turn(&f, &token).await?;
-    assert_eq!(f.h.app.tell_overdue_checks().await, 1);
-    assert_eq!(told().await?, 1);
-    assert_eq!(shown_check(&f, &token).await?["missed_runs"], 2);
-
-    let (set, is_error) = cockpit_tool(
-        &f,
-        &token,
-        "superagent_check_set",
-        json!({"name": "disk", "every_minutes": 30, "prompt": "Check the disk again."}),
-    )
-    .await?;
-    assert!(!is_error, "{set}");
-    assert_eq!(told().await?, 0, "set again: its notice is gone");
-    let check = shown_check(&f, &token).await?;
-    assert_eq!(check["missed_runs"], 0, "{check}");
-    assert!(check.get("due_since").is_none(), "{check}");
-    assert_eq!(f.h.app.tell_overdue_checks().await, 0, "not overdue now");
-
-    f.h.clock.0.fetch_add(91 * 60_000, Ordering::SeqCst);
-    held_by_a_turn(&f, &token).await?;
-    assert_eq!(
-        f.h.app.tell_overdue_checks().await,
-        1,
-        "overdue again: told again"
-    );
-    assert_eq!(told().await?, 1);
-    let (deleted, is_error) = cockpit_tool(
-        &f,
-        &token,
-        "superagent_check_delete",
-        json!({"name": "disk"}),
-    )
-    .await?;
-    assert!(!is_error, "{deleted}");
-    assert_eq!(told().await?, 0, "deleted: its notice is gone");
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    assert_eq!(told().await?, 0, "its first tick");
+    f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    assert_eq!(f.h.app.tend_superagent_checks().await, 0);
+    assert_eq!(told().await?, 1, "still overdue a minute later");
     f.h.app.end_all_shells().await;
     Ok(())
 }

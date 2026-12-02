@@ -156,6 +156,8 @@ pub struct SuperagentChecks {
     /// Per person and sandbox: why its due checks wait, as its watch or the minute's tick last
     /// found (not kept: a restart finds it again within a second).
     waiting: Mutex<HashMap<(String, String), CheckWait>>,
+    /// The minute's tick has run since this Yulius started.
+    ticked: std::sync::atomic::AtomicBool,
 }
 
 impl SuperagentChecks {
@@ -810,10 +812,17 @@ impl App {
     /// ended gets it back (SPEC-688 SCF-004), a Superagent that is not running is started for
     /// a due check (CHK-004), and a check overdue by more than its interval is told to its
     /// person once (SCF-006). Returns how many Superagents were started.
+    ///
+    /// Nothing is told at a Yulius's first tick: its sessions' watches have not looked yet,
+    /// and a check that its downtime made overdue is typed within seconds, or once the
+    /// Superagent this tick starts for it is up. One still overdue a minute later is told.
     pub async fn tend_superagent_checks(self: &Arc<Self>) -> usize {
         self.revive_cockpit_watches();
         let started = self.start_superagents_for_due_checks().await;
-        self.tell_overdue_checks().await;
+        let ticked = &self.superagent_checks.ticked;
+        if ticked.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.tell_overdue_checks().await;
+        }
         started
     }
 
