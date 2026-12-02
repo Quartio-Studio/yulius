@@ -1,6 +1,6 @@
 ---
 yulius-task: 2f41ec7c-3482-4c04-a00a-7b59d4b9543d
-status: done
+status: in-progress
 ---
 
 # SPEC-688: No "Needs you" for an armed pull request held only by a red integration gate; and Superagent checks that really fire
@@ -199,7 +199,10 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   One exception: a process started to redo the turn its predecessor was cut in (a move past a
   usage limit, SPEC-074 SUP-004) is in that turn from its start, while the conversation's
   history ends in an open turn and until a record of the new process closes it. That it was
-  started so is kept with the shell's record, so a Yulius that adopts it reads the same.
+  started so is kept with the shell's record, so a Yulius that adopts it reads the same. For
+  that process a turn that a usage limit ended is open too: the closing record Claude Code
+  writes after the limit's does not close it. The step back removes both records, and one
+  that failed leaves them while Claude Code redoes the turn all the same.
 - **SCF-002 Background work is bounded.** For the restart for new tools (SPEC-186 SAV-006),
   background agents and workflows count until their end record, until a turn's closing record
   says Claude Code waits for none (`turn_duration` without a pending count), or 60 minutes after
@@ -222,12 +225,13 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   set, kept with the check. A check that could not be typed stays due since when it was (it
   used to move a minute ahead), says what the terminal said until the next try or the next
   check typed, and is tried again after the 30 seconds. The watch waits at most 5 seconds for
-  the session's terminal, for whatever else writes to it and for the check's own paste and
-  Enter together, so a terminal that takes no input does not stop it. A terminal that took no
-  input for that long is let go of, as after a resize it did not take (SPEC-623): nothing
-  more is written to that connection, and the shell connects to its host anew. Of a
-  Superagent that is not running `waiting_for` says why it was not started, never what its
-  watch last found.
+  a terminal that something else writes to, and 5 for the check's own paste and Enter, so a
+  terminal that takes no input does not stop it. A terminal in which a write of the check
+  was cut is let go of, as after a resize it did not take (SPEC-623): nothing more is written
+  to that connection, and the shell connects to its host anew. That reconnect spends none of
+  the three a shell has for a lost connection, and until it is made a key or a resize is
+  answered that the terminal is reconnecting. Of a Superagent that is not running
+  `waiting_for` says why it was not started, never what its watch last found.
 - **SCF-006 An overdue check is told once.** A check due for more than one interval posts one
   notice for its person (kind Needs you, with the check's name, since when and why). It is
   removed when the check runs, is set again or is deleted, and posted again only for a later
@@ -255,6 +259,7 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - [x] Slice 3: superagent_checks shows missed runs and why; an overdue check is told once
 - [x] Slice 3: checks across an idle session and a restart of Yulius and of the Superagent, and the documents
 - [x] Slice 3: the review's findings (a redone turn holds a check and a restart; a check's typing bounded as a whole; a failed try keeps its reason; tests for the rules that had none)
+- [ ] Slice 3: what the second review left (a terminal let go of spends none of the shell's reconnects; a turn a limit ended stays open for the process that redoes it; the typing's own five seconds)
 
 ## Acceptance criteria
 

@@ -47,6 +47,8 @@ nix = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# A paused clock for the tests of a bounded wait (SPEC-688).
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The leftovers test of an unreadable directory drops its thread's DAC capabilities (#680).

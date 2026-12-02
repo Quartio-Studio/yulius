@@ -8370,6 +8370,20 @@ fn within_the_gap(f: &Fixture) -> Arc<std::sync::atomic::AtomicBool> {
     waited
 }
 
+/// Lets gap after gap pass until the Superagent's check has run: a try that finds the
+/// terminal not connected yet is followed by the next one.
+async fn tried_until_typed(f: &Fixture, token: &str) -> TestResult {
+    for _try in 0..5 {
+        let again = within_the_gap(f);
+        f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+        eventually("the next try", WAIT, || ready(again.load(Ordering::SeqCst))).await?;
+        if shown_check(f, token).await?["last_run_at"].is_string() {
+            return Ok(());
+        }
+    }
+    Err(format!("not typed: {}", shown_check(f, token).await?).into())
+}
+
 /// Waits until the Superagent's check says that it waits for `why`.
 async fn waits_for(f: &Fixture, token: &str, why: &str) -> TestResult {
     nth_waits_for(f, token, 0, why).await
@@ -8811,6 +8825,87 @@ async fn a_due_check_waits_for_the_turn_a_superagent_redoes_after_a_limit_move()
     Ok(())
 }
 
+/// SPEC-688 SCF-001 (second review of slice 3): a step back that failed leaves the limit's
+/// record and the closing record Claude Code wrote after it, and Claude Code redoes the turn
+/// all the same (it skips a limit's records while they are young, ADR-0027). The process
+/// started to redo is in that turn although its history reads closed: its check waits. Here
+/// the step back declines because a line cut short names the limit's record.
+#[tokio::test]
+async fn a_due_check_waits_for_a_redone_turn_whose_step_back_failed() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture_with(false, None).await?;
+    insert_account(&f.h, "acc-a", "token-a", 5.0).await?;
+    insert_account(&f.h, "acc-b", TOKEN, 60.0).await?;
+    let (id, token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let project = alice_project(&f)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    let mut text = [
+        prompt_record("u1", None, 5),
+        transcript_record(
+            "assistant",
+            "a1",
+            Some("u1"),
+            6,
+            &json!({"message": {"id": "msg_a1", "role": "assistant", "model": "claude-opus-5-5",
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}]}}),
+        ),
+        transcript_record(
+            "user",
+            "r1",
+            Some("a1"),
+            7,
+            &json!({"message": {"role": "user", "content": [{"tool_use_id": "toolu_1",
+                "type": "tool_result", "content": "ok"}]}}),
+        ),
+    ]
+    .concat();
+    std::fs::write(&transcript, &text)?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    held_by_a_turn(&f, &token).await?;
+    // The limit cuts the turn: its record, the turn's closing record, and a line cut short.
+    text.push_str(&limit_record(
+        "new-limit",
+        "r1",
+        30 * 60 - 10,
+        1_791_400_000,
+    ));
+    text.push_str(&transcript_record(
+        "system",
+        "d1",
+        Some("new-limit"),
+        30 * 60 - 9,
+        &json!({"subtype": "turn_duration", "durationMs": 1000, "messageCount": 3,
+            "isMeta": false}),
+    ));
+    text.push_str("{\"type\":\"system\",\"parentUuid\":\"new-limit\",\"uu\n");
+    std::fs::write(&transcript, &text)?;
+    let moved = other_cockpit(&f, &id).await?;
+    let served = serve(f.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &moved, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    assert_eq!(printed(&screen, "interrupted")?, "1", "started to redo it");
+    assert_eq!(
+        std::fs::read_to_string(&transcript)?,
+        text,
+        "not stepped back"
+    );
+    // Past the new process's first seconds: the check waits for the redone turn.
+    f.h.clock.0.fetch_add(21_000, Ordering::SeqCst);
+    let token = f.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    held_by_a_turn(&f, &token).await?;
+    assert!(!screen.contains("Yulius check"), "{screen}");
+    // The redone turn ends: typed.
+    text.push_str(&answer_record("a2", "d1", 30 * 60 + 70));
+    std::fs::write(&transcript, &text)?;
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// SPEC-688 SCF-005: a check that could not be typed (its terminal took no input) stays due
 /// since when it was, says so, and is typed after the gap once the terminal takes input. It
 /// used to move a minute ahead each time, as if it were not due.
@@ -8969,19 +9064,66 @@ async fn a_terminal_that_takes_no_input_does_not_stop_the_watch() -> TestResult 
     // The terminal takes input again. The check is tried after each gap, and typed once the
     // shell is connected to its host again.
     f.gate.stall_input(false);
-    let mut typed = false;
-    for _try in 0..5 {
-        let again = within_the_gap(&f);
-        f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
-        eventually("the next try", WAIT, || ready(again.load(Ordering::SeqCst))).await?;
-        typed = shown_check(&f, &token).await?["last_run_at"].is_string();
-        if typed {
-            break;
-        }
-    }
-    assert!(typed, "{}", shown_check(&f, &token).await?);
+    tried_until_typed(&f, &token).await?;
     read_until(&mut socket, &mut screen, "Yulius check").await?;
     assert_eq!(screen.matches("Yulius check").count(), 1, "{screen}");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-005 (second review of slice 3): a terminal that Yulius let go of is not a lost
+/// connection. A shell connects anew three times in its life for those, and a terminal that
+/// takes no input while a check is due is let go of at every try: the fourth used to end the
+/// Superagent. Until the terminal is connected again, a key is answered that it is
+/// reconnecting, not that the shell has ended.
+#[tokio::test]
+async fn a_terminal_let_go_of_spends_none_of_the_shells_reconnects() -> TestResult {
+    use std::sync::atomic::Ordering;
+    let f = fixture().await?;
+    let (id, token, mut socket, mut screen) = superagent_with_a_check(&f).await?;
+    f.gate.stall_input(true);
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    for round in 1..=4_u32 {
+        let connected = f.gate.attaches();
+        if round == 4 {
+            // The reconnect of this round is held, to type into the terminal meanwhile.
+            f.gate.arm();
+            f.gate.reached().await;
+            socket
+                .send(Message::text(
+                    json!({"type": "input", "data": "\r"}).to_string(),
+                ))
+                .await?;
+            let refused = read_message(&mut socket, "error").await?;
+            assert_eq!(
+                refused["message"], "the shell's terminal is reconnecting: try again in a moment",
+                "{refused}"
+            );
+            f.gate.release();
+        }
+        // The try stalled and was given up after five seconds; the shell connects anew.
+        eventually("the shell to connect anew", WAIT, || {
+            ready(f.gate.attaches() > connected)
+        })
+        .await?;
+        let live: Vec<String> =
+            f.h.app
+                .sandbox_shells(&sid())
+                .iter()
+                .map(|s| s.id().to_owned())
+                .collect();
+        assert_eq!(live, vec![id.clone()], "after {round} tries");
+        if round < 4 {
+            f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
+        }
+    }
+    assert!(shown_check(&f, &token).await?["last_run_at"].is_null());
+
+    // The terminal takes input again, a minute after its person's key: typed.
+    f.gate.stall_input(false);
+    f.h.clock.0.fetch_add(61_000, Ordering::SeqCst);
+    tried_until_typed(&f, &token).await?;
+    read_until(&mut socket, &mut screen, "Yulius check").await?;
     f.h.app.end_all_shells().await;
     Ok(())
 }

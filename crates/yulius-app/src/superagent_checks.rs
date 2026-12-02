@@ -55,11 +55,65 @@ pub(crate) const CHECK_START_GRACE_MS: i64 = 20_000;
 /// turn only after a moment (review of slice 9b, F5). A check that could not be typed is tried
 /// again after it (F3), and no restart for new tools begins within it (SPEC-688 SCF-003).
 pub(crate) const CHECK_GAP_MS: i64 = 30_000;
-/// How long the Cockpit's watch waits for the session's terminal with a check: for whatever
-/// else writes to it, and for the check's paste and Enter, together. The watch also sees the
-/// session's limits and restarts it, and must not stand still behind a terminal that takes no
-/// input (SPEC-688 SCF-005).
+/// How long the Cockpit's watch waits for the session's terminal with a check: this long for
+/// whatever else writes to it, and this long for the check's own paste and Enter. The watch
+/// also sees the session's limits and restarts it, and must not stand still behind a terminal
+/// that takes no input (SPEC-688 SCF-005).
 const TYPING_WAIT: Duration = Duration::from_secs(5);
+
+/// How the typing of a check ended.
+#[derive(Debug)]
+enum Typed {
+    /// Its paste and the Enter went in.
+    Sent,
+    /// Its paste went in, the Enter did not: its text waits in the prompt box.
+    Pasted(AppError),
+    /// Nothing went in.
+    Not(AppError),
+}
+
+/// Types `paste`, the pause and Enter into `writer`, within `budget`. Returns how it ended,
+/// and whether the budget cut a write: that connection may hold half a frame and must not be
+/// written to again. A budget that ends in the pause cuts nothing.
+async fn type_within(
+    writer: Option<&mut (dyn crate::ports::session::RunWriter + '_)>,
+    paste: &[u8],
+    budget: Duration,
+) -> (Typed, bool) {
+    // Whether the paste went in: once it did, a failed Enter is not pasted again (its text is
+    // in the prompt box already; review of slice 9b, G2).
+    let mut pasted = false;
+    let mut writing = false;
+    let typing = async {
+        let writer =
+            writer.ok_or_else(|| AppError::Conflict("its terminal is not connected".into()))?;
+        writing = true;
+        writer.input(paste).await?;
+        writing = false;
+        pasted = true;
+        tokio::time::sleep(SUBMIT_DELAY).await;
+        writing = true;
+        let sent = writer.input(b"\r").await;
+        writing = false;
+        sent
+    };
+    let (typed, cut) = match tokio::time::timeout(budget, typing).await {
+        Ok(typed) => (typed, false),
+        Err(_) => (
+            Err(AppError::Upstream(format!(
+                "it took no input for {} seconds",
+                budget.as_secs()
+            ))),
+            writing,
+        ),
+    };
+    let ended = match typed {
+        Ok(()) => Typed::Sent,
+        Err(err) if pasted => Typed::Pasted(err),
+        Err(err) => Typed::Not(err),
+    };
+    (ended, cut)
+}
 /// The key prefix of the notices for overdue checks (SPEC-688 SCF-006): nothing else uses it.
 pub const OVERDUE_NOTICE_PREFIX: &str = "check-overdue:";
 /// The longest wait between two starts tried for a Superagent that would not start (F6).
@@ -594,11 +648,12 @@ impl App {
     /// check that could not be typed stays due since when it was and is tried again after the
     /// gap. What a due check waits for is recorded for `superagent_checks`.
     ///
-    /// The watch waits at most [`TYPING_WAIT`] for the terminal, for whatever else writes to
-    /// it and for the check's own paste and Enter together. A terminal that took no input for
-    /// that long is let go of, as after a resize it did not take (SPEC-623): the write may
-    /// have stopped inside a frame, so nothing more is written to that connection, and the
-    /// shell's reader connects anew once its host answers again.
+    /// The watch waits at most [`TYPING_WAIT`] for a terminal that something else writes to,
+    /// and as long for the check's own paste and Enter ([`type_within`]). A terminal in which
+    /// a write was cut is let go of, as after a resize it did not take (SPEC-623): the write
+    /// may have stopped inside a frame, so nothing more is written to that connection, and
+    /// the shell's reader connects anew once its host answers again, which spends none of the
+    /// reconnects a shell has for a lost connection.
     pub(crate) async fn type_due_check(&self, runtime: &ShellRuntime) {
         use std::sync::atomic::Ordering;
         if runtime.global {
@@ -643,10 +698,9 @@ impl App {
             self.note_check_wait(runtime, None);
             return;
         }
-        // Bounded as a whole: a terminal that takes no input must not stop the watch
-        // (SPEC-688 SCF-005).
-        let deadline = tokio::time::Instant::now() + TYPING_WAIT;
-        let Ok(mut writer) = tokio::time::timeout_at(deadline, runtime.writer.lock()).await else {
+        // Bounded: a terminal that takes no input must not stop the watch (SPEC-688
+        // SCF-005).
+        let Ok(mut writer) = tokio::time::timeout(TYPING_WAIT, runtime.writer.lock()).await else {
             // A try: the next one comes after the gap.
             runtime.check_typed_ms.store(now, Ordering::SeqCst);
             let busy = CheckWait::NotTyped("something else is writing to it".into());
@@ -672,41 +726,25 @@ impl App {
         };
         self.save_superagent_checks();
         runtime.check_typed_ms.store(now, Ordering::SeqCst);
-        // Whether the paste went in: once it did, a failed Enter is not pasted again (its text is
-        // in the prompt box already; review of slice 9b, G2).
-        let mut pasted = false;
-        let typing = async {
-            let writer = writer
-                .as_mut()
-                .ok_or_else(|| AppError::Conflict("its terminal is not connected".into()))?;
-            writer.input(&check_paste(&due)).await?;
-            pasted = true;
-            tokio::time::sleep(SUBMIT_DELAY).await;
-            writer.input(b"\r").await
-        };
-        let typed = match tokio::time::timeout_at(deadline, typing).await {
-            Ok(typed) => typed,
-            Err(_) => {
-                // The write may have stopped inside a frame: nothing more goes to this
-                // connection (dropped, its write side closes).
-                *writer = None;
-                Err(AppError::Upstream(format!(
-                    "it took no input for {} seconds",
-                    TYPING_WAIT.as_secs()
-                )))
-            }
-        };
+        let (typed, cut) =
+            type_within(writer.as_deref_mut(), &check_paste(&due), TYPING_WAIT).await;
+        if cut {
+            // Nothing more goes to this connection: dropped, its write side closes, and the
+            // shell's pump connects anew without counting it as a lost one.
+            runtime.let_go.store(true, Ordering::SeqCst);
+            *writer = None;
+        }
         drop(writer);
         match typed {
-            Ok(()) => {
+            Typed::Sent => {
                 tracing::info!(shell = %runtime.id(), check = %due.name, missed = due.missed_runs.saturating_sub(before.missed_runs), "a Superagent's check was typed");
                 // What an earlier try said is over: its next due check waits for the gap.
                 self.note_check_wait(runtime, None);
             }
-            Err(err) if pasted => {
+            Typed::Pasted(err) => {
                 tracing::warn!(shell = %runtime.id(), check = %due.name, error = %err, "a Superagent's check was pasted but not sent: it waits in its prompt box");
             }
-            Err(err) => {
+            Typed::Not(err) => {
                 tracing::warn!(shell = %runtime.id(), check = %due.name, error = %err, "a Superagent's check was not typed: it stays due and is tried again after the gap");
                 {
                     let mut checks = self.superagent_checks.lock();
@@ -981,9 +1019,105 @@ impl App {
 mod tests {
     use super::{
         CHECK_GAP_MS, CHECK_START_GRACE_MS, Check, CheckWait, QUIET_AFTER_TYPING_MS,
-        START_BACKOFF_MAX_MS, backing_off, backoff_wait, may_type_check, not_ready_for_check,
-        overdue, overdue_runs, sound, view,
+        START_BACKOFF_MAX_MS, SUBMIT_DELAY, Typed, backing_off, backoff_wait, may_type_check,
+        not_ready_for_check, overdue, overdue_runs, sound, type_within, view,
     };
+    use crate::error::AppResult;
+    use crate::ports::session::{RunSignal, RunWriter};
+    use std::time::Duration;
+
+    /// A terminal whose paste and whose Enter each take a time, or never end.
+    struct Terminal {
+        paste: Option<Duration>,
+        enter: Option<Duration>,
+        took: Vec<Vec<u8>>,
+    }
+
+    #[async_trait::async_trait]
+    impl RunWriter for Terminal {
+        async fn input(&mut self, bytes: &[u8]) -> AppResult<()> {
+            let takes = if bytes == b"\r" {
+                self.enter
+            } else {
+                self.paste
+            };
+            match takes {
+                Some(takes) => tokio::time::sleep(takes).await,
+                None => std::future::pending::<()>().await,
+            }
+            self.took.push(bytes.to_vec());
+            Ok(())
+        }
+
+        async fn resize(&mut self, _cols: u16, _rows: u16) -> AppResult<()> {
+            Ok(())
+        }
+
+        async fn signal(&mut self, _signal: RunSignal) -> AppResult<()> {
+            Ok(())
+        }
+
+        async fn shutdown(&mut self, _grace_ms: u32) -> AppResult<()> {
+            Ok(())
+        }
+    }
+
+    /// SPEC-688 SCF-005 (second review of slice 3): a check's paste, the pause and Enter have
+    /// one budget of their own. A write that the budget cuts leaves a connection that must
+    /// not be written to again. A budget that ends in the pause cuts nothing, and a paste
+    /// that went in is not typed again.
+    #[tokio::test(start_paused = true)]
+    async fn a_check_s_typing_has_a_budget_and_says_whether_a_write_was_cut() {
+        let budget = Duration::from_secs(5);
+        let at_once = Some(Duration::ZERO);
+        let typed = |paste, enter| async move {
+            let mut terminal = Terminal {
+                paste,
+                enter,
+                took: Vec::new(),
+            };
+            let began = tokio::time::Instant::now();
+            let (ended, cut) =
+                type_within(Some(&mut terminal as &mut dyn RunWriter), b"check", budget).await;
+            (ended, cut, terminal.took, began.elapsed())
+        };
+        let (paste, enter) = (b"check".to_vec(), b"\r".to_vec());
+
+        // It takes its input: the paste, the pause, the Enter.
+        let (ended, cut, took, lasted) = typed(at_once, at_once).await;
+        assert!(matches!(ended, Typed::Sent) && !cut, "{ended:?}");
+        assert_eq!(took, vec![paste.clone(), enter]);
+        assert_eq!(lasted, SUBMIT_DELAY);
+
+        // The paste never ends: cut after the budget, nothing typed.
+        let (ended, cut, took, lasted) = typed(None, at_once).await;
+        assert!(
+            matches!(&ended, Typed::Not(err) if err.to_string() == "it took no input for 5 seconds"),
+            "{ended:?}"
+        );
+        assert!(cut && took.is_empty(), "{took:?}");
+        assert_eq!(lasted, budget);
+
+        // The Enter never ends: cut, and the paste is in.
+        let (ended, cut, took, _) = typed(at_once, None).await;
+        assert!(matches!(ended, Typed::Pasted(_)) && cut, "{ended:?}");
+        assert_eq!(took, vec![paste.clone()]);
+
+        // A paste that took nearly all of it: the budget ends in the pause, which cuts nothing.
+        let slow = budget.checked_sub(Duration::from_millis(100));
+        let (ended, cut, took, lasted) = typed(slow, at_once).await;
+        assert!(matches!(ended, Typed::Pasted(_)) && !cut, "{ended:?}");
+        assert_eq!(took, vec![paste]);
+        assert_eq!(lasted, budget);
+
+        // No terminal connected: nothing typed, nothing cut.
+        let (ended, cut) = type_within(None, b"check", budget).await;
+        assert!(
+            matches!(&ended, Typed::Not(err) if err.to_string() == "its terminal is not connected"),
+            "{ended:?}"
+        );
+        assert!(!cut);
+    }
 
     /// Review of slice 9b, F2, F5, F6, F8: no check in a Superagent's first seconds nor right
     /// after another; a start that failed waits longer each time, at most an hour; a kept check
