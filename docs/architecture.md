@@ -722,8 +722,9 @@ section holds the details.
   without its end is history, except the turn a process was started to redo after a usage
   limit, which it is in from its start. It types a due check once no turn of that process is
   open and the prompt box is quiet; background work and a restart for new tools that waits or
-  cannot start do not hold it. The typing has five seconds in all: a terminal that took no
-  input for that long is let go of, and the shell connects to its host anew.
+  cannot start do not hold it. The typing has five seconds: a terminal in which a write was
+  cut is let go of, and the shell connects to its host anew, which spends none of the
+  reconnects it has for a lost connection.
   `superagent_checks` says for a due check since when and what it waits
   for, and counts missed runs; a check overdue by more than its interval posts one
   `check-overdue:` notice; the minute's tick starts a Superagent that is not running and gives

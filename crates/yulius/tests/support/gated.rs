@@ -17,8 +17,8 @@ use tokio::sync::watch;
 use yulius::wiring::session::PtySessionHost;
 use yulius_app::error::{AppError, AppResult};
 use yulius_app::ports::session::{
-    AttachedRun, BackgroundProbe, LaunchPlan, RunInspection, RunSignal, RunWriter, SessionHost,
-    SpawnedRun, StrayProcess,
+    AttachedRun, BackgroundProbe, LaunchPlan, RunEvent, RunInspection, RunReader, RunSignal,
+    RunWriter, SessionHost, SpawnedRun, StrayProcess,
 };
 
 /// Runs once during the next probe (a prompt written meanwhile).
@@ -87,6 +87,8 @@ pub struct GatedHost {
     stalled_inputs: Arc<AtomicU32>,
     /// Attaches that connected, so far.
     attaches: AtomicU32,
+    /// Connections lost on purpose, so far: every reader attached before reads its end.
+    lost: Arc<watch::Sender<u32>>,
     /// The look at a run's background shells gives no answer.
     probe_silent: AtomicBool,
     /// The look at a run's background work (shells and `yulius wait`) gives no answer.
@@ -115,6 +117,7 @@ impl GatedHost {
             stalled: Arc::new(watch::channel(false).0),
             stalled_inputs: Arc::new(AtomicU32::new(0)),
             attaches: AtomicU32::new(0),
+            lost: Arc::new(watch::channel(0).0),
             probe_silent: AtomicBool::new(false),
             work_probe_silent: AtomicBool::new(false),
             strays: Mutex::new(None),
@@ -183,6 +186,12 @@ impl GatedHost {
     /// what was being typed goes in once it is released.
     pub fn stall_input(&self, stall: bool) {
         self.stalled.send_replace(stall);
+    }
+
+    /// Every run's connection is lost now: its reader reads the end, as when a host drops
+    /// its client, and its shell or run connects anew.
+    pub fn lose_connection(&self) {
+        self.lost.send_modify(|lost| *lost += 1);
     }
 
     /// How many times a run was connected to so far (its start, and each time anew).
@@ -268,6 +277,11 @@ impl SessionHost for GatedHost {
         self.attach.pass().await;
         let mut attached = self.inner.attach(run_dir, token).await?;
         self.attaches.fetch_add(1, Ordering::SeqCst);
+        attached.reader = Box::new(LosableReader {
+            inner: attached.reader,
+            seen: *self.lost.borrow(),
+            lost: self.lost.subscribe(),
+        });
         attached.writer = Box::new(RefusingWriter {
             inner: attached.writer,
             refusing: Arc::clone(&self.refusing),
@@ -334,6 +348,25 @@ impl SessionHost for GatedHost {
             .unwrap_or_else(PoisonError::into_inner)
             .extend(strays.iter().map(|stray| (probes, stray.clone())));
         strays.iter().map(|stray| stray.processes.len()).sum()
+    }
+}
+
+/// A run's reader that reads the end once its host loses the connection on purpose.
+struct LosableReader {
+    inner: Box<dyn RunReader>,
+    /// Losses before this reader was attached.
+    seen: u32,
+    lost: watch::Receiver<u32>,
+}
+
+#[async_trait]
+impl RunReader for LosableReader {
+    async fn next(&mut self) -> AppResult<Option<RunEvent>> {
+        let seen = self.seen;
+        tokio::select! {
+            event = self.inner.next() => event,
+            _ = self.lost.wait_for(|lost| *lost > seen) => Ok(None),
+        }
     }
 }
 

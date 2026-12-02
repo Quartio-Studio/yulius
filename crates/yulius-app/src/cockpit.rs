@@ -145,6 +145,10 @@ struct TurnState {
     redoes: bool,
     /// Whether the history, read so far, ends in an open turn.
     history_open: bool,
+    /// The last record of that turn, in the history read so far, is a usage limit's: the
+    /// closing record Claude Code writes after it does not close the turn for the process
+    /// started to redo it. The step back removes both, and one that failed leaves them.
+    limit_cut: bool,
     /// Since when a turn the running process opened is open (ms).
     open_since: Option<i64>,
     /// Background work of the running process, by id.
@@ -384,6 +388,7 @@ impl TurnState {
             started_ms,
             redoes,
             history_open: false,
+            limit_cut: false,
             open_since: None,
             background: HashMap::new(),
         }
@@ -401,16 +406,23 @@ impl TurnState {
                     self.open_since.get_or_insert(at.map_or(now.0, |at| at.0));
                 } else {
                     self.history_open = true;
+                    self.limit_cut = false;
                 }
             }
+            Observation::LimitReached { at, .. } if !own(at) => {
+                self.limit_cut = self.history_open;
+            }
             // As the task reducer reads them (`finish.rs`): a full context ends a turn (#213).
-            Observation::TurnComplete { at: Some(_) }
-            | Observation::TurnInterrupted { .. }
-            | Observation::ContextFull => self.close(),
+            Observation::TurnComplete { at: at @ Some(_) }
+            | Observation::TurnInterrupted { at } => {
+                self.close(own(at));
+            }
+            Observation::ContextFull => self.close(true),
             Observation::TurnEnded {
-                background_agents, ..
+                background_agents,
+                at,
             } => {
-                self.close();
+                self.close(own(at));
                 // Claude Code counts the agents and workflows it still waits for, and writes
                 // no count when it waits for none: one whose end was never recorded ends here.
                 if background_agents.is_none_or(|pending| pending == 0) {
@@ -444,9 +456,15 @@ impl TurnState {
     }
 
     /// A closing record: no turn is open, in the history read so far or of the process.
-    fn close(&mut self) {
+    /// One of the history (not `own`) that follows a usage limit's record is that limit's
+    /// end of the turn, and closes nothing: the turn is the one to redo.
+    fn close(&mut self, own: bool) {
+        if self.limit_cut && !own {
+            return;
+        }
         self.open_since = None;
         self.history_open = false;
+        self.limit_cut = false;
     }
 
     /// Since when the running process is in a turn (ms), if it is: one it opened, or the one
@@ -1889,6 +1907,63 @@ mod tests {
             false,
         );
         assert_eq!(nothing.open_since(), None);
+    }
+
+    /// SPEC-688 SCF-001 (second review of slice 3): for a process started to redo, a turn that
+    /// a usage limit ended is open. Claude Code writes the limit's record and then the turn's
+    /// closing record; the step back removes both, and one that failed leaves them while Claude
+    /// Code redoes the turn all the same. A record of the new process closes it. A turn that
+    /// went on after an earlier limit and then ended is closed, and a process that redoes
+    /// nothing reads the same records as history.
+    #[test]
+    fn a_turn_a_limit_ended_is_open_for_the_process_that_redoes_it() {
+        let started = 10_000;
+        let now = Timestamp(40_000);
+        let at = |ms: i64| Some(Timestamp(ms));
+        let limit = Observation::LimitReached {
+            resets_at: at(90_000),
+            message: "limit".into(),
+            window_minutes: Some(300),
+            scope: yulius_domain::usage::LimitScope::Account,
+            at: at(7_000),
+        };
+        let ended = |ms: i64| Observation::TurnEnded {
+            background_agents: None,
+            at: at(ms),
+        };
+        let cut = [
+            Observation::UserTurn {
+                at: at(5_000),
+                wake: false,
+            },
+            Observation::AgentWork { at: at(6_000) },
+            limit,
+            ended(7_001),
+        ];
+        let mut resumed = TurnState::of(started, false);
+        let mut redoing = TurnState::of(started, true);
+        for record in &cut {
+            resumed.observe(record, now, false);
+            redoing.observe(record, now, false);
+        }
+        assert_eq!(resumed.open_since(), None, "it redoes nothing: history");
+        assert_eq!(
+            redoing.open_since(),
+            Some(started),
+            "the limit's own end of the turn closes nothing"
+        );
+        assert!(!redoing.idle(now));
+        redoing.observe(&ended(39_000), now, true);
+        assert_eq!(redoing.open_since(), None, "a record of its own closes it");
+
+        // After an earlier limit the turn went on and ended: nothing is left to redo.
+        let mut later = TurnState::of(started, true);
+        for record in &cut {
+            later.observe(record, now, false);
+        }
+        later.observe(&Observation::AgentWork { at: at(8_000) }, now, false);
+        later.observe(&Observation::TurnComplete { at: at(9_000) }, now, false);
+        assert_eq!(later.open_since(), None, "it went on and ended");
     }
 
     /// SPEC-688 SCF-002: a turn's closing record says how many agents and workflows Claude Code

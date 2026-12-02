@@ -199,7 +199,10 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   One exception: a process started to redo the turn its predecessor was cut in (a move past a
   usage limit, SPEC-074 SUP-004) is in that turn from its start, while the conversation's
   history ends in an open turn and until a record of the new process closes it. That it was
-  started so is kept with the shell's record, so a Yulius that adopts it reads the same.
+  started so is kept with the shell's record, so a Yulius that adopts it reads the same. For
+  that process a turn that a usage limit ended is open too: the closing record Claude Code
+  writes after the limit's does not close it. The step back removes both records, and one
+  that failed leaves them while Claude Code redoes the turn all the same.
 - **SCF-002 Background work is bounded.** For the restart for new tools (SPEC-186 SAV-006),
   background agents and workflows count until their end record, until a turn's closing record
   says Claude Code waits for none (`turn_duration` without a pending count), or 60 minutes after
@@ -222,12 +225,13 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   set, kept with the check. A check that could not be typed stays due since when it was (it
   used to move a minute ahead), says what the terminal said until the next try or the next
   check typed, and is tried again after the 30 seconds. The watch waits at most 5 seconds for
-  the session's terminal, for whatever else writes to it and for the check's own paste and
-  Enter together, so a terminal that takes no input does not stop it. A terminal that took no
-  input for that long is let go of, as after a resize it did not take (SPEC-623): nothing
-  more is written to that connection, and the shell connects to its host anew. Of a
-  Superagent that is not running `waiting_for` says why it was not started, never what its
-  watch last found.
+  a terminal that something else writes to, and 5 for the check's own paste and Enter, so a
+  terminal that takes no input does not stop it. A terminal in which a write of the check
+  was cut is let go of, as after a resize it did not take (SPEC-623): nothing more is written
+  to that connection, and the shell connects to its host anew. That reconnect spends none of
+  the three a shell has for a lost connection, and until it is made a key or a resize is
+  answered that the terminal is reconnecting. Of a Superagent that is not running
+  `waiting_for` says why it was not started, never what its watch last found.
 - **SCF-006 An overdue check is told once.** A check due for more than one interval posts one
   notice for its person (kind Needs you, with the check's name, since when and why). It is
   removed when the check runs, is set again or is deleted, and posted again only for a later
@@ -255,6 +259,7 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - [x] Slice 3: superagent_checks shows missed runs and why; an overdue check is told once
 - [x] Slice 3: checks across an idle session and a restart of Yulius and of the Superagent, and the documents
 - [x] Slice 3: the review's findings (a redone turn holds a check and a restart; a check's typing bounded as a whole; a failed try keeps its reason; tests for the rules that had none)
+- [x] Slice 3: what the second review left (a terminal let go of spends none of the shell's reconnects; a turn a limit ended stays open for the process that redoes it; the typing's own five seconds)
 
 ## Acceptance criteria
 
@@ -429,6 +434,27 @@ attribution, and the repair assignment of projects whose queue a red gate does n
 - **A failed try's reason stays until the next try or the next check typed** (review of slice
   3). The gap after it is the wait before the next try, not another reason; a busy terminal
   counts as a try, so it is asked again after the gap and not at every look.
+- **A let-go is marked, not counted** (second review of slice 3). The shell's pump connects
+  anew three times in a shell's life and then ends it; that is for a host that keeps
+  dropping its client. A terminal Yulius lets go of itself is marked on the shell, and the
+  pump connects anew for it without counting. Rejected: counting anew after every connect
+  that succeeds (a host that accepts and drops would be connected to five times a second,
+  for good); leaving it (the fourth let-go ended the Superagent, with whatever it had running
+  in the background).
+- **A turn that a usage limit ended is open for the process that redoes it** (second review
+  of slice 3). The step back removes the limit's record and the closing record after it; when
+  it fails, both stay, and Claude Code skips a young limit's records and redoes the turn all
+  the same (ADR-0027). So the watch does not take that closing record as the turn's end for
+  a process started to redo. If Claude Code then redoes nothing (the records are older than
+  its bound), the check waits and says so until a record of that process, as any open turn.
+  Rejected: not marking a start whose step back failed (the turn is redone unseen).
+- **The check's own typing has its own five seconds, and only a cut write lets the terminal
+  go** (second review of slice 3). Sharing them with the wait for a busy terminal left none
+  for a terminal held nearly that long, and a healthy connection was dropped in the pause
+  before Enter. The watch can stand ten seconds at most.
+- **A Superagent that redoes a turn when this change is deployed is adopted without the
+  mark.** Its shell's record was written before the mark existed. One time, in the minute
+  before its first answer: accepted.
 - No new ADR: ADR-0482 (the stop), ADR-0450 (the repair owner) and ADR-0335 (the checks) are
   refined in place with these rules.
 
@@ -795,9 +821,59 @@ attribution, and the repair assignment of projects whose queue a red gate does n
   skipped; `scripts/dev quick`, `scripts/dev lint` and `scripts/dev docs`: exit 0; `python3
   scripts/repository_tests.py`: 24 passed. The tests of the checks (21) ran eight more times
   pinned to two CPUs shared with four busy loops: no failure.
+- The review of #1875, round 2 (2026-12-02, at a3622c1b2): approve, with no blocker and no
+  major. It probed the records as Claude Code writes them at a limit (the limit's record,
+  then the turn's closing record; after a tool result and after a new prompt): the step back
+  removed both, and the moved process held its check. #1875 merged into `dev` at 9c74c8fa2.
+  What that review left in the change's own code, and what answers it in the pull request
+  that follows:
+  - Minor: each let-go of a terminal spent one of the three reconnects a shell has in its
+    life. With a terminal that takes no input while a check is due, the fourth try ended the
+    Superagent (the reviewer's probe: the shell gone at try 4). Fixed:
+    `cockpit::a_terminal_let_go_of_spends_none_of_the_shells_reconnects` (in its last form:
+    a let-go, then three connections lost on purpose that each find their reconnect, and a
+    fourth that ends the shell).
+  - Minor: the redo mark held only while the history ends in an open turn, which a step back
+    that failed does not leave. Fixed:
+    `cockpit::a_due_check_waits_for_a_redone_turn_whose_step_back_failed` (a line cut short
+    names the limit's record, so the real step back declines; the transcript is unchanged,
+    the check waits, and is typed when a record of the new process ends the turn) and
+    `cockpit::tests::a_turn_a_limit_ended_is_open_for_the_process_that_redoes_it`.
+  - Nit: the five seconds were shared with the wait for a busy terminal, so a healthy
+    connection could be dropped in the pause before Enter. Fixed: the typing is a unit with
+    a budget of its own, tested on a paused clock
+    (`superagent_checks::tests::a_check_s_typing_has_a_budget_and_says_whether_a_write_was_cut`:
+    sent; a paste that never ends; an Enter that never ends; a budget that ends in the
+    pause; no terminal).
+  - Nit: a key into a terminal that is being connected anew was answered "the shell has
+    ended". Fixed, and held by the reconnect test (the reconnect held, a key sent).
+  - Nit: a Superagent that redoes a turn when this change is deployed is adopted without
+    the mark, one time. Accepted, in the Decisions.
+- Mutation checks of that follow-up, by hand, each restored: twenty-four mutants, all failing
+  the named test. One survived the first run (the pump counting a let-go: nothing lost a
+  connection after the four tries), and the reconnect test now loses one on purpose. Among
+  the twenty-four are the rules of the first round whose code moved: the two bounds, the
+  terminal let go of, the reason kept, the redo mark and what a turn's end ends.
+- At the follow-up's head (`dev` at 9c74c8fa2 merged in): `scripts/cargo nextest run -p
+  yulius --no-fail-fast`: 3642 passed, 26 skipped; `scripts/cargo nextest run --workspace
+  --exclude yulius --no-fail-fast`: 2863 passed, 2 skipped; `scripts/dev quick`, `scripts/dev
+  lint` and `scripts/dev docs`: exit 0; `python3 scripts/repository_tests.py`: 1 passed (the
+  one test that reads what this change touches). The tests of the checks (23) ran five times
+  pinned to two CPUs shared with four busy loops: no failure.
+- The review of #1876 (2026-12-02, at ae2b84d0b): approve, with no blocker and no major. One
+  minor in its own code: no test held that the mark of a let-go is spent by one reconnect
+  (its mutant, the mark never cleared, passed every test; a host that accepts and drops
+  would then be connected to for good). Answered in the same pull request, within what an
+  approval carries (16 product lines, the wording below): the reconnect test is now one
+  let-go and four lost connections, eight seconds where four stalled tries took 27 (its
+  nit), and a key and a resize meanwhile are both told that the terminal is reconnecting
+  (its nit); a budget that ends after the paste went in says that the Enter did not go in
+  (its nit). With these the follow-up's mutants are twenty-six, all failing the named test.
+  At that head: 3642 and 2863 tests passed, `scripts/dev quick`, `lint` and `docs` exit 0.
 - Not tested: a write that really stops inside a frame (the tests' host stalls before the
   real writer is called; the connection's close and the shell's reconnect in those tests are
-  the real ones); the instance's own logs and state of 2026-12-01, which a task's sandbox
-  cannot read, so the cause is named as likely, not as proven. Not run: the security scan
-  (Vidoc is turned off for this project); the e2e suite, which this slice does not touch,
-  is left to Yulius CI.
+  the real ones); that Claude Code redoes a turn whose limit records a failed step back left
+  (ADR-0027 measured it for SPEC-034; not run again here); the instance's own logs and state
+  of 2026-12-01, which a task's sandbox cannot read, so the cause is named as likely, not as
+  proven. Not run: the security scan (Vidoc is turned off for this project); the e2e suite,
+  which this slice does not touch, is left to Yulius CI.
