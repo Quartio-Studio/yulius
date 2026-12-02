@@ -8410,12 +8410,31 @@ async fn a_due_check_is_typed_beside_the_running_process_s_background_work() -> 
 
 /// SPEC-688 SCF-003, AC-7: a restart for new tools that cannot start (here: no subscription to
 /// start on) does not hold a due check. The Superagent keeps running as it is, and its check is
-/// typed.
+/// typed: into a conversation whose last turn is closed, and by a Superagent that has no
+/// conversation yet.
 #[tokio::test]
 async fn a_due_check_is_typed_while_a_restart_cannot_start() -> TestResult {
+    typed_while_a_restart_cannot_start(true).await
+}
+
+/// As above, for a Superagent that has no conversation yet: its check starts one.
+#[tokio::test]
+async fn a_due_check_starts_a_conversation_while_a_restart_cannot_start() -> TestResult {
+    typed_while_a_restart_cannot_start(false).await
+}
+
+async fn typed_while_a_restart_cannot_start(conversation: bool) -> TestResult {
     use std::sync::atomic::Ordering;
     let f = fixture().await?;
     let (id, _token, _socket, _screen) = superagent_with_a_check(&f).await?;
+    if conversation {
+        let project = alice_project(&f)?;
+        std::fs::create_dir_all(&project)?;
+        std::fs::write(
+            project.join("conv-1.jsonl"),
+            [prompt_record("u0", None, 1), answer_record("a0", "u0", 2)].concat(),
+        )?;
+    }
     predate_launch_digest(&f, &id)?;
     f.h.app.stop_workspace_services().await;
 
@@ -8721,13 +8740,23 @@ async fn an_updates_restart_does_not_cut_a_check_just_typed() -> TestResult {
     // The check is due and typed: background work does not hold it.
     g.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
     read_until(&mut socket, &mut screen, "Yulius check").await?;
-    // Eleven seconds later the Monitor has expired: the Superagent reads idle, and is not
-    // restarted over the check.
+    // Eleven seconds later the Monitor has expired: the Superagent reads idle, its restart is
+    // due, and it is held for the check.
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let held = Arc::clone(&held);
+        yulius_app::race::on(
+            yulius_app::race::Point::CockpitRestartHeld,
+            &project.join("conv-1.jsonl"),
+            move || held.store(true, Ordering::SeqCst),
+        );
+    }
     g.h.clock.0.fetch_add(11_000, Ordering::SeqCst);
-    eventually("the restart to be due", WAIT, || {
-        ready(g.h.app.cockpit_refresh_state(&id) == "due")
+    eventually("the restart to be held for the check", WAIT, || {
+        ready(held.load(Ordering::SeqCst))
     })
     .await?;
+    assert_eq!(g.h.app.cockpit_refresh_state(&id), "due");
     let live: Vec<String> =
         g.h.app
             .sandbox_shells(&sid())

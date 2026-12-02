@@ -327,6 +327,10 @@ pub enum Point {
     /// An idle Cockpit finished looking for stray processes, including a probe with no usable
     /// answer. The path is its transcript.
     CockpitStraysProbed,
+    /// A Cockpit's restart for new tools is due and its conversation idle, and it is held for a
+    /// check typed moments ago (SPEC-688 SCF-003). The path is its conversation's transcript,
+    /// or its folder while it has none.
+    CockpitRestartHeld,
     /// The staging tick read the integration branch's failures; the merge queue's stop is not
     /// read yet (SPEC-688 GRR-005). The path is the sandbox's repository.
     GateFailuresRead,

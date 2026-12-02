@@ -1190,6 +1190,15 @@ impl App {
         // A check just typed is not cut: its turn shows in the transcript only after a moment
         // (SPEC-688 SCF-003).
         if now.saturating_sub(runtime.check_typed_ms.load(Ordering::SeqCst)) < CHECK_GAP_MS {
+            match seen {
+                Some((transcript, _)) => {
+                    crate::race::reached(crate::race::Point::CockpitRestartHeld, transcript);
+                }
+                None => crate::race::reached(
+                    crate::race::Point::CockpitRestartHeld,
+                    std::path::Path::new(&runtime.info().folder),
+                ),
+            }
             return false;
         }
         match self.refresh_cockpit(runtime, seen).await {
