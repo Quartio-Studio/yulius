@@ -7,9 +7,6 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 ## 2026-12-02
 
 - Every queued task says why it waits and what clears the wait, on its page, in the list and in `tasks_list` and `task_get` (a task's, the Superagent's, the remote MCP's). A task queued behind a supertask used to show no reason in the tools at all; it now names the supertask and says what that task is doing ("is working", "waits for its person, @login", "itself waits for #3") and that it starts when the supertask is done, parked, stopped or closed. A queued supertask says the same of the tasks it waits for. A queued task that nothing holds says so as well when the queue itself stands: it starts its tasks one after the other, and when one start has not returned for five minutes the tasks behind it name it. What makes a task wait is unchanged.
-
-## 2026-12-01
-
 - While a red after-merge gate stops the merge queue, the task whose merge turned it red is told at once, also when its own work is finished: which tests, which run, which armed pull requests wait, and to repair first in a small pull request of its own. No other working task is assigned that repair, and the project's people get no notice per failing test. A person is asked only when that task cannot act: at once when it is parked, ended or gone, after 10 minutes when it cannot take the message, and 2 minutes after its turn ended with no repair on its way (an hour when it left background work running); a failure no task is named for asks the project's owner once after 10 minutes. Nobody is asked while a gate run judges a merged repair or narrows whose failure it is, and a repair that leaves the gate red tells its task so. These requests end by themselves when the gate is green, and the Superagent's `merge_queue` says who was told and who was asked.
 
 ## 2026-12-01

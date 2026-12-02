@@ -576,10 +576,11 @@ attribution, and the repair assignment of projects whose queue a red gate does n
     a disabled owner asked; leftover requests never looked for; the pages hiding every
     failure once one breaker was told; a parked and an archived breaker waiting for the
     grace; `merge_queue` not saying which task a request is about.
-- At the head the second review round of #1873 reads: `scripts/cargo nextest run -p yulius
-  --no-fail-fast`: 3605 passed, 26 skipped; `scripts/cargo nextest run --workspace --exclude
-  yulius --no-fail-fast`: 2847 passed, 2 skipped; `scripts/dev quick`, `scripts/dev lint` and
-  `scripts/dev docs`: exit 0; `python3 scripts/repository_tests.py`: 23 passed. Yulius CI
+- At the head the second review round of #1873 reads (with `dev` at c06f94c6b merged in):
+  `scripts/cargo nextest run -p yulius --no-fail-fast`: 3616 passed, 26 skipped;
+  `scripts/cargo nextest run --workspace --exclude yulius --no-fail-fast`: 2855 passed, 2
+  skipped; `scripts/dev quick`, `scripts/dev lint` and `scripts/dev docs`: exit 0; `python3
+  scripts/repository_tests.py`: 23 passed. The mutants ran before that merge. Yulius CI
   passed at both reviewed heads of #1870 (fe270ab3e: run f3e88bcb; 2e1fad1cd: run a46e4cbb)
   and at the first of #1873 (010e2bca9: run 8d9e474b).
 - Not run: the security scan (Vidoc is turned off for this project). No web asset changed in
