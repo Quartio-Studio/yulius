@@ -162,3 +162,284 @@ fn a_connection_without_its_key_says_so_and_a_forgotten_key_is_such_a_one() -> T
     assert!(!NO_KEY.contains(KEY_REFUSED));
     Ok(())
 }
+
+/// `ssh -Q kex` and `ssh -G`'s line of the OpenSSH releases a move may run on (SPEC-692).
+const KNOWN_8_2: &str = "diffie-hellman-group14-sha256\ncurve25519-sha256\ncurve25519-sha256@libssh.org\n\
+                         ecdh-sha2-nistp256\nsntrup4591761x25519-sha512@tinyssh.org\n";
+const DEFAULT_8_2: &str = "user root\nkexalgorithms curve25519-sha256,curve25519-sha256@libssh.org,\
+                           ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,\
+                           diffie-hellman-group-exchange-sha256,diffie-hellman-group14-sha256\nport 22\n";
+const KNOWN_8_9: &str =
+    "curve25519-sha256\nsntrup761x25519-sha512@openssh.com\necdh-sha2-nistp256\n";
+const DEFAULT_8_9: &str = "kexalgorithms curve25519-sha256,curve25519-sha256@libssh.org,\
+                           ecdh-sha2-nistp256,sntrup761x25519-sha512@openssh.com,\
+                           diffie-hellman-group14-sha256\n";
+const KNOWN_10: &str = "curve25519-sha256\nsntrup761x25519-sha512\nsntrup761x25519-sha512@openssh.com\n\
+                        mlkem768x25519-sha256\necdh-sha2-nistp256\n";
+const DEFAULT_10: &str = "kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,\
+                          sntrup761x25519-sha512@openssh.com,curve25519-sha256,ecdh-sha2-nistp256\n";
+
+/// SPEC-692 PQI-001/002: the hybrid post-quantum key exchanges the local `ssh` knows go first,
+/// every algorithm it would offer anyway stays, and a client that knows none, or already puts
+/// them first, is left as it is.
+#[test]
+fn a_move_offers_the_post_quantum_kex_its_ssh_knows_first_and_keeps_the_rest() {
+    // OpenSSH 8.2 knows none of them (the withdrawn tinyssh one is not offered): unchanged.
+    assert_eq!(kex_preference(KNOWN_8_2, DEFAULT_8_2), None);
+    // OpenSSH 8.9 knows sntrup761 under its old name and offers it after the ECDH curves.
+    assert_eq!(
+        kex_preference(KNOWN_8_9, DEFAULT_8_9).as_deref(),
+        Some(
+            "sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,\
+             ecdh-sha2-nistp256,diffie-hellman-group14-sha256"
+        )
+    );
+    // OpenSSH 10 already offers them first: unchanged.
+    assert_eq!(kex_preference(KNOWN_10, DEFAULT_10), None);
+    // Root's configuration narrowed the list: the hybrids go in front, its choice stays whole.
+    let narrowed = "kexalgorithms curve25519-sha256,ecdh-sha2-nistp384\n";
+    assert_eq!(
+        kex_preference(KNOWN_10, narrowed).as_deref(),
+        Some(
+            "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,\
+             curve25519-sha256,ecdh-sha2-nistp384"
+        )
+    );
+    // Only some first, or in another order: all of them, in the preferred order.
+    let sntrup_first =
+        "kexalgorithms sntrup761x25519-sha512,mlkem768x25519-sha256,curve25519-sha256\n";
+    assert_eq!(
+        kex_preference(KNOWN_10, sntrup_first).as_deref(),
+        Some(
+            "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,\
+             curve25519-sha256"
+        )
+    );
+    // Nothing usable read: unchanged, never a list made up here.
+    assert_eq!(kex_preference("", DEFAULT_10), None);
+    assert_eq!(kex_preference(KNOWN_10, ""), None);
+    assert_eq!(kex_preference(KNOWN_10, "user root\nport 22\n"), None);
+    assert_eq!(kex_preference(KNOWN_10, "kexalgorithms \n"), None);
+}
+
+/// SPEC-692 PQI-001: the preference travels as one full `KexAlgorithms` before the
+/// destination, and a connection without one passes no such option.
+#[test]
+fn the_kex_preference_is_one_option_before_the_destination() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let list = "mlkem768x25519-sha256,curve25519-sha256";
+    for ssh in [
+        Ssh::new("root@new-host", 22, dir.path(), "yulius-migrate-ab12"),
+        Ssh::new("root@new-host", 22, dir.path(), "yulius-migrate-ab12").without_sign_in(),
+    ] {
+        let preferring = ssh.clone().with_kex(Some(list.into()));
+        for args in [preferring.args(true, STEP), preferring.args(false, ADD_KEY)] {
+            let at = args
+                .iter()
+                .position(|a| a.starts_with("KexAlgorithms="))
+                .ok_or("no KexAlgorithms")?;
+            assert_eq!(args[at - 1], "-o");
+            assert_eq!(args[at], format!("KexAlgorithms={list}"));
+            let dash = args.iter().position(|a| a == "--").ok_or("no --")?;
+            assert!(at < dash, "{args:?}");
+            assert_eq!(
+                args.iter().filter(|a| a.contains("KexAlgorithms")).count(),
+                1
+            );
+        }
+        let plain = ssh.with_kex(None);
+        assert!(
+            !plain
+                .args(true, STEP)
+                .iter()
+                .any(|a| a.contains("KexAlgorithms"))
+        );
+    }
+    Ok(())
+}
+
+/// A throwaway `sshd` on loopback that offers `kex` (none: its defaults), unprivileged: as
+/// root it runs as `nobody` through `setpriv`, which needs no privilege-separation directory.
+/// Its account may be locked: a move's `ssh` reaches the key exchange and the host key all
+/// the same, which is what a `KexAlgorithms` changes.
+#[cfg(target_os = "linux")]
+struct TestSshd {
+    child: std::process::Child,
+    port: u16,
+    user: String,
+}
+
+#[cfg(target_os = "linux")]
+impl TestSshd {
+    fn start(dir: &Path, kex: Option<&str>) -> Result<Self, Box<dyn std::error::Error>> {
+        use std::io::BufRead as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::{Command, Stdio};
+        let root = nix::unistd::geteuid().is_root();
+        let host_key = dir.join("host_key");
+        let status = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(&host_key)
+            .status()?;
+        assert!(status.success(), "ssh-keygen: {status}");
+        if root {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+            std::os::unix::fs::chown(&host_key, Some(65534), Some(65534))?;
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")?
+            .local_addr()?
+            .port();
+        let config = dir.join("sshd_config");
+        let kex = kex
+            .map(|k| format!("KexAlgorithms {k}\n"))
+            .unwrap_or_default();
+        std::fs::write(
+            &config,
+            format!(
+                "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
+                 StrictModes no\nUsePAM no\nPidFile none\n{kex}",
+                host_key.display(),
+                dir.join("authorized_keys").display()
+            ),
+        )?;
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o644))?;
+        let sshd = ["/usr/sbin/sshd", "-D", "-e", "-f"];
+        let mut command = if root {
+            let mut c = Command::new("setpriv");
+            c.args(["--reuid=65534", "--regid=65534", "--clear-groups"])
+                .args(sshd);
+            c
+        } else {
+            let mut c = Command::new(sshd[0]);
+            c.args(&sshd[1..]);
+            c
+        };
+        let mut child = command
+            .arg(&config)
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("/usr/sbin/sshd (openssh-server) is needed: {e}"))?;
+        let stderr = child.stderr.take().ok_or("no stderr")?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stderr)
+                .lines()
+                .map_while(Result::ok)
+            {
+                let _ = tx.send(line);
+            }
+        });
+        let user = if root {
+            "nobody".to_owned()
+        } else {
+            std::env::var("USER")?
+        };
+        let mut sshd = Self { child, port, user };
+        let mut said = Vec::new();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+                Ok(line) if line.contains("Server listening") => break,
+                Ok(line) => said.push(line),
+                Err(e) => {
+                    return Err(format!("sshd did not listen ({e}): {}", said.join(" / ")).into());
+                }
+            }
+        }
+        Ok(sshd)
+    }
+
+    /// The key exchange `ssh` with `args` (a move's, plus `-v`) agreed on.
+    fn kex_of(&self, ssh: &Ssh) -> Result<String, Box<dyn std::error::Error>> {
+        let mut args = vec!["-v".to_owned()];
+        args.extend(ssh.args(true, HELLO));
+        let out = std::process::Command::new("ssh")
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        let said = String::from_utf8_lossy(&out.stderr);
+        let agreed = said
+            .lines()
+            .find_map(|l| l.strip_prefix("debug1: kex: algorithm: "))
+            .ok_or_else(|| format!("no key exchange in ssh's words: {said}"))?;
+        assert!(
+            said.contains("Server host key: ssh-ed25519"),
+            "the host key was not reached: {said}"
+        );
+        Ok(agreed.trim().to_owned())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for TestSshd {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// SPEC-692 PQI-003: with the arguments a move gives the real local OpenSSH, a new host whose
+/// sshd has the hybrids agrees on the first of them this OpenSSH knows, and one whose sshd
+/// offers only classical kex still connects with a classical one. Both with what the local
+/// `ssh` says and with a list made from a classical-only configuration.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_real_openssh_agrees_on_the_hybrid_with_a_pq_host_and_on_classical_without() -> TestResult {
+    let known = String::from_utf8(
+        std::process::Command::new("ssh")
+            .args(["-Q", "kex"])
+            .output()?
+            .stdout,
+    )?;
+    let hybrid = PQ_KEX
+        .into_iter()
+        .find(|name| known.lines().any(|l| l == *name))
+        .unwrap_or("curve25519-sha256");
+    let narrowed = kex_preference(
+        &known,
+        "kexalgorithms curve25519-sha256,ecdh-sha2-nistp256\n",
+    );
+    for (server_kex, want) in [
+        (None, hybrid),
+        (
+            Some("curve25519-sha256,ecdh-sha2-nistp256"),
+            "curve25519-sha256",
+        ),
+    ] {
+        let server_dir = tempfile::tempdir()?;
+        let sshd = TestSshd::start(server_dir.path(), server_kex)?;
+        let client_dir = tempfile::tempdir()?;
+        let destination = format!("{}@127.0.0.1", sshd.user);
+        let mut ssh = Ssh::new(
+            &destination,
+            sshd.port,
+            client_dir.path(),
+            "yulius-migrate-pq",
+        )
+        .without_sign_in();
+        let public = ssh.key()?;
+        std::fs::write(
+            server_dir.path().join("authorized_keys"),
+            format!("{public}\n"),
+        )?;
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(
+                server_dir.path().join("authorized_keys"),
+                std::fs::Permissions::from_mode(0o644),
+            )?;
+        }
+        assert_eq!(
+            sshd.kex_of(&ssh)?,
+            want,
+            "local ssh's own list, sshd {server_kex:?}"
+        );
+        let preferring = ssh.clone().with_kex(narrowed.clone());
+        assert_eq!(
+            sshd.kex_of(&preferring)?,
+            want,
+            "{narrowed:?}, sshd {server_kex:?}"
+        );
+    }
+    Ok(())
+}
