@@ -94,12 +94,12 @@ strongest scheme all of them accept.
 ## Plan
 
 - [x] Probe which sandbox clients accept ML-DSA, hybrid and P-384 certificates
-- [ ] A P-384 egress CA sealed beside the P-256 one, leaves of each CA's own algorithm
-- [ ] Run bundles carry both CAs and the run's proxy user names the P-384 CA
-- [ ] The proxy serves each run leaves of the CA its bundle names
-- [ ] Continuity tests: a run from before the update, a rollback, a task across an update
-- [ ] One-time SSH key documented as Ed25519 and other keys inventoried in ADR-0487
-- [ ] Operations, architecture and changes documents updated
+- [x] A P-384 egress CA sealed beside the P-256 one, leaves of each CA's own algorithm
+- [x] Run bundles carry both CAs and the run's proxy user names the P-384 CA
+- [x] The proxy serves each run leaves of the CA its bundle names
+- [x] Continuity tests: a run from before the update, a rollback, a task across an update
+- [x] One-time SSH key documented as Ed25519 and other keys inventoried in ADR-0487
+- [x] Operations, architecture and changes documents updated
 - [ ] Independent review of the exact head approved
 
 ## Acceptance criteria
@@ -116,17 +116,24 @@ strongest scheme all of them accept.
 ## Test plan
 
 - `yulius-egress` unit tests (`ca.rs`): a P-384 CA's certificate and its leaves are P-384 with
-  SHA-384; material of the P-256 kind still loads and still issues P-256 leaves; the id is stable
-  across reloads and differs between CAs; the proxy user's CA id parses only in its own form.
-- `yulius-egress` integration tests (`tests/proxy.rs`), through a real proxy and a rustls client
-  with only a run's bundle as its roots: the old run (P-256 bundle, old user) and the new run (both
-  CAs, new user) each reach a bound host and see the secret injected; the new run's chain is
-  P-384; the new run against a proxy holding only the P-256 CA (a rollback) still works; a run with
-  only the P-256 bundle but the new user is not given a P-384 leaf it cannot verify (an unknown id
-  falls back).
-- `yulius-app` tests: `egress_ca_material` keeps the stored P-256 CA and adds the P-384 one;
-  `egress_env` writes the bundle and the proxy user with the id together, and no id without a
-  bundle.
+  SHA-384; material of the P-256 kind, also as a release before SPEC-693 sealed it, still loads
+  and still issues P-256 leaves; the id is stable across reloads and differs between CAs; a set
+  serves the named CA, else the oldest (no id, an unknown or empty one); a bundle holds the roots
+  and both CAs. `yulius-app` (`ports::egress`): the proxy user's CA id parses only in its own form.
+- `yulius-egress` integration tests (`tests/rotation.rs`), through a real proxy, the runs' clients
+  trusting only their bundle (reqwest for the request, a rustls handshake for the leaf): the old
+  run (P-256 bundle, old user) through the proxies before and after the update; the new run (both
+  CAs, the P-384 one named) gets a P-384 leaf signed with ECDSA-SHA384; the new run through a
+  proxy holding only the P-256 CA (a rollback) and then through the new one again. Every request
+  gets its secret injected and redacted back. The whole `proxy.rs` suite runs on the P-384 CA
+  (`generate_ca_material` makes the current kind).
+- `yulius` integration tests: `secrets::the_current_egress_ca_is_sealed_beside_the_first` (both CAs
+  sealed once, neither remade by a later start, the first kept when the second is added);
+  `cockpit::a_run_names_the_egress_ca_its_bundle_trusts_newest` (a run's proxy user names the CA
+  with its bundle); the existing tests with `enable_egress` keep a user that names none.
+- Real clients (manual, `rotation::serve_for_real_clients`, ignored by the gate): curl, git,
+  Python and Node in this sandbox, Go 1.25, Java 25 and Bun 1 in containers, each through a proxy
+  of a release before SPEC-693 and one of this release, as an old and a new run.
 - Run every touched test binary in full; the whole gate is Yulius CI's.
 - After the merge: staging deploy of `dev`, with a sandbox session started before the deploy whose
   curl and git through the proxy keep working after it, and a session started after it served a
@@ -148,3 +155,34 @@ strongest scheme all of them accept.
   own session, whose key exchange is the inbound sibling's (#676). Switching to P-384 would gain
   little and touch the move, which the brief protects.
 - **The leaves' TLS provider stays ring**; the key exchange follows task #675's provider choice.
+
+## Evidence
+
+**Which clients accept which certificate** (2026-12-04, `openssl s_server` with an OpenSSL-made
+chain per scheme, each client trusting only that CA): see the table in Context. Errors of the
+refusing clients, verbatim: git "GnuTLS, handshake failed: Public key signature verification has
+failed"; Go "remote error: tls: handshake failure"; Java "javax.net.ssl.SSLHandshakeException:
+(handshake_failure) Received fatal alert: handshake_failure"; Bun "EPROTO".
+
+**Real clients through Yulius's own proxy and chains** (`rotation::serve_for_real_clients`, the
+proxy of a release before SPEC-693 holding only the P-256 CA and ignoring the user, and the proxy
+of this release; bound host `api.rotation.example`; the client script is
+`target/pqc-probe/live-clients.sh`). Every cell answered `auth=Bearer [secret:API_KEY]` (secret
+injected upstream, redacted back), git `ls-remote` ended 0 after `HTTP/1.1 200` inside the tunnel:
+
+| Proxy, run | curl | git | Python | Node | Go 1.25 | Java 25 | Bun 1 | leaf (`openssl s_client`) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| before, old run | ok | ok | ok | ok | ok | ok | ok | ecdsa_secp256r1_sha256, 256 bit, verify 0 |
+| before, new run (rollback) | ok | ok | ok | ok | ok | ok | ok | ecdsa_secp256r1_sha256, 256 bit, verify 0 |
+| after, old run (across the update) | ok | ok | ok | ok | ok | ok | ok | ecdsa_secp256r1_sha256, 256 bit, verify 0 |
+| after, new run | ok | ok | ok | ok | ok | ok | ok | **ecdsa_secp384r1_sha384, 384 bit**, verify 0 |
+
+The new run's proxy user was `yulius.ca-0acd21e1b00aa82f`.
+
+**Not done here, and why:**
+
+- Retiring the P-256 CA: the owner's later decision (brief, rule 1); ADR-0487 says when it is safe.
+- ML-DSA or hybrid certificates: refused by git, Go, Java and Bun today (above).
+- Codex's acceptance of ML-DSA: not determined (no request left the CLI in the probe); it does not
+  change the decision.
+- Release signing: Yulius signs no release; a signature scheme would be a new feature (ADR-0487).
