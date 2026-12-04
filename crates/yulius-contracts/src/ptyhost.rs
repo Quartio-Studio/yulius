@@ -643,7 +643,8 @@ const MAX_ARGV_ITEMS: usize = 4096;
 const MAX_ARGV_BYTES: usize = 256 * 1024;
 const MAX_ENV_ITEMS: usize = 1024;
 const MAX_ENV_BYTES: usize = 256 * 1024;
-const MAX_SECRET_NAMES: usize = 64;
+/// Most secret variables one run gets: a CD table names at most as many (SPEC-694).
+pub const MAX_SECRET_NAMES: usize = 64;
 const MAX_PATHS: usize = 256;
 
 fn spec_err(field: &'static str, reason: &'static str) -> LaunchSpecError {
@@ -1789,6 +1790,21 @@ mod tests {
             token_sha256: "a".repeat(64),
             linger_ms: 500,
         }
+    }
+
+    /// SPEC-694 CDS-003: a run takes [`MAX_SECRET_NAMES`] secret names, as many as a CD table
+    /// may name (yulius-app asserts that at compile time), and refuses one more.
+    #[test]
+    fn a_launch_takes_as_many_secret_names_as_a_cd_table() {
+        let mut spec = sample_launch();
+        spec.secret_env_names = (0..64).map(|i| format!("PQC_KEY_{i}")).collect();
+        assert_eq!(MAX_SECRET_NAMES, 64);
+        assert_eq!(spec.validate(), Ok(()));
+        spec.secret_env_names.push("PQC_KEY_64".into());
+        assert_eq!(
+            spec.validate(),
+            Err(spec_err("secret_env_names", "too many names"))
+        );
     }
 
     #[test]
