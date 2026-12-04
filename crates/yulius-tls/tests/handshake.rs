@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rustls::crypto::{CryptoProvider, SupportedKxGroup, aws_lc_rs, ring};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use rustls::{NamedGroup, ProtocolVersion, ServerConfig, SupportedProtocolVersion};
+use rustls::{HandshakeKind, NamedGroup, ProtocolVersion, ServerConfig, SupportedProtocolVersion};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
@@ -16,6 +16,9 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 struct Seen {
     group: Option<NamedGroup>,
     version: Option<ProtocolVersion>,
+    /// `Full` when the client's first key shares fit; `FullWithHelloRetryRequest` when the server
+    /// had to ask for another group's share (one more round trip).
+    kind: Option<HandshakeKind>,
 }
 
 /// Serves one HTTPS request on loopback with `provider`, `groups` and `versions`; answers the
@@ -53,6 +56,7 @@ async fn one_shot_server(
         let seen = Seen {
             group: connection.negotiated_key_exchange_group().map(|g| g.name()),
             version: connection.protocol_version(),
+            kind: connection.handshake_kind(),
         };
         let mut request = Vec::new();
         let mut buffer = [0_u8; 1024];
@@ -104,6 +108,7 @@ async fn a_post_quantum_server_negotiates_x25519mlkem768() -> Result<(), BoxErro
     let groups = aws.kx_groups.clone();
     let seen = connect(aws, &groups, TLS13).await?;
     assert_eq!(seen.group, Some(NamedGroup::X25519MLKEM768));
+    assert_eq!(seen.kind, Some(HandshakeKind::Full));
     Ok(())
 }
 
@@ -111,6 +116,8 @@ async fn a_post_quantum_server_negotiates_x25519mlkem768() -> Result<(), BoxErro
 async fn a_server_with_only_x25519_still_connects() -> Result<(), BoxError> {
     let seen = connect(ring::default_provider(), &[ring::kx_group::X25519], TLS13).await?;
     assert_eq!(seen.group, Some(NamedGroup::X25519));
+    // The X25519 share goes out beside the hybrid one: no extra round trip.
+    assert_eq!(seen.kind, Some(HandshakeKind::Full));
     Ok(())
 }
 
@@ -121,6 +128,7 @@ async fn a_server_with_ring_defaults_still_connects_on_x25519() -> Result<(), Bo
     let groups = ring.kx_groups.clone();
     let seen = connect(ring, &groups, TLS13).await?;
     assert_eq!(seen.group, Some(NamedGroup::X25519));
+    assert_eq!(seen.kind, Some(HandshakeKind::Full));
     Ok(())
 }
 
@@ -133,6 +141,7 @@ async fn a_server_with_only_p384_still_connects() -> Result<(), BoxError> {
     )
     .await?;
     assert_eq!(seen.group, Some(NamedGroup::secp384r1));
+    assert_eq!(seen.kind, Some(HandshakeKind::FullWithHelloRetryRequest));
     Ok(())
 }
 
@@ -145,6 +154,7 @@ async fn a_server_with_only_p256_still_connects() -> Result<(), BoxError> {
     )
     .await?;
     assert_eq!(seen.group, Some(NamedGroup::secp256r1));
+    assert_eq!(seen.kind, Some(HandshakeKind::FullWithHelloRetryRequest));
     Ok(())
 }
 
