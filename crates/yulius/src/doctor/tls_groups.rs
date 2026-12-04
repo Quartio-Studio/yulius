@@ -7,7 +7,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Check, Level, check};
 
@@ -15,7 +15,7 @@ use super::{Check, Level, check};
 pub const X25519MLKEM768: u16 = 0x11ec;
 /// X25519, the classical group every TLS 1.3 client offers.
 pub const X25519: u16 = 0x001d;
-/// How long a connection and an answer may take, each.
+/// How long one ask may take in all: the connection, the hello and the answer.
 const WAIT: Duration = Duration::from_secs(5);
 /// What a server's first answer may be at most: a ServerHello or an alert is far smaller.
 const MAX_RECORD: usize = 16 * 1024 + 256;
@@ -149,11 +149,44 @@ pub fn read_answer(bytes: &[u8], group: u16) -> Result<Answer, String> {
     Err("its answer names no group (TLS 1.2?)".into())
 }
 
-/// Asks `host:port` whether it takes `group`.
+/// Asks `host:port` whether it takes `group`, within [`WAIT`] in all.
 ///
 /// # Errors
 /// It could not be reached or answered something else.
 pub fn ask(host: &str, port: u16, group: u16) -> Result<Answer, String> {
+    ask_within(host, port, group, WAIT)
+}
+
+/// The time left before `deadline`; an error once it passed.
+fn left(deadline: Instant) -> Result<Duration, String> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err("no answer in time".into())
+    } else {
+        Ok(left)
+    }
+}
+
+/// Fills `buf` from `stream` before `deadline`, however the peer spreads its bytes.
+fn read_before(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> Result<(), String> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        stream
+            .set_read_timeout(Some(left(deadline)?))
+            .map_err(|e| e.to_string())?;
+        match stream.read(&mut buf[filled..]) {
+            Ok(0) => return Err("the connection ended".into()),
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// [`ask`] with all of it done within `wait`.
+fn ask_within(host: &str, port: u16, group: u16, wait: Duration) -> Result<Answer, String> {
+    let deadline = Instant::now() + wait;
     let name = host.trim_start_matches('[').trim_end_matches(']');
     let addresses: Vec<_> = (name, port)
         .to_socket_addrs()
@@ -162,7 +195,8 @@ pub fn ask(host: &str, port: u16, group: u16) -> Result<Answer, String> {
     let mut last = format!("{host} has no address");
     let mut stream = None;
     for address in addresses {
-        match TcpStream::connect_timeout(&address, WAIT) {
+        let Ok(time) = left(deadline) else { break };
+        match TcpStream::connect_timeout(&address, time) {
             Ok(s) => {
                 stream = Some(s);
                 break;
@@ -172,10 +206,7 @@ pub fn ask(host: &str, port: u16, group: u16) -> Result<Answer, String> {
     }
     let mut stream = stream.ok_or(last)?;
     stream
-        .set_read_timeout(Some(WAIT))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(WAIT))
+        .set_write_timeout(Some(left(deadline)?))
         .map_err(|e| e.to_string())?;
     let server_name = name.parse::<std::net::IpAddr>().is_err().then_some(name);
     stream
@@ -183,16 +214,13 @@ pub fn ask(host: &str, port: u16, group: u16) -> Result<Answer, String> {
         .map_err(|e| format!("sending the hello: {e}"))?;
     // One record: its header says how long it is.
     let mut answer = vec![0; 5];
-    stream
-        .read_exact(&mut answer)
-        .map_err(|e| format!("no TLS answer: {e}"))?;
+    read_before(&mut stream, &mut answer, deadline).map_err(|e| format!("no TLS answer: {e}"))?;
     let len = usize::from(u16::from_be_bytes([answer[3], answer[4]]));
     if len > MAX_RECORD {
         return Err(format!("not a TLS answer ({len} bytes)"));
     }
     answer.resize(5 + len, 0);
-    stream
-        .read_exact(&mut answer[5..])
+    read_before(&mut stream, &mut answer[5..], deadline)
         .map_err(|e| format!("the answer ends early: {e}"))?;
     read_answer(&answer, group)
 }
@@ -234,20 +262,26 @@ fn https_authority(url: &str) -> Option<(String, u16)> {
     (!host.is_empty() && host != "[]").then_some((host, port))
 }
 
-/// The `public TLS` line for `url`; none for an URL that is not `https`.
+/// The `public TLS` line for `url`; none for an URL that is not `https`. At most two asks of
+/// [`WAIT`] each; a proxy the first could not ask is not asked again.
 #[must_use]
 pub fn public_tls_check(url: &str) -> Option<Check> {
+    check_within(url, WAIT)
+}
+
+fn check_within(url: &str, wait: Duration) -> Option<Check> {
     let (host, port) = https_authority(url.trim())?;
     let name = if port == 443 {
         host.clone()
     } else {
         format!("{host}:{port}")
     };
-    Some(verdict(
-        &name,
-        &ask(&host, port, X25519MLKEM768),
-        &ask(&host, port, X25519),
-    ))
+    let hybrid = ask_within(&host, port, X25519MLKEM768, wait);
+    let classical = match &hybrid {
+        Ok(_) => ask_within(&host, port, X25519, wait),
+        Err(why) => Err(why.clone()),
+    };
+    Some(verdict(&name, &hybrid, &classical))
 }
 
 /// The line for what the proxy answered, each group's answer or why it could not be asked.
@@ -463,6 +497,82 @@ mod tests {
             assert_ne!(c.level, Level::Fail);
             assert_eq!(c.name, "public TLS");
         }
+    }
+
+    /// A listener on loopback that sends `first` to each connection, then a byte every
+    /// `trickle` until the peer goes; the number of connections it took.
+    fn listener(
+        first: Vec<u8>,
+        trickle: Duration,
+    ) -> Result<(u16, std::sync::Arc<std::sync::atomic::AtomicUsize>), std::io::Error> {
+        let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = socket.local_addr()?.port();
+        let taken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = taken.clone();
+        std::thread::spawn(move || {
+            for stream in socket.incoming().map_while(Result::ok) {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let first = first.clone();
+                std::thread::spawn(move || {
+                    let mut stream = stream;
+                    if stream.write_all(&first).is_err() {
+                        return;
+                    }
+                    loop {
+                        std::thread::sleep(trickle);
+                        if stream.write_all(&[0]).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        Ok((port, taken))
+    }
+
+    /// Review round 1 of SPEC-692: one deadline holds for the whole ask, also against a peer
+    /// that sends a byte just before each read would time out.
+    #[test]
+    fn a_peer_that_trickles_bytes_is_given_up_on_at_the_deadline() -> Result<(), std::io::Error> {
+        let (port, _) = listener(vec![22, 3, 3, 0x3e, 0x80], Duration::from_millis(100))?;
+        let started = std::time::Instant::now();
+        let answer = ask_within(
+            "127.0.0.1",
+            port,
+            X25519MLKEM768,
+            Duration::from_millis(500),
+        );
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        Ok(())
+    }
+
+    /// Review round 1 of SPEC-692: a proxy that does not answer the first ask is not asked a
+    /// second time; the line says why.
+    #[test]
+    fn a_proxy_that_does_not_answer_is_asked_once() -> Result<(), std::io::Error> {
+        let (port, taken) = listener(Vec::new(), Duration::from_secs(3600))?;
+        let started = std::time::Instant::now();
+        let line = check_within(
+            &format!("https://127.0.0.1:{port}"),
+            Duration::from_millis(500),
+        );
+        let line = line.map(|c| (c.level, c.detail));
+        assert!(
+            matches!(&line, Some((Level::Warn, d)) if d.contains("could not ask")),
+            "{line:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 1);
+        Ok(())
     }
 
     #[test]
