@@ -553,12 +553,6 @@ fn proxy_credentials(headers: &hyper::http::HeaderMap) -> Option<(String, String
     (!token.is_empty()).then(|| (user.to_owned(), token.to_owned()))
 }
 
-/// The task token from `Proxy-Authorization`.
-#[cfg(test)]
-fn proxy_token(headers: &hyper::http::HeaderMap) -> Option<String> {
-    proxy_credentials(headers).map(|(_, token)| token)
-}
-
 pub(crate) fn hop(name: &str) -> bool {
     HOP_BY_HOP.contains(&name)
 }
@@ -1431,14 +1425,17 @@ mod tests {
     #[test]
     fn proxy_credentials_and_targets() {
         let mut headers = hyper::http::HeaderMap::new();
-        let encoded = base64::engine::general_purpose::STANDARD.encode("yulius:tok123");
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode("yulius.ca-0123456789abcdef:tok123");
         headers.insert(
             header::PROXY_AUTHORIZATION,
             HeaderValue::from_str(&format!("Basic {encoded}"))
                 .unwrap_or(HeaderValue::from_static("")),
         );
-        assert_eq!(proxy_token(&headers), Some("tok123".into()));
-        assert_eq!(proxy_token(&hyper::http::HeaderMap::new()), None);
+        let (user, token) = proxy_credentials(&headers).unwrap_or_default();
+        assert_eq!(token, "tok123");
+        assert_eq!(proxy_user_ca(&user), Some("0123456789abcdef"));
+        assert_eq!(proxy_credentials(&hyper::http::HeaderMap::new()), None);
         let uri: hyper::http::Uri = "api.example.com:443".parse().unwrap_or_default();
         assert_eq!(connect_target(&uri), Some(("api.example.com".into(), 443)));
         let upstream = Upstream {

@@ -65,8 +65,9 @@ pub enum CaAlgorithm {
 }
 
 impl CaAlgorithm {
-    /// The scheme of the CA that new runs' bundles name. A move to ML-DSA changes this and adds
-    /// one more CA beside the others, as SPEC-693 did.
+    /// The scheme of the CA that new runs' bundles name. A move to ML-DSA is one more rotation
+    /// like SPEC-693's, in three places: this scheme, the new CA's sealed name in the vault
+    /// (`egress_current_ca_material`), and the wiring that loads the CAs (ADR-0487).
     pub const CURRENT: Self = Self::EcdsaP384;
 
     fn signature(self) -> &'static SignatureAlgorithm {

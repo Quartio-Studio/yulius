@@ -353,11 +353,12 @@ async fn a_run_from_after_the_update_survives_a_rollback_and_a_new_update() -> T
     Ok(())
 }
 
-/// A manual probe of real clients (SPEC-693 Evidence), not run by the gate: serves a proxy of a
-/// release before SPEC-693 and one of this release, writes their addresses, the two runs'
-/// bundles and proxy users to `$YULIUS_ROTATION_PROBE_DIR`, and serves until a `done` file
-/// appears there (at most 10 minutes). The bound host is `api.rotation.example`, token
-/// `run-token`.
+/// A manual probe of real clients (SPEC-693 Evidence), not run by the gate: serves a proxy that
+/// holds only the P-256 CA and ignores the user (as a release before SPEC-693 does) and one of
+/// this release, writes their addresses, the two runs' bundles and proxy users to
+/// `$YULIUS_ROTATION_PROBE_DIR`, and serves until interrupted (Ctrl-C, at most 10 minutes).
+/// `.ai/specs/evidence/SPEC-693/live-clients.sh <dir>` then runs curl, git, Python, Node, Go, Java
+/// and Bun through both. The bound host is `api.rotation.example`, token `run-token`.
 #[tokio::test]
 #[ignore = "manual probe of real clients"]
 async fn serve_for_real_clients() -> TestResult {
@@ -377,9 +378,7 @@ async fn serve_for_real_clients() -> TestResult {
     }
     std::fs::write(dir.join("before-proxy"), before.to_string())?;
     std::fs::write(dir.join("after-proxy"), after.to_string())?;
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
-    while !dir.join("done").exists() && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
+    let _ =
+        tokio::time::timeout(std::time::Duration::from_secs(600), tokio::signal::ctrl_c()).await;
     Ok(())
 }

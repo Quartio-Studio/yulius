@@ -1711,9 +1711,17 @@ async fn the_wiring_keeps_the_first_ca_for_unnamed_runs_and_names_the_p384_one()
     w.h.app.egress_ca_material(|| Ok(sealed.clone())).await?;
     let ca = egress_authorities(&w.h.app).await?;
     let never = || -> Result<String, String> { Err("made again".into()) };
-    assert_eq!(w.h.app.egress_ca_material(never).await?, sealed, "unchanged");
+    assert_eq!(
+        w.h.app.egress_ca_material(never).await?,
+        sealed,
+        "unchanged"
+    );
     let first = CertificateAuthority::from_material(&sealed)?;
-    assert_eq!(ca.for_client(None).cert_pem(), first.cert_pem(), "unnamed: the first");
+    assert_eq!(
+        ca.for_client(None).cert_pem(),
+        first.cert_pem(),
+        "unnamed: the first"
+    );
     let current = ca.current();
     assert!(is_p384(current.cert_pem()), "the current CA is P-384");
     assert_eq!(
@@ -1723,7 +1731,11 @@ async fn the_wiring_keeps_the_first_ca_for_unnamed_runs_and_names_the_p384_one()
     let (bundle, named) = run_trust(&ca);
     if let Some(bundle) = bundle {
         assert!(bundle.contains(first.cert_pem()) && bundle.contains(current.cert_pem()));
-        assert_eq!(named.as_deref(), Some(current.id()), "runs name the P-384 CA");
+        assert_eq!(
+            named.as_deref(),
+            Some(current.id()),
+            "runs name the P-384 CA"
+        );
     } else {
         assert_eq!(named, None, "no bundle (host roots not found), no CA named");
     }
@@ -1736,7 +1748,10 @@ async fn the_wiring_keeps_the_first_ca_for_unnamed_runs_and_names_the_p384_one()
 async fn a_fresh_instance_makes_a_p256_first_ca_and_a_p384_current_one() -> TestResult {
     let w = world().await?;
     let ca = yulius::wiring::egress::egress_authorities(&w.h.app).await?;
-    assert!(!is_p384(ca.for_client(None).cert_pem()), "the first is P-256");
+    assert!(
+        !is_p384(ca.for_client(None).cert_pem()),
+        "the first is P-256"
+    );
     assert!(is_p384(ca.current().cert_pem()));
     let never = || -> Result<String, String> { Err("made again".into()) };
     let first = w.h.app.egress_ca_material(never).await?;

@@ -1,6 +1,6 @@
 ---
 yulius-task: 83fc247a-a616-44cf-8ec0-97c161b7e897
-status: in-progress
+status: done
 ---
 
 # SPEC-693 PQC migration 4/4: keys Yulius makes itself leave P-256, with overlapping rotation
@@ -82,14 +82,16 @@ strongest scheme all of them accept.
   CA too. A task running across an update keeps the bundle and proxy user of its run.
 - **PQK-005 Retirement waits.** The P-256 CA stays in new bundles and in the proxy. Retiring it
   is a later decision of the owner (the brief's rule 1), safe once no live run, shell or CI job
-  started before the release with this change; ADR-0487 says how to tell.
+  started before the release with this change; ADR-0487 states that condition (no check of it is
+  built here).
 - **PQK-006 The one-time SSH key stays Ed25519**, with the reason written where it is made and in
   ADR-0487.
 - **PQK-007 Every other key, certificate or signature is accounted for** in ADR-0487: what it
   is, its algorithm, and why it changes or stays.
 - **PQK-008 One place per scheme.** The CA's and the leaves' algorithms are named once in
-  `ca.rs`, so a later move (to ML-DSA once every consumer accepts it) changes one constant and
-  adds one rotation like this one.
+  `ca.rs` (`CaAlgorithm`; a leaf takes its CA's scheme). A later move (to ML-DSA once every
+  consumer accepts it) is one more rotation like this one, in three places: the scheme, the new
+  CA's sealed name, and the wiring that loads the CAs (`wiring/egress.rs`).
 
 ## Plan
 
@@ -100,7 +102,7 @@ strongest scheme all of them accept.
 - [x] Continuity tests: a run from before the update, a rollback, a task across an update
 - [x] One-time SSH key documented as Ed25519 and other keys inventoried in ADR-0487
 - [x] Operations, architecture and changes documents updated
-- [ ] Independent review in a fresh session, findings answered
+- [x] Independent review in a fresh session, findings answered
 
 ## Acceptance criteria
 
@@ -129,6 +131,12 @@ strongest scheme all of them accept.
   (`generate_ca_material` makes the current kind).
 - `yulius` integration tests: `secrets::the_current_egress_ca_is_sealed_beside_the_first` (both CAs
   sealed once, neither remade by a later start, the first kept when the second is added);
+  through the server's wiring (review round 1), `secrets::the_wiring_keeps_the_first_ca_for_unnamed_runs_and_names_the_p384_one`
+  (an instance a release before SPEC-693 set up keeps its sealed P-256 CA for unnamed runs, the
+  current CA is P-384 and is the one runs name, the bundle holds both),
+  `secrets::a_fresh_instance_makes_a_p256_first_ca_and_a_p384_current_one` and
+  `secrets::an_unreadable_current_ca_leaves_the_first_serving_everyone`; three mutations of the
+  wiring (CAs swapped, the first made P-384, runs naming the first) each fail them;
   `cockpit::a_run_names_the_egress_ca_its_bundle_trusts_newest` (a run's proxy user names the CA
   with its bundle); the existing tests with `enable_egress` keep a user that names none.
 - Real clients (manual, `rotation::serve_for_real_clients`, ignored by the gate): curl, git,
@@ -150,6 +158,8 @@ strongest scheme all of them accept.
 - **New bundles keep the P-256 CA** so that a rollback keeps every run working and no classical
   CA is removed in this migration (brief, rule 1).
 - **Legacy leaves stay P-256 keys**: a run from before the update sees exactly what it saw.
+- **A P-384 CA that cannot be made or loaded leaves the P-256 one serving everyone** (an error is
+  logged) instead of stopping the server: every run trusts the P-256 CA, so egress goes on.
 - **The one-time SSH key stays Ed25519**: OpenSSH has no post-quantum signature, the key lives
   for one move (minutes) and is removed after it, and its signature only authenticates the move's
   own session, whose key exchange is the inbound sibling's (#676). Switching to P-384 would gain
@@ -164,10 +174,12 @@ refusing clients, verbatim: git "GnuTLS, handshake failed: Public key signature 
 failed"; Go "remote error: tls: handshake failure"; Java "javax.net.ssl.SSLHandshakeException:
 (handshake_failure) Received fatal alert: handshake_failure"; Bun "EPROTO".
 
-**Real clients through Yulius's own proxy and chains** (`rotation::serve_for_real_clients`, the
-proxy of a release before SPEC-693 holding only the P-256 CA and ignoring the user, and the proxy
-of this release; bound host `api.rotation.example`; the client script is
-`target/pqc-probe/live-clients.sh`). Every cell answered `auth=Bearer [secret:API_KEY]` (secret
+**Real clients through Yulius's own proxy and chains** (`rotation::serve_for_real_clients`: a
+proxy of this branch holding only the P-256 CA, which ignores the user as a release before
+SPEC-693 does, stands for "before"; the earlier binary itself is the staging drill's; and the
+proxy of this release; bound host `api.rotation.example`; the client script is
+`.ai/specs/evidence/SPEC-693/live-clients.sh`, the chains of the first table
+`.ai/specs/evidence/SPEC-693/make-chains.sh`). Every cell answered `auth=Bearer [secret:API_KEY]` (secret
 injected upstream, redacted back), git `ls-remote` ended 0 after `HTTP/1.1 200` inside the tunnel:
 
 | Proxy, run | curl | git | Python | Node | Go 1.25 | Java 25 | Bun 1 | leaf (`openssl s_client`) |
@@ -186,3 +198,14 @@ The new run's proxy user was `yulius.ca-0acd21e1b00aa82f`.
 - Codex's acceptance of ML-DSA: not determined (no request left the CLI in the probe); it does not
   change the decision.
 - Release signing: Yulius signs no release; a signature scheme would be a new feature (ADR-0487).
+
+**Review round 1** (fresh session, head `c03660c31`): request changes, no defect in the shipped
+code. Answered: the server's CA composition is now tested through its wiring
+(`egress_authorities`, `run_trust`; three mutations caught); a P-384 CA that cannot be loaded
+leaves the P-256 one serving; PQK-008 names the three places a rotation touches; the probe waits
+on Ctrl-C and its client script is kept in `.ai/specs/evidence/SPEC-693/`; operations and changes
+say how to rebuild a copied trust store; the proxy test asserts the user's CA id; wording of
+PQK-005, the Evidence and the operations backup paragraph.
+
+**Tests at the answered head:** `yulius-egress` 59 passed (1 ignored probe); before round 1,
+`yulius-egress` + `yulius-app` 841 passed and the whole `yulius` binary 2926 passed.

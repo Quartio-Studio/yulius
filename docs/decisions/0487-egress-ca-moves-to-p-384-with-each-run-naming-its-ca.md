@@ -90,6 +90,8 @@ rotation once git, Go, Java and Bun accept ML-DSA: a third CA, named by new runs
 
 ## Consequences
 
+- If the P-384 CA cannot be made or loaded, the server logs an error and serves every run from the
+  P-256 CA, which every run trusts, instead of not starting.
 - Every new run trusts two Yulius CAs. Both are trusted only by agent runs, as before.
 - A proxy user now carries `.ca-<id>`. Clients send it as written, because it uses only unreserved
   URL characters. Releases before this one ignore it.
