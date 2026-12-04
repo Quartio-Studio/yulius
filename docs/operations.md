@@ -549,7 +549,8 @@ sudo sshd -T | grep '^kexalgorithms'   # the hybrids first, and curve25519-sha25
 
 The drop-in keeps every algorithm sshd offered and adds the hybrids in front; it is written only
 when sshd told its list and the local OpenSSH knows a hybrid, and removed again when `sshd -t`
-refuses it or the reload fails (a unit not named `ssh`: reload yours by hand). sshd takes the first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config`
+refuses it or the reload fails (on a host whose unit is `sshd`, put `sshd` in the `systemctl`
+line). sshd takes the first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config`
 include `sshd_config.d/*.conf` near its top. Without that `Include`, put the line at the top of
 `sshd_config` instead. From a second terminal, `ssh -v root@host true` must sign in. **Roll back**
 with
