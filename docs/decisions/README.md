@@ -489,3 +489,4 @@ out of date.
 - [0483](0483-contained-claude-runs-answer-their-removal-checks-yes.md): Contained Claude runs answer their own removal checks yes
 - [0484](0484-the-engine-s-sysfs-superblock-is-read-write-behind-read-only-mounts.md): The engine's sysfs superblock is read-write, behind read-only mounts
 - [0486](0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md): TLS clients offer X25519MLKEM768 from aws-lc-rs beside ring
+- [0485](0485-post-quantum-migration-is-hybrid-first-and-additive.md): The post-quantum migration is hybrid-first and additive
