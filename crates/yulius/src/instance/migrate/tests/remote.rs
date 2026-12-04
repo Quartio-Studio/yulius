@@ -169,10 +169,17 @@ const KNOWN_8_2: &str = "diffie-hellman-group14-sha256\ncurve25519-sha256\ncurve
 const DEFAULT_8_2: &str = "user root\nkexalgorithms curve25519-sha256,curve25519-sha256@libssh.org,\
                            ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,\
                            diffie-hellman-group-exchange-sha256,diffie-hellman-group14-sha256\nport 22\n";
-const KNOWN_8_9: &str =
-    "curve25519-sha256\nsntrup761x25519-sha512@openssh.com\necdh-sha2-nistp256\n";
+/// OpenSSH 8.9p1 (Ubuntu 22.04), as it answered on 2026-12-04.
+const KNOWN_8_9: &str = "diffie-hellman-group1-sha1\ndiffie-hellman-group14-sha1\n\
+                         diffie-hellman-group14-sha256\ndiffie-hellman-group16-sha512\n\
+                         diffie-hellman-group18-sha512\ndiffie-hellman-group-exchange-sha1\n\
+                         diffie-hellman-group-exchange-sha256\necdh-sha2-nistp256\n\
+                         ecdh-sha2-nistp384\necdh-sha2-nistp521\ncurve25519-sha256\n\
+                         curve25519-sha256@libssh.org\nsntrup761x25519-sha512@openssh.com\n";
 const DEFAULT_8_9: &str = "kexalgorithms curve25519-sha256,curve25519-sha256@libssh.org,\
-                           ecdh-sha2-nistp256,sntrup761x25519-sha512@openssh.com,\
+                           ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,\
+                           sntrup761x25519-sha512@openssh.com,diffie-hellman-group-exchange-sha256,\
+                           diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,\
                            diffie-hellman-group14-sha256\n";
 const KNOWN_10: &str = "curve25519-sha256\nsntrup761x25519-sha512\nsntrup761x25519-sha512@openssh.com\n\
                         mlkem768x25519-sha256\necdh-sha2-nistp256\n";
@@ -186,12 +193,16 @@ const DEFAULT_10: &str = "kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sh
 fn a_move_offers_the_post_quantum_kex_its_ssh_knows_first_and_keeps_the_rest() {
     // OpenSSH 8.2 knows none of them (the withdrawn tinyssh one is not offered): unchanged.
     assert_eq!(kex_preference(KNOWN_8_2, DEFAULT_8_2), None);
-    // OpenSSH 8.9 knows sntrup761 under its old name and offers it after the ECDH curves.
+    // OpenSSH 8.9 knows sntrup761 under its old name and offers it after the ECDH curves; the
+    // list a recorded run gave a real 8.9 client, which then agreed on sntrup761 with an
+    // OpenSSH 10.0 sshd and on curve25519 with an 8.2 one (SPEC-692 Evidence).
     assert_eq!(
         kex_preference(KNOWN_8_9, DEFAULT_8_9).as_deref(),
         Some(
             "sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,\
-             ecdh-sha2-nistp256,diffie-hellman-group14-sha256"
+             ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,\
+             diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,\
+             diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"
         )
     );
     // OpenSSH 10 already offers them first: unchanged.
