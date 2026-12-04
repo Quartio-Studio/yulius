@@ -9,9 +9,10 @@ The workspace's crates and their layers are listed in
 | --- | --- | --- |
 | domain | Deterministic types, invariants and transitions | domain |
 | contracts | Versioned external DTOs/events | contracts |
-| application | Use cases, authorization decisions and ports | domain, contracts, application |
-| adapter | OS, network, storage, Git and provider I/O | domain, contracts, application, adapter |
-| interface | CLI/HTTP parsing and presentation conversion | contracts, application |
+| platform | One choice per kind of cryptography, used by every layer above (`yulius-tls`: TLS providers) | none |
+| application | Use cases, authorization decisions and ports | domain, contracts, application, platform |
+| adapter | OS, network, storage, Git and provider I/O | domain, contracts, application, adapter, platform |
+| interface | CLI/HTTP parsing and presentation conversion | contracts, application, platform |
 | composition | Construction and configuration | all product layers |
 | tooling | Engineering commands | any layer |
 

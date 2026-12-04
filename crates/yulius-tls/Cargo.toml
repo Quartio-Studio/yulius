@@ -1,0 +1,24 @@
+[package]
+name = "yulius-tls"
+version = "0.1.0"
+description = "The one place Yulius chooses the cryptography of its TLS clients and servers."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[package.metadata.yulius]
+layer = "platform"
+
+[dependencies]
+rustls = { workspace = true, features = ["aws_lc_rs"] }
+
+[dev-dependencies]
+rcgen = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true }

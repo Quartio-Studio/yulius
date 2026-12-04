@@ -130,7 +130,7 @@ struct Wired {
 /// Sandboxes `s1` and `s2` with their port ranges, the egress proxy, and the browsers' proxies
 /// bound to both.
 async fn wired() -> Result<Wired, Box<dyn std::error::Error>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let h = harness()?;
     seed_github_user(&h, "u-alice", "alice").await?;
     let s1 = seed_sandbox(&h, "s1", "fixture", "u-alice").await?;

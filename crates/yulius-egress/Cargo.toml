@@ -35,6 +35,7 @@ rustls = { workspace = true }
 tokio-rustls = { workspace = true }
 rcgen = { workspace = true }
 reqwest = { workspace = true, features = ["stream"] }
+yulius-tls = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }

@@ -1,9 +1,8 @@
-//! Blocking HTTP client for the Yulius API: rustls (ring), bearer auth, bounded responses and
+//! Blocking HTTP client for the Yulius API: rustls (`yulius_tls`'s provider), bearer auth, bounded responses and
 //! bounded retries of transient failures.
 
 use std::io::Read;
 use std::net::IpAddr;
-use std::sync::Once;
 use std::thread;
 use std::time::Duration;
 
@@ -128,17 +127,6 @@ impl RetryPolicy {
     }
 }
 
-static INSTALL_PROVIDER: Once = Once::new();
-
-/// Installs the ring crypto provider as the process default (shared TLS decision); an already
-/// installed provider is kept.
-pub(crate) fn install_crypto_provider() {
-    INSTALL_PROVIDER.call_once(|| {
-        // Err means another provider is already installed, which is acceptable.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
 /// Accepts `https` URLs and `http` URLs whose host is a loopback address or `localhost`.
 pub(crate) fn validate_server_url(url: &Url) -> Result<(), ApiError> {
     if url.cannot_be_a_base() || url.host_str().is_none() {
@@ -186,7 +174,7 @@ pub(crate) struct ApiClient {
 impl ApiClient {
     pub(crate) fn new(base: Url, token: Option<Secret>) -> Result<Self, ApiError> {
         validate_server_url(&base)?;
-        install_crypto_provider();
+        yulius_tls::install_client_provider();
         let client = Client::builder()
             .user_agent(concat!("yulius-import/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(CONNECT_TIMEOUT)

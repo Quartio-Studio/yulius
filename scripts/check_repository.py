@@ -16,11 +16,14 @@ SKILL_BODY_LINES = 200
 LAYERS = {
     "domain": {"domain"},
     "contracts": {"contracts"},
-    "application": {"domain", "contracts", "application"},
-    "adapter": {"domain", "contracts", "application", "adapter"},
-    "interface": {"contracts", "application"},
-    "composition": {"domain", "contracts", "application", "adapter", "interface", "composition"},
-    "tooling": {"domain", "contracts", "application", "adapter", "interface", "composition", "tooling"},
+    # A leaf every layer but domain and contracts may use: one place per kind of cryptography
+    # (`yulius-tls`, SPEC-691); it depends on no workspace crate.
+    "platform": set(),
+    "application": {"domain", "contracts", "application", "platform"},
+    "adapter": {"domain", "contracts", "application", "adapter", "platform"},
+    "interface": {"contracts", "application", "platform"},
+    "composition": {"domain", "contracts", "application", "adapter", "interface", "composition", "platform"},
+    "tooling": {"domain", "contracts", "application", "adapter", "interface", "composition", "tooling", "platform"},
 }
 
 
@@ -61,6 +64,33 @@ def dependency_errors(packages):
                     errors.append(f"{package['name']} ({layer}) cannot depend on {target['name']} ({target_layer})")
             elif layer == "domain" and dep["name"] not in DOMAIN_EXTERNAL:
                 errors.append(f"{package['name']}: domain external dependency {dep['name']} needs a boundary decision")
+    return errors
+
+
+TLS_CRATE = "crates/yulius-tls/"
+INSTALL_DEFAULT = re.compile(r"\binstall_default\s*\(")
+PROVIDER_CHOICE = re.compile(r"\b(?:ring|aws_lc_rs)::default_provider\s*\(")
+PRODUCT_SOURCE = re.compile(r"^crates/[^/]+/src/")
+
+
+def tls_provider_errors(sources):
+    """`yulius-tls` is the one place that chooses a rustls crypto provider (SPEC-691). Only it
+    installs the process default: every reqwest client takes that default, so one more install
+    elsewhere, first in a process, would silently drop the post-quantum key exchange. A product
+    source (`crates/*/src/`) takes a provider from it too; tests may build their own to stand in
+    for peers. `sources` maps repository paths to Rust text. Text after `//` is ignored."""
+    errors = []
+    for name, text in sorted(sources.items()):
+        if name.startswith(TLS_CRATE):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            code = line.split("//", 1)[0]
+            if INSTALL_DEFAULT.search(code):
+                errors.append(f"{name}:{number}: installs a TLS crypto provider; call "
+                              "yulius_tls::install_client_provider() (the one client provider)")
+            elif PRODUCT_SOURCE.match(name) and PROVIDER_CHOICE.search(code):
+                errors.append(f"{name}:{number}: chooses a TLS crypto provider; take "
+                              "yulius_tls::client_crypto_provider() or server_crypto_provider()")
     return errors
 
 
@@ -893,6 +923,8 @@ def check():
         if path.is_file() and path.suffix == ".md":
             errors.extend(link_errors(path, ROOT))
     errors.extend(conflict_marker_errors(ROOT, names))
+    errors.extend(tls_provider_errors({name: (ROOT / name).read_text() for name in names
+                                       if name.endswith(".rs") and (ROOT / name).is_file()}))
     skills = list((ROOT / ".apm/skills").glob("*/SKILL.md"))
     if not skills:
         errors.append("No repository skills found")
@@ -918,7 +950,7 @@ def check():
     if errors:
         raise ValueError("\n".join(errors))
     against = f"origin/{integration}" if branch is not None else "nothing (a merge candidate, or no integration ref)"
-    print(f"Repository contracts passed: {len(packages)} crates, {len(skills)} skills, local Markdown links, no conflict markers, unique decision numbers, new ADRs against {against}, delivery instructions, UI design tokens, one product test binary")
+    print(f"Repository contracts passed: {len(packages)} crates, {len(skills)} skills, local Markdown links, no conflict markers, unique decision numbers, new ADRs against {against}, delivery instructions, UI design tokens, one product test binary, one TLS provider choice")
 
 
 if __name__ == "__main__":
