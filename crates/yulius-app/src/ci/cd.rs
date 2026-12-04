@@ -73,6 +73,13 @@ pub const CD_KEEP_RUNS: u32 = 50;
 /// Runs older than this are deleted (each environment's newest passed run stays).
 pub const CD_RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
+// A deploy's launch carries exactly its table's secrets and nothing else, so every table the
+// parser takes must fit the session host's bound on a run's secret names (SPEC-694 CDS-003).
+const _: () = assert!(
+    yulius_domain::cd::MAX_CD_SECRETS <= yulius_contracts::ptyhost::MAX_SECRET_NAMES,
+    "a [cd.*] table may name more secrets than a run can take"
+);
+
 /// The fixed script of a run: output to the log, stdin closed, then the deploy command and, when
 /// it succeeded, the verify command, each as its own `/bin/sh -c` argument (the configured text
 /// is never spliced into this script). An empty command is skipped.

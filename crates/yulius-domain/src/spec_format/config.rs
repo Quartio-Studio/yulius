@@ -251,6 +251,14 @@ pub enum ConfigProblem {
     /// More `[cd.<name>]` tables than accepted.
     #[error("CD has at most 16 environments")]
     TooManyCdEnvironments,
+    /// A `[cd.<name>]` table naming more secrets than [`MAX_CD_SECRETS`] (SPEC-694 CDS-002).
+    #[error("[cd.{env}] names {count} secrets, Yulius takes at most {max} per table", max = MAX_CD_SECRETS)]
+    TooManyCdSecrets {
+        /// The environment's name.
+        env: String,
+        /// How many names the `secrets` line holds, as written.
+        count: usize,
+    },
     /// A named environment without its stage.
     #[error(
         "[{0}] needs 'stage = \"dev\"' or 'stage = \"prod\"': what decides who may deploy it is never implied"
@@ -349,7 +357,7 @@ const CD_PROD_KEYS: &str = "stage, deploy, verify, secrets, states, variables, a
     rollback, migrations, parts, drill";
 const CD_PARTS: &str = "at most 8 part names like [\"engine\", \"infra\"] (an array, or space-separated) of 1-32 lowercase letters, digits and '-', starting with a letter";
 const CD_DRILL: &str = "a dev-stage environment's name, like \"dev\"";
-const CD_SECRETS: &str = "at most 16 space-separated agent-secret names like DEV_SSH_KEY";
+const CD_SECRETS: &str = "at most 64 space-separated agent-secret names like DEV_SSH_KEY";
 const CD_STATES: &str =
     "at most 8 agent-state names like [\"QUARTIO_OPERATOR\"] (an array, or space-separated)";
 const CD_VARIABLES: &str =
@@ -1082,7 +1090,13 @@ fn cd_target(env: &str, table: &Table) -> Result<CdTarget, FormatError> {
                 let text = string_value(entry)?;
                 let names: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
                 if names.len() > MAX_CD_SECRETS {
-                    return Err(invalid(entry, text, CD_SECRETS));
+                    return Err(err(
+                        entry.line,
+                        ConfigProblem::TooManyCdSecrets {
+                            env: env.to_owned(),
+                            count: names.len(),
+                        },
+                    ));
                 }
                 for secret in &names {
                     if !valid_secret_name(secret) {
@@ -1594,6 +1608,53 @@ mod tests {
         parse_yulius_toml(text).err().map(|e| (e.line, e.problem))
     }
 
+    /// SPEC-694 CDS-001/002: a table names up to 64 secrets, any stage; 65 are refused in one
+    /// plain sentence naming the table, the count and the limit, at the `secrets` line.
+    #[test]
+    fn cd_secrets_take_64_and_refuse_65() -> TestResult {
+        let names = |n: usize| -> Vec<String> { (0..n).map(|i| format!("PQC_KEY_{i}")).collect() };
+        let most = names(64);
+        for table in ["[cd.dev]", "[cd.prod]", "[cd.edge]\nstage = \"prod\""] {
+            let text = format!("{table}\nsecrets = \"{}\"\n", most.join(" "));
+            let cd = parse_yulius_toml_cd(&text)?;
+            let env = table
+                .trim_start_matches("[cd.")
+                .split(']')
+                .next()
+                .ok_or(table)?;
+            assert_eq!(cd.target(env).ok_or(env)?.secrets, most, "{table}");
+            assert!(parse_yulius_toml(&text).is_ok(), "{table}");
+        }
+        for (table, env, line) in [
+            ("[cd.dev]", "dev", 3),
+            ("[cd.edge]\nstage = \"dev\"", "edge", 4),
+        ] {
+            let text = format!("{table}\n\nsecrets = \"{}\"\n", names(65).join(" "));
+            let error = parse_yulius_toml_cd(&text).err().ok_or("65 accepted")?;
+            assert_eq!(error.line, line, "{table}");
+            assert_eq!(
+                error.problem.to_string(),
+                format!("[cd.{env}] names 65 secrets, Yulius takes at most 64 per table")
+            );
+            assert_eq!(problem(&text).map(|(l, _)| l), Some(line), "{table}");
+        }
+        // A repeated name counts as written; a malformed one keeps its own refusal.
+        let mut repeated = most.clone();
+        repeated.push("PQC_KEY_0".to_owned());
+        let text = format!("[cd.dev]\nsecrets = \"{}\"\n", repeated.join(" "));
+        let shown = parse_yulius_toml_cd(&text).err().map(|e| e.to_string());
+        assert!(shown.is_some_and(|s| s.contains("names 65 secrets")));
+        let shown = parse_yulius_toml_cd("[cd.dev]\nsecrets = \"OK bad-name\"\n")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(
+            shown.contains("'bad-name'") && shown.contains("at most 64"),
+            "{shown}"
+        );
+        Ok(())
+    }
+
     /// SPEC-134 CDC-001/002: both tables, an empty one, a missing one.
     #[test]
     fn cd_tables_define_dev_and_production() -> TestResult {
@@ -1959,9 +2020,9 @@ mod tests {
         let error = parse_yulius_toml_cd(&environments).err();
         assert_eq!(error.as_ref().map(|e| e.line), Some(33), "the 17th table");
         assert!(error.is_some_and(|e| e.to_string().contains("at most 16 environments")));
-        let many: Vec<String> = (0..17).map(|n| format!("KEY_{n}")).collect();
+        let many: Vec<String> = (0..65).map(|n| format!("KEY_{n}")).collect();
         let text = format!("[cd.dev]\nsecrets = \"{}\"\n", many.join(" "));
-        assert!(parse_yulius_toml_cd(&text).is_err_and(|e| e.to_string().contains("'secrets'")));
+        assert!(parse_yulius_toml_cd(&text).is_err_and(|e| e.to_string().contains("names 65")));
         let text = format!("[cd.dev]\nabout = \"{}\"\n", "a".repeat(301));
         assert!(parse_yulius_toml_cd(&text).is_err_and(|e| e.to_string().contains("'about'")));
     }
