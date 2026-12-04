@@ -149,7 +149,7 @@ pub fn read_answer(bytes: &[u8], group: u16) -> Result<Answer, String> {
     Err("its answer names no group (TLS 1.2?)".into())
 }
 
-/// Asks `host:port` whether it takes `group`, within [`WAIT`] in all.
+/// Asks `host:port` whether it takes `group`, within 5 s in all.
 ///
 /// # Errors
 /// It could not be reached or answered something else.
@@ -263,7 +263,7 @@ fn https_authority(url: &str) -> Option<(String, u16)> {
 }
 
 /// The `public TLS` line for `url`; none for an URL that is not `https`. At most two asks of
-/// [`WAIT`] each; a proxy the first could not ask is not asked again.
+/// 5 s each; a proxy the first could not ask is not asked again.
 #[must_use]
 pub fn public_tls_check(url: &str) -> Option<Check> {
     check_within(url, WAIT)

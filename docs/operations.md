@@ -523,7 +523,7 @@ takes the list. An older OpenSSH gets nothing it does not know, and a `KexAlgori
 or the system's ssh configuration sets for the host is kept as it is. OpenSSH clients prefer
 sntrup761 by default from 9.0 (Ubuntu 22.04's 8.9 offers it after the ECDH curves) and ML-KEM from
 10.0. An 8.5–8.9 client can add `KexAlgorithms ^sntrup761x25519-sha512@openssh.com` to
-`~/.ssh/config`. Check with `ssh -v root@host true 2>&1 | grep 'kex: algorithm'`.
+`~/.ssh/config`, also for an [instance copy](#copy-or-move-the-whole-instance) over your own `ssh`. Check with `ssh -v root@host true 2>&1 | grep 'kex: algorithm'`.
 
 The host's `sshd_config` is yours, and Yulius never writes it. sshd knows sntrup761 from OpenSSH
 8.5 and offers it by default from 9.0 (Ubuntu 22.04's 8.9 too), ML-KEM from 9.9. OpenSSH 8.2

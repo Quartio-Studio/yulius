@@ -33,7 +33,7 @@ handshakes probed in a Yulius sandbox on Ubuntu 26.04.1 (see [Re-checking](#re-c
 | --- | --- | --- | --- | --- |
 | Yulius's own TLS clients (rustls) | `ring` provider: X25519, P-256, P-384 | **No**: `ring` has no ML-KEM | **High**: agent secrets, tokens, subscription credentials | Yulius (outbound TLS task) |
 | Inbound TLS (Caddy or nginx in front) | the proxy's TLS stack | Caddy ≥ 2.10 and nginx on OpenSSL ≥ 3.5: yes, by default | High: sessions, terminals, secret reveals | host operator; guidance is ours (inbound TLS task) |
-| SSH: instance migration and copy, staging CD | host OpenSSH; one-time Ed25519 key | Yes when the connecting client runs OpenSSH ≥ 9.0 (its first choice decides) | **Very high**: the migration carries `master.key` | Yulius (inbound TLS and SSH task); host's OpenSSH |
+| SSH: instance migration and copy, staging CD | host OpenSSH; one-time Ed25519 key | Yes when the connecting client runs OpenSSH ≥ 9.0 (its first choice decides); a move from 8.5–8.9 too, as Yulius puts the hybrid first ([SPEC-692](../.ai/specs/SPEC-692-post-quantum-key-exchange-into-an-instance-and-to.md)) | **Very high**: the migration carries `master.key` | Yulius (inbound TLS and SSH task); host's OpenSSH |
 | Egress CA and its leaves | ECDSA P-256, `ring` server config | No (local hop only) | Low (traffic stays on the host) | Yulius (keys task) |
 | GitHub App JWT | RS256 (RSA-2048 key GitHub makes) | Not possible: GitHub dictates | None (signature) | GitHub |
 | GitHub HTTPS (API, Git, OAuth) | GitHub's servers | **No**: GitHub's HTTPS offers no hybrid group | High: source code, tokens | GitHub |
@@ -91,7 +91,9 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 
 - **Key exchange**: Caddy 2.10 and later (built with Go ≥ 1.24) offer X25519MLKEM768 by default;
   the host probed runs Caddy v2.11.9. nginx gets it from OpenSSL ≥ 3.5 (Ubuntu 26.04 has 3.5.5)
-  with `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;`. Ubuntu 24.04's own `caddy`
+  by default, without `ssl_ecdh_curve`; an explicit list puts `X25519MLKEM768` in front of the
+  classical groups it had ([operations](operations.md#post-quantum-tls-and-ssh)).
+  `yulius doctor --public-url` reports whether the proxy takes X25519MLKEM768 and still X25519. Ubuntu 24.04's own `caddy`
   and `nginx` packages (OpenSSL 3.0) are classical only. Browsers (Chrome, Edge, Firefox, Safari
   26) offer the hybrid group.
 - **Certificates**: the ACME certificate (Caddy's default key is ECDSA P-256; issuer chains are
@@ -106,7 +108,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 
 | Use | Where | Algorithms | Controlled by |
 | --- | --- | --- | --- |
-| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs:156-180` (options), `:304-311` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the OpenSSH defaults of both hosts | Yulius (key, options); host OpenSSH (kex) |
+| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs:156-180` (options), `:304-311` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the hybrids the old host's `ssh -Q kex` knows first, then everything its `ssh` offers anyway; a `KexAlgorithms` root's or the system's ssh configuration sets for the host is kept as it is (SPEC-692) | Yulius (key, options); host OpenSSH (kex) |
 | Staging CD (`scripts/cd`) | `scripts/cd/lib.sh:95`, `scripts/cd/known_hosts` | pinned **Ed25519** host key; client key `STAGING_VM_SSH_KEY` (an agent secret; type not recorded); kex: OpenSSH defaults | Yulius; host OpenSSH |
 | Instance copy (`yulius instance export --move \| ssh root@new-vm yulius instance import`) | [operations, Copy or move the whole instance](operations.md#copy-or-move-the-whole-instance) | the operator's `ssh` and the new host's `sshd`; carries `master.key` | host operator; the guidance is ours |
 | Host setup and operators' own SSH to a host | outside Yulius (`yulius host setup` runs on the host itself) | the host's `sshd` | host operator |
@@ -292,11 +294,13 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 6. **Hosts on Ubuntu 22.04 or 24.04 or Debian 12.** Their OpenSSL 3.0 makes agents'
    OpenSSL-linked tools and a distribution Caddy or nginx classical. The remedy is a host release
    upgrade, which is the owner's decision. Risk: high (host access). SSH needs no upgrade: OpenSSH
-   8.9 already offers the sntrup hybrid, and the client-side pin is the inbound TLS and SSH task's.
-   The instance copy over the operator's own `ssh` belongs in that task's guidance.
-7. **A check that says what is hybrid.** `yulius doctor` or `yulius host check` should report
-   whether the instance's proxy and `sshd` offer a hybrid group (a probe of its own public URL and
-   port 22). Read-only. Risk: none.
+   8.9 already offers the sntrup hybrid. A move puts it first itself, and
+   [operations](operations.md#post-quantum-tls-and-ssh) gives the pin for a person's own `ssh`,
+   the instance copy included (SPEC-692).
+7. **A check that says what is hybrid.** The proxy half is done: `yulius doctor --public-url`
+   reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). Still open: whether the
+   host's `sshd` offers a hybrid kex (its KEXINIT on port 22 names them in clear). Read-only.
+   Risk: none.
 8. **Staging CD SSH** (`scripts/cd/lib.sh:95`) relies on OpenSSH defaults. Name a hybrid-first
    `KexAlgorithms` with the classical ones kept, and record `STAGING_VM_SSH_KEY`'s type. Risk: low
    (staging only).
