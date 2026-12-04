@@ -1,6 +1,6 @@
 ---
 yulius-task: eac12c69-fc27-4794-8795-2b69a6f191af
-status: in-progress
+status: done
 ---
 
 # SPEC-694 Raise the most secrets one CD environment may name from 16 to 64
@@ -28,7 +28,9 @@ Read from the code on 2026-12-04 (dev at 625179d79):
   session host, whose `LaunchSpec` (`yulius-contracts/src/ptyhost.rs`) takes at most
   `MAX_SECRET_NAMES = 64` secret names: exactly the new limit, so the two must stay tied. The
   values travel as the child's environment (no fixed buffer; `MAX_ENV_BYTES` counts only the
-  non-secret environment). A whole `yulius.toml` is at most 64 KiB, and 64 names of at most 64
+  non-secret environment), so the kernel's exec limit applies: an agent-secret value is at most
+  16 KiB, and 64 of them (about 1 MiB) fit the 2 MiB a default 8 MiB stack allows (the review's
+  probe failed with E2BIG only at 64 x 16 KiB plus 900 KiB more). A whole `yulius.toml` is at most 64 KiB, and 64 names of at most 64
   bytes fit in it.
 - Other places that print or hold the names have no count bound: the CD page (`pages/cd.js`)
   lists every secret with its state and shows no count; the audit line and `cd_status` join them;
@@ -54,10 +56,10 @@ Read from the code on 2026-12-04 (dev at 625179d79):
 ## Plan
 
 - [x] Spec, plan and the places that read the limit
-- [ ] The parser takes 64 secrets and refuses 65 in one plain sentence
-- [ ] A deploy's launch takes as many secrets as a table may name
-- [ ] API reference and changes log say 64
-- [ ] Independent review approves the change
+- [x] The parser takes 64 secrets and refuses 65 in one plain sentence
+- [x] A deploy's launch takes as many secrets as a table may name
+- [x] API reference and changes log say 64
+- [x] Independent review approves the change
 
 ## Acceptance criteria
 
@@ -65,7 +67,11 @@ Read from the code on 2026-12-04 (dev at 625179d79):
   for a prod-stage table; 65 refused with exactly
   `[cd.dev] names 65 secrets, Yulius takes at most 64 per table` at the `secrets` line.
 - `a_launch_takes_as_many_secret_names_as_a_cd_table` (yulius-contracts): a `LaunchSpec` with
-  `MAX_CD_SECRETS` secret names validates, and the compile-time assertion holds.
+  `MAX_SECRET_NAMES` secret names validates and one more is refused; the compile-time assertion
+  in `yulius-app/src/ci/cd.rs` holds.
+- `cd::a_dev_deploy_gets_all_64_secrets_its_table_names` (yulius integration): a `[cd.dev]`
+  naming 64 allowed secrets lists all 64 as ready and deploys through the real ptyhost, whose
+  script sees every one (values redacted in the stored output).
 - Once dev is promoted and the instance updated, quartio-v2's CI on #491's `yulius.toml` passes
   (confirmed by the quartio-v2 Superagent).
 
@@ -90,3 +96,23 @@ runs after the merge.
 - **The CD page stays a full list**: it shows each secret's state and the link to fix it, which a
   count or a cut list would hide; 64 short rows are acceptable.
 - No ADR: a size bound raised on request, reversible by one constant.
+
+## Evidence
+
+- Test first: `cd_secrets_take_64_and_refuse_65` failed on the old limit (`InvalidValue … at most
+  16 …` for 64 names), passes after the change.
+- Mutation: `MAX_CD_SECRETS = 65` stops `yulius-app` compiling ("a [cd.*] table may name more
+  secrets than a run can take"); restored.
+- `scripts/cargo nextest run -p yulius-contracts -p yulius-domain -p yulius-app`: 1523 passed
+  (at fd53dcff0); after the review's delta, `-p yulius-contracts` 63 passed and the `cd::` file of
+  the integration binary 32 passed, the new 64-secret deploy included.
+- `scripts/dev quick` exit 0; `cargo clippy -p yulius-domain -p yulius-contracts -p yulius-app
+  --all-targets -D warnings` and `cargo doc` of the two changed library crates clean.
+- Yulius CI run `be497604` at 4ac178c59: quality, lint, macos, deps, docs, file-contracts passed;
+  `test` and `e2e` run on the merged revision (merge-first); `security` skipped: Vidoc is turned
+  off for this project (not a pass).
+- Independent review (yulius-reviewer, Fable 5.2) approved 4ac178c59 with no blocker. Answered:
+  the minor gap (no deploy with many secrets) by the 64-secret integration test; the nit on literal
+  64s by using `MAX_SECRET_NAMES` in the contracts test; the exec-limit note in Context.
+- Not tested here: yulius.quartio.ai runs `main`; it accepts 64 only once dev is promoted and the
+  instance updated (a person's), then quartio-v2's CI on #491's `yulius.toml` confirms.

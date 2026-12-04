@@ -1797,10 +1797,11 @@ mod tests {
     #[test]
     fn a_launch_takes_as_many_secret_names_as_a_cd_table() {
         let mut spec = sample_launch();
-        spec.secret_env_names = (0..64).map(|i| format!("PQC_KEY_{i}")).collect();
-        assert_eq!(MAX_SECRET_NAMES, 64);
+        spec.secret_env_names = (0..MAX_SECRET_NAMES)
+            .map(|i| format!("PQC_KEY_{i}"))
+            .collect();
         assert_eq!(spec.validate(), Ok(()));
-        spec.secret_env_names.push("PQC_KEY_64".into());
+        spec.secret_env_names.push("ONE_MORE".into());
         assert_eq!(
             spec.validate(),
             Err(spec_err("secret_env_names", "too many names"))
