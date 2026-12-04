@@ -52,7 +52,11 @@ Facts, read from the code and measured on 2026-12-04:
   one.
 - `scripts/cd/lib.sh` `ssh_vm` runs CD's `ssh` from Yulius's own sandbox image (OpenSSH 10.2,
   mlkem first by default) to the staging VM.
-- `yulius doctor` checks a host without changing anything; it knows nothing of the public URL.
+- `yulius doctor` checks a host without changing anything; it knew nothing of the public URL.
+  Staging's CD verify (`scripts/cd/remote.sh`) runs it as the service user with the unit's
+  environment, `YULIUS_PUBLIC_URL` included, and fails only on a `FAIL` line.
+- In SSH the client's order decides (RFC 4253 §7.1: the first client algorithm the server also
+  has). An sshd only has to offer a hybrid; its own order does not matter.
 
 ## Requirements
 
@@ -88,14 +92,13 @@ Facts, read from the code and measured on 2026-12-04:
 
 ## Plan
 
-- [ ] Migration ssh prefers mlkem768x25519 and sntrup761x25519 with the defaults kept
-- [ ] Real OpenSSH test: a PQ server and a classical-only server both connect
-- [ ] Doctor reports whether the public URL offers X25519MLKEM768 and keeps X25519
-- [ ] Real TLS servers prove the doctor's probe (openssl, Caddy, nginx)
-- [ ] Operations docs: Post-quantum TLS and SSH, checks and rollback
-- [ ] Old OpenSSH and older Caddy continuity runs recorded in Evidence
+- [x] Migration ssh prefers mlkem768x25519 and sntrup761x25519 with the defaults kept
+- [x] Real OpenSSH test: a PQ server and a classical-only server both connect
+- [x] Doctor reports whether the public URL offers X25519MLKEM768 and keeps X25519
+- [x] Real TLS servers prove the doctor's probe (openssl, Caddy, nginx)
+- [x] Operations docs: Post-quantum TLS and SSH, checks and rollback
+- [x] Old OpenSSH and older Caddy continuity runs recorded in Evidence
 - [ ] Independent review of the exact head, findings answered
-- [ ] Staging deployed and its proxy checked with the doctor's probe
 
 ## Acceptance criteria
 
@@ -141,5 +144,56 @@ Facts, read from the code and measured on 2026-12-04:
 - **No ADR.** Nothing here is a build or run choice someone would reverse in Yulius: the proxy
   and sshd settings are the operator's and are documented with their rollback; the migration's
   preference falls back by itself. The migration-wide decision is #674's ADR.
+- **Staging is verified by its own CD verify**: the doctor it runs gets the unit's public URL,
+  so the deployed revision prints the `public TLS` line for staging's proxy in the verify log.
 - **CD's `ssh` is left as it is**: it runs from Yulius's own image with OpenSSH 10.2, whose
   default already offers `mlkem768x25519-sha256` first.
+
+## Evidence
+
+Run on 2026-12-04 in this sandbox (Ubuntu 26.04, OpenSSH 10.2p1, OpenSSL 3.5.5) and Docker.
+
+- `scripts/cargo nextest run -p yulius --lib -E 'test(/migrate::tests::remote::/) | test(/doctor::/)'`:
+  29 passed. Among them `a_real_openssh_agrees_on_the_hybrid_with_a_pq_host_and_on_classical_without`
+  (a throwaway sshd as `nobody`: `mlkem768x25519-sha256` with its defaults,
+  `curve25519-sha256` with `KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256`, both with the
+  local `ssh`'s own list and with the list made from a classical-only configuration) and
+  `a_real_server_is_told_apart_by_the_groups_it_takes` (`openssl s_server -groups`
+  `X25519MLKEM768:X25519:P-256:P-384` ok, `X25519:P-256:P-384` warn classical, `X25519MLKEM768`
+  warn "refused X25519").
+- Hand mutation: `kex_preference` returning the list without the hybrids fails
+  `a_move_offers_…` and `a_real_openssh_agrees_…`.
+- `scripts/dev quick` and `scripts/dev docs`: exit 0. `scripts/cargo clippy -p yulius --lib --tests`:
+  no warnings.
+- **SSH continuity matrix** (real clients in Docker with `--network host`, each with exactly the
+  option PQI-001 gives it, the one-time-key arguments of a move, signing in as root and running a
+  command; servers: Ubuntu 20.04's sshd 8.2p1 without any hybrid, Debian 13's sshd 10.0p2):
+
+  | client | option added | to sshd 8.2 | to sshd 10.0 |
+  | --- | --- | --- | --- |
+  | 8.2p1 (Ubuntu 20.04) | none | curve25519-sha256, signed in | curve25519-sha256, signed in |
+  | 8.9p1 (Ubuntu 22.04) | `sntrup761x25519-sha512@openssh.com,` + its defaults | curve25519-sha256, signed in | sntrup761x25519-sha512@openssh.com, signed in |
+  | 9.6p1 (Ubuntu 24.04) | none (already first) | curve25519-sha256, signed in | sntrup761x25519-sha512@openssh.com, signed in |
+  | 10.2p1 (this sandbox) | none (already first) | curve25519-sha256, signed in | mlkem768x25519-sha256, signed in |
+
+  The 8.9 list is the unit test's expectation for the same real `ssh -Q kex` and `ssh -G`.
+- **sshd recipe** of the docs, run as written in Ubuntu 22.04 (8.9p1) and Debian 12 (9.2p1):
+  `sshd -t` ok; the effective list gains the hybrids in front and loses nothing; a 10.2 client
+  and a classical-only client (`-o KexAlgorithms=curve25519-sha256`) both sign in; the rollback
+  (`rm` of the drop-in, `sshd -t`) gives back the list from before, byte for byte.
+- **Proxies**, checked with the built `yulius doctor --public-url` and `openssl s_client`:
+  - Caddy 2.11.9, default: `ok … takes X25519MLKEM768 … and X25519`; `Negotiated TLS1.3 group:
+    X25519MLKEM768`; TLS 1.2 still served. Same Caddy with
+    `curves x25519 secp256r1 secp384r1`: `warn … classical key exchange only`.
+  - Ubuntu 24.04: Caddy 2.6.2 and nginx on OpenSSL 3.0.13: `warn … classical key exchange only`.
+    There `nginx -t` refuses `ssl_ecdh_curve X25519MLKEM768:…` ("group 'X25519MLKEM768' cannot
+    be set"), also with a `?` prefix: hence the docs' "OpenSSL 3.5+ only".
+  - Debian 13, nginx on OpenSSL 3.5.10: without `ssl_ecdh_curve` and with the documented
+    explicit list, both `ok`, `Negotiated TLS1.3 group: X25519MLKEM768`, TLS 1.2 still served.
+  - An old classical client against the hybrid Caddy: Ubuntu 20.04's curl 7.68.0 on OpenSSL
+    1.1.1f: TLS 1.3 200, `--tls-max 1.2` 200.
+- Not tested here: a real browser's security panel (the docs name what it shows), GitHub's
+  webhook sender (classical TLS, served by the X25519 and TLS 1.2 kept above), Caddy installed
+  from Caddy's apt repository on a real host, and an sshd without the `Include` line.
+- Vidoc security scan: disabled for this project (`yulius security-scan` prints "Security scan
+  disabled"); not run, not passed.
