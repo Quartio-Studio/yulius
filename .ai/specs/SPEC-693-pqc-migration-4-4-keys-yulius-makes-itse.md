@@ -1,6 +1,6 @@
 ---
 yulius-task: 83fc247a-a616-44cf-8ec0-97c161b7e897
-status: done
+status: in-progress
 ---
 
 # SPEC-693 PQC migration 4/4: keys Yulius makes itself leave P-256, with overlapping rotation
@@ -105,6 +105,7 @@ strongest scheme all of them accept.
 - [x] Independent review in a fresh session, findings answered
 - [x] Follow-up: the server's hand-over of the named CA tested, inventory line references and ADR places fixed
 - [x] Follow-up reviewed in a fresh session
+- [ ] Staging: a sandbox session started before the update keeps its egress through it (needs staging's own GitHub App)
 
 ## Acceptance criteria
 
