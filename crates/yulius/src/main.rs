@@ -627,6 +627,7 @@ fn main() -> ExitCode {
             args.contained,
             &args.contained_readonly,
             args.proxy_secret_file.as_deref(),
+            args.public_url.as_deref(),
             args.claude_updates,
         ),
         Command::Host { action } => host(action),

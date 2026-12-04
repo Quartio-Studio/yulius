@@ -335,7 +335,7 @@ impl TestSshd {
         } else {
             std::env::var("USER")?
         };
-        let mut sshd = Self { child, port, user };
+        let sshd = Self { child, port, user };
         let mut said = Vec::new();
         loop {
             match rx.recv_timeout(std::time::Duration::from_secs(20)) {
