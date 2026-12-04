@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-04
+
+- Every TLS connection Yulius makes (GitHub, model and subscription APIs, update checks, Telegram, webhooks, MCP servers, agents' traffic leaving the egress proxy, the `yulius` CLI) offers the hybrid post-quantum key exchange X25519MLKEM768 first and uses it where the server supports it. Servers without it connect as before on X25519, P-384 or P-256. Instances that update build aws-lc as well, so the update's build takes longer.
+
 ## 2026-12-02
 
 - A Superagent's scheduled check is typed as soon as no turn of its session is open: background work (a Monitor, a sub-agent), a restart for new tools that waits or cannot start, and a turn or agent an earlier process of the session left unfinished no longer hold it. `superagent_checks` shows for a check that is due since when and what it waits for, and how many runs it missed; a check overdue by more than its interval tells its person once.

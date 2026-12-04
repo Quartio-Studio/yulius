@@ -86,7 +86,9 @@ mod tests {
     fn installs_itself_as_the_process_default() {
         install_client_provider();
         install_client_provider();
-        let installed = CryptoProvider::get_default().expect("a default provider");
-        assert_eq!(installed.kx_groups[0].name(), NamedGroup::X25519MLKEM768);
+        let first = CryptoProvider::get_default()
+            .and_then(|installed| installed.kx_groups.first())
+            .map(|group| group.name());
+        assert_eq!(first, Some(NamedGroup::X25519MLKEM768));
     }
 }

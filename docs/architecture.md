@@ -80,6 +80,11 @@ The main parts of the server:
 - **Adapters**: `yulius-store` (SQLite), `yulius-ptyhost`, `yulius-sandbox` (containment, holders,
   cgroups), `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`,
   `yulius-import`.
+- **Outbound TLS**: every HTTPS connection Yulius makes (GitHub API, model and subscription APIs,
+  updates, Telegram, webhooks, MCP probes, the egress proxy's upstream, `yulius` CLI calls) is a
+  `reqwest` client on rustls with one process-wide provider from `yulius-tls`: the hybrid
+  post-quantum X25519MLKEM768 first, then X25519, P-384 and P-256
+  ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)).
 
 People reach Yulius through the web UI and the public API (browser sessions), the remote MCP and the
 `yulius` CLI (personal API tokens), and a linked Telegram chat. Agents reach it only through the
@@ -95,6 +100,7 @@ them from each crate's `[package.metadata.yulius] layer`.
 | --- | --- |
 | domain | `yulius-domain` |
 | contracts | `yulius-contracts` |
+| platform | `yulius-tls`: the crypto provider of every TLS client, X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)) |
 | application | `yulius-app` |
 | adapter | `yulius-store`, `yulius-ptyhost`, `yulius-sandbox`, `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`, `yulius-import` |
 | interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` is left out, ADR-0206) |
