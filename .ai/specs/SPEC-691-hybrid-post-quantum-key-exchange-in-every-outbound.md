@@ -1,6 +1,6 @@
 ---
 yulius-task: 362b9a5e-ab82-4f02-81b8-75d81b9a8b84
-status: in-progress
+status: done
 ---
 
 # SPEC-691 Hybrid post-quantum key exchange in every outbound TLS client
@@ -61,13 +61,13 @@ Facts, read from the code on dev at 01c6dbec9:
 
 ## Plan
 
-- [ ] Measure the shipped builds before and after the provider change
-- [ ] One client provider in a platform crate, X25519MLKEM768 first
-- [ ] Every outbound client installs the one provider
-- [ ] Handshake tests: classical-only servers connect, a PQ server negotiates X25519MLKEM768
-- [ ] Provider decision recorded (ADR, architecture, changes)
-- [ ] Manual check against public PQ endpoints recorded
-- [ ] Independent review of the exact head approved
+- [x] Measure the shipped builds before and after the provider change
+- [x] One client provider in a platform crate, X25519MLKEM768 first
+- [x] Every outbound client installs the one provider
+- [x] Handshake tests: classical-only servers connect, a PQ server negotiates X25519MLKEM768
+- [x] Provider decision recorded (ADR, architecture, changes)
+- [x] Manual check against public PQ endpoints recorded
+- [x] Independent review of the exact head approved
 
 ## Acceptance criteria
 
@@ -110,3 +110,69 @@ Facts, read from the code on dev at 01c6dbec9:
 - **The process default, not a per-client config**: reqwest reads the process default, so
   installing the one provider covers every client, including `reqwest::Client::new()`, without
   touching each builder.
+
+## Evidence
+
+All on 2026-12-04, this sandbox (128 CPUs), dev at 01c6dbec9 as the baseline.
+
+**ring has no ML-KEM.** rustls 0.23.46 `src/crypto/ring/kx.rs` defines X25519, SECP256R1 and
+SECP384R1 only; `X25519MLKEM768` exists only under `src/crypto/aws_lc_rs` (`pq` module).
+
+**Tests (test-first).** With `CLIENT_KX_GROUPS` set to the classical list, `scripts/cargo nextest
+run -p yulius-tls` failed `a_post_quantum_server_negotiates_x25519mlkem768` (left `Some(X25519)`,
+right `Some(X25519MLKEM768)`) and the two group-order unit tests, while every continuity test
+passed. With the hybrid group: 9/9 passed. The repository-check tests
+(`python3 -m unittest test_check_repository`) failed on the missing `tls_provider_errors` first,
+then 53/53 passed. Whole suite `scripts/dev test` at 36354b3: 6636 passed, 28 skipped, 0 failed;
+`scripts/dev lint`, `deps`, `docs`, `macos` and `quick` passed.
+
+**Builds** (cold, empty caches; `cargo build --release --locked -p yulius`):
+
+| Build | Before (01c6dbec9) | After | Change |
+| --- | --- | --- | --- |
+| `deploy/build` Ubuntu 24.04, cargo step, all CPUs | 196.7 s | 205.0 s | +8 s (+4 %) |
+| Ubuntu 24.04, 4 CPUs (`taskset -c`, `-j 4`; an update helper on a small host) | 242 s | 282 s | +40 s (+16 %) |
+| Release binary size | 94,066,312 B | 96,768,808 B | +2.7 MB (+2.9 %) |
+| Ubuntu 26.04 host build (`build-essential`, rustup) | | passes, binary runs there | |
+| Debian 13 host build | | passes, binary runs there | |
+| `scripts/dev macos` (aarch64-apple-darwin, zig 0.17.0) | passes | passes; aws-lc-sys compiled 363 aarch64 objects (with the ML-KEM assembly) | |
+
+The release binary still needs GLIBC 2.39 at most and links the same four libraries
+(`libgcc_s`, `libm`, `libc`, `ld-linux`). No CMake, Go or NASM was installed in any image.
+`cargo deny check licenses`: ok (aws-lc-rs 1.18.1 ISC AND (Apache-2.0 OR ISC); aws-lc-sys 0.45.0
+adds Apache-2.0, MIT, BSD-3-Clause, (Apache-2.0 OR ISC OR MIT-0)). `cargo deny check bans`: the
+same 21 duplicate-version warnings as dev, none new.
+
+**Wire, with the release binaries** (`yulius remote login https://localhost:<port>` against
+`openssl s_server -trace` 3.5.5, a CA-signed P-256 certificate; group from the ServerHello):
+
+| Server offers | Old release (01c6dbec9) | New release |
+| --- | --- | --- |
+| X25519MLKEM768, X25519 | X25519, 1 ClientHello | **X25519MLKEM768**, 1 ClientHello |
+| X25519 only | X25519, 1 ClientHello | X25519, 1 ClientHello |
+| P-256 only | secp256r1, HelloRetryRequest | secp256r1, HelloRetryRequest |
+| P-384 only | secp384r1, HelloRetryRequest | secp384r1, HelloRetryRequest |
+
+Every handshake finished (`1 server accepts that finished`). The new ClientHello's key shares are
+X25519MLKEM768 (4588) and x25519 (29); supported groups X25519MLKEM768, x25519, secp384r1,
+secp256r1. (s_server's `-www` then refuses the CLI's POST with a decode_error alert, the same for
+both releases, after the handshake.)
+
+**Public endpoints** (`client_crypto_provider()` in a rustls client, direct TCP to port 443):
+
+| Endpoint | Negotiated group |
+| --- | --- |
+| pq.cloudflareresearch.com | X25519MLKEM768 |
+| api.anthropic.com | X25519MLKEM768 |
+| api.openai.com | X25519MLKEM768 |
+| api.telegram.org | X25519MLKEM768 |
+| www.google.com | X25519MLKEM768 |
+| static.rust-lang.org | X25519MLKEM768 |
+| api.github.com | X25519 (GitHub offers no ML-KEM yet: the classical fallback) |
+| github.com | X25519 |
+
+**Not covered here.** Git over HTTPS and the update helper's `git fetch` use the host's `git`
+(libcurl), and its `cargo build` and rustup use their own TLS: not Yulius's rustls. The egress
+proxy's interception, a server side, keeps ring's classical groups (task #677's area, ADR-0486).
+The macOS check compiles but does not link (ADR-0169); linking on a Mac stays the release's manual
+step.
