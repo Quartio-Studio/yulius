@@ -25,7 +25,9 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
-use yulius_app::ports::egress::{EgressClient, EgressDecision, EgressPolicy, EgressRequest};
+use yulius_app::ports::egress::{
+    EgressClient, EgressDecision, EgressPolicy, EgressRequest, proxy_user_ca,
+};
 use yulius_domain::connection_health::{self, ConnectionHealth, Holder, Limit, Refusal};
 use yulius_domain::connections::{self, Activity, Admitted, Busier, Connections};
 use yulius_domain::vault::egress_destination_allowed;
@@ -33,7 +35,7 @@ use yulius_domain::vault::redact::{Matcher, PlainMatcher, StreamRedactor, redact
 
 use yulius_sandbox::relay::CopyState;
 
-use crate::ca::CertificateAuthority;
+use crate::ca::Authorities;
 
 /// Boxed error of bodies and resolvers.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -116,7 +118,7 @@ pub struct EgressProxy {
     #[cfg(target_os = "linux")]
     holder_relays: std::sync::OnceLock<Arc<yulius_sandbox::relay::handoff::OutboundRelays>>,
     policy: Arc<dyn EgressPolicy>,
-    ca: CertificateAuthority,
+    ca: Authorities,
     http: reqwest::Client,
     pub(crate) resolve: HashMap<String, SocketAddr>,
     /// How long a plain request waits for its response head with no progress (SPEC-369).
@@ -539,16 +541,22 @@ pub(crate) fn empty(status: StatusCode) -> Response<EgressBody> {
     response
 }
 
-/// The task token from `Proxy-Authorization: Basic base64(user:token)`.
-fn proxy_token(headers: &hyper::http::HeaderMap) -> Option<String> {
+/// User and token from `Proxy-Authorization: Basic base64(user:token)`.
+fn proxy_credentials(headers: &hyper::http::HeaderMap) -> Option<(String, String)> {
     let value = headers.get(header::PROXY_AUTHORIZATION)?.to_str().ok()?;
     let encoded = value.strip_prefix("Basic ")?;
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(encoded.trim())
         .ok()?;
     let decoded = String::from_utf8(decoded).ok()?;
-    let (_, token) = decoded.split_once(':')?;
-    (!token.is_empty()).then(|| token.to_owned())
+    let (user, token) = decoded.split_once(':')?;
+    (!token.is_empty()).then(|| (user.to_owned(), token.to_owned()))
+}
+
+/// The task token from `Proxy-Authorization`.
+#[cfg(test)]
+fn proxy_token(headers: &hyper::http::HeaderMap) -> Option<String> {
+    proxy_credentials(headers).map(|(_, token)| token)
 }
 
 pub(crate) fn hop(name: &str) -> bool {
@@ -633,13 +641,14 @@ fn redacting_body(
 }
 
 impl EgressProxy {
-    /// A proxy asking `policy`, signing with `ca`.
+    /// A proxy asking `policy`, signing with `ca`: one CA, or the instance's CAs, each client
+    /// served by the one it names (SPEC-693 PQK-003).
     ///
     /// # Errors
     /// The upstream HTTP client cannot be built (TLS roots).
     pub fn new(
         policy: Arc<dyn EgressPolicy>,
-        ca: CertificateAuthority,
+        ca: impl Into<Authorities>,
         config: EgressConfig,
     ) -> Result<Self, BoxError> {
         let mut builder = reqwest::Client::builder()
@@ -663,7 +672,7 @@ impl EgressProxy {
             #[cfg(target_os = "linux")]
             holder_relays: std::sync::OnceLock::new(),
             policy,
-            ca,
+            ca: ca.into(),
             http: builder.build()?,
             resolve: config.resolve,
             response_head_timeout: config.response_head_timeout,
@@ -778,10 +787,10 @@ impl EgressProxy {
         }
     }
 
-    /// The CA certificate agent runs trust.
+    /// The current CA's certificate, which new runs' bundles name.
     #[must_use]
     pub fn ca_pem(&self) -> &str {
-        self.ca.cert_pem()
+        self.ca.current().cert_pem()
     }
 
     async fn destination(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
@@ -798,9 +807,11 @@ impl EgressProxy {
         B: Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
-        let Some(token) = proxy_token(request.headers()) else {
+        let Some((user, token)) = proxy_credentials(request.headers()) else {
             return auth_required();
         };
+        // The egress CA the run's bundle trusts newest (SPEC-693 PQK-003).
+        let ca_id = proxy_user_ca(&user).map(str::to_owned);
         let Some(client) = self.policy.egress_client(&token).await else {
             return auth_required();
         };
@@ -826,7 +837,10 @@ impl EgressProxy {
                 let serving = async move {
                     match on_upgrade.await {
                         Ok(upgraded) if intercept => {
-                            proxy.intercept(client, host, port, upgraded, permit).await;
+                            let ca_id = ca_id.as_deref();
+                            proxy
+                                .intercept(client, ca_id, host, port, upgraded, permit)
+                                .await;
                         }
                         #[cfg(target_os = "linux")]
                         Ok(upgraded)
@@ -918,12 +932,13 @@ impl EgressProxy {
     async fn intercept(
         self: Arc<Self>,
         client: EgressClient,
+        ca_id: Option<&str>,
         host: String,
         port: u16,
         upgraded: Upgraded,
         permit: Slot,
     ) {
-        let config = match self.ca.server_config(&host) {
+        let config = match self.ca.for_client(ca_id).server_config(&host) {
             Ok(config) => config,
             Err(error) => {
                 tracing::warn!(%error, "no certificate for an intercepted host");
