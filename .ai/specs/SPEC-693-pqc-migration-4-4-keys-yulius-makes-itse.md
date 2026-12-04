@@ -216,14 +216,18 @@ PQK-005, the Evidence and the operations backup paragraph.
 `yulius-egress` + `yulius-app` 841 passed and the whole `yulius` binary 2926 passed.
 
 **Review round 2** (head `81ea3c223`): approve; merged into `dev` as PR #1880 (`f097f86ff`).
-Its two minors and two nits, answered in a follow-up: `cockpit::the_wired_proxy_has_runs_name_the_sealed_current_ca`
+Its two minors and two nits, answered in a follow-up (PR #1882, approved at `423262e10`): `cockpit::the_wired_proxy_has_runs_name_the_sealed_current_ca`
 wires through `egress_proxy` and asserts a run's proxy user names the sealed P-384 CA and its bundle
 trusts it (a hand-over of `None` fails it); the wiring test says when its bundle half is skipped
-(no host CA roots); the migration key rows of `docs/cryptography.md` cite functions, not lines
-(the TLS client and interception rows are task #675's); ADR-0487 lists the three places a
-rotation touches. The whole `yulius` binary: 2930 passed.
+(no host CA roots); ADR-0487 lists the three places a
+rotation touches. The inventory's line references were not changed here: its migration rows
+came from task #676's PR #1879, its TLS client and interception rows are task #675's. The whole
+`yulius` binary: 2930 passed.
 
-**Staging.** Before the deploy, staging ran `1d8eb8c` (without this change) with one sealed row,
-`egress-ca` (sealed bytes' SHA-256 prefix `1697d6249a6e8169`). The deploy check is pending until a
-revision containing `f097f86ff` deploys: `egress-ca` keeps that hash, `egress-ca-p384` appears, and
-the rollback drill to the release before passes. The task's closing report records its result.
+**Staging** (`[cd.dev]`, read on the VM over SSH with a read-only SQLite connection; sealed
+bytes compared by a SHA-256 prefix, never shown). Before: release `1d8eb8c` (without this change),
+one row `egress-ca` (`1697d6249a6e8169`). Staging then deployed `16fe034`, which contains
+`f097f86ff` (CD run `1c84fb2b`, passed 20:19:59Z), and the drill rolled back to `1d8eb8c` and
+forward again (run `ece3f72c`, passed 20:24:43Z). After: `egress-ca` unchanged (same creation
+time, `1697d6249a6e8169`) and `egress-ca-p384` sealed beside it (created 20:24:17Z, during the
+drill's forward step; `94813f5a6b2b9ff5`). The server's log shows no egress CA error.
