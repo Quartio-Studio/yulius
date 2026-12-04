@@ -1691,6 +1691,76 @@ async fn the_current_egress_ca_is_sealed_beside_the_first() -> TestResult {
     Ok(())
 }
 
+/// Whether a PEM certificate's key is ECDSA P-384 (its curve's OID in the DER).
+fn is_p384(pem: &str) -> bool {
+    const P384: &[u8] = &[0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
+    yulius_egress::pem_certificates(pem)
+        .first()
+        .is_some_and(|der| der.windows(P384.len()).any(|w| w == P384))
+}
+
+/// SPEC-693 PQK-001..003 through the server's wiring (review round 1): on an instance a release
+/// before SPEC-693 set up, the sealed P-256 CA stays as it was and serves every run that names no
+/// CA; the P-384 CA is the current one, the one runs name, and their bundle trusts both.
+#[tokio::test]
+async fn the_wiring_keeps_the_first_ca_for_unnamed_runs_and_names_the_p384_one() -> TestResult {
+    use yulius::wiring::egress::{egress_authorities, run_trust};
+    use yulius_egress::{CaAlgorithm, CertificateAuthority, generate_ca_material_of};
+    let w = world().await?;
+    let sealed = generate_ca_material_of(CaAlgorithm::EcdsaP256)?;
+    w.h.app.egress_ca_material(|| Ok(sealed.clone())).await?;
+    let ca = egress_authorities(&w.h.app).await?;
+    let never = || -> Result<String, String> { Err("made again".into()) };
+    assert_eq!(w.h.app.egress_ca_material(never).await?, sealed, "unchanged");
+    let first = CertificateAuthority::from_material(&sealed)?;
+    assert_eq!(ca.for_client(None).cert_pem(), first.cert_pem(), "unnamed: the first");
+    let current = ca.current();
+    assert!(is_p384(current.cert_pem()), "the current CA is P-384");
+    assert_eq!(
+        ca.for_client(Some(current.id())).cert_pem(),
+        current.cert_pem()
+    );
+    let (bundle, named) = run_trust(&ca);
+    if let Some(bundle) = bundle {
+        assert!(bundle.contains(first.cert_pem()) && bundle.contains(current.cert_pem()));
+        assert_eq!(named.as_deref(), Some(current.id()), "runs name the P-384 CA");
+    } else {
+        assert_eq!(named, None, "no bundle (host roots not found), no CA named");
+    }
+    Ok(())
+}
+
+/// SPEC-693 PQK-001: on an empty vault the first CA made is P-256, as a release before SPEC-693
+/// would make it after a rollback, and the current one P-384.
+#[tokio::test]
+async fn a_fresh_instance_makes_a_p256_first_ca_and_a_p384_current_one() -> TestResult {
+    let w = world().await?;
+    let ca = yulius::wiring::egress::egress_authorities(&w.h.app).await?;
+    assert!(!is_p384(ca.for_client(None).cert_pem()), "the first is P-256");
+    assert!(is_p384(ca.current().cert_pem()));
+    let never = || -> Result<String, String> { Err("made again".into()) };
+    let first = w.h.app.egress_ca_material(never).await?;
+    assert_eq!(
+        yulius_egress::CertificateAuthority::from_material(&first)?.cert_pem(),
+        ca.for_client(None).cert_pem()
+    );
+    Ok(())
+}
+
+/// SPEC-693 (review round 1): a current CA that cannot be loaded leaves the server on the first
+/// one, which every run trusts, instead of keeping it from starting.
+#[tokio::test]
+async fn an_unreadable_current_ca_leaves_the_first_serving_everyone() -> TestResult {
+    let w = world().await?;
+    w.h.app
+        .egress_current_ca_material(|| Ok("not CA material".into()))
+        .await?;
+    let ca = yulius::wiring::egress::egress_authorities(&w.h.app).await?;
+    assert!(!is_p384(ca.current().cert_pem()), "the first serves");
+    assert_eq!(ca.current().cert_pem(), ca.for_client(None).cert_pem());
+    Ok(())
+}
+
 /// The application's egress policy — credentials only for bound hosts of the run's
 /// sandbox, placeholders, Basic credentials, a named header, conflicts and choices.
 #[tokio::test]

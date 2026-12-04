@@ -25,40 +25,22 @@ pub struct EgressLayer {
     own_authority: String,
 }
 
-/// Builds the proxy: loads (or creates and seals) the egress CAs, gives agent runs the CA bundle
-/// and the proxy environment.
-///
-/// Two CAs (SPEC-693, ADR-0487): the first (P-256), still made when missing so that a rollback to
-/// a release that knows only it keeps every run's egress, and the current one (P-384). Bundles
-/// trust both and their runs name the current one; runs that name none (started before the
-/// update) are served by the first.
+/// Builds the proxy: loads (or creates and seals) the egress CAs ([`egress_authorities`]), gives
+/// agent runs the CA bundle and the proxy environment ([`run_trust`]).
 ///
 /// # Errors
-/// The CA cannot be loaded or created, or the upstream client cannot be built.
+/// The first CA cannot be loaded or created, or the upstream client cannot be built.
 pub async fn egress_proxy(
     app: &Arc<App>,
     config: EgressConfig,
 ) -> Result<Arc<EgressProxy>, String> {
-    let first = app
-        .egress_ca_material(|| {
-            generate_ca_material_of(CaAlgorithm::EcdsaP256).map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| format!("egress CA: {e}"))?;
-    let current = app
-        .egress_current_ca_material(|| generate_ca_material().map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| format!("egress CA: {e}"))?;
-    let first = CertificateAuthority::from_material(&first).map_err(|e| e.to_string())?;
-    let current = CertificateAuthority::from_material(&current).map_err(|e| e.to_string())?;
-    let ca = Authorities::new(current, vec![first]);
-    let bundle = run_ca_bundle(&ca);
+    let ca = egress_authorities(app).await?;
+    let (bundle, named) = run_trust(&ca);
     if bundle.is_none() {
         tracing::warn!(
             "the host's CA roots were not found: agent runs get no CA bundle, so HTTPS to hosts bound to agent secrets fails verification in their clients"
         );
     }
-    let named = bundle.as_ref().map(|_| ca.current().id().to_owned());
     app.enable_egress_with(bundle, named);
     let policy: Arc<dyn EgressPolicy> = app.clone();
     // Its troubles are the app's to show (SPEC-361).
@@ -69,6 +51,51 @@ pub async fn egress_proxy(
     EgressProxy::new(policy, ca, config)
         .map(Arc::new)
         .map_err(|e| format!("egress proxy: {e}"))
+}
+
+/// The instance's egress CAs (SPEC-693, ADR-0487): the first (P-256), still made when missing so
+/// that a rollback to a release that knows only it keeps every run's egress, and the current one
+/// (P-384). Runs that name no CA (started before the update) are served by the first. A current
+/// CA that cannot be made or loaded leaves the first serving everyone, with an error logged: every
+/// run trusts it, so egress goes on.
+///
+/// # Errors
+/// The first CA cannot be loaded or created.
+pub async fn egress_authorities(app: &Arc<App>) -> Result<Authorities, String> {
+    let first = app
+        .egress_ca_material(|| {
+            generate_ca_material_of(CaAlgorithm::EcdsaP256).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| format!("egress CA: {e}"))?;
+    let first = CertificateAuthority::from_material(&first).map_err(|e| e.to_string())?;
+    let current = app
+        .egress_current_ca_material(|| generate_ca_material().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|material| {
+            CertificateAuthority::from_material(&material).map_err(|e| e.to_string())
+        });
+    Ok(match current {
+        Ok(current) => Authorities::new(current, vec![first]),
+        Err(error) => {
+            tracing::error!(
+                %error,
+                "the P-384 egress CA could not be made or loaded: every run is served by the P-256 one"
+            );
+            Authorities::from(first)
+        }
+    })
+}
+
+/// What a run launched now gets: the CA bundle (the host's roots and every egress CA; `None`
+/// without the host's roots) and the id of the CA its proxy user names, the current one (none
+/// without a bundle).
+#[must_use]
+pub fn run_trust(ca: &Authorities) -> (Option<String>, Option<String>) {
+    let bundle = run_ca_bundle(ca);
+    let named = bundle.as_ref().map(|_| ca.current().id().to_owned());
+    (bundle, named)
 }
 
 /// Adds the proxy in front of the internal router.
