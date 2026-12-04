@@ -285,6 +285,7 @@ serves agents' MCP, hooks and Git credentials; it must stay on loopback and is n
 WebSockets are used for terminals, the event stream and the browser panel. The proxy's body limit
 must be above the upload limit (`YULIUS_UPLOAD_MAX_MB`, 1 GiB by default; 1100 MB below; change
 both together). Let the proxy compress responses: Yulius serves its web UI uncompressed.
+For hybrid post-quantum key exchange see [Post-quantum TLS and SSH](#post-quantum-tls-and-ssh).
 
 Caddy:
 
@@ -475,6 +476,76 @@ Without DNS or TLS for the previews everything else keeps working; only "Open li
 fails to load.
 
 [details](archive/operations-until-2026-11-26.md#optional-live-previews-wildcard-dns-and-tls)
+
+### Post-quantum TLS and SSH
+
+Hybrid key exchange pairs a classical scheme with ML-KEM, so a connection stays private while
+either half holds. Add the hybrids **beside** the classical groups: never remove a classical group,
+never require the hybrid, never narrow `ssl_protocols` or ciphers. Browsers without it, GitHub's
+webhook deliveries, earlier Yulius CLIs and people's SSH clients keep the classical ones.
+
+**HTTPS (the reverse proxy).** The group is X25519MLKEM768, on TLS 1.3 only. TLS 1.2 stays
+allowed wherever it is allowed today and keeps classical ECDHE. Browsers offer the hybrid from
+Chrome and Edge 131, Firefox 132 and Safari 26.
+
+| Proxy | Minimum | What to set |
+| --- | --- | --- |
+| Caddy | 2.10.0 | Nothing: it offers `x25519mlkem768` first, then `x25519`, `secp256r1`, `secp384r1`. Ubuntu 24.04's `caddy` package is 2.6.2: install Caddy from [its apt repository](https://caddyserver.com/docs/install#debian-ubuntu-raspbian). If a `tls { curves … }` names groups, put `x25519mlkem768` first and keep the rest. |
+| nginx | OpenSSL 3.5.0 (`nginx -V`: "built with"; `openssl version`: the library) | Nothing without `ssl_ecdh_curve`: OpenSSL 3.5's default puts X25519MLKEM768 first and keeps X25519, P-256, X448, P-384, P-521 and FFDHE (Debian 13, Ubuntu 26.04). If a list is set, put the hybrid in front, e.g. `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1:secp521r1:X448;`. With an older OpenSSL `nginx -t` refuses that line (`group 'X25519MLKEM768' cannot be set`): leave it out there. |
+| A CDN in front | the CDN's | The CDN decides what browsers get, for example Cloudflare offers the hybrid by default. |
+
+Upgrade Caddy with `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` before
+`systemctl restart caddy`, and nginx with `nginx -t && systemctl reload nginx`. Check:
+
+```sh
+# On the host: "ok  public TLS  … takes X25519MLKEM768 … and X25519"
+sudo -u yulius yulius doctor --public-url https://yulius.example.com
+# From any machine with OpenSSL 3.5+:
+openssl s_client -connect yulius.example.com:443 -servername yulius.example.com \
+  -groups X25519MLKEM768 </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'   # X25519MLKEM768
+openssl s_client -connect yulius.example.com:443 -servername yulius.example.com \
+  -groups X25519 </dev/null 2>&1 | grep 'Peer Temp Key'                      # X25519: the fallback
+```
+
+The doctor's line never fails it. It says `warn` when only X25519 is taken (upgrade as above), or
+when only the hybrid is (put the classical groups back). In a browser, the Security panel of
+Chrome's DevTools names X25519MLKEM768 in its connection line, and Firefox's Page Info, Security,
+names mlkem768x25519.
+**Roll back** by installing the previous Caddy (`apt install --allow-downgrades caddy=<version>`,
+as `apt-cache policy caddy` lists it) or by restoring the previous `ssl_ecdh_curve` line and
+running `nginx -t && systemctl reload nginx`.
+
+**SSH to the host.** In SSH the client's order decides: the first of its algorithms that the server
+also offers. A move (`yulius instance migrate`) puts `mlkem768x25519-sha256`,
+`sntrup761x25519-sha512` and `sntrup761x25519-sha512@openssh.com` first, those of them the local
+`ssh -Q kex` lists, ahead of everything its `ssh` offers anyway. An older OpenSSH gets nothing it
+does not know. OpenSSH clients prefer sntrup761 by default from 9.0 and ML-KEM from 10.0. A 8.5–8.9
+client (Ubuntu 22.04) can add `KexAlgorithms ^sntrup761x25519-sha512@openssh.com` to
+`~/.ssh/config`. Check with `ssh -v root@host true 2>&1 | grep 'kex: algorithm'`.
+
+The host's `sshd_config` is yours, and Yulius never writes it. sshd offers sntrup761 by default from
+OpenSSH 8.5 and ML-KEM from 9.9; OpenSSH 8.2 (Ubuntu 20.04) has neither, and only an OS upgrade adds
+them. A hardening line may have removed them. **Keep a root session open** while you change it,
+until a new session has signed in after the change:
+
+```sh
+sudo sshd -T | grep '^kexalgorithms'   # names mlkem768x25519-sha256 or sntrup761x25519-*: done
+want=""
+for k in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+  ssh -Q kex | grep -qx "$k" && want="$want$k,"
+done
+rest=$(sudo sshd -T | awk '/^kexalgorithms /{print $2}' | tr , '\n' |
+  grep -vxE 'mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh.com)?' | paste -sd, -)
+echo "KexAlgorithms $want$rest" | sudo tee /etc/ssh/sshd_config.d/00-pq-kex.conf
+sudo sshd -t && sudo systemctl try-reload-or-restart ssh
+```
+
+The drop-in keeps every algorithm sshd offered and adds the hybrids in front. sshd takes the
+first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config` include
+`sshd_config.d/*.conf` near its top. Without that `Include`, put the line at the top of
+`sshd_config` instead. On OpenSSH 8.2 it adds nothing: skip it. From a second terminal,
+`ssh -v root@host true` must sign in. **Roll back** with
+`sudo rm /etc/ssh/sshd_config.d/00-pq-kex.conf && sudo sshd -t && sudo systemctl try-reload-or-restart ssh`.
 
 ### Sandbox browser (virtual displays)
 
@@ -1245,6 +1316,8 @@ It prints one checklist (`ok`, `changed`, `manual`, `FAIL`); exit 0: nothing fai
 failed, 2: refused before anything changed. **Run the same command again to continue a move that
 stopped.** The new host needs SSH for root and the same architecture, and no Yulius instance; the old
 unit must run unfrozen (else use `yulius instance export`, below). `--public-url` is `https://host`.
+Its `ssh` offers the hybrid post-quantum key exchanges first where the local OpenSSH has them
+([Post-quantum TLS and SSH](#post-quantum-tls-and-ssh)).
 
 1. **Plan** (nothing frozen; only `/var/lib/yulius-migrate` changes). It signs in once to add a
    one-time key to root's `authorized_keys` on the new host (with `--no-sign-in`, or when that fails,

@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-04
+
+- Post-quantum key exchange into an instance and to its host, added beside the classical one: a move (`yulius instance migrate`) now asks its `ssh` for `mlkem768x25519-sha256` and `sntrup761x25519-sha512` first, but only those the local OpenSSH knows, so a move from an older host runs as before. `yulius doctor --public-url https://…` says whether the reverse proxy takes X25519MLKEM768 and still X25519 (a warning, never a failure). The operations guide's new section "Post-quantum TLS and SSH" gives the minimum Caddy, OpenSSL and OpenSSH versions, the checks and the rollback for the proxy and for `sshd_config`, which Yulius never writes.
+
 ## 2026-12-02
 
 - A Superagent's scheduled check is typed as soon as no turn of its session is open: background work (a Monitor, a sub-agent), a restart for new tools that waits or cannot start, and a turn or agent an earlier process of the session left unfinished no longer hold it. `superagent_checks` shows for a check that is due since when and what it waits for, and how many runs it missed; a check overdue by more than its interval tells its person once.
