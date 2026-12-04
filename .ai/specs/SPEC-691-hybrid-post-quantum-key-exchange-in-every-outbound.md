@@ -25,12 +25,13 @@ Facts, read from the code on dev at 01c6dbec9:
 - Every outbound HTTPS client is a `reqwest` 0.13 client built with `rustls-no-provider`: reqwest
   takes the **process-default** rustls `CryptoProvider` (`CryptoProvider::get_default()`, else it
   panics). No code builds a rustls `ClientConfig` or a `tokio_rustls::TlsConnector` itself.
-- The process default is installed, as ring, in eleven places (non-test): `serve`, the CLI
-  (`cli.rs`), `leftovers_cli.rs`, `wiring/http.rs` (the adapter's builder: release checks,
-  GitHub API of updates, model and subscription APIs, Telegram, webhooks), `wiring/tunnel_handoff.rs`,
-  `instance/migrate.rs` (a move's health check), `yulius-github` (GitHub API),
-  `yulius-import` (import, login, remote), `yulius-app`'s MCP probe; the egress proxy's upstream
-  client (`yulius-egress/src/proxy.rs`) relies on the server's. Tests install ring in eight more.
+- The process default is installed, as ring, by seventeen calls: eight in product code (`serve`,
+  the CLI (`cli.rs`), `leftovers_cli.rs`, `wiring/http.rs` (the adapter's builder: release checks,
+  GitHub API of updates, model and subscription APIs, Telegram, webhooks), `instance/migrate.rs`
+  (a move's health check), `yulius-github` (GitHub API), `yulius-import` (import, login, remote),
+  `yulius-app`'s MCP probe) and nine in tests (`wiring/tunnel_handoff.rs`'s is in its `mod
+  tests`). The egress proxy's upstream client (`yulius-egress/src/proxy.rs`) relies on the
+  server's.
 - The only server-side rustls configurations are the egress proxy's interception
   (`yulius-egress/src/ca.rs`, explicit ring provider; #677's area) and test servers. The instance's
   own HTTPS ends at the host's reverse proxy (#676's area).
@@ -58,6 +59,9 @@ Facts, read from the code on dev at 01c6dbec9:
   pass `cargo deny`.
 - R6 The update path holds: staging installs a dev revision with this change and its rollback
   drill restores the release before.
+- R7 An operator can leave the hybrid group out without a rebuild (`YULIUS_TLS_HYBRID=off`), and
+  the egress interception server takes its (unchanged) provider from the same crate (gap 5 of
+  `docs/cryptography.md`).
 
 ## Plan
 
@@ -67,14 +71,21 @@ Facts, read from the code on dev at 01c6dbec9:
 - [x] Handshake tests: classical-only servers connect, a PQ server negotiates X25519MLKEM768
 - [x] Provider decision recorded (ADR, architecture, changes)
 - [x] Manual check against public PQ endpoints recorded
-- [x] Independent review of the exact head approved
+- [x] Independent review round 1 run on the first head
+- [x] Handshake kind asserted: no retry for X25519 and PQ, a retry for P-256 and P-384
+- [x] An operator switch turns the hybrid group off without a rebuild
+- [x] The interception server takes its provider from yulius-tls, unchanged
+- [x] Cryptography inventory and docs match the hybrid client provider
+- [x] Review round 1 findings answered for the delta review
 
 ## Acceptance criteria
 
 - `yulius_tls::client_crypto_provider().kx_groups` names X25519MLKEM768, X25519, secp384r1,
   secp256r1 in that order; its cipher suites and signature algorithms are ring's, unchanged.
-- No source outside `yulius-tls` installs a crypto provider as the process default (repository
-  check).
+- No source outside `yulius-tls` installs a crypto provider as the process default, and no
+  product source chooses one (repository check).
+- A handshake with an X25519-only or post-quantum server takes one round (no HelloRetryRequest);
+  P-256-only and P-384-only servers take a HelloRetryRequest, as before (asserted).
 - A reqwest client built the production way connects to a local server offering only X25519,
   only P-256 or only P-384 (each asserted on the server's negotiated group), and to a server
   offering X25519MLKEM768 with that group negotiated.
@@ -176,3 +187,37 @@ both releases, after the handshake.)
 proxy's interception, a server side, keeps ring's classical groups (task #677's area, ADR-0486).
 The macOS check compiles but does not link (ADR-0169); linking on a Mac stays the release's manual
 step.
+
+**Review round 1** (Fable 5.2 on 00333ddc4: request changes; no code defect). Answered after
+merging dev at 1d8eb8c76, which brought the cryptography inventory (ADR-0485):
+
+- Inventory (`docs/cryptography.md`): the summary row, the TLS clients section (now "TLS clients
+  (rustls, `yulius-tls`)", both links to it renamed), the provider count, the replacement bullet,
+  the interception row, the upstream-leg sentence, the update rows and gap 5 (done) match ADR-0486.
+- Gap 5's interception server: `ca.rs` takes `yulius_tls::server_crypto_provider()`, ring's
+  provider unchanged (test `the_interception_server_keeps_rings_provider`); the repository check
+  now also refuses `ring::`/`aws_lc_rs::default_provider()` in product sources outside
+  `yulius-tls` (test `test_product_sources_take_providers_from_yulius_tls`, red before the change).
+- Handshake kind asserted (`Seen::kind`): `Full` for X25519-only, ring-default and PQ servers,
+  `FullWithHelloRetryRequest` for P-256-only and P-384-only. Red check: with
+  `SECP256R1MLKEM768` in place of `X25519MLKEM768` the group assertions of the X25519 cases still
+  passed and the kind assertions failed (`left: Some(FullWithHelloRetryRequest), right:
+  Some(Full)`).
+- Switch: `YULIUS_TLS_HYBRID=off` (tests `the_switch_turns_the_hybrid_group_off_only_when_it_says_off`,
+  `without_the_hybrid_group_the_classical_groups_stay_in_order`, red until written). A debug
+  `yulius remote login` against `openssl s_server -groups X25519MLKEM768:X25519`: default
+  X25519MLKEM768 (ClientHello 1467 bytes); with the switch X25519, supported groups x25519,
+  secp384r1, secp256r1, ClientHello 245 bytes, handshake finished.
+- Wording: the ADR and module doc say the first-message X25519 is aws-lc's (the hybrid's half);
+  counts are seventeen calls (8 product, 9 test); `docs/changes.md` names the GitHub API and
+  hosts bound to agent secrets; stale "ring only" comments updated (`Cargo.toml`,
+  `yulius-github`, `yulius-import`, `zig_macos.py`, `development.md`).
+- `scripts/cargo nextest run -p yulius-tls -p yulius-egress`: 65 passed; `python3 -m unittest
+  test_check_repository`: 54 passed.
+
+**Not verifiable before the merge: R6, the update path on staging.** `[cd.dev]` is merge-first:
+staging deploys only a merged dev revision whose full suite passed. Passing means a `cd_deploy` of
+the merged revision whose deploy (the new release installed over the store an older release
+left), verify and rollback drill (the release before put back) all succeed. The result goes in
+the task's closing report and on PR #1881. The same install path was exercised here by the Ubuntu
+24.04, 26.04 and Debian 13 builds and the old and new binaries' wire matrix above.

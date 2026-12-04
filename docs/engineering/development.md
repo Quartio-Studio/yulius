@@ -47,7 +47,7 @@ On the instance, bootstrap installs the optional pinned mbx executable. A fresh 
 | `scripts/dev check` | Local Markdown links, no merge conflict marker lines outside vendored assets, skills (frontmatter, "Use when" description, body size, deployments equal `.apm/skills`), Cargo inheritance/layers, one integration test binary for the composition crate, web UI design tokens (no colour, type, radius or spacing literals in `styles.css`; WCAG contrast of every theme in `tokens.css`), instructions that tell an agent to merge by hand, promote or poll; checker regression tests; locked all-target compilation |
 | `scripts/dev fmt` | Rust formatting mutation |
 | `scripts/dev lint` | Formatting verification and Clippy with warnings denied |
-| `scripts/dev macos` | Clippy with warnings denied on every target for `aarch64-apple-darwin`; on Linux the vendored C (ring, SQLite) is compiled by the pinned zig. Type-checks only: nothing is linked |
+| `scripts/dev macos` | Clippy with warnings denied on every target for `aarch64-apple-darwin`; on Linux the vendored C (ring, aws-lc, SQLite) is compiled by the pinned zig. Type-checks only: nothing is linked |
 | `scripts/dev test` | nextest workspace tests with zero retries, leaving out the tests Yulius CI quarantined; doctests for eligible library targets. The CI `test` job runs it on each merged revision |
 | `scripts/dev docs` | Locked workspace rustdoc build with warnings denied |
 | `scripts/dev deps` | cargo-deny advisories/licenses/bans/sources and cargo-shear (unused crate and workspace dependencies) |

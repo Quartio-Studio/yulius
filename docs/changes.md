@@ -6,7 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-12-04
 
-- Every TLS connection Yulius makes (GitHub, model and subscription APIs, update checks, Telegram, webhooks, MCP servers, agents' traffic leaving the egress proxy, the `yulius` CLI) offers the hybrid post-quantum key exchange X25519MLKEM768 first and uses it where the server supports it. Servers without it connect as before on X25519, P-384 or P-256. Instances that update build aws-lc as well, so the update's build takes longer.
+- Every TLS connection Yulius makes itself (the GitHub API, model and subscription APIs, update checks, Telegram, webhooks, MCP servers, requests the egress proxy sends on to hosts bound to agent secrets, the `yulius` CLI) offers the hybrid post-quantum key exchange X25519MLKEM768 first and uses it where the server supports it. Servers without it connect as before on X25519, P-384 or P-256; GitHub's do so today. Git over HTTPS and agents' own connections keep their own TLS. `YULIUS_TLS_HYBRID=off` turns the hybrid group off should a network refuse it. Instances that update build aws-lc as well, so the update's build takes a little longer.
 
 ## 2026-12-02
 

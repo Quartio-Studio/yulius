@@ -3,7 +3,7 @@
 
 Bootstrap links this file as `.tools/bin/macos-cc` and `.tools/bin/macos-ar`; the name it is run
 by picks the role. Both run the pinned zig of `.tools/bin/zig`, whose bundled macOS headers compile
-the C that dependencies vendor (ring, SQLite) for `aarch64-apple-darwin`. Nothing is linked: the
+the C that dependencies vendor (ring, aws-lc, SQLite) for `aarch64-apple-darwin`. Nothing is linked: the
 check only type-checks the Rust.
 """
 from pathlib import Path

@@ -84,7 +84,8 @@ The main parts of the server:
 - **Outbound TLS**: every HTTPS connection Yulius makes (GitHub API, model and subscription APIs,
   updates, Telegram, webhooks, MCP probes, the egress proxy's upstream, `yulius` CLI calls) is a
   `reqwest` client on rustls with one process-wide provider from `yulius-tls`: the hybrid
-  post-quantum X25519MLKEM768 first, then X25519, P-384 and P-256
+  post-quantum X25519MLKEM768 first, then X25519, P-384 and P-256 (`YULIUS_TLS_HYBRID=off`
+  leaves the first out); the egress interception server takes ring's provider from the same crate
   ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)).
 
 People reach Yulius through the web UI and the public API (browser sessions), the remote MCP and the

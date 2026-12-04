@@ -835,6 +835,17 @@ The key is managed like the Jev key (setup's step after Jev, or Settings → Ins
 
 [details](archive/operations-until-2026-11-26.md#security-scans-vidoc)
 
+### Outbound TLS (post-quantum key exchange)
+
+Every HTTPS connection Yulius makes (GitHub API, model and subscription APIs, update checks, Telegram,
+webhooks, MCP servers, the egress proxy's upstream, the `yulius` CLI) offers the hybrid
+X25519MLKEM768 first and falls back to X25519, P-384 and P-256 for servers without it
+([ADR-0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)). The
+first message of a handshake is about 1.5 KB with it. If some network in between (an old firewall
+or TLS-inspecting proxy) drops such messages and outbound HTTPS starts failing after an update,
+`Environment=YULIUS_TLS_HYBRID=off` in `yulius.service` (or in the shell of a `yulius` CLI command)
+leaves the hybrid group out until that network is fixed; restart the server for it to apply.
+
 ## 5. First run
 
 1. Start the service. On the first start it writes a one-time setup token to

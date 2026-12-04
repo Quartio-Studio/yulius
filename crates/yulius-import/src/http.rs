@@ -1,4 +1,4 @@
-//! Blocking HTTP client for the Yulius API: rustls (ring), bearer auth, bounded responses and
+//! Blocking HTTP client for the Yulius API: rustls (`yulius_tls`'s provider), bearer auth, bounded responses and
 //! bounded retries of transient failures.
 
 use std::io::Read;
