@@ -217,7 +217,7 @@ pub async fn run_async(
     action: Action,
     confirm: &mut dyn FnMut(&str) -> bool,
 ) -> i32 {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let key = match read_key(data_dir) {
         Ok(key) => key,
         Err(err) => {

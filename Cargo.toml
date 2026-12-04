@@ -12,6 +12,7 @@ members = [
     "crates/yulius-browser",
     "crates/yulius-import",
     "crates/yulius-egress",
+    "crates/yulius-tls",
     "crates/yulius-server",
     "crates/yulius",
     "tools/xtask",
@@ -40,6 +41,7 @@ yulius-browser = { path = "crates/yulius-browser", version = "0.1.0" }
 yulius-import = { path = "crates/yulius-import", version = "0.1.0" }
 yulius-egress = { path = "crates/yulius-egress", version = "0.1.0" }
 yulius-server = { path = "crates/yulius-server", version = "0.1.0" }
+yulius-tls = { path = "crates/yulius-tls", version = "0.1.0" }
 # External crates: exact minor pins; the lockfile holds exact versions.
 thiserror = "2.0.21"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -84,8 +86,9 @@ zeroize = { version = "1.9.1", features = ["std"] }
 subtle = "2.6.1"
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
-# HTTPS client for `yulius import`/`login` (shared TLS decision: rustls with the ring provider).
+# Every HTTPS client (shared TLS decision: rustls with the provider `yulius-tls` installs, ADR-0486).
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "http2", "charset", "form"] }
+# ring for ciphers and signatures; `yulius-tls` adds `aws_lc_rs` for the X25519MLKEM768 group (ADR-0486).
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
 # Terminal UX of `yulius onboard`: progress bars, NO_COLOR-aware styles and prompts.
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }

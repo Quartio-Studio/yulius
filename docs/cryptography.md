@@ -31,10 +31,10 @@ handshakes probed in a Yulius sandbox on Ubuntu 26.04.1 (see [Re-checking](#re-c
 
 | Area | Today | Hybrid now? | HNDL exposure | Who changes it |
 | --- | --- | --- | --- | --- |
-| Yulius's own TLS clients (rustls) | `ring` provider: X25519, P-256, P-384 | **No**: `ring` has no ML-KEM | **High**: agent secrets, tokens, subscription credentials | Yulius (outbound TLS task) |
+| Yulius's own TLS clients (rustls) | `yulius-tls`: X25519MLKEM768 first, then X25519, P-384, P-256 | **Yes**, where the server accepts it (GitHub does not yet) | **High**: agent secrets, tokens, subscription credentials | Yulius (`yulius-tls`, ADR-0486) |
 | Inbound TLS (Caddy or nginx in front) | the proxy's TLS stack | Caddy ≥ 2.10 and nginx on OpenSSL ≥ 3.5: yes, by default | High: sessions, terminals, secret reveals | host operator; guidance is ours (inbound TLS task) |
-| SSH: instance migration and copy, staging CD | host OpenSSH; one-time Ed25519 key | Yes when the connecting client runs OpenSSH ≥ 9.0 (its first choice decides) | **Very high**: the migration carries `master.key` | Yulius (inbound TLS and SSH task); host's OpenSSH |
-| Egress CA and its leaves | ECDSA P-256, `ring` server config | No (local hop only) | Low (traffic stays on the host) | Yulius (keys task) |
+| SSH: instance migration and copy, staging CD | host OpenSSH; one-time Ed25519 key | Yes when the connecting client runs OpenSSH ≥ 9.0 (its first choice decides); a move from 8.5–8.9 too, as Yulius puts the hybrid first ([SPEC-692](../.ai/specs/SPEC-692-post-quantum-key-exchange-into-an-instance-and-to.md)) | **Very high**: the migration carries `master.key` | Yulius (inbound TLS and SSH task); host's OpenSSH |
+| Egress CA and its leaves | ECDSA P-384 beside the kept P-256 (ADR-0487); ring's server config | No (local hop only) | Low (traffic stays on the host) | Yulius (keys task) |
 | GitHub App JWT | RS256 (RSA-2048 key GitHub makes) | Not possible: GitHub dictates | None (signature) | GitHub |
 | GitHub HTTPS (API, Git, OAuth) | GitHub's servers | **No**: GitHub's HTTPS offers no hybrid group | High: source code, tokens | GitHub |
 | GitHub over SSH | GitHub's servers | Yes: `mlkem768x25519-sha256` negotiated | — | not used by Yulius today |
@@ -46,38 +46,45 @@ handshakes probed in a Yulius sandbox on Ubuntu 26.04.1 (see [Re-checking](#re-c
 
 ## Yulius's own code
 
-### TLS clients (rustls with the `ring` provider)
+### TLS clients (rustls, `yulius-tls`)
 
 Every outbound HTTPS connection of the `yulius` binary uses `reqwest` 0.13.5 over rustls 0.23.46
-with the `ring` 0.17.14 provider (`Cargo.toml:86-89`: `rustls-no-provider`, `ring`, `tls12`).
-Certificates are verified with `rustls-platform-verifier` 0.7.1 (the system's roots). The `ring`
-provider's key exchange groups are X25519, secp256r1 and secp384r1 (rustls
-`src/crypto/ring/mod.rs:180`); X25519MLKEM768 exists in rustls only in the `aws-lc-rs` provider
-(`src/crypto/aws_lc_rs/mod.rs:247`, preferred with the `prefer-post-quantum` feature). Signature
-verification accepts ECDSA P-256/P-384, Ed25519, RSA-PSS and RSA PKCS#1 (2048–8192 bits).
+(`rustls-no-provider`, `tls12`), with the process-default provider that `yulius-tls` installs
+([ADR-0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md),
+since 2026-12-04): ring 0.17.14's provider (cipher suites, signature checks, randomness) with the
+key exchange groups X25519MLKEM768 (from rustls's `aws-lc-rs` provider, aws-lc-rs 1.18.1), X25519,
+secp384r1 and secp256r1, in that order. ring alone has no ML-KEM group (rustls
+`src/crypto/ring/mod.rs:180`). A classical server that picks X25519 from the first message completes
+it with the hybrid's X25519 half (aws-lc's); a server with only P-384 or P-256 asks for its share
+in a HelloRetryRequest. `YULIUS_TLS_HYBRID=off` leaves the hybrid group out
+([operations](operations.md#outbound-tls-post-quantum-key-exchange)). Certificates are verified with
+`rustls-platform-verifier` 0.7.1 (the system's roots). Signature verification accepts ECDSA
+P-256/P-384, Ed25519, RSA-PSS and RSA PKCS#1 (2048–8192 bits).
 
-Nine places choose the provider (crypto-agility gap: one function should): eight install `ring` as
-the process default (`wiring/http.rs`, `yulius-github/src/http.rs`, `serve.rs`, `cli.rs`,
-`mcp_config/probe.rs`, `yulius-import/src/http.rs`, `leftovers_cli.rs`, `migrate.rs`), and the
-egress interception server builds its own ([below](#keys-and-signatures-yulius-makes)). The clients:
+One place chooses the provider: `crates/yulius-tls` (`client_crypto_provider`,
+`install_client_provider`, and `server_crypto_provider` for the egress interception server,
+[below](#keys-and-signatures-yulius-makes)); a repository check refuses any other install or
+provider choice in product code. Every client below installs it before it builds. The clients:
 
 | Where | Connects to | Protects (HNDL) |
 | --- | --- | --- |
 | `crates/yulius/src/wiring/http.rs:6` (`client_builder`) | Telegram, Jev, Vidoc, npm registry, Google storage, usage APIs, releases | bot token, API keys, subscription OAuth tokens (`wiring/usage.rs:41-42`: api.anthropic.com, chatgpt.com) |
-| `crates/yulius-github/src/http.rs:101` | api.github.com, github.com | App JWT, installation and user tokens, repository content |
+| `crates/yulius-github/src/http.rs:103` | api.github.com, github.com | App JWT, installation and user tokens, repository content |
 | `crates/yulius/src/serve.rs:666`, `crates/yulius/src/cli.rs:18` | process-wide default | whatever the process sends |
-| `crates/yulius-egress/src/proxy.rs:645` (upstream client) | hosts bound to agent secrets | **agent secrets** (long-lived API keys) and the requests that carry them |
+| `crates/yulius-egress/src/proxy.rs:648` (upstream client) | hosts bound to agent secrets | **agent secrets** (long-lived API keys) and the requests that carry them |
 | `crates/yulius-app/src/mcp_config/probe.rs:322` | remote MCP servers people configure | their bearer tokens |
-| `crates/yulius-import/src/http.rs:138`, `remote.rs:131` | a person's laptop to their instance (`yulius onboard`, `import`, `login`) | operate tokens, imported secrets, session archives |
+| `crates/yulius-import/src/http.rs:177`, `remote.rs:122` | a person's laptop to their instance (`yulius onboard`, `import`, `login`) | operate tokens, imported secrets, session archives |
 | `crates/yulius/src/leftovers_cli.rs:220` | the server's loopback listener | local only |
 | `crates/yulius/src/instance/migrate.rs:3042` (`healthz`) | the new host's public URL during a move | a health answer |
 
-- **Quantum-vulnerable**: yes (X25519, P-256, P-384 key exchange); on the NSA list.
-- **Replacement**: rustls's `aws-lc-rs` provider with X25519MLKEM768 offered first and X25519,
-  P-256 and P-384 kept, so classical-only servers still connect (rustls negotiates per server).
-  Most servers Yulius calls already accept it (probe of 2026-12-04, below); GitHub's do not, so
-  GitHub stays classical until GitHub moves. Build constraint: `aws-lc-sys` compiles C (and needs
-  the macOS cross build of `scripts/zig_macos.py` to keep working).
+- **Quantum-vulnerable**: only where the server has no hybrid group (X25519, P-384, P-256 then),
+  and everywhere while `YULIUS_TLS_HYBRID=off`.
+- **Done** (task #675, ADR-0486): X25519MLKEM768 offered first, the classical groups kept, so
+  classical-only servers still connect (rustls negotiates per server). Negotiated on 2026-12-04:
+  X25519MLKEM768 with api.anthropic.com, api.openai.com, api.telegram.org, www.google.com,
+  static.rust-lang.org and pq.cloudflareresearch.com; X25519 with api.github.com and github.com
+  (GitHub offers no hybrid group yet). `aws-lc-sys` compiles C in every build, the macOS check
+  (`scripts/zig_macos.py`) and each instance's update build included (SPEC-691 Evidence).
 
 ### Inbound TLS (the server) and the reverse proxy guidance
 
@@ -91,7 +98,9 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 
 - **Key exchange**: Caddy 2.10 and later (built with Go ≥ 1.24) offer X25519MLKEM768 by default;
   the host probed runs Caddy v2.11.9. nginx gets it from OpenSSL ≥ 3.5 (Ubuntu 26.04 has 3.5.5)
-  with `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;`. Ubuntu 24.04's own `caddy`
+  by default, without `ssl_ecdh_curve`; an explicit list puts `X25519MLKEM768` in front of the
+  classical groups it had ([operations](operations.md#post-quantum-tls-and-ssh)).
+  `yulius doctor --public-url` reports whether the proxy takes X25519MLKEM768 and still X25519. Ubuntu 24.04's own `caddy`
   and `nginx` packages (OpenSSL 3.0) are classical only. Browsers (Chrome, Edge, Firefox, Safari
   26) offer the hybrid group.
 - **Certificates**: the ACME certificate (Caddy's default key is ECDSA P-256; issuer chains are
@@ -106,7 +115,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 
 | Use | Where | Algorithms | Controlled by |
 | --- | --- | --- | --- |
-| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs` (`Ssh::args`: options; `Ssh::key`: key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the OpenSSH defaults of both hosts | Yulius (key, options); host OpenSSH (kex) |
+| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs`: `Ssh::args` and `Ssh::kex` (options), `Ssh::key` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the hybrids the old host's `ssh -Q kex` knows first, then everything its `ssh` offers anyway; a `KexAlgorithms` root's or the system's ssh configuration sets for the host is kept as it is (SPEC-692) | Yulius (key, options); host OpenSSH (kex) |
 | Staging CD (`scripts/cd`) | `scripts/cd/lib.sh:95`, `scripts/cd/known_hosts` | pinned **Ed25519** host key; client key `STAGING_VM_SSH_KEY` (an agent secret; type not recorded); kex: OpenSSH defaults | Yulius; host OpenSSH |
 | Instance copy (`yulius instance export --move \| ssh root@new-vm yulius instance import`) | [operations, Copy or move the whole instance](operations.md#copy-or-move-the-whole-instance) | the operator's `ssh` and the new host's `sshd`; carries `master.key` | host operator; the guidance is ours |
 | Host setup and operators' own SSH to a host | outside Yulius (`yulius host setup` runs on the host itself) | the host's `sshd` | host operator |
@@ -126,7 +135,8 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 - **Signatures** (host keys, client keys): Ed25519, quantum-vulnerable, authentication only.
   **Not possible yet** to replace: OpenSSH has no post-quantum signature algorithm.
 - **Replacement**: put the hybrid algorithms first on the client, with the classical ones kept
-  after them, and report when a move negotiates a classical one (inbound TLS and SSH task). The
+  after them. A move does so since SPEC-692; reporting when a move negotiates a classical one is
+  still open ([gap 7](#gaps)). The
   list must be built from `ssh -Q kex` of the local binary: an unknown name is fatal (`Bad SSH2
   KexAlgorithms`, exit 255, with the `^` prefix too, and `sshd -t` fails alike). So a fixed
   `mlkem768x25519-sha256,…` list stops `ssh` and `sshd` on OpenSSH below 9.9 (Ubuntu 24.04,
@@ -139,12 +149,12 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 | --- | --- | --- | --- | --- |
 | Egress CAs | `crates/yulius-egress/src/ca.rs` (`CaAlgorithm`, `generate_ca_material_of`) | **ECDSA P-384** with SHA-384 (current, `egress-ca-p384`) beside the first, **ECDSA P-256** with SHA-256 (`egress-ca`, kept), self-signed (SPEC-693, ADR-0487) | 10 years | sealed in the vault; trusted only by agent runs, whose bundle holds both; a run's proxy user names the P-384 one |
 | Egress leaves | `ca.rs` (`CertificateAuthority::leaf`) | the scheme of the CA that signs them: P-384 for runs that name the P-384 CA, P-256 for the others (runs started before SPEC-693) | 8 days, reused 5 | one per CA and bound host |
-| Egress interception TLS server | `ca.rs:169-178` (`ring` provider, TLS 1.2 and 1.3) | X25519, P-256, P-384 | — | the agent-to-proxy hop never leaves the host |
+| Egress interception TLS server | `ca.rs` (`CertificateAuthority::server_config`: ring's provider from `yulius_tls::server_crypto_provider`, TLS 1.2 and 1.3) | X25519, P-256, P-384 | — | the agent-to-proxy hop never leaves the host |
 | Migration client key | `migrate/remote.rs` (`Ssh::key`) | Ed25519 | one move | removed from `authorized_keys` after the move; authentication only, so it stays Ed25519 (no PQC SSH signature exists; ADR-0485 item 12) |
 
 - The egress CA authenticates only; a quantum attacker would also need a position on the host's
   loopback path between an agent and the proxy. **HNDL**: low (local hop). The upstream side is the
-  [TLS client](#tls-clients-rustls-with-the-ring-provider) row above.
+  [TLS client](#tls-clients-rustls-yulius-tls) row above (hybrid first).
 - **Replacement** (done, SPEC-693, ADR-0487): a P-384 CA beside the P-256 one, both in the runs'
   CA bundle while agents move (rotations overlap, ADR-0485); retiring the P-256 CA is the owner's
   later decision. An ML-DSA or hybrid CA is **not possible yet** for agents: one
@@ -188,14 +198,14 @@ builds it from source ([operations §8](operations.md#8-upgrades),
 
 | Step | How it is checked | Public-key cryptography |
 | --- | --- | --- |
-| "Update available" (`crates/yulius/src/wiring/release.rs:20`) | GitHub REST API | TLS to api.github.com (classical, GitHub's) |
+| "Update available" (`crates/yulius/src/wiring/release.rs:20`) | GitHub REST API | TLS to api.github.com: Yulius offers X25519MLKEM768 first, GitHub answers X25519 |
 | Fetch `main` (`crates/yulius/src/update_helper.rs:44,690`) | `git fetch` over HTTPS with an installation token; the commit must be on `main` and not older | host Git: libcurl-GnuTLS, **classical only** (probed); GitHub offers no hybrid group anyway |
 | Build: crates | `cargo build --locked`: `Cargo.lock` SHA-256 checksums | TLS to index.crates.io and static.crates.io: cargo offers X25519MLKEM768 (probed) |
 | Build: toolchain | rustup checks SHA-256 hashes from the channel manifest | rustup 1.29.3 offers X25519MLKEM768 **last**, with a key share for X25519 only (probed), so static.rust-lang.org negotiates X25519; the manifest's own signature is not checked |
 | Bootstrap (`scripts/bootstrap.py:29`) | none: the rustup installer from sh.rustup.rs runs unpinned | TLS only (sh.rustup.rs negotiates the hybrid group) |
 | Compile cache (`scripts/compile_cache.py:213`) | SHA-256 pinned in the repository | TLS to GitHub releases (classical, GitHub's) |
 | Claude Code (`crates/yulius/src/wiring/claude_cli.rs:43,457`) | SHA-512 against the npm registry's `integrity` | TLS to registry.npmjs.org: **classical** (the registry refused a hybrid-only handshake); npm's ECDSA registry signatures and provenance are not checked |
-| Codex, Antigravity (`crates/yulius/src/wiring/pinned_cli.rs:135,375`) | SHA-512 pinned in the source | TLS to npm or storage.googleapis.com (Google offers the hybrid group) |
+| Codex, Antigravity (`crates/yulius/src/wiring/pinned_cli.rs:135,375`) | SHA-512 pinned in the source | Yulius's TLS (hybrid first) to npm or storage.googleapis.com (Google accepts the hybrid group) |
 | Build image, zig (`deploy/build/Dockerfile:8,20`, `scripts/zig_install.py:38`) | SHA-256 digests pinned in the repository | TLS only |
 | Sandbox and host packages (apt) | OpenPGP signatures of the distribution (Ubuntu archive keys: RSA-4096) | dictated by Ubuntu or Debian; **not possible yet** |
 | Docker's apt repository (`crates/yulius/src/host_setup.rs:233,953`) | OpenPGP, Docker's key, fetched by `yulius host setup` over TLS with curl | Docker's key; **not possible yet** |
@@ -263,7 +273,7 @@ agents' real key exchange. Sandboxes run the host's `/usr`: the probe ran on Ubu
 (OpenSSL 3.5.5). On an Ubuntu 24.04 host (OpenSSL 3.0) agents' curl, Python and other
 OpenSSL-linked tools offer classical groups only; Claude Code, Codex and an official Node.js build
 bring their own TLS. For a host bound to an agent secret, TLS ends at the egress proxy, and
-the upstream leg uses Yulius's own rustls client (classical, above).
+the upstream leg uses Yulius's own rustls client (hybrid first, [above](#tls-clients-rustls-yulius-tls)).
 
 ## Gaps
 
@@ -286,18 +296,20 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 4. **GitHub** (HTTPS endpoints, App JWT RS256, OAuth) and **registry.npmjs.org**, the Docker layer
    CDN and Let's Encrypt's ACME endpoint are classical. Re-probe them each quarter with
    [Re-checking](#re-checking) and update this document. Risk: none.
-5. **One place for the TLS provider.** Eight call sites install `ring` as the process default
-   ([list](#tls-clients-rustls-with-the-ring-provider)), and the egress interception server
-   (`ca.rs:169`) builds its own `ring` provider. The outbound TLS task should
-   cover all of them, the interception server included. Risk: medium (agents' egress).
+5. ~~**One place for the TLS provider.**~~ Done by task #675: `yulius-tls` chooses the provider of
+   every client and of the egress interception server, and a repository check keeps it so
+   ([TLS clients](#tls-clients-rustls-yulius-tls)). The interception server stays classical (a
+   hybrid group there is a separate, low-value decision: the hop is local).
 6. **Hosts on Ubuntu 22.04 or 24.04 or Debian 12.** Their OpenSSL 3.0 makes agents'
    OpenSSL-linked tools and a distribution Caddy or nginx classical. The remedy is a host release
    upgrade, which is the owner's decision. Risk: high (host access). SSH needs no upgrade: OpenSSH
-   8.9 already offers the sntrup hybrid, and the client-side pin is the inbound TLS and SSH task's.
-   The instance copy over the operator's own `ssh` belongs in that task's guidance.
-7. **A check that says what is hybrid.** `yulius doctor` or `yulius host check` should report
-   whether the instance's proxy and `sshd` offer a hybrid group (a probe of its own public URL and
-   port 22). Read-only. Risk: none.
+   8.9 already offers the sntrup hybrid. A move puts it first itself, and
+   [operations](operations.md#post-quantum-tls-and-ssh) gives the pin for a person's own `ssh`,
+   the instance copy included (SPEC-692).
+7. **A check that says what is hybrid.** The proxy half is done: `yulius doctor --public-url`
+   reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). Still open: whether the
+   host's `sshd` offers a hybrid kex (its KEXINIT on port 22 names them in clear), and a move
+   saying when its connection agreed on a classical kex. Read-only. Risk: none.
 8. **Staging CD SSH** (`scripts/cd/lib.sh:95`) relies on OpenSSH defaults. Name a hybrid-first
    `KexAlgorithms` with the classical ones kept, and record `STAGING_VM_SSH_KEY`'s type. Risk: low
    (staging only).

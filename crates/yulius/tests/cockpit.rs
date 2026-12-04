@@ -4059,7 +4059,7 @@ async fn a_run_names_the_egress_ca_its_bundle_trusts_newest() -> TestResult {
 /// of the sealed current (P-384) CA: a run's proxy user names that CA and its bundle trusts it.
 #[tokio::test]
 async fn the_wired_proxy_has_runs_name_the_sealed_current_ca() -> TestResult {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let f = fixture().await?;
     yulius::wiring::egress::egress_proxy(&f.h.app, yulius_egress::EgressConfig::default()).await?;
     let never = || -> Result<String, String> { Err("made again".into()) };

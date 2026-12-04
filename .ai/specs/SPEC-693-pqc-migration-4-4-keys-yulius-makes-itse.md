@@ -200,6 +200,9 @@ The new run's proxy user was `yulius.ca-0acd21e1b00aa82f`.
 - Codex's acceptance of ML-DSA: not determined (no request left the CLI in the probe); it does not
   change the decision.
 - Release signing: Yulius signs no release; a signature scheme would be a new feature (ADR-0487).
+- A staging session that spans the update: staging has no users, sandboxes or runs (its setup
+  token stays unused, docs/operations.md), so none can be started there. The spanning is proven by
+  `rotation.rs` through a real proxy and by the real-client probe above.
 
 **Review round 1** (fresh session, head `c03660c31`): request changes, no defect in the shipped
 code. Answered: the server's CA composition is now tested through its wiring
@@ -221,7 +224,6 @@ trusts it (a hand-over of `None` fails it); the wiring test says when its bundle
 rotation touches. The whole `yulius` binary: 2930 passed.
 
 **Staging.** Before the deploy, staging ran `1d8eb8c` (without this change) with one sealed row,
-`egress-ca` (sealed bytes' SHA-256 prefix `1697d6249a6e8169`). Staging has no users, sandboxes or
-runs (its setup token stays unused, docs/operations.md), so no sandbox session can span the update
-there.
-
+`egress-ca` (sealed bytes' SHA-256 prefix `1697d6249a6e8169`). The deploy check is pending until a
+revision containing `f097f86ff` deploys: `egress-ca` keeps that hash, `egress-ca-p384` appears, and
+the rollback drill to the release before passes. The task's closing report records its result.

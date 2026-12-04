@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+pub mod tls_groups;
+
 /// Deadline for one external `--version` call.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -821,6 +823,11 @@ pub struct DoctorArgs {
     /// The reverse proxy's secret file (as for `serve`): checked, never shown.
     #[arg(long, env = "YULIUS_PROXY_SECRET_FILE")]
     pub proxy_secret_file: Option<PathBuf>,
+    /// The instance's public URL (as for `serve`): for an `https` one, whether its reverse
+    /// proxy takes hybrid post-quantum key exchange (X25519MLKEM768) and still X25519
+    /// (SPEC-692); a warning, never a failure.
+    #[arg(long, env = "YULIUS_PUBLIC_URL")]
+    pub public_url: Option<String>,
     /// Claude Code releases isolated sandboxes follow (as for `serve`, SPEC-421), unless
     /// one was chosen in Settings, Instance.
     #[arg(long, env = "YULIUS_CLAUDE_UPDATES",
@@ -835,6 +842,7 @@ pub fn doctor(
     contained: bool,
     extra: &[PathBuf],
     proxy_secret_file: Option<&Path>,
+    public_url: Option<&str>,
     claude_updates: yulius_domain::agent_cli::Channel,
 ) -> ExitCode {
     let mut checks = run_checks(data_dir, contained, extra);
@@ -846,6 +854,7 @@ pub fn doctor(
         ));
     }
     checks.extend(proxy_secret_file.map(proxy_secret_check));
+    checks.extend(public_url.and_then(tls_groups::public_tls_check));
     for c in &checks {
         let tag = match c.level {
             Level::Ok => "ok  ",

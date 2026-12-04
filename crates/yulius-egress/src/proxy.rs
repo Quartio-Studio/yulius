@@ -645,6 +645,7 @@ impl EgressProxy {
         ca: impl Into<Authorities>,
         config: EgressConfig,
     ) -> Result<Self, BoxError> {
+        yulius_tls::install_client_provider();
         let mut builder = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())

@@ -139,7 +139,7 @@ struct Instance {
 
 impl Instance {
     async fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        yulius_tls::install_client_provider();
         let mut ca = CertificateParams::default();
         ca.distinguished_name
             .push(DnType::CommonName, "rotation upstream CA");

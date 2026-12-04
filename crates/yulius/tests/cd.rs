@@ -2255,7 +2255,7 @@ async fn deploys_restore_write_and_save_an_agent_state_with_one_writer() -> Test
     f.prove("main").await?;
     let served = support::serve(f.h.router.clone()).await?;
     // As `yulius` does before its first client (plain HTTP here; reqwest still asks for one).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let web = Web {
         client: reqwest::Client::new(),
         base: format!("http://{}", served.addr),
@@ -2521,7 +2521,7 @@ async fn a_state_left_alone_broken_or_waited_for_keeps_its_version() -> TestResu
         ],
     )?;
     let served = support::serve(f.h.router.clone()).await?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let web = Web {
         client: reqwest::Client::new(),
         base: format!("http://{}", served.addr),
