@@ -1038,7 +1038,7 @@ else a production-stage table at the production head.
 about = "the team's dev VM"         # one line for people (at most 300 characters)
 deploy = "scripts/cd/deploy.sh dev" # one line, /bin/sh -c in the environment's own checkout
 verify = "scripts/cd/verify.sh dev" # after a successful deploy
-secrets = "DEV_SSH_KEY DEV_HOST"    # at most 16 agent secrets, as environment variables
+secrets = "DEV_SSH_KEY DEV_HOST"    # at most 64 agent secrets, as environment variables
 states = ["OPERATOR"]               # at most 8 agent states, restored before, saved after (ADR-0207)
 variables = ["REGION"]              # at most 32 project variables production gets (dev gets all);
                                     #   a named one the project lacks refuses the deploy
