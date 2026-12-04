@@ -106,7 +106,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 
 | Use | Where | Algorithms | Controlled by |
 | --- | --- | --- | --- |
-| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs:156-180` (options), `:304-311` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the OpenSSH defaults of both hosts | Yulius (key, options); host OpenSSH (kex) |
+| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs` (`Ssh::args`: options; `Ssh::key`: key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the OpenSSH defaults of both hosts | Yulius (key, options); host OpenSSH (kex) |
 | Staging CD (`scripts/cd`) | `scripts/cd/lib.sh:95`, `scripts/cd/known_hosts` | pinned **Ed25519** host key; client key `STAGING_VM_SSH_KEY` (an agent secret; type not recorded); kex: OpenSSH defaults | Yulius; host OpenSSH |
 | Instance copy (`yulius instance export --move \| ssh root@new-vm yulius instance import`) | [operations, Copy or move the whole instance](operations.md#copy-or-move-the-whole-instance) | the operator's `ssh` and the new host's `sshd`; carries `master.key` | host operator; the guidance is ours |
 | Host setup and operators' own SSH to a host | outside Yulius (`yulius host setup` runs on the host itself) | the host's `sshd` | host operator |
@@ -140,7 +140,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 | Egress CAs | `crates/yulius-egress/src/ca.rs` (`CaAlgorithm`, `generate_ca_material_of`) | **ECDSA P-384** with SHA-384 (current, `egress-ca-p384`) beside the first, **ECDSA P-256** with SHA-256 (`egress-ca`, kept), self-signed (SPEC-693, ADR-0487) | 10 years | sealed in the vault; trusted only by agent runs, whose bundle holds both; a run's proxy user names the P-384 one |
 | Egress leaves | `ca.rs` (`CertificateAuthority::leaf`) | the scheme of the CA that signs them: P-384 for runs that name the P-384 CA, P-256 for the others (runs started before SPEC-693) | 8 days, reused 5 | one per CA and bound host |
 | Egress interception TLS server | `ca.rs:169-178` (`ring` provider, TLS 1.2 and 1.3) | X25519, P-256, P-384 | — | the agent-to-proxy hop never leaves the host |
-| Migration client key | `migrate/remote.rs:304` | Ed25519 | one move | removed from `authorized_keys` after the move; authentication only, so it stays Ed25519 (no PQC SSH signature exists; ADR-0485 item 12) |
+| Migration client key | `migrate/remote.rs` (`Ssh::key`) | Ed25519 | one move | removed from `authorized_keys` after the move; authentication only, so it stays Ed25519 (no PQC SSH signature exists; ADR-0485 item 12) |
 
 - The egress CA authenticates only; a quantum attacker would also need a position on the host's
   loopback path between an agent and the proxy. **HNDL**: low (local hop). The upstream side is the

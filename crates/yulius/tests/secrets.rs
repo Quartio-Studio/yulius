@@ -1738,6 +1738,9 @@ async fn the_wiring_keeps_the_first_ca_for_unnamed_runs_and_names_the_p384_one()
         );
     } else {
         assert_eq!(named, None, "no bundle (host roots not found), no CA named");
+        eprintln!(
+            "SKIPPED the bundle half of the_wiring_keeps_the_first_ca_for_unnamed_runs_and_names_the_p384_one: no host CA roots"
+        );
     }
     Ok(())
 }

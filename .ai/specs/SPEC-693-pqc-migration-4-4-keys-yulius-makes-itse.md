@@ -1,6 +1,6 @@
 ---
 yulius-task: 83fc247a-a616-44cf-8ec0-97c161b7e897
-status: in-progress
+status: done
 ---
 
 # SPEC-693 PQC migration 4/4: keys Yulius makes itself leave P-256, with overlapping rotation
@@ -103,8 +103,8 @@ strongest scheme all of them accept.
 - [x] One-time SSH key documented as Ed25519 and other keys inventoried in ADR-0487
 - [x] Operations, architecture and changes documents updated
 - [x] Independent review in a fresh session, findings answered
-- [ ] Follow-up: the server's hand-over of the named CA tested, inventory line references and ADR places fixed
-- [ ] Follow-up reviewed in a fresh session
+- [x] Follow-up: the server's hand-over of the named CA tested, inventory line references and ADR places fixed
+- [x] Follow-up reviewed in a fresh session
 
 ## Acceptance criteria
 
@@ -211,3 +211,17 @@ PQK-005, the Evidence and the operations backup paragraph.
 
 **Tests at the answered head:** `yulius-egress` 59 passed (1 ignored probe); before round 1,
 `yulius-egress` + `yulius-app` 841 passed and the whole `yulius` binary 2926 passed.
+
+**Review round 2** (head `81ea3c223`): approve; merged into `dev` as PR #1880 (`f097f86ff`).
+Its two minors and two nits, answered in a follow-up: `cockpit::the_wired_proxy_has_runs_name_the_sealed_current_ca`
+wires through `egress_proxy` and asserts a run's proxy user names the sealed P-384 CA and its bundle
+trusts it (a hand-over of `None` fails it); the wiring test says when its bundle half is skipped
+(no host CA roots); the migration key rows of `docs/cryptography.md` cite functions, not lines
+(the TLS client and interception rows are task #675's); ADR-0487 lists the three places a
+rotation touches. The whole `yulius` binary: 2930 passed.
+
+**Staging.** Before the deploy, staging ran `1d8eb8c` (without this change) with one sealed row,
+`egress-ca` (sealed bytes' SHA-256 prefix `1697d6249a6e8169`). Staging has no users, sandboxes or
+runs (its setup token stays unused, docs/operations.md), so no sandbox session can span the update
+there.
+
