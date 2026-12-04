@@ -26,7 +26,8 @@ people and agents must keep reaching: a lock-out is worse than a delay.
 
 1. **Hybrid first.** Every place that can combine a classical scheme with a NIST PQC scheme does.
    The connection or signature then holds while either half holds: TLS `X25519MLKEM768`, SSH
-   `mlkem768x25519-sha256` (`sntrup761x25519-sha512` where ML-KEM is missing), signatures
+   `mlkem768x25519-sha256` (`sntrup761x25519-sha512@openssh.com` where ML-KEM is missing; an
+   algorithm list is built from what the local binary knows, since an unknown name stops `ssh`), signatures
    classical plus ML-DSA. No place switches to a PQC scheme alone.
 2. **The highest level each place supports.** Where only a classical scheme is possible, prefer
    P-384 to P-256.
@@ -43,23 +44,29 @@ people and agents must keep reaching: a lock-out is worse than a delay.
    - Git and GitHub access.
 5. **Rotations overlap.** A new key or CA is trusted beside the old one until every consumer has
    the new one; nothing is rotated in place.
-6. **Builds keep shipping.** A dependency change (a crypto provider) still builds every target
+6. **Nothing on production by hand.** Changes ship through the normal delivery: pull request,
+   review, merge into `dev`, staging verified with its deploy and rollback drill. Nobody changes a
+   live host by hand, and promotion to `main` stays the owner's.
+7. **When in doubt, stop that step.** A step that cannot keep these rules is not done: it is
+   recorded as not done with the reason, or the owner is asked, and the rest goes on.
+8. **Builds keep shipping.** A dependency change (a crypto provider) still builds every target
    the repository builds (Linux, the macOS cross build of `scripts/zig_macos.py`) and keeps the
    update helper working.
-7. **Crypto-agility.** One place per kind of cryptography, so a scheme can be swapped in one
+9. **Crypto-agility.** One place per kind of cryptography, so a scheme can be swapped in one
    change: one function chooses the TLS provider and its groups, one the SSH algorithm lists.
-8. **Symmetric cryptography is out of scope.** XChaCha20-Poly1305, AES-256, SHA-256, HMAC, HKDF
+10. **Symmetric cryptography is out of scope.** XChaCha20-Poly1305, AES-256, SHA-256, HMAC, HKDF
    and Argon2id with 256-bit keys stay as they are.
-9. **Order of work.** Highest harvest-now-decrypt-later exposure first, signatures last:
+11. **Order of work.** Highest harvest-now-decrypt-later exposure first, signatures last:
    1. the inventory and this decision;
    2. outbound TLS: rustls with a provider that offers `X25519MLKEM768` first, classical groups
       kept (protects agent secrets, tokens and subscription credentials);
    3. inbound TLS and SSH: the reverse proxy guidance, host setup, and the migration's SSH (which
       carries `master.key`);
-   4. keys Yulius makes: a P-384 egress CA beside the P-256 one, and the one-time SSH keys;
+   4. keys Yulius makes: a P-384 egress CA beside the P-256 one; the one-time SSH keys stay
+      Ed25519 (item 12), and that task checks them for anything else it finds;
    5. the [gaps](../cryptography.md#gaps): the update path's authenticity, the check that reports
       what is hybrid, and the rest.
-10. **What stays classical because a third party dictates it**, re-checked each quarter:
+12. **What stays classical because a third party dictates it**, re-checked each quarter:
     - the GitHub App JWT (RS256);
     - GitHub's HTTPS endpoints (API, Git, OAuth);
     - WebPKI certificates of the instance and of every server (no public CA issues ML-DSA);
