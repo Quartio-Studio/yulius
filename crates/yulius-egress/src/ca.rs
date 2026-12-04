@@ -1,7 +1,11 @@
-//! The egress certificate authority (SPEC-002 ADR-20): one ECDSA P-256 CA per instance, trusted
-//! only by agent runs (through the run's CA bundle), signing short-lived leaf certificates for
-//! the hosts bound to agent secrets. Its key is sealed in the vault (`vault_meta`), never on
-//! disk in clear.
+//! The egress certificate authorities (SPEC-002 ADR-20, SPEC-693): trusted only by agent runs
+//! (through the run's CA bundle), signing short-lived leaf certificates for the hosts bound to
+//! agent secrets. Their keys are sealed in the vault (`vault_meta`), never on disk in clear.
+//!
+//! An instance holds two (ADR-0487): its first, ECDSA P-256, which every bundle ever written
+//! trusts, and the current one, ECDSA P-384, which bundles written since SPEC-693 also trust and
+//! their runs name in their proxy user. Each run is served leaves of the CA it named, else of
+//! the first, so a run started before an update or after a rollback keeps its egress.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -9,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, date_time_ymd,
+    Issuer, KeyPair, KeyUsagePurpose, SignatureAlgorithm, date_time_ymd,
 };
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -48,6 +52,40 @@ fn today() -> i64 {
     i64::try_from(secs / 86_400).unwrap_or(0)
 }
 
+/// The schemes of egress CAs; a CA's leaves take its scheme (SPEC-693 PQK-008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaAlgorithm {
+    /// ECDSA P-256 with SHA-256: every instance's first CA (SPEC-002 ADR-20). Kept, and still
+    /// made when missing, because runs started before SPEC-693 and every release before it trust
+    /// only this one.
+    EcdsaP256,
+    /// ECDSA P-384 with SHA-384 (ADR-0487): the strongest scheme every client of a sandbox
+    /// accepts; git (GnuTLS), Go, Java and Bun refuse ML-DSA certificates.
+    EcdsaP384,
+}
+
+impl CaAlgorithm {
+    /// The scheme of the CA that new runs' bundles name. A move to ML-DSA is one more rotation
+    /// like SPEC-693's, in three places: this scheme, the new CA's sealed name in the vault
+    /// (`egress_current_ca_material`), and the wiring that loads the CAs (ADR-0487).
+    pub const CURRENT: Self = Self::EcdsaP384;
+
+    fn signature(self) -> &'static SignatureAlgorithm {
+        match self {
+            Self::EcdsaP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+            Self::EcdsaP384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+        }
+    }
+
+    /// The CA's name: the first kind keeps the name it always had.
+    fn name(self, nanos: u32) -> String {
+        match self {
+            Self::EcdsaP256 => format!("Yulius egress CA {nanos:08x}"),
+            Self::EcdsaP384 => format!("Yulius egress CA P-384 {nanos:08x}"),
+        }
+    }
+}
+
 fn ca_params(name: &str) -> CertificateParams {
     let mut params = CertificateParams::default();
     let mut dn = DistinguishedName::new();
@@ -63,18 +101,26 @@ fn ca_params(name: &str) -> CertificateParams {
     params
 }
 
-/// Generates a new CA; returns its material (JSON with the certificate, the key and the name)
-/// for sealing in the vault.
+/// Generates a new CA of the current scheme ([`CaAlgorithm::CURRENT`]); returns its material
+/// (JSON with the certificate, the key and the name) for sealing in the vault.
 ///
 /// # Errors
 /// Key generation or signing failures.
 pub fn generate_ca_material() -> Result<String, CaError> {
+    generate_ca_material_of(CaAlgorithm::CURRENT)
+}
+
+/// [`generate_ca_material`] of `algorithm`.
+///
+/// # Errors
+/// Key generation or signing failures.
+pub fn generate_ca_material_of(algorithm: CaAlgorithm) -> Result<String, CaError> {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos() ^ u32::try_from(d.as_secs() % 0xffff_ffff).unwrap_or(0))
         .unwrap_or(0);
-    let name = format!("Yulius egress CA {nanos:08x}");
-    let key = KeyPair::generate().map_err(|e| err("key", e))?;
+    let name = algorithm.name(nanos);
+    let key = KeyPair::generate_for(algorithm.signature()).map_err(|e| err("key", e))?;
     let mut params = ca_params(&name);
     let start = today() - 1;
     let ((y0, m0, d0), (y1, m1, d1)) = (civil(start), civil(start + 3650));
@@ -89,6 +135,8 @@ pub fn generate_ca_material() -> Result<String, CaError> {
 /// The loaded CA: it issues leaf certificates and their TLS configurations.
 pub struct CertificateAuthority {
     issuer: Issuer<'static, KeyPair>,
+    /// The first 8 bytes of its key identifier, in hex: how a run names it (SPEC-693 PQK-002).
+    id: String,
     cert_pem: String,
     cert_der: CertificateDer<'static>,
     leaves: Mutex<HashMap<String, (Arc<ServerConfig>, Instant)>>,
@@ -102,7 +150,8 @@ impl std::fmt::Debug for CertificateAuthority {
 }
 
 impl CertificateAuthority {
-    /// Loads material made by [`generate_ca_material`].
+    /// Loads material made by [`generate_ca_material`], also of a release before SPEC-693 (its
+    /// key says its scheme).
     ///
     /// # Errors
     /// Malformed material.
@@ -123,8 +172,16 @@ impl CertificateAuthority {
             .into_iter()
             .next()
             .ok_or_else(|| CaError("material without a certificate".into()))?;
+        let params = ca_params(&name);
+        let id = params
+            .key_identifier(&key)
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
         Ok(Self {
-            issuer: Issuer::new(ca_params(&name), key),
+            issuer: Issuer::new(params, key),
+            id,
             cert_pem,
             cert_der,
             leaves: Mutex::new(HashMap::new()),
@@ -135,6 +192,37 @@ impl CertificateAuthority {
     #[must_use]
     pub fn cert_pem(&self) -> &str {
         &self.cert_pem
+    }
+
+    /// Its id (16 hex digits, from its key identifier), which a run names in its proxy user.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// A new leaf certificate for `host` and its key, of the CA's own scheme.
+    fn leaf(&self, host: &str) -> Result<(CertificateDer<'static>, KeyPair), CaError> {
+        let key =
+            KeyPair::generate_for(self.issuer.key().algorithm()).map_err(|e| err("leaf key", e))?;
+        let mut params =
+            CertificateParams::new(vec![host.to_owned()]).map_err(|e| err("leaf name", e))?;
+        params.distinguished_name.push(DnType::CommonName, host);
+        let start = today() - 1;
+        let ((y0, m0, d0), (y1, m1, d1)) = (civil(start), civil(start + 8));
+        params.not_before = date_time_ymd(y0, m0, d0);
+        params.not_after = date_time_ymd(y1, m1, d1);
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        params.use_authority_key_identifier_extension = true;
+        let cert = params
+            .signed_by(&key, &self.issuer)
+            .map_err(|e| err("leaf", e))?;
+        Ok((cert.der().clone(), key))
+    }
+
+    #[cfg(test)]
+    fn leaf_der(&self, host: &str) -> Result<Vec<u8>, CaError> {
+        self.leaf(host).map(|(der, _)| der.to_vec())
     }
 
     /// A TLS server configuration presenting a leaf certificate for `host` (HTTP/1.1 only),
@@ -150,29 +238,14 @@ impl CertificateAuthority {
         {
             return Ok(config.clone());
         }
-        let key = KeyPair::generate().map_err(|e| err("leaf key", e))?;
-        let mut params =
-            CertificateParams::new(vec![host.clone()]).map_err(|e| err("leaf name", e))?;
-        params
-            .distinguished_name
-            .push(DnType::CommonName, host.as_str());
-        let start = today() - 1;
-        let ((y0, m0, d0), (y1, m1, d1)) = (civil(start), civil(start + 8));
-        params.not_before = date_time_ymd(y0, m0, d0);
-        params.not_after = date_time_ymd(y1, m1, d1);
-        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-        params.use_authority_key_identifier_extension = true;
-        let cert = params
-            .signed_by(&key, &self.issuer)
-            .map_err(|e| err("leaf", e))?;
+        let (cert, key) = self.leaf(&host)?;
         let provider = Arc::new(yulius_tls::server_crypto_provider());
         let mut config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| err("tls", e))?
             .with_no_client_auth()
             .with_single_cert(
-                vec![cert.der().clone(), self.cert_der.clone()],
+                vec![cert, self.cert_der.clone()],
                 PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
             )
             .map_err(|e| err("tls", e))?;
@@ -185,6 +258,62 @@ impl CertificateAuthority {
             leaves.insert(host, (config.clone(), Instant::now()));
         }
         Ok(config)
+    }
+}
+
+/// The instance's egress CAs (SPEC-693 PQK-003): the current one, which new runs' bundles name,
+/// and the older ones runs started before a rotation still trust.
+pub struct Authorities {
+    current: CertificateAuthority,
+    /// Oldest last.
+    older: Vec<CertificateAuthority>,
+}
+
+impl std::fmt::Debug for Authorities {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Authorities")
+            .field("current", &self.current.id)
+            .field(
+                "older",
+                &self.older.iter().map(|ca| &ca.id).collect::<Vec<_>>(),
+            )
+            .finish()
+    }
+}
+
+impl From<CertificateAuthority> for Authorities {
+    fn from(current: CertificateAuthority) -> Self {
+        Self::new(current, Vec::new())
+    }
+}
+
+impl Authorities {
+    /// `current` and the `older` CAs, oldest last.
+    #[must_use]
+    pub fn new(current: CertificateAuthority, older: Vec<CertificateAuthority>) -> Self {
+        Self { current, older }
+    }
+
+    /// The CA new runs' bundles name.
+    #[must_use]
+    pub fn current(&self) -> &CertificateAuthority {
+        &self.current
+    }
+
+    /// The CA whose leaves a client gets: the one its proxy user named (`id`) when held; else
+    /// the oldest, which every bundle written since the instance's first start trusts (a run
+    /// started before the rotation names none).
+    #[must_use]
+    pub fn for_client(&self, id: Option<&str>) -> &CertificateAuthority {
+        std::iter::once(&self.current)
+            .chain(&self.older)
+            .find(|ca| id == Some(ca.id.as_str()))
+            .or_else(|| self.older.last())
+            .unwrap_or(&self.current)
+    }
+
+    fn all(&self) -> impl Iterator<Item = &CertificateAuthority> {
+        std::iter::once(&self.current).chain(&self.older)
     }
 }
 
@@ -220,22 +349,28 @@ const SYSTEM_BUNDLES: &[&str] = &[
     "/etc/ssl/ca-bundle.pem",
 ];
 
-/// The CA bundle agent runs use: the host's trusted roots plus the egress CA. `None` when the
-/// host's roots are not found: replacing a client's roots with the egress CA alone would break
-/// every other HTTPS connection.
+/// The CA bundle agent runs use: the host's trusted roots plus every egress CA, the current one
+/// first (SPEC-693 PQK-002). `None` when the host's roots are not found: replacing a client's
+/// roots with the egress CAs alone would break every other HTTPS connection.
 #[must_use]
-pub fn run_ca_bundle(ca_pem: &str) -> Option<String> {
+pub fn run_ca_bundle(authorities: &Authorities) -> Option<String> {
     let roots = SYSTEM_BUNDLES
         .iter()
         .find_map(|path| std::fs::read_to_string(path).ok())
         .filter(|text| text.contains("BEGIN CERTIFICATE"))?;
+    Some(bundle_with_roots(roots, authorities))
+}
+
+fn bundle_with_roots(roots: String, authorities: &Authorities) -> String {
     let mut bundle = roots;
-    if !bundle.ends_with('\n') {
-        bundle.push('\n');
+    for ca in authorities.all() {
+        if !bundle.ends_with('\n') {
+            bundle.push('\n');
+        }
+        bundle.push_str("# Yulius egress CA (agent secrets, SPEC-002 ADR-20, SPEC-693)\n");
+        bundle.push_str(ca.cert_pem());
     }
-    bundle.push_str("# Yulius egress CA (agent secrets, SPEC-002 ADR-20)\n");
-    bundle.push_str(ca_pem);
-    Some(bundle)
+    bundle
 }
 
 #[cfg(test)]
@@ -255,6 +390,107 @@ mod tests {
         assert_eq!(again.cert_pem(), ca.cert_pem());
         assert!(CertificateAuthority::from_material("{}").is_err());
         assert_eq!(pem_certificates(ca.cert_pem()).len(), 1);
+        Ok(())
+    }
+
+    /// DER of the OIDs a certificate's signature and key name (SPEC-693).
+    const ECDSA_SHA256: &[u8] = &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+    const ECDSA_SHA384: &[u8] = &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+    const P256: &[u8] = &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+    const P384: &[u8] = &[0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
+
+    fn holds(der: &[u8], oid: &[u8]) -> bool {
+        der.windows(oid.len()).any(|w| w == oid)
+    }
+
+    /// SPEC-693 PQK-001, PQK-008: a new CA is P-384 and signs with SHA-384, as its leaves do;
+    /// the CA of the first kind still loads and still issues what it issued before.
+    #[test]
+    fn a_new_ca_is_p384_and_the_first_kind_still_issues_p256()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let current = CertificateAuthority::from_material(&generate_ca_material()?)?;
+        let ca = &pem_certificates(current.cert_pem())[0];
+        assert!(holds(ca, P384) && holds(ca, ECDSA_SHA384), "a P-384 CA");
+        assert!(!holds(ca, P256) && !holds(ca, ECDSA_SHA256));
+        let leaf = current.leaf_der("api.example.com")?;
+        assert!(
+            holds(&leaf, P384) && holds(&leaf, ECDSA_SHA384),
+            "a P-384 leaf"
+        );
+        assert!(!holds(&leaf, P256) && !holds(&leaf, ECDSA_SHA256));
+
+        let first =
+            CertificateAuthority::from_material(&generate_ca_material_of(CaAlgorithm::EcdsaP256)?)?;
+        let ca = &pem_certificates(first.cert_pem())[0];
+        assert!(holds(ca, P256) && holds(ca, ECDSA_SHA256), "a P-256 CA");
+        let leaf = first.leaf_der("api.example.com")?;
+        assert!(
+            holds(&leaf, P256) && holds(&leaf, ECDSA_SHA256),
+            "a P-256 leaf"
+        );
+        assert!(!holds(&leaf, P384) && !holds(&leaf, ECDSA_SHA384));
+        Ok(())
+    }
+
+    /// Material sealed by a release before SPEC-693 (no algorithm in it) loads as the P-256 CA
+    /// it is.
+    #[test]
+    fn material_of_an_earlier_release_loads() -> Result<(), Box<dyn std::error::Error>> {
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+        let name = "Yulius egress CA 0badc0de";
+        let cert = ca_params(name).self_signed(&key)?;
+        let material =
+            json!({"name": name, "cert_pem": cert.pem(), "key_pem": key.serialize_pem()})
+                .to_string();
+        let ca = CertificateAuthority::from_material(&material)?;
+        assert_eq!(ca.cert_pem(), cert.pem());
+        assert!(holds(&ca.leaf_der("x.example")?, P256));
+        Ok(())
+    }
+
+    /// SPEC-693 PQK-002, PQK-003: each CA has a stable id of its own; a set of CAs serves the
+    /// one a client names, and every other client (none named, an unknown or malformed id) the
+    /// oldest, which every bundle ever written trusts. A bundle trusts all of them.
+    #[test]
+    fn a_set_serves_the_named_ca_else_the_oldest() -> Result<(), Box<dyn std::error::Error>> {
+        let first_material = generate_ca_material_of(CaAlgorithm::EcdsaP256)?;
+        let current_material = generate_ca_material()?;
+        let first = CertificateAuthority::from_material(&first_material)?;
+        let current = CertificateAuthority::from_material(&current_material)?;
+        assert_eq!(current.id().len(), 16);
+        assert_ne!(first.id(), current.id());
+        assert_eq!(
+            CertificateAuthority::from_material(&current_material)?.id(),
+            current.id(),
+            "stable across loads"
+        );
+        let (first_pem, current_pem, current_id) = (
+            first.cert_pem().to_owned(),
+            current.cert_pem().to_owned(),
+            current.id().to_owned(),
+        );
+        let set = Authorities::new(current, vec![first]);
+        assert_eq!(set.current().cert_pem(), current_pem);
+        assert_eq!(set.for_client(Some(&current_id)).cert_pem(), current_pem);
+        for other in [None, Some("0123456789abcdef"), Some("")] {
+            assert_eq!(set.for_client(other).cert_pem(), first_pem, "{other:?}");
+        }
+        // A host root of its own (any certificate), without a final line break.
+        let root =
+            CertificateAuthority::from_material(&generate_ca_material_of(CaAlgorithm::EcdsaP256)?)?
+                .cert_pem()
+                .trim_end()
+                .to_owned();
+        let bundle = bundle_with_roots(root.clone(), &set);
+        assert!(
+            bundle.starts_with(&format!("{root}\n# Yulius egress CA")),
+            "{bundle}"
+        );
+        assert!(bundle.contains(&current_pem) && bundle.contains(&first_pem));
+        assert_eq!(pem_certificates(&bundle).len(), 3);
+        // One CA alone (a release's set before a rotation) serves everyone.
+        let alone = Authorities::from(CertificateAuthority::from_material(&first_material)?);
+        assert_eq!(alone.for_client(Some(&current_id)).cert_pem(), first_pem);
         Ok(())
     }
 

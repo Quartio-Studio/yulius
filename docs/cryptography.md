@@ -143,21 +143,22 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 
 | Key | Where | Algorithm | Lifetime | Notes |
 | --- | --- | --- | --- | --- |
-| Egress CA | `crates/yulius-egress/src/ca.rs:77` (`KeyPair::generate`, rcgen 0.14.10's default) | **ECDSA P-256** with SHA-256, self-signed | 10 years | one per instance, sealed in the vault; trusted only by agent runs (their CA bundle) |
-| Egress leaves | `ca.rs:153` | ECDSA P-256 | 8 days (`ca.rs:159-162`), reused 5 | one per bound host |
-| Egress interception TLS server | `ca.rs:169-178` (ring's provider from `yulius_tls::server_crypto_provider`, TLS 1.2 and 1.3) | X25519, P-256, P-384 | — | the agent-to-proxy hop never leaves the host |
+| Egress CAs | `crates/yulius-egress/src/ca.rs` (`CaAlgorithm`, `generate_ca_material_of`) | **ECDSA P-384** with SHA-384 (current, `egress-ca-p384`) beside the first, **ECDSA P-256** with SHA-256 (`egress-ca`, kept), self-signed (SPEC-693, ADR-0487) | 10 years | sealed in the vault; trusted only by agent runs, whose bundle holds both; a run's proxy user names the P-384 one |
+| Egress leaves | `ca.rs` (`CertificateAuthority::leaf`) | the scheme of the CA that signs them: P-384 for runs that name the P-384 CA, P-256 for the others (runs started before SPEC-693) | 8 days, reused 5 | one per CA and bound host |
+| Egress interception TLS server | `ca.rs` (`CertificateAuthority::server_config`: ring's provider from `yulius_tls::server_crypto_provider`, TLS 1.2 and 1.3) | X25519, P-256, P-384 | — | the agent-to-proxy hop never leaves the host |
 | Migration client key | `migrate/remote.rs:304` | Ed25519 | one move | removed from `authorized_keys` after the move; authentication only, so it stays Ed25519 (no PQC SSH signature exists; ADR-0485 item 12) |
 
 - The egress CA authenticates only; a quantum attacker would also need a position on the host's
   loopback path between an agent and the proxy. **HNDL**: low (local hop). The upstream side is the
   [TLS client](#tls-clients-rustls-yulius-tls) row above (hybrid first).
-- **Replacement**: a P-384 CA beside the P-256 one, both in the runs' CA bundle while agents move
-  (rotations overlap, ADR-0485). An ML-DSA or hybrid CA is **not possible yet** for agents: one
+- **Replacement** (done, SPEC-693, ADR-0487): a P-384 CA beside the P-256 one, both in the runs'
+  CA bundle while agents move (rotations overlap, ADR-0485); retiring the P-256 CA is the owner's
+  later decision. An ML-DSA or hybrid CA is **not possible yet** for agents: one
   CA must be accepted by every TLS stack agents run (OpenSSL, BoringSSL, Go, Node, rustls). Only
   some verify ML-DSA chains today: rustls verifies them with its `aws-lc-rs` provider
   (rustls-webpki 0.103.16 `src/lib.rs:209-214`), but not with `ring`, which Yulius and many Rust
-  tools use. The other stacks were not tested. The keys task tests them before any ML-DSA CA joins
-  the bundle. rcgen 0.14.10 can sign ML-DSA-44/65/87 (with `aws-lc-rs`), so the CA code is ready
+  tools use. Tested on 2026-12-04 (SPEC-693): git (GnuTLS), Go 1.25, Java 25 and Bun 1 (Claude
+  Code's runtime) refuse an ML-DSA-65 chain; curl, Python and Node 24 (OpenSSL 3.5) accept it. rcgen 0.14.10 can sign ML-DSA-44/65/87 (with `aws-lc-rs`), so the CA code is ready
   when clients are. Owner: keys task.
 
 ### GitHub App JWT
