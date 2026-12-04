@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-04
+
+- Agents' HTTPS to hosts that carry an agent secret is now intercepted with ECDSA P-384 certificates of a new egress CA instead of P-256 ones (part of the post-quantum migration; ML-DSA certificates are refused by git, Go, Java and Claude Code's runtime today). The P-256 CA stays: sessions started before the update keep their egress, and new sessions trust both CAs, so a rollback breaks nothing either. A trust store you filled by copying Yulius's CA out of an earlier `egress-ca.pem` (a Java truststore, an image) needs the new CA too: rebuild it from a new session's bundle. The one-time SSH key of an instance move stays Ed25519; ADR-0487 lists each key Yulius makes and why it changes or stays.
+
 ## 2026-12-02
 
 - A Superagent's scheduled check is typed as soon as no turn of its session is open: background work (a Monitor, a sub-agent), a restart for new tools that waits or cannot start, and a turn or agent an earlier process of the session left unfinished no longer hold it. `superagent_checks` shows for a check that is due since when and what it waits for, and how many runs it missed; a check overdue by more than its interval tells its person once.

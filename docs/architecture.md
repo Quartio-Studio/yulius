@@ -218,6 +218,11 @@ orderly Linux shutdown, established opaque CONNECT tunnels are handed to the nex
 `sandbox-host hold-tunnels`, started from the departing server's own image, with a two-minute
 deadline; intercepted connections close at restart.
 
+The proxy holds two egress CAs, both sealed in the vault (ADR-0487): the first, ECDSA P-256, which
+every bundle ever written trusts, and the current one, ECDSA P-384. A run's bundle trusts both and
+its proxy user names the current one (`yulius.ca-<id>`); the proxy serves each client leaves of the
+CA it names, and a client that names none (a run started before SPEC-693) leaves of the first.
+
 ```mermaid
 flowchart LR
   A["process in the sandbox"] -->|"127.0.0.1:8081"| F["holder's forward (256 places)"]

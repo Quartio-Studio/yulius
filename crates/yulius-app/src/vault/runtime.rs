@@ -27,7 +27,7 @@ use crate::error::{AppError, AppResult};
 use crate::model::SandboxRecord;
 use crate::ports::browser::BrowserFailureKind;
 use crate::ports::egress::{
-    EgressCaller, EgressClient, EgressDecision, EgressPolicy, EgressRequest,
+    EgressCaller, EgressClient, EgressDecision, EgressPolicy, EgressRequest, proxy_user,
 };
 use crate::ports::session::{Containment, LaunchPlan, PlannedFile};
 use crate::ports::vault::{AgentScope, VaultSecretRecord};
@@ -207,17 +207,22 @@ pub(crate) fn caller_holder(caller: &ProjectCaller) -> super::Holder<'_> {
         .map_or(super::Holder::Person(&caller.user), super::Holder::of_task)
 }
 
-/// Name of the egress CA's sealed material in `vault_meta`.
+/// Name of the first egress CA's sealed material in `vault_meta` (P-256, SPEC-002 ADR-20). Never
+/// changed or removed: every release before SPEC-693 loads it, and every bundle trusts it.
 const EGRESS_CA_META: &str = "egress-ca";
-/// Associated data of the egress CA's envelope.
+/// Associated data of the first egress CA's envelope.
 const EGRESS_CA_AAD: &[u8] = b"vault-meta|egress-ca";
+/// Name of the current egress CA's sealed material (P-384, SPEC-693 PQK-001, ADR-0487).
+const EGRESS_CURRENT_CA_META: &str = "egress-ca-p384";
+/// Associated data of the current egress CA's envelope.
+const EGRESS_CURRENT_CA_AAD: &[u8] = b"vault-meta|egress-ca-p384";
 
 /// What `secrets_list` says about project variables (SPEC-275 VAR-008).
 const VARIABLES_HOW: &str = "variables are the project's non-secret values (regions, environment names, account and project ids, base URLs, contact addresses), in plain: every task run of the project has each as the environment variable NAME (a session started before a change still has the old value). People change them on the Secrets page's Variables tab; never put a key, token or password there, and never make a plain value an agent secret.";
 
 impl App {
-    /// The egress proxy's CA material (sealed in the vault): loaded, or made by `generate` and
-    /// stored on first use (a concurrent first use keeps the stored one).
+    /// The egress proxy's first CA material (sealed in the vault): loaded, or made by
+    /// `generate` and stored on first use (a concurrent first use keeps the stored one).
     ///
     /// # Errors
     /// Store, decryption or generation failures.
@@ -225,22 +230,42 @@ impl App {
         &self,
         generate: impl FnOnce() -> Result<String, String>,
     ) -> AppResult<String> {
+        self.sealed_ca_material(EGRESS_CA_META, EGRESS_CA_AAD, generate)
+            .await
+    }
+
+    /// The egress proxy's current CA material (SPEC-693 PQK-001), sealed beside the first one
+    /// under a name of its own, as [`Self::egress_ca_material`] keeps the first.
+    ///
+    /// # Errors
+    /// Store, decryption or generation failures.
+    pub async fn egress_current_ca_material(
+        &self,
+        generate: impl FnOnce() -> Result<String, String>,
+    ) -> AppResult<String> {
+        self.sealed_ca_material(EGRESS_CURRENT_CA_META, EGRESS_CURRENT_CA_AAD, generate)
+            .await
+    }
+
+    async fn sealed_ca_material(
+        &self,
+        meta: &str,
+        aad: &[u8],
+        generate: impl FnOnce() -> Result<String, String>,
+    ) -> AppResult<String> {
         let open = |envelope: &crate::ports::Envelope| -> AppResult<String> {
-            let bytes = self.deps.crypto.envelope_open(EGRESS_CA_AAD, envelope)?;
+            let bytes = self.deps.crypto.envelope_open(aad, envelope)?;
             String::from_utf8(bytes.to_vec()).map_err(|_| AppError::Internal("egress CA".into()))
         };
-        if let Some(envelope) = self.deps.store.vault_meta(EGRESS_CA_META).await? {
+        if let Some(envelope) = self.deps.store.vault_meta(meta).await? {
             return open(&envelope);
         }
         let material = zeroize::Zeroizing::new(generate().map_err(AppError::Internal)?);
-        let envelope = self
-            .deps
-            .crypto
-            .envelope_seal(EGRESS_CA_AAD, material.as_bytes())?;
+        let envelope = self.deps.crypto.envelope_seal(aad, material.as_bytes())?;
         if self
             .deps
             .store
-            .vault_insert_meta(EGRESS_CA_META, &envelope, self.now())
+            .vault_insert_meta(meta, &envelope, self.now())
             .await?
         {
             return Ok(material.to_string());
@@ -248,7 +273,7 @@ impl App {
         let stored = self
             .deps
             .store
-            .vault_meta(EGRESS_CA_META)
+            .vault_meta(meta)
             .await?
             .ok_or_else(|| AppError::Internal("egress CA".into()))?;
         open(&stored)
@@ -762,8 +787,10 @@ impl App {
     }
 
     /// Adds the egress proxy to a run's environment when the proxy is wired (`false` when it is
-    /// not): the proxy variables with `user:token` (secret environment), `NO_PROXY`, and the CA
-    /// bundle written to `run_dir`. Shared by agent runs and CI jobs (SPEC-142).
+    /// not): the proxy variables with `user:token` (secret environment; the user names the CA
+    /// the bundle trusts newest, SPEC-693), `NO_PROXY`, and the CA bundle written to `run_dir`.
+    /// Shared by agent runs and CI jobs (SPEC-142). The bundle and the user are written together,
+    /// so the proxy never serves a run a CA its bundle lacks.
     pub(crate) fn egress_env(
         &self,
         user: &str,
@@ -777,6 +804,8 @@ impl App {
         let Some(proxy_authority) = authority(&self.config.internal_url) else {
             return false;
         };
+        let bundle = self.vault.ca_bundle.get().and_then(Option::as_ref);
+        let user = proxy_user(user, bundle.and_then(|(_, id)| id.as_deref()));
         let proxy = format!("http://{user}:{token}@{proxy_authority}");
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
             launch.secret_env.push((name.into(), proxy.clone()));
@@ -792,7 +821,7 @@ impl App {
         launch.env.push(("NO_PROXY".into(), no_proxy.clone()));
         launch.env.push(("no_proxy".into(), no_proxy));
         launch.env.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
-        if let Some(Some(bundle)) = self.vault.ca_bundle.get() {
+        if let Some((bundle, _)) = bundle {
             let path = run_dir.join(EGRESS_CA_FILE);
             launch.files.push(PlannedFile {
                 path: path.clone(),

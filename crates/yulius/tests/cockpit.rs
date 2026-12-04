@@ -4019,6 +4019,42 @@ async fn the_superagent_runs_behind_the_egress_proxy_with_its_own_bearer() -> Te
     Ok(())
 }
 
+/// SPEC-693 PQK-002: once the bundle names the egress CA its runs trust newest, a run's proxy
+/// user names it beside its bearer, and the bundle is written as given.
+#[tokio::test]
+async fn a_run_names_the_egress_ca_its_bundle_trusts_newest() -> TestResult {
+    let f = fixture().await?;
+    f.h.app.enable_egress_with(
+        Some("synthetic-egress-ca-bundle\n".into()),
+        Some("0123456789abcdef".into()),
+    );
+    let served = serve(f.h.router.clone()).await?;
+    let id = cockpit_id(&f, &f.alice).await?;
+    let mut socket = attach(served.addr, &id, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    let token =
+        f.h.app
+            .cockpit_mcp_token(&yulius_domain::ids::UserId::parse("u-alice")?, &sid())
+            .ok_or("token")?;
+    // The screen cuts the line at its width: the user and the start of the bearer show.
+    let proxy = printed(&screen, "proxy")?;
+    let shown = proxy
+        .strip_prefix("http://yulius.ca-0123456789abcdef:")
+        .ok_or_else(|| format!("the CA is named: {proxy}"))?;
+    assert!(
+        shown.len() > 8 && token.starts_with(shown.split('@').next().unwrap_or(shown)),
+        "{proxy}"
+    );
+    let ca = PathBuf::from(printed(&screen, "ca")?);
+    assert_eq!(
+        std::fs::read_to_string(&ca)?,
+        "synthetic-egress-ca-bundle\n"
+    );
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// A Superagent started while the egress proxy was not wired
 /// is restarted once it is, so it gets the proxy.
 #[tokio::test]

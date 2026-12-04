@@ -68,8 +68,9 @@ pub struct VaultState {
     matchers: Mutex<HashMap<String, (u64, Arc<PlainMatcher>)>>,
     /// The egress proxy is wired (composition): runs get the proxy environment.
     egress: AtomicBool,
-    /// CA bundle for runs: the host's roots plus the egress CA (`None`: roots not found).
-    ca_bundle: OnceLock<Option<String>>,
+    /// CA bundle for runs: the host's roots plus the egress CAs (`None`: roots not found), and
+    /// the id of the CA its runs name in their proxy user (SPEC-693 PQK-002).
+    ca_bundle: OnceLock<Option<(String, Option<String>)>>,
     /// Uses and redactions already audited (attempt, secret, context).
     audited: Mutex<HashSet<String>>,
     /// Different refusals audited per run and secret (SPEC-627 MPR-005).
@@ -600,9 +601,17 @@ impl App {
     }
 
     /// Wires the egress proxy (composition): agent runs get the proxy environment and, when
-    /// `ca_bundle` is set, a CA bundle (the host's roots plus the egress CA).
+    /// `ca_bundle` is set, a CA bundle (the host's roots plus the egress CAs) whose runs name no
+    /// CA.
     pub fn enable_egress(&self, ca_bundle: Option<String>) {
-        let _ = self.vault.ca_bundle.set(ca_bundle);
+        self.enable_egress_with(ca_bundle, None);
+    }
+
+    /// [`Self::enable_egress`] whose bundle trusts the egress CA `ca_id` newest: its runs name it
+    /// in their proxy user, so the proxy serves them that CA (SPEC-693 PQK-002). A run without a
+    /// bundle names none.
+    pub fn enable_egress_with(&self, ca_bundle: Option<String>, ca_id: Option<String>) {
+        let _ = self.vault.ca_bundle.set(ca_bundle.map(|pem| (pem, ca_id)));
         self.vault.egress.store(true, Ordering::SeqCst);
     }
 }
