@@ -8,7 +8,8 @@ detail and decision citation, is kept in
 [archive/architecture-until-2026-11-26.md](archive/architecture-until-2026-11-26.md); each area
 below links its section there. Crate layering rules are in
 [engineering/architecture.md](engineering/architecture.md), runtime contracts in
-[engineering/runtime-contracts.md](engineering/runtime-contracts.md) and the decision records in
+[engineering/runtime-contracts.md](engineering/runtime-contracts.md), every use of public-key
+cryptography in [cryptography.md](cryptography.md) and the decision records in
 [decisions](decisions/README.md).
 
 ## Overview
