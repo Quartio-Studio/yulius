@@ -1670,6 +1670,27 @@ fn header<'a>(decision: &'a EgressDecision, name: &str) -> Option<&'a str> {
     }
 }
 
+/// SPEC-693 PQK-001: an instance keeps its first egress CA as sealed and seals the current one
+/// beside it, each made once: a later start (or a concurrent one) loads both as they were, and an
+/// instance that had only the first gets the current one without the first changing.
+#[tokio::test]
+async fn the_current_egress_ca_is_sealed_beside_the_first() -> TestResult {
+    let w = world().await?;
+    let app = &w.h.app;
+    // An instance of a release before SPEC-693: only the first CA.
+    let first = app.egress_ca_material(|| Ok("first-ca".into())).await?;
+    assert_eq!(first, "first-ca");
+    let current = app
+        .egress_current_ca_material(|| Ok("current-ca".into()))
+        .await?;
+    assert_eq!(current, "current-ca");
+    // A later start makes neither again.
+    let never = || -> Result<String, String> { Err("made again".into()) };
+    assert_eq!(app.egress_ca_material(never).await?, "first-ca");
+    assert_eq!(app.egress_current_ca_material(never).await?, "current-ca");
+    Ok(())
+}
+
 /// The application's egress policy — credentials only for bound hosts of the run's
 /// sandbox, placeholders, Basic credentials, a named header, conflicts and choices.
 #[tokio::test]

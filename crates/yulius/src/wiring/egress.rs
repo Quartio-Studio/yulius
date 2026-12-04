@@ -14,8 +14,8 @@ use yulius_app::ports::egress::EgressPolicy;
 use yulius_browser::{BrowserNetwork, NetworkLease};
 use yulius_domain::ids::SandboxId;
 use yulius_egress::{
-    BrowserEgress, CertificateAuthority, EgressConfig, EgressProxy, generate_ca_material,
-    run_ca_bundle, serve_browser,
+    Authorities, BrowserEgress, CaAlgorithm, CertificateAuthority, EgressConfig, EgressProxy,
+    generate_ca_material, generate_ca_material_of, run_ca_bundle, serve_browser,
 };
 
 /// The proxy and the internal listener's own authority (requests to it are not proxied).
@@ -25,8 +25,13 @@ pub struct EgressLayer {
     own_authority: String,
 }
 
-/// Builds the proxy: loads (or creates and seals) the egress CA, gives agent runs the CA bundle
+/// Builds the proxy: loads (or creates and seals) the egress CAs, gives agent runs the CA bundle
 /// and the proxy environment.
+///
+/// Two CAs (SPEC-693, ADR-0487): the first (P-256), still made when missing so that a rollback to
+/// a release that knows only it keeps every run's egress, and the current one (P-384). Bundles
+/// trust both and their runs name the current one; runs that name none (started before the
+/// update) are served by the first.
 ///
 /// # Errors
 /// The CA cannot be loaded or created, or the upstream client cannot be built.
@@ -34,18 +39,27 @@ pub async fn egress_proxy(
     app: &Arc<App>,
     config: EgressConfig,
 ) -> Result<Arc<EgressProxy>, String> {
-    let material = app
-        .egress_ca_material(|| generate_ca_material().map_err(|e| e.to_string()))
+    let first = app
+        .egress_ca_material(|| {
+            generate_ca_material_of(CaAlgorithm::EcdsaP256).map_err(|e| e.to_string())
+        })
         .await
         .map_err(|e| format!("egress CA: {e}"))?;
-    let ca = CertificateAuthority::from_material(&material).map_err(|e| e.to_string())?;
-    let bundle = run_ca_bundle(ca.cert_pem());
+    let current = app
+        .egress_current_ca_material(|| generate_ca_material().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| format!("egress CA: {e}"))?;
+    let first = CertificateAuthority::from_material(&first).map_err(|e| e.to_string())?;
+    let current = CertificateAuthority::from_material(&current).map_err(|e| e.to_string())?;
+    let ca = Authorities::new(current, vec![first]);
+    let bundle = run_ca_bundle(&ca);
     if bundle.is_none() {
         tracing::warn!(
             "the host's CA roots were not found: agent runs get no CA bundle, so HTTPS to hosts bound to agent secrets fails verification in their clients"
         );
     }
-    app.enable_egress(bundle);
+    let named = bundle.as_ref().map(|_| ca.current().id().to_owned());
+    app.enable_egress_with(bundle, named);
     let policy: Arc<dyn EgressPolicy> = app.clone();
     // Its troubles are the app's to show (SPEC-361).
     let config = EgressConfig {
