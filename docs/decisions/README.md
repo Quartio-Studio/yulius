@@ -488,3 +488,4 @@ out of date.
 - [0481](0481-disabling-a-person-stops-their-tasks.md): Disabling a person stops their tasks, and their runs get no git credential
 - [0483](0483-contained-claude-runs-answer-their-removal-checks-yes.md): Contained Claude runs answer their own removal checks yes
 - [0484](0484-the-engine-s-sysfs-superblock-is-read-write-behind-read-only-mounts.md): The engine's sysfs superblock is read-write, behind read-only mounts
+- [0485](0485-post-quantum-migration-is-hybrid-first-and-additive.md): The post-quantum migration is hybrid-first and additive
