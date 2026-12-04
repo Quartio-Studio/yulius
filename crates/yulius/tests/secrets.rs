@@ -2459,7 +2459,7 @@ async fn nothing_is_stored_in_clear() -> TestResult {
 #[tokio::test]
 async fn the_proxy_shares_the_internal_listener() -> TestResult {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let w = world().await?;
     let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let echo_addr = echo.local_addr()?;

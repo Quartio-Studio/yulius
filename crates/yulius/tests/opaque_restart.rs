@@ -97,7 +97,7 @@ async fn start_from(
         .spawn()
         .map_err(|error| format!("starting the server from {}: {error}", exe.display()))?;
     let health = format!("http://{internal}/internal/healthz");
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let http = reqwest::Client::builder().no_proxy().build()?;
     loop {
         if let Some(status) = child.try_wait()? {

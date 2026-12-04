@@ -15,7 +15,7 @@ use yulius_import::{
 };
 
 fn install_tls() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
 }
 
 fn parse_server(server: &str) -> Result<Url, String> {

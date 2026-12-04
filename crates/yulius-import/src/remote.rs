@@ -10,7 +10,7 @@ use reqwest::Url;
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 
-use crate::http::{ApiError, install_crypto_provider, validate_server_url};
+use crate::http::{ApiError, validate_server_url};
 use crate::secret::Secret;
 
 /// Answers larger than this are refused (a tool's text is at most 256 KiB, its record as much).
@@ -119,7 +119,7 @@ impl RemoteClient {
     /// An unusable URL (plain `http` only for loopback hosts) or HTTP client.
     pub fn new(server: &Url, token: Secret) -> Result<Self, RemoteError> {
         validate_server_url(server)?;
-        install_crypto_provider();
+        yulius_tls::install_client_provider();
         let mut endpoint = server.clone();
         endpoint.set_query(None);
         endpoint.set_fragment(None);

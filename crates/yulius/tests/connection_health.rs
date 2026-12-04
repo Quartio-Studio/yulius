@@ -49,7 +49,7 @@ async fn troubles(
 /// count, then see it cleared once the run's tunnels end.
 #[tokio::test]
 async fn a_full_share_is_listed_with_the_runs_task_until_its_tunnels_end() -> TestResult {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let h = support::harness()?;
     let reader = seed_github_user(&h, "u-bob", "bob").await?;
     let outsider = seed_github_user(&h, "u-carol", "carol").await?;
