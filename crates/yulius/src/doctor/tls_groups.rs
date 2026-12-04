@@ -556,6 +556,17 @@ mod real_server {
     #[test]
     fn a_real_server_is_told_apart_by_the_groups_it_takes() -> Result<(), Box<dyn std::error::Error>>
     {
+        // The hybrid needs OpenSSL 3.5's command line (the CI image has it); an older one is
+        // skipped with the reason, as the archive tests do without `tar`.
+        let groups = Command::new("openssl")
+            .args(["list", "-tls-groups"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        if !groups.contains("X25519MLKEM768") {
+            eprintln!("skipped: no openssl that knows X25519MLKEM768 (OpenSSL 3.5+)");
+            return Ok(());
+        }
         let dir = tempfile::tempdir()?;
         for (groups, level, says) in [
             (

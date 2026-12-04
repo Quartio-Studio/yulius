@@ -282,11 +282,25 @@ struct TestSshd {
 
 #[cfg(target_os = "linux")]
 impl TestSshd {
-    fn start(dir: &Path, kex: Option<&str>) -> Result<Self, Box<dyn std::error::Error>> {
+    /// None, with the reason printed, on a machine without OpenSSH's server (or, as root,
+    /// without `setpriv`), as the archive tests do without `tar`. The CI image has both.
+    fn start(dir: &Path, kex: Option<&str>) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         use std::io::BufRead as _;
         use std::os::unix::fs::PermissionsExt as _;
         use std::process::{Command, Stdio};
         let root = nix::unistd::geteuid().is_root();
+        let has = |program: &str| {
+            Command::new(program)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok()
+        };
+        if !Path::new("/usr/sbin/sshd").exists() || (root && !has("setpriv")) {
+            eprintln!("skipped: no /usr/sbin/sshd (openssh-server) or, as root, no setpriv");
+            return Ok(None);
+        }
         let host_key = dir.join("host_key");
         let status = Command::new("ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-f"])
@@ -344,20 +358,21 @@ impl TestSshd {
         let user = if root {
             "nobody".to_owned()
         } else {
-            std::env::var("USER")?
+            nix::unistd::User::from_uid(nix::unistd::geteuid())?
+                .ok_or("this uid has no user name")?
+                .name
         };
         let sshd = Self { child, port, user };
         let mut said = Vec::new();
         loop {
             match rx.recv_timeout(std::time::Duration::from_secs(20)) {
-                Ok(line) if line.contains("Server listening") => break,
+                Ok(line) if line.contains("Server listening") => return Ok(Some(sshd)),
                 Ok(line) => said.push(line),
                 Err(e) => {
                     return Err(format!("sshd did not listen ({e}): {}", said.join(" / ")).into());
                 }
             }
         }
-        Ok(sshd)
     }
 
     /// The key exchange `ssh` with `args` (a move's, plus `-v`) agreed on.
@@ -418,7 +433,9 @@ fn a_real_openssh_agrees_on_the_hybrid_with_a_pq_host_and_on_classical_without()
         ),
     ] {
         let server_dir = tempfile::tempdir()?;
-        let sshd = TestSshd::start(server_dir.path(), server_kex)?;
+        let Some(sshd) = TestSshd::start(server_dir.path(), server_kex)? else {
+            return Ok(());
+        };
         let client_dir = tempfile::tempdir()?;
         let destination = format!("{}@127.0.0.1", sshd.user);
         let mut ssh = Ssh::new(
@@ -458,7 +475,8 @@ fn a_real_openssh_agrees_on_the_hybrid_with_a_pq_host_and_on_classical_without()
 /// A stub `ssh` for the kex queries (SPEC-692 review round 1): it records each call's
 /// arguments in `calls` and answers as OpenSSH 8.9 does, or as `mode` says: `root-sets` (the
 /// configuration read without `-F none` sets other kex), `fail` (exits 255), `refuse-list`
-/// (refuses any `-o KexAlgorithms=`), `hang` (writes its pid and sleeps).
+/// (refuses any `-o KexAlgorithms=`), `other-list` (takes it but would offer another list),
+/// `hang` (writes its pid and sleeps).
 fn stub_ssh(dir: &Path, mode: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     use std::os::unix::fs::PermissionsExt as _;
     let calls = dir.join("calls");
@@ -471,6 +489,7 @@ fn stub_ssh(dir: &Path, mode: &str) -> Result<std::path::PathBuf, Box<dyn std::e
          case \" $* \" in\n\
          *' -Q kex '*) printf '{known}' ;;\n\
          *' -o KexAlgorithms='*) [ \"$mode\" = refuse-list ] && exit 255\n\
+           [ \"$mode\" = other-list ] && {{ echo 'kexalgorithms curve25519-sha256'; exit 0; }}\n\
            for a; do case \"$a\" in KexAlgorithms=*) echo \"kexalgorithms ${{a#KexAlgorithms=}}\" ;; esac; done ;;\n\
          *' -F none '*) echo '{default}' ;;\n\
          *) [ \"$mode\" = root-sets ] && echo 'kexalgorithms curve25519-sha256' || echo '{default}' ;;\n\
@@ -564,6 +583,7 @@ fn a_move_passes_no_kex_when_its_ssh_fails_refuses_or_was_configured() -> TestRe
         ("fail", true, None),
         ("fail", false, None),
         ("refuse-list", true, None),
+        ("other-list", true, None),
         ("root-sets", true, None),
         // Without sign-in nothing of root's is read: its configuration does not count.
         ("root-sets", false, Some(list_8_9())),
