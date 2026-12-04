@@ -69,15 +69,16 @@ provider choice in product code. Every client below installs it before it builds
 | Where | Connects to | Protects (HNDL) |
 | --- | --- | --- |
 | `crates/yulius/src/wiring/http.rs:6` (`client_builder`) | Telegram, Jev, Vidoc, npm registry, Google storage, usage APIs, releases | bot token, API keys, subscription OAuth tokens (`wiring/usage.rs:41-42`: api.anthropic.com, chatgpt.com) |
-| `crates/yulius-github/src/http.rs:101` | api.github.com, github.com | App JWT, installation and user tokens, repository content |
+| `crates/yulius-github/src/http.rs:103` | api.github.com, github.com | App JWT, installation and user tokens, repository content |
 | `crates/yulius/src/serve.rs:666`, `crates/yulius/src/cli.rs:18` | process-wide default | whatever the process sends |
 | `crates/yulius-egress/src/proxy.rs:645` (upstream client) | hosts bound to agent secrets | **agent secrets** (long-lived API keys) and the requests that carry them |
 | `crates/yulius-app/src/mcp_config/probe.rs:322` | remote MCP servers people configure | their bearer tokens |
-| `crates/yulius-import/src/http.rs:138`, `remote.rs:131` | a person's laptop to their instance (`yulius onboard`, `import`, `login`) | operate tokens, imported secrets, session archives |
+| `crates/yulius-import/src/http.rs:177`, `remote.rs:122` | a person's laptop to their instance (`yulius onboard`, `import`, `login`) | operate tokens, imported secrets, session archives |
 | `crates/yulius/src/leftovers_cli.rs:220` | the server's loopback listener | local only |
 | `crates/yulius/src/instance/migrate.rs:3042` (`healthz`) | the new host's public URL during a move | a health answer |
 
-- **Quantum-vulnerable**: only where the server has no hybrid group (X25519, P-384, P-256 then).
+- **Quantum-vulnerable**: only where the server has no hybrid group (X25519, P-384, P-256 then),
+  and everywhere while `YULIUS_TLS_HYBRID=off`.
 - **Done** (task #675, ADR-0486): X25519MLKEM768 offered first, the classical groups kept, so
   classical-only servers still connect (rustls negotiates per server). Negotiated on 2026-12-04:
   X25519MLKEM768 with api.anthropic.com, api.openai.com, api.telegram.org, www.google.com,

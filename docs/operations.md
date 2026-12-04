@@ -843,8 +843,12 @@ X25519MLKEM768 first and falls back to X25519, P-384 and P-256 for servers witho
 ([ADR-0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)). The
 first message of a handshake is about 1.5 KB with it. If some network in between (an old firewall
 or TLS-inspecting proxy) drops such messages and outbound HTTPS starts failing after an update,
-`Environment=YULIUS_TLS_HYBRID=off` in `yulius.service` (or in the shell of a `yulius` CLI command)
-leaves the hybrid group out until that network is fixed; restart the server for it to apply.
+`Environment=YULIUS_TLS_HYBRID=off` in `yulius.service` leaves the hybrid group out until that
+network is fixed; restart the server for it to apply, and its log says "YULIUS_TLS_HYBRID=off" at
+start. Only the value `off` counts. A move's health check runs in its own process: set the same line
+in `yulius-migrate.service` for a move from Settings → Instance, and pass it through `sudo` for one
+by hand (`sudo YULIUS_TLS_HYBRID=off yulius instance migrate …`); a `yulius` CLI command takes it
+from its shell.
 
 ## 5. First run
 

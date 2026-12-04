@@ -1,7 +1,7 @@
 [package]
 name = "yulius-tls"
 version = "0.1.0"
-description = "The one place Yulius chooses the cryptography of the TLS connections it makes."
+description = "The one place Yulius chooses the cryptography of its TLS clients and servers."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

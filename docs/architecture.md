@@ -102,7 +102,7 @@ them from each crate's `[package.metadata.yulius] layer`.
 | --- | --- |
 | domain | `yulius-domain` |
 | contracts | `yulius-contracts` |
-| platform | `yulius-tls`: the crypto provider of every TLS client, X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)) |
+| platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)) |
 | application | `yulius-app` |
 | adapter | `yulius-store`, `yulius-ptyhost`, `yulius-sandbox`, `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`, `yulius-import` |
 | interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` is left out, ADR-0206) |

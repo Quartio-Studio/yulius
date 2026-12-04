@@ -92,6 +92,8 @@ Facts, read from the code on dev at 01c6dbec9:
 - The Ubuntu 24.04 release build, an Ubuntu 26.04 host build and `scripts/dev macos` pass; times
   and sizes before and after are in the Evidence and the PR.
 - `cargo deny check licenses` passes.
+- `YULIUS_TLS_HYBRID=off` in a fresh process makes the installed default classical: a
+  post-quantum server then negotiates X25519 in one round (child-process test).
 - Staging verified on a revision with this change, and its rollback drill passes.
 
 ## Test plan
@@ -215,9 +217,26 @@ merging dev at 1d8eb8c76, which brought the cryptography inventory (ADR-0485):
 - `scripts/cargo nextest run -p yulius-tls -p yulius-egress`: 65 passed; `python3 -m unittest
   test_check_repository`: 54 passed.
 
+**Review round 2** (Fable 5.2 on d3fa0add5: approve; every round-1 finding answered). Then dev
+f097f86ff (#1880, the P-384 egress CA) was merged: `ca.rs` keeps `server_crypto_provider()` beside
+#1880's `leaf`, `tests/rotation.rs` installs with `yulius_tls::install_client_provider()` (the
+check refused its ring install), and the inventory's merged rows keep the new anchor. Round 2's
+minors, answered after the approval:
+
+- The switch reaches the installed default: `yulius_tls_hybrid_off_reaches_the_installed_default`
+  runs its own binary again with `YULIUS_TLS_HYBRID=off` and asserts X25519 in one round from a
+  post-quantum server. Red check: with the install ignoring the variable it failed; restored,
+  13/13 passed.
+- `serve` logs a warning at start when the hybrid group is off (`hybrid_offered_by_default`).
+- `docs/operations.md` names the move helper's unit and `sudo` for the switch; stale line
+  references in the inventory, crate and layer descriptions, and the R6 wording fixed.
+- `scripts/cargo nextest run -p yulius-tls -p yulius-egress`: 72 passed, 1 skipped; clippy and
+  `scripts/dev quick` clean.
+
 **Not verifiable before the merge: R6, the update path on staging.** `[cd.dev]` is merge-first:
 staging deploys only a merged dev revision whose full suite passed. Passing means a `cd_deploy` of
 the merged revision whose deploy (the new release installed over the store an older release
 left), verify and rollback drill (the release before put back) all succeed. The result goes in
 the task's closing report and on PR #1881. The same install path was exercised here by the Ubuntu
-24.04, 26.04 and Debian 13 builds and the old and new binaries' wire matrix above.
+24.04, 26.04 and Debian 13 builds (the build step only) and the old and new binaries' wire matrix
+above; install and rollback themselves are staging's.

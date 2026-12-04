@@ -107,6 +107,7 @@ async fn a_post_quantum_server_negotiates_x25519mlkem768() -> Result<(), BoxErro
     let aws = aws_lc_rs::default_provider();
     let groups = aws.kx_groups.clone();
     let seen = connect(aws, &groups, TLS13).await?;
+    assert!(yulius_tls::hybrid_offered_by_default());
     assert_eq!(seen.group, Some(NamedGroup::X25519MLKEM768));
     assert_eq!(seen.kind, Some(HandshakeKind::Full));
     Ok(())
@@ -165,5 +166,35 @@ async fn a_tls12_server_still_connects_on_a_classical_group() -> Result<(), BoxE
     let seen = connect(ring, &groups, TLS12).await?;
     assert_eq!(seen.version, Some(ProtocolVersion::TLSv1_2));
     assert_eq!(seen.group, Some(NamedGroup::X25519));
+    Ok(())
+}
+
+/// Set in the child run of `yulius_tls_hybrid_off_reaches_the_installed_default`.
+const CHILD: &str = "YULIUS_TLS_TEST_CHILD";
+
+#[tokio::test]
+async fn yulius_tls_hybrid_off_reaches_the_installed_default() -> Result<(), BoxError> {
+    if std::env::var_os(CHILD).is_some() {
+        // The child: its environment says `off`, so even a post-quantum server gets X25519.
+        let aws = aws_lc_rs::default_provider();
+        let groups = aws.kx_groups.clone();
+        let seen = connect(aws, &groups, TLS13).await?;
+        assert!(!yulius_tls::hybrid_offered_by_default());
+        assert_eq!(seen.group, Some(NamedGroup::X25519));
+        assert_eq!(seen.kind, Some(HandshakeKind::Full));
+        return Ok(());
+    }
+    // This process's provider may be installed already; the switch is read at install, so the
+    // check runs in a fresh process of this test binary with the variable set.
+    let status = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "yulius_tls_hybrid_off_reaches_the_installed_default",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env(yulius_tls::HYBRID_ENV, "off")
+        .status()?;
+    assert!(status.success(), "the child run failed: {status}");
     Ok(())
 }

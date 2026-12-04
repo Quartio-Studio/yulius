@@ -65,6 +65,15 @@ fn hybrid_enabled(value: Option<&OsStr>) -> bool {
     value.is_none_or(|value| !value.to_string_lossy().trim().eq_ignore_ascii_case("off"))
 }
 
+/// Whether the process-default provider offers the hybrid group first (false with
+/// `YULIUS_TLS_HYBRID=off`, or before [`install_client_provider`]).
+#[must_use]
+pub fn hybrid_offered_by_default() -> bool {
+    CryptoProvider::get_default()
+        .and_then(|provider| provider.kx_groups.first())
+        .is_some_and(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+}
+
 static INSTALL: Once = Once::new();
 
 /// Installs the client provider as rustls's process default, once per process; reqwest clients

@@ -669,6 +669,11 @@ pub async fn serve(args: ServeArgs) -> Result<(), String> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+    if !yulius_tls::hybrid_offered_by_default() {
+        tracing::warn!(
+            "YULIUS_TLS_HYBRID=off: outbound TLS offers only classical key exchange (X25519, P-384, P-256)"
+        );
+    }
     if !args.internal_bind.ip().is_loopback() {
         return Err("the internal listener must bind a loopback address".into());
     }
