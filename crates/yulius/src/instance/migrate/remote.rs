@@ -157,9 +157,18 @@ pub fn kex_preference(known: &str, effective: &str) -> Option<String> {
     )
 }
 
-/// Standard output of the local `ssh` with `args`, bounded in time; `None` when it failed.
-fn ssh_says(args: &[String]) -> Option<String> {
-    let mut child = Command::new("ssh")
+/// The algorithms of `ssh -G`'s `kexalgorithms` line in `output`.
+fn kex_line(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix("kexalgorithms "))
+        .map(str::trim)
+}
+
+/// Standard output of `program` (the local `ssh`) with `args` within `wait`; `None` when it
+/// failed or took longer, then killed and reaped.
+fn ssh_says(program: &Path, args: &[String], wait: Duration) -> Option<String> {
+    let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -176,7 +185,7 @@ fn ssh_says(args: &[String]) -> Option<String> {
             .read_to_string(&mut out)
             .map(|_| out)
     });
-    let deadline = Instant::now() + KEX_QUERY_WAIT;
+    let deadline = Instant::now() + wait;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -208,6 +217,8 @@ pub struct Ssh {
     key_only: bool,
     /// The `KexAlgorithms` its calls pass ([`kex_preference`]), read once.
     kex: OnceLock<Option<String>>,
+    /// The `ssh` asked for it, and how long each question may take.
+    query: (PathBuf, Duration),
 }
 
 impl Ssh {
@@ -221,7 +232,17 @@ impl Ssh {
             comment: comment.to_owned(),
             key_only: false,
             kex: OnceLock::new(),
+            query: (PathBuf::from("ssh"), KEX_QUERY_WAIT),
         }
+    }
+
+    /// The same connection asking `program` instead of the local `ssh` for its `KexAlgorithms`,
+    /// each question within `wait`.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn querying(mut self, program: &Path, wait: Duration) -> Self {
+        self.query = (program.to_path_buf(), wait);
+        self
     }
 
     /// The same connection passing `kex` as its `KexAlgorithms` (none: no such option) instead
@@ -232,24 +253,46 @@ impl Ssh {
         self
     }
 
-    /// The `KexAlgorithms` to pass: [`kex_preference`] of what the local `ssh` knows and would
-    /// offer this destination, with the same configuration choice as the calls.
+    /// The `KexAlgorithms` to pass (SPEC-692 PQI-001/002): [`kex_preference`] of what the
+    /// local `ssh` knows and would offer this destination, read with the same configuration
+    /// choice as the calls. None when root's or the system's ssh configuration sets the kex
+    /// for the host (kept as it is), or when the local `ssh` does not take the list itself.
     fn kex(&self) -> Option<&str> {
         self.kex
             .get_or_init(|| {
-                let known = ssh_says(&["-Q".into(), "kex".into()])?;
-                let mut args: Vec<String> = Vec::new();
-                if self.key_only {
-                    args.extend(["-F".into(), "none".into()]);
-                }
-                args.extend([
-                    "-G".into(),
-                    "-p".into(),
+                let (program, wait) = &self.query;
+                let say = |args: Vec<String>| ssh_says(program, &args, *wait);
+                let target = [
+                    "-G".to_owned(),
+                    "-p".to_owned(),
                     self.port.to_string(),
-                    "--".into(),
+                    "--".to_owned(),
                     self.destination.clone(),
-                ]);
-                kex_preference(&known, &ssh_says(&args)?)
+                ];
+                let config: &[&str] = if self.key_only { &["-F", "none"] } else { &[] };
+                let with = |extra: &[String]| -> Vec<String> {
+                    config
+                        .iter()
+                        .map(|a| (*a).to_owned())
+                        .chain(extra.iter().cloned())
+                        .chain(target.iter().cloned())
+                        .collect()
+                };
+                let known = say(vec!["-Q".into(), "kex".into()])?;
+                let effective = say(with(&[]))?;
+                if !self.key_only {
+                    let defaults = ["-F", "none"]
+                        .map(str::to_owned)
+                        .into_iter()
+                        .chain(target.iter().cloned())
+                        .collect();
+                    if kex_line(&say(defaults)?) != kex_line(&effective) {
+                        return None;
+                    }
+                }
+                let list = kex_preference(&known, &effective)?;
+                let checked = say(with(&["-o".into(), format!("KexAlgorithms={list}")]))?;
+                (kex_line(&checked) == Some(list.as_str())).then_some(list)
             })
             .as_deref()
     }
@@ -260,6 +303,8 @@ impl Ssh {
     #[must_use]
     pub fn without_sign_in(mut self) -> Self {
         self.key_only = true;
+        // A list read with root's configuration is not this connection's.
+        self.kex = OnceLock::new();
         self
     }
 

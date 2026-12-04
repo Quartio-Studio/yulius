@@ -454,3 +454,158 @@ fn a_real_openssh_agrees_on_the_hybrid_with_a_pq_host_and_on_classical_without()
     }
     Ok(())
 }
+
+/// A stub `ssh` for the kex queries (SPEC-692 review round 1): it records each call's
+/// arguments in `calls` and answers as OpenSSH 8.9 does, or as `mode` says: `root-sets` (the
+/// configuration read without `-F none` sets other kex), `fail` (exits 255), `refuse-list`
+/// (refuses any `-o KexAlgorithms=`), `hang` (writes its pid and sleeps).
+fn stub_ssh(dir: &Path, mode: &str) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let calls = dir.join("calls");
+    let known = KNOWN_8_9.replace('\n', "\\n");
+    let default = DEFAULT_8_9.trim_end();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{calls}'\nmode='{mode}'\n\
+         [ \"$mode\" = fail ] && exit 255\n\
+         [ \"$mode\" = hang ] && {{ echo $$ > '{dir}/pid'; exec sleep 30; }}\n\
+         case \" $* \" in\n\
+         *' -Q kex '*) printf '{known}' ;;\n\
+         *' -o KexAlgorithms='*) [ \"$mode\" = refuse-list ] && exit 255\n\
+           for a; do case \"$a\" in KexAlgorithms=*) echo \"kexalgorithms ${{a#KexAlgorithms=}}\" ;; esac; done ;;\n\
+         *' -F none '*) echo '{default}' ;;\n\
+         *) [ \"$mode\" = root-sets ] && echo 'kexalgorithms curve25519-sha256' || echo '{default}' ;;\n\
+         esac\n",
+        calls = calls.display(),
+        dir = dir.display(),
+    );
+    let path = dir.join("ssh");
+    std::fs::write(&path, script)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    Ok(path)
+}
+
+fn calls(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn kex_option(args: &[String]) -> Option<String> {
+    args.iter()
+        .find_map(|a| a.strip_prefix("KexAlgorithms="))
+        .map(str::to_owned)
+}
+
+/// The list kex_preference gives the 8.9 answers.
+fn list_8_9() -> String {
+    kex_preference(KNOWN_8_9, DEFAULT_8_9).unwrap_or_default()
+}
+
+/// SPEC-692 PQI-001/002 through the production path: what `Ssh` asks the local `ssh`, and
+/// that a run without sign-in reads no configuration of root's on the way (SPEC-470).
+#[test]
+fn a_move_asks_its_own_ssh_once_and_a_run_without_sign_in_reads_no_configuration() -> TestResult {
+    let wait = std::time::Duration::from_secs(10);
+    let target = "-p 2222 -- root@new-host";
+    let list = list_8_9();
+    assert!(
+        list.starts_with("sntrup761x25519-sha512@openssh.com,"),
+        "{list}"
+    );
+
+    let stub_dir = tempfile::tempdir()?;
+    let stub = stub_ssh(stub_dir.path(), "ok")?;
+    let keys = tempfile::tempdir()?;
+    let alone = Ssh::new("root@new-host", 2222, keys.path(), "yulius-migrate-ab12")
+        .with_kex(Some("stale".into()))
+        .without_sign_in()
+        .querying(&stub, wait);
+    for _ in 0..3 {
+        assert_eq!(kex_option(&alone.args(true, STEP)), Some(list.clone()));
+    }
+    assert_eq!(
+        calls(stub_dir.path()),
+        [
+            "-Q kex".to_owned(),
+            format!("-F none -G {target}"),
+            format!("-F none -o KexAlgorithms={list} -G {target}"),
+        ],
+        "asked once, never without -F none"
+    );
+
+    // The usual run reads root's configuration, and compares it with the defaults.
+    let stub_dir = tempfile::tempdir()?;
+    let stub = stub_ssh(stub_dir.path(), "ok")?;
+    let usual =
+        Ssh::new("root@new-host", 2222, keys.path(), "yulius-migrate-ab12").querying(&stub, wait);
+    assert_eq!(kex_option(&usual.args(false, ADD_KEY)), Some(list.clone()));
+    assert_eq!(
+        calls(stub_dir.path()),
+        [
+            "-Q kex".to_owned(),
+            format!("-G {target}"),
+            format!("-F none -G {target}"),
+            format!("-o KexAlgorithms={list} -G {target}"),
+        ]
+    );
+    Ok(())
+}
+
+/// SPEC-692 PQI-002: whatever goes wrong with the local `ssh`, a move passes no option and runs
+/// as before; a `KexAlgorithms` that root's or the system's ssh configuration sets is kept as
+/// it is; a list the local `ssh` refuses is never passed.
+#[test]
+fn a_move_passes_no_kex_when_its_ssh_fails_refuses_or_was_configured() -> TestResult {
+    let wait = std::time::Duration::from_secs(10);
+    let keys = tempfile::tempdir()?;
+    for (mode, sign_in, want) in [
+        ("fail", true, None),
+        ("fail", false, None),
+        ("refuse-list", true, None),
+        ("root-sets", true, None),
+        // Without sign-in nothing of root's is read: its configuration does not count.
+        ("root-sets", false, Some(list_8_9())),
+    ] {
+        let stub_dir = tempfile::tempdir()?;
+        let stub = stub_ssh(stub_dir.path(), mode)?;
+        let mut ssh = Ssh::new("root@new-host", 2222, keys.path(), "yulius-migrate-ab12");
+        if !sign_in {
+            ssh = ssh.without_sign_in();
+        }
+        let ssh = ssh.querying(&stub, wait);
+        assert_eq!(
+            kex_option(&ssh.args(true, STEP)),
+            want,
+            "{mode}, sign-in {sign_in}"
+        );
+    }
+    Ok(())
+}
+
+/// SPEC-692 PQI-002: a local `ssh` that does not answer in time is killed and reaped, and the
+/// move goes on without the option.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_move_does_not_wait_for_an_ssh_that_hangs() -> TestResult {
+    let stub_dir = tempfile::tempdir()?;
+    let stub = stub_ssh(stub_dir.path(), "hang")?;
+    let keys = tempfile::tempdir()?;
+    let ssh = Ssh::new("root@new-host", 2222, keys.path(), "yulius-migrate-ab12")
+        .querying(&stub, std::time::Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    assert_eq!(kex_option(&ssh.args(true, STEP)), None);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let pid = std::fs::read_to_string(stub_dir.path().join("pid"))?;
+    assert!(
+        !Path::new("/proc").join(pid.trim()).exists(),
+        "the hanging ssh {} was not reaped",
+        pid.trim()
+    );
+    Ok(())
+}
