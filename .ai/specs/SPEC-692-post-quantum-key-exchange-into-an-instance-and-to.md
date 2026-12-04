@@ -105,6 +105,8 @@ Facts, read from the code and measured on 2026-12-04:
 - [x] Operations docs: Post-quantum TLS and SSH, checks and rollback
 - [x] Old OpenSSH and older Caddy continuity runs recorded in Evidence
 - [x] Independent review of the exact head, findings answered
+- [x] Follow-up docs: both sshd systemctl lines name the host's unit
+- [x] Delta review of the follow-up, findings answered
 
 ## Acceptance criteria
 
@@ -237,3 +239,9 @@ Run on 2026-12-04 in this sandbox (Ubuntu 26.04, OpenSSH 10.2p1, OpenSSL 3.5.5) 
   from Caddy's apt repository on a real host, and an sshd without the `Include` line.
 - Vidoc security scan: disabled for this project (`yulius security-scan` prints "Security scan
   disabled"); not run, not passed.
+- Follow-up after PR #1879 merged (dev 58fb8c3): the staging request for 58fb8c3 failed its
+  full gate on infra (run 93c49ad6, e2e `ERR_INSUFFICIENT_RESOURCES`); rerun c9aa5f6f of the
+  same revision passed every job, but a task's `gate_failed` request is final and the schedule
+  does not ask for a revision already tried (filed as #1883). Review round 3's leftover nit, the
+  rollback line also naming the `ssh` unit, ships as a docs follow-up whose revision reaches
+  staging with a new request.
