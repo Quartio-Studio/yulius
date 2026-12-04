@@ -467,6 +467,9 @@ impl Remote for Ssh {
         ))
     }
 
+    /// The move's one-time key stays Ed25519 (ADR-0487): OpenSSH has no post-quantum
+    /// signature, and the key lives only for this move (`Request::Finish` removes it from the
+    /// new host, `forget` from this one).
     fn key(&mut self) -> Result<String, String> {
         let key = self.key_file();
         if !key.is_file() {

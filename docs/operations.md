@@ -914,6 +914,21 @@ The key is managed like the Jev key (setup's step after Jev, or Settings → Ins
 
 [details](archive/operations-until-2026-11-26.md#security-scans-vidoc)
 
+### Outbound TLS (post-quantum key exchange)
+
+Every HTTPS connection Yulius makes (GitHub API, model and subscription APIs, update checks, Telegram,
+webhooks, MCP servers, the egress proxy's upstream, the `yulius` CLI) offers the hybrid
+X25519MLKEM768 first and falls back to X25519, P-384 and P-256 for servers without it
+([ADR-0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)). The
+first message of a handshake is about 1.5 KB with it. If some network in between (an old firewall
+or TLS-inspecting proxy) drops such messages and outbound HTTPS starts failing after an update,
+`Environment=YULIUS_TLS_HYBRID=off` in `yulius.service` leaves the hybrid group out until that
+network is fixed; restart the server for it to apply, and its log says "YULIUS_TLS_HYBRID=off" at
+start. Only the value `off` counts. A move's health check runs in its own process: set the same line
+in `yulius-migrate.service` for a move from Settings → Instance, and pass it through `sudo` for one
+by hand (`sudo YULIUS_TLS_HYBRID=off yulius instance migrate …`); a `yulius` CLI command takes it
+from its shell.
+
 ## 5. First run
 
 1. Start the service. On the first start it writes a one-time setup token to
@@ -1296,7 +1311,7 @@ sudo -u yulius yulius backup --data-dir /var/lib/yulius /var/backups/yulius-$(da
 (it encrypts every stored secret; without it the database's credentials are unreadable) and, if
 wanted, `sandboxes/` (clones and worktrees can be re-created from GitHub, uncommitted work cannot).
 Restore: stop the service, put the database copy at `yulius.db`, restore `master.key`, start. The
-database copy holds the secrets vault and the egress CA key as ciphertext only; keep `master.key`
+database copy holds the secrets vault and the egress CA keys as ciphertext only; keep `master.key`
 apart from database backups (whoever has both can read every secret). For a copy of everything,
 files included, see [Copy or move the whole instance](#copy-or-move-the-whole-instance); to move to
 another host, use the next section.
@@ -1506,10 +1521,16 @@ of the data directory moved to another disk instead of linking it.
 
 ### Secrets vault (agent secrets, ADR-20)
 
-Nothing to configure. On first start the server creates the egress CA (its key sealed in the
-database) and serves the agents' egress proxy on the internal listener (`YULIUS_INTERNAL_BIND`):
-agent runs get `HTTPS_PROXY` pointing there. Claude Code's own API traffic (`*.anthropic.com`,
-`claude.ai`) and loopback bypass it. Runs trust the CA through `<run>/egress-ca.pem`, built from the
+Nothing to configure. On first start the server creates the egress CAs (their keys sealed in the
+database: `egress-ca`, ECDSA P-256, and since SPEC-693 `egress-ca-p384`, ECDSA P-384, ADR-0487) and
+serves the agents' egress proxy on the internal listener (`YULIUS_INTERNAL_BIND`): agent runs get
+`HTTPS_PROXY` pointing there, with a user that names the P-384 CA (`yulius.ca-<id>`). Their bundle
+trusts both CAs, so a run keeps its egress after an update and after a rollback; a run started
+before the update is served by the P-256 CA. Never delete either CA's row: a running session trusts
+the CAs of its start. A trust store filled by copying the Yulius CA out of an earlier bundle (a Java
+truststore, a container image) lacks the P-384 CA: rebuild it from a new run's bundle, which holds
+both; a client that sends the plain user `yulius` stays on the P-256 CA. Claude Code's own API traffic (`*.anthropic.com`,
+`claude.ai`) and loopback bypass it. Runs trust the CAs through `<run>/egress-ca.pem`, built from the
 host's CA roots (`/etc/ssl/certs/ca-certificates.crt` on Ubuntu, from the `ca-certificates`
 package); if the server logs that the roots were not found, install `ca-certificates`. Every Bash
 command of an agent runs through `<run>/scrub-exec` (`yulius --scrub-exec`), every tool result

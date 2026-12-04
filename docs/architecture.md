@@ -81,6 +81,12 @@ The main parts of the server:
 - **Adapters**: `yulius-store` (SQLite), `yulius-ptyhost`, `yulius-sandbox` (containment, holders,
   cgroups), `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`,
   `yulius-import`.
+- **Outbound TLS**: every HTTPS connection Yulius makes (GitHub API, model and subscription APIs,
+  updates, Telegram, webhooks, MCP probes, the egress proxy's upstream, `yulius` CLI calls) is a
+  `reqwest` client on rustls with one process-wide provider from `yulius-tls`: the hybrid
+  post-quantum X25519MLKEM768 first, then X25519, P-384 and P-256 (`YULIUS_TLS_HYBRID=off`
+  leaves the first out); the egress interception server takes ring's provider from the same crate
+  ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)).
 
 People reach Yulius through the web UI and the public API (browser sessions), the remote MCP and the
 `yulius` CLI (personal API tokens), and a linked Telegram chat. Agents reach it only through the
@@ -96,6 +102,7 @@ them from each crate's `[package.metadata.yulius] layer`.
 | --- | --- |
 | domain | `yulius-domain` |
 | contracts | `yulius-contracts` |
+| platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)) |
 | application | `yulius-app` |
 | adapter | `yulius-store`, `yulius-ptyhost`, `yulius-sandbox`, `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`, `yulius-import` |
 | interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` is left out, ADR-0206) |
@@ -217,6 +224,11 @@ minutes for its response head. A refusal that remains is a connection trouble sh
 orderly Linux shutdown, established opaque CONNECT tunnels are handed to the next server through
 `sandbox-host hold-tunnels`, started from the departing server's own image, with a two-minute
 deadline; intercepted connections close at restart.
+
+The proxy holds two egress CAs, both sealed in the vault (ADR-0487): the first, ECDSA P-256, which
+every bundle ever written trusts, and the current one, ECDSA P-384. A run's bundle trusts both and
+its proxy user names the current one (`yulius.ca-<id>`); the proxy serves each client leaves of the
+CA it names, and a client that names none (a run started before SPEC-693) leaves of the first.
 
 ```mermaid
 flowchart LR

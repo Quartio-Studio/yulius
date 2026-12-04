@@ -400,7 +400,7 @@ mod tests {
             ])?
             .args;
             let (app, _) = crate::serve::build_app(&args)?;
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            yulius_tls::install_client_provider();
             let proxy = crate::wiring::egress::egress_proxy(
                 &app,
                 yulius_egress::EgressConfig {

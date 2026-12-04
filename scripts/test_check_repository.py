@@ -4,7 +4,7 @@ import tempfile
 import re
 import subprocess
 import unittest
-from check_repository import branch_decision_changes, new_decision_errors, delivery_instruction_errors, instruction_files, STYLESHEET, TOKENS, ROOT, INDEX, BRAND, brand_errors, conflict_marker_errors, decision_errors, decision_index, regenerated_index, DECISION_INDEX_HEAD, superseded_mark, module_errors, preload_errors, startup_modules, brand_name_errors, inline_style_errors, control_height_errors, contrast_errors, copy_errors, contrast_ratio, theme_tokens, _resolve, dependency_errors, integration_test_errors, link_errors, manifest_errors, skill_deployment_errors, skill_errors, style_errors, zig_pin_error, tool_version
+from check_repository import branch_decision_changes, new_decision_errors, delivery_instruction_errors, instruction_files, STYLESHEET, TOKENS, ROOT, INDEX, BRAND, brand_errors, conflict_marker_errors, decision_errors, decision_index, regenerated_index, DECISION_INDEX_HEAD, superseded_mark, module_errors, preload_errors, startup_modules, brand_name_errors, inline_style_errors, control_height_errors, contrast_errors, copy_errors, contrast_ratio, theme_tokens, _resolve, dependency_errors, tls_provider_errors, integration_test_errors, link_errors, manifest_errors, skill_deployment_errors, skill_errors, style_errors, zig_pin_error, tool_version
 
 
 def package(name, layer, dependencies=()):
@@ -24,6 +24,38 @@ class RepositoryContracts(unittest.TestCase):
     def test_product_cannot_depend_on_tooling(self):
         dep = {"name": "xtask", "path": "/workspace/xtask", "kind": "dev"}
         self.assertTrue(dependency_errors([package("app", "composition", [dep]), package("xtask", "tooling")]))
+
+    def test_platform_is_a_leaf_every_layer_but_domain_and_contracts_may_use(self):
+        dep = {"name": "tls", "path": "/workspace/tls"}
+        for layer in ("application", "adapter", "interface", "composition", "tooling"):
+            self.assertEqual(dependency_errors([package("tls", "platform"), package("user", layer, [dep])]), [], layer)
+        self.assertTrue(dependency_errors([package("tls", "platform"), package("core", "domain", [dep])]))
+        self.assertTrue(dependency_errors([package("tls", "platform"), package("api", "contracts", [dep])]))
+        inward = {"name": "core", "path": "/workspace/core"}
+        self.assertTrue(dependency_errors([package("core", "domain"), package("tls", "platform", [inward])]))
+
+    def test_only_yulius_tls_installs_a_crypto_provider(self):
+        install = "let _ = rustls::crypto::ring::default_provider().install_default();\n"
+        self.assertEqual(tls_provider_errors({"crates/yulius-tls/src/lib.rs": "x().install_default();\n"}), [])
+        self.assertEqual(tls_provider_errors({"crates/yulius/src/serve.rs": "yulius_tls::install_client_provider();\n"}), [])
+        errors = tls_provider_errors({"crates/yulius/src/serve.rs": "fn a() {}\n" + install,
+                                      "crates/yulius-egress/tests/proxy.rs": install})
+        self.assertEqual(len(errors), 2)
+        self.assertIn("crates/yulius/src/serve.rs:2", errors[0] + errors[1])
+        # A comment that names it is no install.
+        self.assertEqual(tls_provider_errors({"crates/a.rs": "// never call install_default() here\n"}), [])
+
+    def test_product_sources_take_providers_from_yulius_tls(self):
+        choice = "let p = Arc::new(rustls::crypto::ring::default_provider());\n"
+        errors = tls_provider_errors({"crates/yulius-egress/src/ca.rs": choice,
+                                      "crates/yulius/src/x.rs": "aws_lc_rs::default_provider()\n"})
+        self.assertEqual(len(errors), 2)
+        self.assertIn("server_crypto_provider", errors[0])
+        # Test servers and clients stand in for peers: they choose their own groups.
+        self.assertEqual(tls_provider_errors({"crates/yulius-egress/tests/proxy.rs": choice}), [])
+        self.assertEqual(tls_provider_errors({"crates/yulius-tls/src/lib.rs": choice}), [])
+        self.assertEqual(tls_provider_errors({"crates/yulius-egress/src/ca.rs":
+                                              "yulius_tls::server_crypto_provider()\n"}), [])
 
     def test_unknown_layer_and_unclassified_path_fail_closed(self):
         self.assertTrue(dependency_errors([package("app", "other")]))

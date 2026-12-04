@@ -319,7 +319,7 @@ async fn http_tools(
     headers: &[(String, String)],
     pinned: Option<(&str, &[std::net::SocketAddr])>,
 ) -> Result<Vec<String>, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let mut map = reqwest::header::HeaderMap::new();
     for (name, value) in headers {
         let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())

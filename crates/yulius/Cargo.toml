@@ -51,8 +51,8 @@ yulius-import = { workspace = true }
 console = { workspace = true }
 yulius-browser = { workspace = true }
 yulius-egress = { workspace = true }
-rustls = { workspace = true }
 reqwest = { workspace = true }
+yulius-tls = { workspace = true }
 sysinfo = { workspace = true }
 base64 = { workspace = true }
 nix = { workspace = true }

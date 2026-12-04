@@ -200,7 +200,7 @@ impl Options {
 }
 
 async fn setup(options: Options) -> Result<Setup, Box<dyn std::error::Error>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let policy = Arc::new(Policy {
         asked: AtomicUsize::new(0),
         intercepts: options.intercepts,
