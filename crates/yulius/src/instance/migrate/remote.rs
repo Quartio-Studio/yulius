@@ -6,6 +6,7 @@
 use std::io::{self, BufRead as _, Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use super::target::{REPLY, Reply, Request};
@@ -112,6 +113,98 @@ pub fn parse_reply(output: &str) -> Option<Reply> {
         .and_then(|json| serde_json::from_str(json).ok())
 }
 
+/// The hybrid post-quantum key exchanges a move's `ssh` offers first, most preferred first
+/// (SPEC-692): ML-KEM-768 with X25519 (OpenSSH 9.9), then Streamlined NTRU Prime with X25519
+/// under its standard name (9.9) and its first name (8.5).
+pub const PQ_KEX: [&str; 3] = [
+    "mlkem768x25519-sha256",
+    "sntrup761x25519-sha512",
+    "sntrup761x25519-sha512@openssh.com",
+];
+/// How long the local `ssh -Q kex` and `ssh -G` may take.
+const KEX_QUERY_WAIT: Duration = Duration::from_secs(10);
+
+/// The `KexAlgorithms` a move passes (SPEC-692 PQI-001/002): of [`PQ_KEX`], those the local
+/// `ssh` lists in `known` (`ssh -Q kex`), then every algorithm of `effective` (`ssh -G`'s
+/// `kexalgorithms` line) in its order, none removed. `None` when there is nothing to change:
+/// no hybrid known, already first in that order, or nothing usable read. Never a name the
+/// local `ssh` does not know, which would make it refuse to run.
+#[must_use]
+pub fn kex_preference(known: &str, effective: &str) -> Option<String> {
+    let known: Vec<&str> = known.lines().map(str::trim).collect();
+    let first: Vec<&str> = PQ_KEX
+        .into_iter()
+        .filter(|name| known.contains(name))
+        .collect();
+    let current: Vec<&str> = effective
+        .lines()
+        .find_map(|line| line.strip_prefix("kexalgorithms "))?
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    if first.is_empty() || current.is_empty() || current.starts_with(&first) {
+        return None;
+    }
+    let rest = current.into_iter().filter(|name| !first.contains(name));
+    Some(
+        first
+            .iter()
+            .copied()
+            .chain(rest)
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+/// The algorithms of `ssh -G`'s `kexalgorithms` line in `output`.
+fn kex_line(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix("kexalgorithms "))
+        .map(str::trim)
+}
+
+/// Standard output of `program` (the local `ssh`) with `args` within `wait`; `None` when it
+/// failed or took longer, then killed and reaped.
+fn ssh_says(program: &Path, args: &[String], wait: Duration) -> Option<String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    // Read beside the wait: a pipe that fills up would hold `ssh` until the deadline.
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        stdout
+            .by_ref()
+            .take(256 * 1024)
+            .read_to_string(&mut out)
+            .map(|_| out)
+    });
+    let deadline = Instant::now() + wait;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let out = reader.join().ok()?.ok()?;
+    status
+        .filter(std::process::ExitStatus::success)
+        .map(|_| out)
+}
+
 /// `ssh` to one destination with a one-time key kept in `dir`.
 #[derive(Debug, Clone)]
 pub struct Ssh {
@@ -122,6 +215,10 @@ pub struct Ssh {
     comment: String,
     /// Nothing of root's own signs in: see [`Ssh::without_sign_in`].
     key_only: bool,
+    /// The `KexAlgorithms` its calls pass ([`kex_preference`]), read once.
+    kex: OnceLock<Option<String>>,
+    /// The `ssh` asked for it, and how long each question may take.
+    query: (PathBuf, Duration),
 }
 
 impl Ssh {
@@ -134,7 +231,71 @@ impl Ssh {
             dir: dir.to_path_buf(),
             comment: comment.to_owned(),
             key_only: false,
+            kex: OnceLock::new(),
+            query: (PathBuf::from("ssh"), KEX_QUERY_WAIT),
         }
+    }
+
+    /// The same connection asking `program` instead of the local `ssh` for its `KexAlgorithms`,
+    /// each question within `wait`.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn querying(mut self, program: &Path, wait: Duration) -> Self {
+        self.query = (program.to_path_buf(), wait);
+        self
+    }
+
+    /// The same connection passing `kex` as its `KexAlgorithms` (none: no such option) instead
+    /// of what the local `ssh` says.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_kex(mut self, kex: Option<String>) -> Self {
+        self.kex = OnceLock::from(kex);
+        self
+    }
+
+    /// The `KexAlgorithms` to pass (SPEC-692 PQI-001/002): [`kex_preference`] of what the
+    /// local `ssh` knows and would offer this destination, read with the same configuration
+    /// choice as the calls. None when root's or the system's ssh configuration sets the kex
+    /// for the host (kept as it is), or when the local `ssh` does not take the list itself.
+    fn kex(&self) -> Option<&str> {
+        self.kex
+            .get_or_init(|| {
+                let (program, wait) = &self.query;
+                let say = |args: Vec<String>| ssh_says(program, &args, *wait);
+                let target = [
+                    "-G".to_owned(),
+                    "-p".to_owned(),
+                    self.port.to_string(),
+                    "--".to_owned(),
+                    self.destination.clone(),
+                ];
+                let config: &[&str] = if self.key_only { &["-F", "none"] } else { &[] };
+                let with = |extra: &[String]| -> Vec<String> {
+                    config
+                        .iter()
+                        .map(|a| (*a).to_owned())
+                        .chain(extra.iter().cloned())
+                        .chain(target.iter().cloned())
+                        .collect()
+                };
+                let known = say(vec!["-Q".into(), "kex".into()])?;
+                let effective = say(with(&[]))?;
+                if !self.key_only {
+                    let defaults = ["-F", "none"]
+                        .map(str::to_owned)
+                        .into_iter()
+                        .chain(target.iter().cloned())
+                        .collect();
+                    if kex_line(&say(defaults)?) != kex_line(&effective) {
+                        return None;
+                    }
+                }
+                let list = kex_preference(&known, &effective)?;
+                let checked = say(with(&["-o".into(), format!("KexAlgorithms={list}")]))?;
+                (kex_line(&checked) == Some(list.as_str())).then_some(list)
+            })
+            .as_deref()
     }
 
     /// A connection that only the one-time key opens (SPEC-470): no call is the operator's
@@ -143,6 +304,8 @@ impl Ssh {
     #[must_use]
     pub fn without_sign_in(mut self) -> Self {
         self.key_only = true;
+        // A list read with root's configuration is not this connection's.
+        self.kex = OnceLock::new();
         self
     }
 
@@ -179,6 +342,12 @@ impl Ssh {
             "-o".into(),
             "ControlPath=none".into(),
         ]);
+        // Hybrid post-quantum key exchange first where this `ssh` has it (SPEC-692); the new
+        // host picks the first one it knows, a classical one if it has none of them.
+        if let Some(kex) = self.kex() {
+            args.push("-o".into());
+            args.push(format!("KexAlgorithms={kex}"));
+        }
         if key || self.key_only {
             for option in ["IdentitiesOnly=yes", "BatchMode=yes", "ConnectTimeout=20"] {
                 args.push("-o".into());
