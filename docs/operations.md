@@ -520,13 +520,13 @@ also offers. A move (`yulius instance migrate`) puts `mlkem768x25519-sha256`,
 `sntrup761x25519-sha512` and `sntrup761x25519-sha512@openssh.com` first, those of them the local
 `ssh -Q kex` lists, ahead of everything its `ssh` offers anyway, and only when the local `ssh`
 takes the list. An older OpenSSH gets nothing it does not know, and a `KexAlgorithms` that root's
-or the system's ssh configuration sets for the host is kept as it is. OpenSSH clients prefer
-sntrup761 by default from 9.0 (Ubuntu 22.04's 8.9 offers it after the ECDH curves) and ML-KEM from
+or the system's ssh configuration sets for the host is kept as it is. OpenSSH clients offer
+sntrup761 by default from 8.9 (after the ECDH curves), prefer it from 9.0 and prefer ML-KEM from
 10.0. An 8.5–8.9 client can add `KexAlgorithms ^sntrup761x25519-sha512@openssh.com` to
 `~/.ssh/config`, also for an [instance copy](#copy-or-move-the-whole-instance) over your own `ssh`. Check with `ssh -v root@host true 2>&1 | grep 'kex: algorithm'`.
 
 The host's `sshd_config` is yours, and Yulius never writes it. sshd knows sntrup761 from OpenSSH
-8.5 and offers it by default from 9.0 (Ubuntu 22.04's 8.9 too), ML-KEM from 9.9. OpenSSH 8.2
+8.5 and offers it by default from 8.9, ML-KEM from 9.9. OpenSSH 8.2
 (Ubuntu 20.04) has neither, and only an OS upgrade adds them. A hardening line may have removed
 them. **Keep a root session open** while you change it, until a new session has signed in after
 the change:
@@ -549,7 +549,7 @@ sudo sshd -T | grep '^kexalgorithms'   # the hybrids first, and curve25519-sha25
 
 The drop-in keeps every algorithm sshd offered and adds the hybrids in front; it is written only
 when sshd told its list and the local OpenSSH knows a hybrid, and removed again when `sshd -t`
-refuses it. sshd takes the first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config`
+refuses it or the reload fails (a unit not named `ssh`: reload yours by hand). sshd takes the first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config`
 include `sshd_config.d/*.conf` near its top. Without that `Include`, put the line at the top of
 `sshd_config` instead. From a second terminal, `ssh -v root@host true` must sign in. **Roll back**
 with

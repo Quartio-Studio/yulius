@@ -108,7 +108,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 
 | Use | Where | Algorithms | Controlled by |
 | --- | --- | --- | --- |
-| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs:156-180` (options), `:304-311` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the hybrids the old host's `ssh -Q kex` knows first, then everything its `ssh` offers anyway; a `KexAlgorithms` root's or the system's ssh configuration sets for the host is kept as it is (SPEC-692) | Yulius (key, options); host OpenSSH (kex) |
+| Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs`: `Ssh::args` and `Ssh::kex` (options), `Ssh::key` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the hybrids the old host's `ssh -Q kex` knows first, then everything its `ssh` offers anyway; a `KexAlgorithms` root's or the system's ssh configuration sets for the host is kept as it is (SPEC-692) | Yulius (key, options); host OpenSSH (kex) |
 | Staging CD (`scripts/cd`) | `scripts/cd/lib.sh:95`, `scripts/cd/known_hosts` | pinned **Ed25519** host key; client key `STAGING_VM_SSH_KEY` (an agent secret; type not recorded); kex: OpenSSH defaults | Yulius; host OpenSSH |
 | Instance copy (`yulius instance export --move \| ssh root@new-vm yulius instance import`) | [operations, Copy or move the whole instance](operations.md#copy-or-move-the-whole-instance) | the operator's `ssh` and the new host's `sshd`; carries `master.key` | host operator; the guidance is ours |
 | Host setup and operators' own SSH to a host | outside Yulius (`yulius host setup` runs on the host itself) | the host's `sshd` | host operator |
@@ -128,7 +128,8 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 - **Signatures** (host keys, client keys): Ed25519, quantum-vulnerable, authentication only.
   **Not possible yet** to replace: OpenSSH has no post-quantum signature algorithm.
 - **Replacement**: put the hybrid algorithms first on the client, with the classical ones kept
-  after them, and report when a move negotiates a classical one (inbound TLS and SSH task). The
+  after them. A move does so since SPEC-692; reporting when a move negotiates a classical one is
+  still open ([gap 7](#gaps)). The
   list must be built from `ssh -Q kex` of the local binary: an unknown name is fatal (`Bad SSH2
   KexAlgorithms`, exit 255, with the `^` prefix too, and `sshd -t` fails alike). So a fixed
   `mlkem768x25519-sha256,…` list stops `ssh` and `sshd` on OpenSSH below 9.9 (Ubuntu 24.04,
@@ -142,7 +143,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 | Egress CA | `crates/yulius-egress/src/ca.rs:77` (`KeyPair::generate`, rcgen 0.14.10's default) | **ECDSA P-256** with SHA-256, self-signed | 10 years | one per instance, sealed in the vault; trusted only by agent runs (their CA bundle) |
 | Egress leaves | `ca.rs:153` | ECDSA P-256 | 8 days (`ca.rs:159-162`), reused 5 | one per bound host |
 | Egress interception TLS server | `ca.rs:169-178` (`ring` provider, TLS 1.2 and 1.3) | X25519, P-256, P-384 | — | the agent-to-proxy hop never leaves the host |
-| Migration client key | `migrate/remote.rs:304` | Ed25519 | one move | removed from `authorized_keys` after the move; authentication only, so it stays Ed25519 (no PQC SSH signature exists; ADR-0485 item 12) |
+| Migration client key | `migrate/remote.rs` (`Ssh::key`) | Ed25519 | one move | removed from `authorized_keys` after the move; authentication only, so it stays Ed25519 (no PQC SSH signature exists; ADR-0485 item 12) |
 
 - The egress CA authenticates only; a quantum attacker would also need a position on the host's
   loopback path between an agent and the proxy. **HNDL**: low (local hop). The upstream side is the
@@ -299,8 +300,8 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
    the instance copy included (SPEC-692).
 7. **A check that says what is hybrid.** The proxy half is done: `yulius doctor --public-url`
    reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). Still open: whether the
-   host's `sshd` offers a hybrid kex (its KEXINIT on port 22 names them in clear). Read-only.
-   Risk: none.
+   host's `sshd` offers a hybrid kex (its KEXINIT on port 22 names them in clear), and a move
+   saying when its connection agreed on a classical kex. Read-only. Risk: none.
 8. **Staging CD SSH** (`scripts/cd/lib.sh:95`) relies on OpenSSH defaults. Name a hybrid-first
    `KexAlgorithms` with the classical ones kept, and record `STAGING_VM_SSH_KEY`'s type. Risk: low
    (staging only).

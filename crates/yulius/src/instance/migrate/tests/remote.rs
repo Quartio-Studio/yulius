@@ -39,7 +39,8 @@ fn every_remote_command_is_a_constant_and_values_stay_out_of_it() {
         2222,
         Path::new("/var/lib/yulius-migrate"),
         "yulius-migrate-ab12",
-    );
+    )
+    .with_kex(None);
     let args = ssh.args(true, STEP);
     // The destination and the command come last, after the end of options.
     let n = args.len();
@@ -90,8 +91,9 @@ fn every_remote_command_is_a_constant_and_values_stay_out_of_it() {
 #[test]
 fn a_connection_without_a_sign_in_offers_the_one_time_key_alone() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let mut ssh =
-        Ssh::new("root@new-host", 22, dir.path(), "yulius-migrate-ab12").without_sign_in();
+    let mut ssh = Ssh::new("root@new-host", 22, dir.path(), "yulius-migrate-ab12")
+        .without_sign_in()
+        .with_kex(None);
     for args in [ssh.args(true, STEP), ssh.args(false, ADD_KEY)] {
         assert_eq!(args[..2], ["-F", "none"], "{args:?}");
         for option in [
@@ -123,7 +125,7 @@ fn a_connection_without_a_sign_in_offers_the_one_time_key_alone() -> TestResult 
         "{refused:?}"
     );
     // The usual connection reads root's configuration and may ask.
-    let usual = Ssh::new("root@new-host", 22, dir.path(), "yulius-migrate-ab12");
+    let usual = Ssh::new("root@new-host", 22, dir.path(), "yulius-migrate-ab12").with_kex(None);
     assert!(!usual.args(true, STEP).iter().any(|a| a == "-F"));
     assert!(
         !usual

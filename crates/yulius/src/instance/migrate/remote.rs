@@ -247,8 +247,9 @@ impl Ssh {
 
     /// The same connection passing `kex` as its `KexAlgorithms` (none: no such option) instead
     /// of what the local `ssh` says.
+    #[cfg(test)]
     #[must_use]
-    pub fn with_kex(mut self, kex: Option<String>) -> Self {
+    pub(crate) fn with_kex(mut self, kex: Option<String>) -> Self {
         self.kex = OnceLock::from(kex);
         self
     }

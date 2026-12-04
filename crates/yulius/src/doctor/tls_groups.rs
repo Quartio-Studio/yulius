@@ -5,7 +5,7 @@
 //! key is made, no handshake completes and nothing but the host name is sent. A server that
 //! answers with a full ServerHello for the group (ignoring the empty list) takes it too.
 
-use std::io::{Read as _, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
 use std::time::{Duration, Instant};
 
@@ -177,7 +177,10 @@ fn read_before(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> Res
         match stream.read(&mut buf[filled..]) {
             Ok(0) => return Err("the connection ended".into()),
             Ok(n) => filled += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Err("no answer in time".into());
+            }
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -563,7 +566,7 @@ mod tests {
         );
         let line = line.map(|c| (c.level, c.detail));
         assert!(
-            matches!(&line, Some((Level::Warn, d)) if d.contains("could not ask")),
+            matches!(&line, Some((Level::Warn, d)) if d.contains("could not ask") && d.contains("no answer in time")),
             "{line:?}"
         );
         assert!(

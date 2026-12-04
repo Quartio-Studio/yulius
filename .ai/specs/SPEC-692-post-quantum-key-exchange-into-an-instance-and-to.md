@@ -1,6 +1,6 @@
 ---
 yulius-task: 4c0dffd9-de5d-437f-b2b4-be841dfb7ef0
-status: in-progress
+status: done
 ---
 
 # SPEC-692 Post-quantum key exchange into an instance and to its host
@@ -104,7 +104,7 @@ Facts, read from the code and measured on 2026-12-04:
 - [x] Real TLS servers prove the doctor's probe (openssl, Caddy, nginx)
 - [x] Operations docs: Post-quantum TLS and SSH, checks and rollback
 - [x] Old OpenSSH and older Caddy continuity runs recorded in Evidence
-- [ ] Independent review of the exact head, findings answered
+- [x] Independent review of the exact head, findings answered
 
 ## Acceptance criteria
 
@@ -172,7 +172,7 @@ Facts, read from the code and measured on 2026-12-04:
 Run on 2026-12-04 in this sandbox (Ubuntu 26.04, OpenSSH 10.2p1, OpenSSL 3.5.5) and Docker.
 
 - `scripts/cargo nextest run -p yulius --lib -E 'test(/migrate::tests::remote::/) | test(/doctor::/)'`:
-  29 passed. Among them `a_real_openssh_agrees_on_the_hybrid_with_a_pq_host_and_on_classical_without`
+  29 passed at the first review, 34 after round 1. Among them `a_real_openssh_agrees_on_the_hybrid_with_a_pq_host_and_on_classical_without`
   (a throwaway sshd as `nobody`: `mlkem768x25519-sha256` with its defaults,
   `curve25519-sha256` with `KexAlgorithms curve25519-sha256,ecdh-sha2-nistp256`, both with the
   local `ssh`'s own list and with the list made from a classical-only configuration) and
@@ -195,6 +195,14 @@ Run on 2026-12-04 in this sandbox (Ubuntu 26.04, OpenSSH 10.2p1, OpenSSL 3.5.5) 
     20.04, 22.04, 24.04 and Debian 12: written only when `sshd -T` answered and a hybrid is
     known (with `/run/sshd` removed, so `sshd -T` fails: no drop-in); no algorithm lost; the
     rollback gives back the list from before.
+- **Review round 2** approved 5ccf0b5fc (3 minors, 5 nits, all own code). Fixed after it, in
+  documents and tests (no product lines but a `#[cfg(test)]` on `with_kex` and the timeout
+  wording): the inventory names functions instead of line numbers and lists the move's
+  classical-kex report as open (gap 7); the older migration tests no longer ask the machine's
+  real `ssh`; a silent peer reads "no answer in time"; the docs say "offers sntrup761 by default
+  from 8.9" and that a failed reload removes the drop-in too. Left: name resolution outside the
+  doctor's 5 s deadline and one address able to use the whole deadline (warn-only; the line still
+  says why).
 - `scripts/dev quick` and `scripts/dev docs`: exit 0. `scripts/cargo clippy -p yulius --lib --tests`:
   no warnings.
 - **SSH continuity matrix** (real clients in Docker with `--network host`, each with exactly the
