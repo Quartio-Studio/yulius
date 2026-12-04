@@ -4055,6 +4055,38 @@ async fn a_run_names_the_egress_ca_its_bundle_trusts_newest() -> TestResult {
     Ok(())
 }
 
+/// SPEC-693 PQK-002 (review round 2): the server's own wiring hands its runs the bundle and the id
+/// of the sealed current (P-384) CA: a run's proxy user names that CA and its bundle trusts it.
+#[tokio::test]
+async fn the_wired_proxy_has_runs_name_the_sealed_current_ca() -> TestResult {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let f = fixture().await?;
+    yulius::wiring::egress::egress_proxy(&f.h.app, yulius_egress::EgressConfig::default()).await?;
+    let never = || -> Result<String, String> { Err("made again".into()) };
+    let material = f.h.app.egress_current_ca_material(never).await?;
+    let current = yulius_egress::CertificateAuthority::from_material(&material)?;
+    let alone = yulius_egress::CertificateAuthority::from_material(&material)?;
+    if yulius_egress::run_ca_bundle(&alone.into()).is_none() {
+        eprintln!("SKIPPED the_wired_proxy_has_runs_name_the_sealed_current_ca: no host CA roots");
+        f.h.app.end_all_shells().await;
+        return Ok(());
+    }
+    let served = serve(f.h.router.clone()).await?;
+    let id = cockpit_id(&f, &f.alice).await?;
+    let mut socket = attach(served.addr, &id, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    let proxy = printed(&screen, "proxy")?;
+    assert!(
+        proxy.starts_with(&format!("http://yulius.ca-{}:", current.id())),
+        "names the sealed current CA: {proxy}"
+    );
+    let ca = PathBuf::from(printed(&screen, "ca")?);
+    assert!(std::fs::read_to_string(&ca)?.contains(current.cert_pem()));
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// A Superagent started while the egress proxy was not wired
 /// is restarted once it is, so it gets the proxy.
 #[tokio::test]
