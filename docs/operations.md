@@ -1425,10 +1425,14 @@ of the data directory moved to another disk instead of linking it.
 
 ### Secrets vault (agent secrets, ADR-20)
 
-Nothing to configure. On first start the server creates the egress CA (its key sealed in the
-database) and serves the agents' egress proxy on the internal listener (`YULIUS_INTERNAL_BIND`):
-agent runs get `HTTPS_PROXY` pointing there. Claude Code's own API traffic (`*.anthropic.com`,
-`claude.ai`) and loopback bypass it. Runs trust the CA through `<run>/egress-ca.pem`, built from the
+Nothing to configure. On first start the server creates the egress CAs (their keys sealed in the
+database: `egress-ca`, ECDSA P-256, and since SPEC-693 `egress-ca-p384`, ECDSA P-384, ADR-0487) and
+serves the agents' egress proxy on the internal listener (`YULIUS_INTERNAL_BIND`): agent runs get
+`HTTPS_PROXY` pointing there, with a user that names the P-384 CA (`yulius.ca-<id>`). Their bundle
+trusts both CAs, so a run keeps its egress after an update and after a rollback; a run started
+before the update is served by the P-256 CA. Never delete either CA's row: a running session trusts
+the CAs of its start. Claude Code's own API traffic (`*.anthropic.com`,
+`claude.ai`) and loopback bypass it. Runs trust the CAs through `<run>/egress-ca.pem`, built from the
 host's CA roots (`/etc/ssl/certs/ca-certificates.crt` on Ubuntu, from the `ca-certificates`
 package); if the server logs that the roots were not found, install `ca-certificates`. Every Bash
 command of an agent runs through `<run>/scrub-exec` (`yulius --scrub-exec`), every tool result

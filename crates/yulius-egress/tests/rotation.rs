@@ -352,3 +352,34 @@ async fn a_run_from_after_the_update_survives_a_rollback_and_a_new_update() -> T
     assert!(holds(&leaf, P384), "the current CA again");
     Ok(())
 }
+
+/// A manual probe of real clients (SPEC-693 Evidence), not run by the gate: serves a proxy of a
+/// release before SPEC-693 and one of this release, writes their addresses, the two runs'
+/// bundles and proxy users to `$YULIUS_ROTATION_PROBE_DIR`, and serves until a `done` file
+/// appears there (at most 10 minutes). The bound host is `api.rotation.example`, token
+/// `run-token`.
+#[tokio::test]
+#[ignore = "manual probe of real clients"]
+async fn serve_for_real_clients() -> TestResult {
+    let Some(dir) = std::env::var_os("YULIUS_ROTATION_PROBE_DIR").map(std::path::PathBuf::from)
+    else {
+        return Err("set YULIUS_ROTATION_PROBE_DIR".into());
+    };
+    let instance = Instance::new().await?;
+    let before = instance.serve(instance.before()?).await?;
+    let after = instance.serve(instance.after()?).await?;
+    for (name, run) in [
+        ("old", Run::before(&instance)?),
+        ("new", Run::after(&instance)?),
+    ] {
+        std::fs::write(dir.join(format!("{name}-bundle.pem")), run.trusts.concat())?;
+        std::fs::write(dir.join(format!("{name}-user")), &run.user)?;
+    }
+    std::fs::write(dir.join("before-proxy"), before.to_string())?;
+    std::fs::write(dir.join("after-proxy"), after.to_string())?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+    while !dir.join("done").exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    Ok(())
+}
