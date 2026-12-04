@@ -186,7 +186,7 @@ async fn yulius_tls_hybrid_off_reaches_the_installed_default() -> Result<(), Box
     }
     // This process's provider may be installed already; the switch is read at install, so the
     // check runs in a fresh process of this test binary with the variable set.
-    let status = std::process::Command::new(std::env::current_exe()?)
+    let child = std::process::Command::new(std::env::current_exe()?)
         .args([
             "--exact",
             "yulius_tls_hybrid_off_reaches_the_installed_default",
@@ -194,7 +194,14 @@ async fn yulius_tls_hybrid_off_reaches_the_installed_default() -> Result<(), Box
         ])
         .env(CHILD, "1")
         .env(yulius_tls::HYBRID_ENV, "off")
-        .status()?;
-    assert!(status.success(), "the child run failed: {status}");
+        .output()?;
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    // An `--exact` name that matches nothing (a renamed test) also exits 0: require the one run.
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "the child run failed: {}\n{stdout}\n{}",
+        child.status,
+        String::from_utf8_lossy(&child.stderr)
+    );
     Ok(())
 }

@@ -34,7 +34,7 @@ handshakes probed in a Yulius sandbox on Ubuntu 26.04.1 (see [Re-checking](#re-c
 | Yulius's own TLS clients (rustls) | `yulius-tls`: X25519MLKEM768 first, then X25519, P-384, P-256 | **Yes**, where the server accepts it (GitHub does not yet) | **High**: agent secrets, tokens, subscription credentials | Yulius (`yulius-tls`, ADR-0486) |
 | Inbound TLS (Caddy or nginx in front) | the proxy's TLS stack | Caddy ≥ 2.10 and nginx on OpenSSL ≥ 3.5: yes, by default | High: sessions, terminals, secret reveals | host operator; guidance is ours (inbound TLS task) |
 | SSH: instance migration and copy, staging CD | host OpenSSH; one-time Ed25519 key | Yes when the connecting client runs OpenSSH ≥ 9.0 (its first choice decides) | **Very high**: the migration carries `master.key` | Yulius (inbound TLS and SSH task); host's OpenSSH |
-| Egress CA and its leaves | ECDSA P-256, `ring` server config | No (local hop only) | Low (traffic stays on the host) | Yulius (keys task) |
+| Egress CA and its leaves | ECDSA P-384 beside the kept P-256 (ADR-0487); ring's server config | No (local hop only) | Low (traffic stays on the host) | Yulius (keys task) |
 | GitHub App JWT | RS256 (RSA-2048 key GitHub makes) | Not possible: GitHub dictates | None (signature) | GitHub |
 | GitHub HTTPS (API, Git, OAuth) | GitHub's servers | **No**: GitHub's HTTPS offers no hybrid group | High: source code, tokens | GitHub |
 | GitHub over SSH | GitHub's servers | Yes: `mlkem768x25519-sha256` negotiated | — | not used by Yulius today |
@@ -71,7 +71,7 @@ provider choice in product code. Every client below installs it before it builds
 | `crates/yulius/src/wiring/http.rs:6` (`client_builder`) | Telegram, Jev, Vidoc, npm registry, Google storage, usage APIs, releases | bot token, API keys, subscription OAuth tokens (`wiring/usage.rs:41-42`: api.anthropic.com, chatgpt.com) |
 | `crates/yulius-github/src/http.rs:103` | api.github.com, github.com | App JWT, installation and user tokens, repository content |
 | `crates/yulius/src/serve.rs:666`, `crates/yulius/src/cli.rs:18` | process-wide default | whatever the process sends |
-| `crates/yulius-egress/src/proxy.rs:645` (upstream client) | hosts bound to agent secrets | **agent secrets** (long-lived API keys) and the requests that carry them |
+| `crates/yulius-egress/src/proxy.rs:648` (upstream client) | hosts bound to agent secrets | **agent secrets** (long-lived API keys) and the requests that carry them |
 | `crates/yulius-app/src/mcp_config/probe.rs:322` | remote MCP servers people configure | their bearer tokens |
 | `crates/yulius-import/src/http.rs:177`, `remote.rs:122` | a person's laptop to their instance (`yulius onboard`, `import`, `login`) | operate tokens, imported secrets, session archives |
 | `crates/yulius/src/leftovers_cli.rs:220` | the server's loopback listener | local only |
