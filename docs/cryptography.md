@@ -82,7 +82,8 @@ egress interception server builds its own ([below](#keys-and-signatures-yulius-m
 ### Inbound TLS (the server) and the reverse proxy guidance
 
 The server speaks plain HTTP on loopback (`YULIUS_BIND`, internal listener `YULIUS_INTERNAL_BIND`);
-TLS ends in the reverse proxy the operator installs ([operations §4](operations.md#4-reverse-proxy-tls-websockets)).
+TLS ends in the reverse proxy the operator installs
+([operations §4](operations.md#4-reverse-proxy-tls-websockets)).
 Yulius neither installs nor configures the proxy's TLS; `yulius instance migrate` carries the
 Caddyfile ([ADR-0431](decisions/0431-the-move-restarts-caddy-and-asks-its-own-port-443.md)), and
 live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
@@ -111,14 +112,14 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 | Host setup and operators' own SSH to a host | outside Yulius (`yulius host setup` runs on the host itself) | the host's `sshd` | host operator |
 | Agents' SSH (CD runs, sandboxes) | a run's own `ssh` | the sandbox's OpenSSH (from the host's `/usr`) | project, host |
 
-- **Key exchange**: OpenSSH 8.5 to 8.9 support `sntrup761x25519-sha512@openssh.com` but prefer
-  `curve25519-sha256`; 9.0 to 9.8 prefer the sntrup hybrid (only under its `@openssh.com` name);
-  9.9 adds the unsuffixed `sntrup761x25519-sha512` and `mlkem768x25519-sha256`; 10.0 prefers
-  ML-KEM. Ubuntu 22.04 ships 8.9, Debian 12 ships 9.2, Ubuntu 24.04 ships 9.6, Ubuntu 26.04 ships
-  10.2 (probed). SSH takes the **client's** first algorithm that the server also has. A migration
-  from a 24.04 or 26.04 host to a 22.04 host is hybrid (sntrup) today. Only a client on 22.04
-  negotiates the classical `curve25519-sha256`, and a client-side pin fixes that without a host
-  upgrade.
+- **Key exchange**: OpenSSH 8.5 to 8.8 know `sntrup761x25519-sha512@openssh.com` without offering it
+  by default; 8.9 offers it after `curve25519-sha256`; 9.0 to 9.8 prefer the sntrup hybrid (only
+  under its `@openssh.com` name); 9.9 adds the unsuffixed `sntrup761x25519-sha512` and
+  `mlkem768x25519-sha256`; 10.0 prefers ML-KEM. Ubuntu 22.04 ships 8.9, Debian 12 ships 9.2, Ubuntu
+  24.04 ships 9.6, Ubuntu 26.04 ships 10.2 (probed). SSH takes the **client's** first algorithm that
+  the server also has. A migration from a 24.04 or 26.04 host to a 22.04 host is hybrid (sntrup)
+  today. Only a client on 22.04 negotiates the classical `curve25519-sha256`, and a client-side pin
+  fixes that without a host upgrade.
 - **HNDL**: very high for the migration: the copy carries the whole data directory, `master.key`
   included, which opens the vault forever. Low for the staging CD (a build of public code and the
   staging store).
@@ -200,8 +201,8 @@ builds it from source ([operations §8](operations.md#8-upgrades),
 | Third-party apt sources a move carries (`crates/yulius/src/instance/migrate/profile.rs:164-168`, `migrate.rs:1413`) | OpenPGP, their vendors' key files, copied as they are | the vendors' keys |
 
 - No step verifies a signature by Yulius's own key, so nothing here has a key to migrate. The
-  authenticity of an update rests on TLS to GitHub plus the pins in the repository. Today that TLS is
-  classical (GitHub), and its WebPKI certificate is ECDSA P-256. A quantum attacker who can forge
+  authenticity of an update rests on TLS to GitHub plus the pins in the repository. Today that TLS
+  is classical (GitHub), and its WebPKI certificate is ECDSA P-256. A quantum attacker who can forge
   that certificate live and sit on the path could serve a different `main` to an instance. The
   remedy is a hybrid signature over released commits, checked with a key pinned in the running
   binary ([gap 1](#gaps)).
@@ -212,9 +213,9 @@ builds it from source ([operations §8](operations.md#8-upgrades),
 - **Yulius's Git and agents' Git** use HTTPS with installation tokens through the `yulius
   git-credential` helper (`crates/yulius-git/src/credential.rs`). The TLS is the host's Git:
   `git-remote-https` links libcurl-GnuTLS (GnuTLS 3.8.12 on Ubuntu 26.04, built without a hybrid
-  group). It offered no hybrid group in the probe (key shares P-256 and X25519). GitHub's `github.com`, `api.github.com`
-  and `codeload.github.com` refused a hybrid-only handshake (2026-12-04);
-  `objects.githubusercontent.com` accepted it.
+  group). It offered no hybrid group in the probe (key shares P-256 and X25519). GitHub's
+  `github.com`, `api.github.com` and `codeload.github.com` refused a hybrid-only handshake
+  (2026-12-04); `objects.githubusercontent.com` accepted it.
 - **GitHub's SSH** (`git@github.com`) negotiated `mlkem768x25519-sha256` with an Ed25519 host key.
   Installation tokens do not work over SSH, so Yulius cannot use it for App-authorized Git.
 - **GitHub OAuth sign-in** runs in the person's browser against github.com (classical, GitHub's).

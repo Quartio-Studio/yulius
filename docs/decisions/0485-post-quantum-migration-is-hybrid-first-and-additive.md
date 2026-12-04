@@ -27,8 +27,8 @@ people and agents must keep reaching: a lock-out is worse than a delay.
 1. **Hybrid first.** Every place that can combine a classical scheme with a NIST PQC scheme does.
    The connection or signature then holds while either half holds: TLS `X25519MLKEM768`, SSH
    `mlkem768x25519-sha256` (`sntrup761x25519-sha512@openssh.com` where ML-KEM is missing; an
-   algorithm list is built from what the local binary knows, since an unknown name stops `ssh`), signatures
-   classical plus ML-DSA. No place switches to a PQC scheme alone.
+   algorithm list is built from what the local binary knows, since an unknown name stops `ssh`),
+   signatures classical plus ML-DSA. No place switches to a PQC scheme alone.
 2. **The highest level each place supports.** Where only a classical scheme is possible, prefer
    P-384 to P-256.
 3. **Additive only.** PQC is added beside the classical scheme. No classical algorithm, curve, key
@@ -55,17 +55,17 @@ people and agents must keep reaching: a lock-out is worse than a delay.
 9. **Crypto-agility.** One place per kind of cryptography, so a scheme can be swapped in one
    change: one function chooses the TLS provider and its groups, one the SSH algorithm lists.
 10. **Symmetric cryptography is out of scope.** XChaCha20-Poly1305, AES-256, SHA-256, HMAC, HKDF
-   and Argon2id with 256-bit keys stay as they are.
+    and Argon2id with 256-bit keys stay as they are.
 11. **Order of work.** Highest harvest-now-decrypt-later exposure first, signatures last:
-   1. the inventory and this decision;
-   2. outbound TLS: rustls with a provider that offers `X25519MLKEM768` first, classical groups
-      kept (protects agent secrets, tokens and subscription credentials);
-   3. inbound TLS and SSH: the reverse proxy guidance, host setup, and the migration's SSH (which
-      carries `master.key`);
-   4. keys Yulius makes: a P-384 egress CA beside the P-256 one; the one-time SSH keys stay
-      Ed25519 (item 12), and that task checks them for anything else it finds;
-   5. the [gaps](../cryptography.md#gaps): the update path's authenticity, the check that reports
-      what is hybrid, and the rest.
+    1. the inventory and this decision;
+    2. outbound TLS: rustls with a provider that offers `X25519MLKEM768` first, classical groups
+       kept (protects agent secrets, tokens and subscription credentials);
+    3. inbound TLS and SSH: the reverse proxy guidance, host setup, and the migration's SSH (which
+       carries `master.key`);
+    4. keys Yulius makes: a P-384 egress CA beside the P-256 one; the one-time SSH keys stay
+       Ed25519 (item 12), and that task checks them for anything else it finds;
+    5. the [gaps](../cryptography.md#gaps): the update path's authenticity, the check that reports
+       what is hybrid, and the rest.
 12. **What stays classical because a third party dictates it**, re-checked each quarter:
     - the GitHub App JWT (RS256);
     - GitHub's HTTPS endpoints (API, Git, OAuth);
