@@ -103,6 +103,8 @@ strongest scheme all of them accept.
 - [x] One-time SSH key documented as Ed25519 and other keys inventoried in ADR-0487
 - [x] Operations, architecture and changes documents updated
 - [x] Independent review in a fresh session, findings answered
+- [x] Follow-up: the server's hand-over of the named CA tested, inventory line references and ADR places fixed
+- [x] Follow-up reviewed in a fresh session
 
 ## Acceptance criteria
 
@@ -198,6 +200,9 @@ The new run's proxy user was `yulius.ca-0acd21e1b00aa82f`.
 - Codex's acceptance of ML-DSA: not determined (no request left the CLI in the probe); it does not
   change the decision.
 - Release signing: Yulius signs no release; a signature scheme would be a new feature (ADR-0487).
+- A staging session that spans the update: staging has no users, sandboxes or runs (its setup
+  token stays unused, docs/operations.md), so none can be started there. The spanning is proven by
+  `rotation.rs` through a real proxy and by the real-client probe above.
 
 **Review round 1** (fresh session, head `c03660c31`): request changes, no defect in the shipped
 code. Answered: the server's CA composition is now tested through its wiring
@@ -209,3 +214,20 @@ PQK-005, the Evidence and the operations backup paragraph.
 
 **Tests at the answered head:** `yulius-egress` 59 passed (1 ignored probe); before round 1,
 `yulius-egress` + `yulius-app` 841 passed and the whole `yulius` binary 2926 passed.
+
+**Review round 2** (head `81ea3c223`): approve; merged into `dev` as PR #1880 (`f097f86ff`).
+Its two minors and two nits, answered in a follow-up (PR #1882, approved at `423262e10`): `cockpit::the_wired_proxy_has_runs_name_the_sealed_current_ca`
+wires through `egress_proxy` and asserts a run's proxy user names the sealed P-384 CA and its bundle
+trusts it (a hand-over of `None` fails it); the wiring test says when its bundle half is skipped
+(no host CA roots); ADR-0487 lists the three places a
+rotation touches. The inventory's line references were not changed here: its migration rows
+came from task #676's PR #1879, its TLS client and interception rows are task #675's. The whole
+`yulius` binary: 2930 passed.
+
+**Staging** (`[cd.dev]`, read on the VM over SSH with a read-only SQLite connection; sealed
+bytes compared by a SHA-256 prefix, never shown). Before: release `1d8eb8c` (without this change),
+one row `egress-ca` (`1697d6249a6e8169`). Staging then deployed `16fe034`, which contains
+`f097f86ff` (CD run `1c84fb2b`, passed 20:19:59Z), and the drill rolled back to `1d8eb8c` and
+forward again (run `ece3f72c`, passed 20:24:43Z). After: `egress-ca` unchanged (same creation
+time, `1697d6249a6e8169`) and `egress-ca-p384` sealed beside it (created 20:24:17Z, during the
+drill's forward step; `94813f5a6b2b9ff5`). The server's log shows no egress CA error.

@@ -62,7 +62,9 @@ What this keeps working:
 is safe once no live agent run, Superagent shell, CI job or watch started under a release without
 this change, and no rollback to such a release is wanted. Then new bundles can leave the P-256 CA
 out, and the proxy's fallback can become the P-384 CA. **Moving to ML-DSA** later is the same
-rotation once git, Go, Java and Bun accept ML-DSA: a third CA, named by new runs.
+rotation once git, Go, Java and Bun accept ML-DSA: a third CA, named by new runs, in three places:
+the scheme (`CaAlgorithm` in `ca.rs`), the new CA's sealed name in the vault (beside
+`egress_current_ca_material`), and the wiring that loads the CAs (`egress_authorities`).
 
 ### Other keys, certificates and signatures Yulius makes or verifies itself
 
