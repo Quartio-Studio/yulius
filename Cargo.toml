@@ -12,6 +12,7 @@ members = [
     "crates/yulius-browser",
     "crates/yulius-import",
     "crates/yulius-egress",
+    "crates/yulius-tls",
     "crates/yulius-server",
     "crates/yulius",
     "tools/xtask",
@@ -40,6 +41,7 @@ yulius-browser = { path = "crates/yulius-browser", version = "0.1.0" }
 yulius-import = { path = "crates/yulius-import", version = "0.1.0" }
 yulius-egress = { path = "crates/yulius-egress", version = "0.1.0" }
 yulius-server = { path = "crates/yulius-server", version = "0.1.0" }
+yulius-tls = { path = "crates/yulius-tls", version = "0.1.0" }
 # External crates: exact minor pins; the lockfile holds exact versions.
 thiserror = "2.0.21"
 serde = { version = "1.0.229", features = ["derive"] }
