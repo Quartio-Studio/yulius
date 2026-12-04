@@ -4,7 +4,9 @@
 
 Accepted for [SPEC-693](../../.ai/specs/SPEC-693-pqc-migration-4-4-keys-yulius-makes-itse.md)
 (task #677, part 4 of 4 of the post-quantum migration the owner asked for on 2026-12-04). Amends
-SPEC-002 ADR-20: an instance holds two egress CAs instead of one.
+SPEC-002 ADR-20: an instance holds two egress CAs instead of one. Follows
+[0485](0485-post-quantum-migration-is-hybrid-first-and-additive.md) (hybrid first, additive) and the
+inventory [cryptography.md](../cryptography.md).
 
 ## Context
 
@@ -70,7 +72,7 @@ rotation once git, Go, Java and Bun accept ML-DSA: a third CA, named by new runs
 | Egress leaf certificates | `ca.rs` | P-256 with ECDSA-SHA256 → P-384 with ECDSA-SHA384 for runs that name the P-384 CA; P-256 for the others | above |
 | One-time SSH key of an instance move | `instance/migrate/remote.rs` | Ed25519 → Ed25519 (unchanged) | OpenSSH has no post-quantum signature. The key is made for one move, installed on the new host's root only for it and removed after it (`forget`), so it lives minutes. It only authenticates the move's own session, whose key exchange is the inbound task's (#676, `mlkem768x25519-sha256`); a recorded signature cannot be replayed later. ECDSA P-384 would gain little against an attacker who must break it within the move, and would change the move, which the migration protects. |
 | GitHub App JWT | `yulius-github/src/jwt.rs` | RS256 → RS256 (unchanged) | GitHub accepts only RS256 and issues the App's key; not Yulius's choice. |
-| Update integrity | `update_helper.rs` | no signature → none (unchanged) | The helper builds a commit of `main` from the one repository over TLS (the outbound task's hybrid key exchange), checks that it is on `main` and not older than the last install, and builds it with `--locked`. Yulius signs no release, so there is nothing to rotate; signing releases (with ML-DSA beside a classical signature, accepted for one release before it is required) would be a new feature, listed in the migration's gaps. |
+| Update integrity | `update_helper.rs` | no signature → none (unchanged) | The helper builds a commit of `main` from the one repository over TLS (the outbound task's hybrid key exchange), checks that it is on `main` and not older than the last install, and builds it with `--locked`. Yulius signs no release, so there is nothing to rotate; signing releases (with ML-DSA beside a classical signature, accepted for one release before it is required) would be a new feature: gap 1 of [cryptography.md](../cryptography.md#gaps). |
 | Staging VM SSH host key (CD) | `scripts/cd/lib.sh` | the VM's Ed25519 host key, pinned → unchanged | The host's key, not one Yulius makes: inbound task #676. |
 | Webhook HMAC, TOTP, vault envelopes (XChaCha20-Poly1305), Argon2id, task and MCP tokens | various | unchanged | Symmetric or random bearer secrets: out of scope by the migration brief. |
 | Docker's apt signing key | `host_setup.rs` | unchanged | Docker's key. |
