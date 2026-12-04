@@ -518,33 +518,41 @@ running `nginx -t && systemctl reload nginx`.
 **SSH to the host.** In SSH the client's order decides: the first of its algorithms that the server
 also offers. A move (`yulius instance migrate`) puts `mlkem768x25519-sha256`,
 `sntrup761x25519-sha512` and `sntrup761x25519-sha512@openssh.com` first, those of them the local
-`ssh -Q kex` lists, ahead of everything its `ssh` offers anyway. An older OpenSSH gets nothing it
-does not know. OpenSSH clients prefer sntrup761 by default from 9.0 and ML-KEM from 10.0. A 8.5–8.9
-client (Ubuntu 22.04) can add `KexAlgorithms ^sntrup761x25519-sha512@openssh.com` to
+`ssh -Q kex` lists, ahead of everything its `ssh` offers anyway, and only when the local `ssh`
+takes the list. An older OpenSSH gets nothing it does not know, and a `KexAlgorithms` that root's
+or the system's ssh configuration sets for the host is kept as it is. OpenSSH clients prefer
+sntrup761 by default from 9.0 (Ubuntu 22.04's 8.9 offers it after the ECDH curves) and ML-KEM from
+10.0. An 8.5–8.9 client can add `KexAlgorithms ^sntrup761x25519-sha512@openssh.com` to
 `~/.ssh/config`. Check with `ssh -v root@host true 2>&1 | grep 'kex: algorithm'`.
 
-The host's `sshd_config` is yours, and Yulius never writes it. sshd offers sntrup761 by default from
-OpenSSH 8.5 and ML-KEM from 9.9; OpenSSH 8.2 (Ubuntu 20.04) has neither, and only an OS upgrade adds
-them. A hardening line may have removed them. **Keep a root session open** while you change it,
-until a new session has signed in after the change:
+The host's `sshd_config` is yours, and Yulius never writes it. sshd knows sntrup761 from OpenSSH
+8.5 and offers it by default from 9.0 (Ubuntu 22.04's 8.9 too), ML-KEM from 9.9. OpenSSH 8.2
+(Ubuntu 20.04) has neither, and only an OS upgrade adds them. A hardening line may have removed
+them. **Keep a root session open** while you change it, until a new session has signed in after
+the change:
 
 ```sh
-sudo sshd -T | grep '^kexalgorithms'   # names mlkem768x25519-sha256 or sntrup761x25519-*: done
+sudo sshd -T | grep '^kexalgorithms'   # names mlkem768x25519-sha256 or sntrup761x25519-*: stop here
 want=""
 for k in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
   ssh -Q kex | grep -qx "$k" && want="$want$k,"
 done
 rest=$(sudo sshd -T | awk '/^kexalgorithms /{print $2}' | tr , '\n' |
   grep -vxE 'mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh.com)?' | paste -sd, -)
-echo "KexAlgorithms $want$rest" | sudo tee /etc/ssh/sshd_config.d/00-pq-kex.conf
-sudo sshd -t && sudo systemctl try-reload-or-restart ssh
+f=/etc/ssh/sshd_config.d/00-pq-kex.conf
+if [ -n "$want" ] && [ -n "$rest" ]; then
+  echo "KexAlgorithms $want$rest" | sudo tee "$f"
+  sudo sshd -t && sudo systemctl try-reload-or-restart ssh || sudo rm -f "$f"
+fi
+sudo sshd -T | grep '^kexalgorithms'   # the hybrids first, and curve25519-sha256 still listed
 ```
 
-The drop-in keeps every algorithm sshd offered and adds the hybrids in front. sshd takes the
-first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config` include
-`sshd_config.d/*.conf` near its top. Without that `Include`, put the line at the top of
-`sshd_config` instead. On OpenSSH 8.2 it adds nothing: skip it. From a second terminal,
-`ssh -v root@host true` must sign in. **Roll back** with
+The drop-in keeps every algorithm sshd offered and adds the hybrids in front; it is written only
+when sshd told its list and the local OpenSSH knows a hybrid, and removed again when `sshd -t`
+refuses it. sshd takes the first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config`
+include `sshd_config.d/*.conf` near its top. Without that `Include`, put the line at the top of
+`sshd_config` instead. From a second terminal, `ssh -v root@host true` must sign in. **Roll back**
+with
 `sudo rm /etc/ssh/sshd_config.d/00-pq-kex.conf && sudo sshd -t && sudo systemctl try-reload-or-restart ssh`.
 
 ### Sandbox browser (virtual displays)

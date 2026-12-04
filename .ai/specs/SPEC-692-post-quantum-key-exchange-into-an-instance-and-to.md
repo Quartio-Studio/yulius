@@ -47,9 +47,9 @@ Facts, read from the code and measured on 2026-12-04:
   | 10.2 (Ubuntu 26.04, this sandbox) | `mlkem768x25519-sha256` and the sntrup names | mlkem first |
 
   An `ssh` given a `KexAlgorithms` name it does not know refuses to run ("Bad SSH2
-  KexAlgorithms"), and `^list` (prepend to the default) needs OpenSSH 8.7: neither may reach an
-  older client. A server ignores names it does not know and picks the client's first common
-  one.
+  KexAlgorithms"), also inside a `^list` (prepend to the default), so neither a fixed list nor a
+  fixed `^list` may reach an older client. A server ignores names it does not know and picks the
+  client's first common one.
 - `scripts/cd/lib.sh` `ssh_vm` runs CD's `ssh` from Yulius's own sandbox image (OpenSSH 10.2,
   mlkem first by default) to the staging VM.
 - `yulius doctor` checks a host without changing anything; it knew nothing of the public URL.
@@ -67,9 +67,13 @@ Facts, read from the code and measured on 2026-12-04:
   none removed. The option is passed as `-o KexAlgorithms=<full list>`, never with `^`, `+` or
   `-`.
 - **PQI-002** No option is added when the local `ssh` knows none of the three, when its
-  effective list already starts with all it knows in that order, or when `ssh -Q kex` or
-  `ssh -G` fails, is slower than 10 s or says nothing usable: the move then runs exactly as
-  before. The lists are read once per connection object.
+  effective list already starts with all it knows in that order, when root's or the system's ssh
+  configuration sets `KexAlgorithms` for the host (a run that reads them: its effective list
+  differs from `ssh -F none -G`'s, and is kept as it is), when the local `ssh` does not take the
+  built list itself (`ssh -o KexAlgorithms=<list> -G` fails or answers another list), or when any
+  of these questions fails, is slower than 10 s (then killed and reaped) or says nothing usable:
+  the move then runs exactly as before. The answers are read once per connection object; a run
+  without sign-in asks every question with `-F none`.
 - **PQI-003** A real OpenSSH client with the PQ kex reaches a real `sshd` that has it with
   `mlkem768x25519-sha256`, and one whose `sshd` offers only classical kex with a classical one,
   with the arguments of PQI-001 (test). A client without the PQ kex gets no option (test,
@@ -79,8 +83,10 @@ Facts, read from the code and measured on 2026-12-04:
   takes X25519MLKEM768 and whether it still takes X25519, and prints one `public TLS` line:
   `ok` when both, `warn` when only X25519 (with the minimum Caddy and OpenSSL versions), `warn`
   when only X25519MLKEM768 (clients without it are refused: put the classical groups back),
-  `warn` when it could not ask (with why). It never fails the doctor, sends nothing secret, and
-  each attempt is bounded (5 s connect, 5 s answer). No line for no URL or an `http` URL.
+  `warn` when it could not ask (with why). It never fails the doctor and sends nothing secret.
+  Each ask ends within 5 s in all (connection, hello and answer, however the peer spreads its
+  bytes), and the second ask is not made when the first one could not ask. No line for no URL or
+  an `http` URL.
 - **PQI-005** `docs/operations.md` has a section "Post-quantum TLS and SSH": what to set for
   Caddy and nginx with the minimum versions, that TLS 1.2 stays as configured today, how to
   check (`yulius doctor --public-url`, `openssl s_client -groups X25519MLKEM768`, `ssh -Q kex`,
@@ -124,12 +130,22 @@ Facts, read from the code and measured on 2026-12-04:
 
 ## Decisions
 
-- **Prepend computed from the local client, not `^list` or a fixed list.** `^` needs OpenSSH
-  8.7 (Ubuntu 20.04 and Debian 11 have 8.2 and 8.4) and a fixed list with
-  `mlkem768x25519-sha256` makes OpenSSH before 9.9 refuse to start: both would stop a move
-  from an older host. Reading `ssh -Q kex` and `ssh -G` keeps root's own `KexAlgorithms`
-  (whatever its syntax) and only moves PQ names to the front. Rejected also: changing nothing
-  (Ubuntu 22.04's 8.9 would keep preferring classical ECDH over a supported sntrup761).
+- **Prepend computed from the local client, not `^list` or a fixed list.** A fixed list or a
+  fixed `^list` naming `mlkem768x25519-sha256` makes OpenSSH before 9.9 refuse to start, which
+  would stop a move from an older host. Reading `ssh -Q kex` and `ssh -G` offers only names the
+  local `ssh` knows and only moves them to the front of what it offers anyway; asking it to take
+  the built list once (`-o KexAlgorithms=<list> -G`) closes the "ssh refuses to run" class for
+  builds not measured here (a FIPS-patched OpenSSH, for example). Rejected also: changing
+  nothing (Ubuntu 22.04's 8.9 would keep preferring classical ECDH over a supported sntrup761).
+- **A configured `KexAlgorithms` is kept as it is** (review round 1). An operator who set the
+  kex for the host in root's or the system's ssh configuration may have had a reason (a
+  middlebox, a policy); widening it would make a move that worked before fail where that reason
+  holds. A run without sign-in reads no such configuration and gets the preference. Rejected:
+  widening it anyway (the brief's continuity rule wins over a stronger kex); a switch to turn
+  the preference off (one more flag to learn for a case the rule above already covers).
+- **The real-binary tests skip with the reason** where `/usr/sbin/sshd`, `setpriv` (as root) or
+  an OpenSSL 3.5 command line is missing, as the archive tests do without `tar`; the CI image
+  (Ubuntu 26.04) has all three, so CI runs them.
 - **The doctor's probe is a hand-built ClientHello with an empty key share.** The server's
   HelloRetryRequest names the group it would use, so no ML-KEM key is needed and no handshake
   completes. Rejected: shelling out to `openssl s_client` (Ubuntu 24.04's OpenSSL 3.0 does not
@@ -144,6 +160,8 @@ Facts, read from the code and measured on 2026-12-04:
 - **No ADR.** Nothing here is a build or run choice someone would reverse in Yulius: the proxy
   and sshd settings are the operator's and are documented with their rollback; the migration's
   preference falls back by itself. The migration-wide decision is #674's ADR.
+- **The doctor's ask has one deadline** (review round 1): a read timeout per read let a peer
+  that trickles bytes hold the doctor, and staging's CD verify with it, for hours.
 - **Staging is verified by its own CD verify**: the doctor it runs gets the unit's public URL,
   so the deployed revision prints the `public TLS` line for staging's proxy in the verify log.
 - **CD's `ssh` is left as it is**: it runs from Yulius's own image with OpenSSH 10.2, whose
@@ -163,6 +181,20 @@ Run on 2026-12-04 in this sandbox (Ubuntu 26.04, OpenSSH 10.2p1, OpenSSL 3.5.5) 
   warn "refused X25519").
 - Hand mutation: `kex_preference` returning the list without the hybrids fails
   `a_move_offers_…` and `a_real_openssh_agrees_…`.
+- **Review round 1** (on 81a41035e: 2 major, 3 minor, 3 nits, all own code; all fixed):
+  - A stub `ssh` now drives the production path (`Ssh::kex`): the exact questions asked (all
+    with `-F none` without sign-in), asked once over several calls, no option when it fails,
+    refuses or answers another list, when root's configuration sets the kex, and a hanging
+    `ssh` killed and reaped within an injected 300 ms. Hand mutants caught: `kex()` always
+    none; no reset in `without_sign_in`; the configured-kex check removed; the list check
+    removed (caught once the stub's `other-list` mode was added).
+  - The doctor: a trickling peer (header, then a byte every 100 ms) is given up on within the
+    0.5 s injected deadline; a silent proxy is connected to once. Hand mutants caught: a
+    per-read timeout (the trickle test hangs until killed) and a second ask after a failed one.
+  - The docs' sshd recipe, extracted verbatim from `docs/operations.md` and run in Ubuntu
+    20.04, 22.04, 24.04 and Debian 12: written only when `sshd -T` answered and a hybrid is
+    known (with `/run/sshd` removed, so `sshd -T` fails: no drop-in); no algorithm lost; the
+    rollback gives back the list from before.
 - `scripts/dev quick` and `scripts/dev docs`: exit 0. `scripts/cargo clippy -p yulius --lib --tests`:
   no warnings.
 - **SSH continuity matrix** (real clients in Docker with `--network host`, each with exactly the
