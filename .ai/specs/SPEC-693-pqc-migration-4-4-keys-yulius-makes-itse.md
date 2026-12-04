@@ -100,7 +100,7 @@ strongest scheme all of them accept.
 - [x] Continuity tests: a run from before the update, a rollback, a task across an update
 - [x] One-time SSH key documented as Ed25519 and other keys inventoried in ADR-0487
 - [x] Operations, architecture and changes documents updated
-- [ ] Independent review of the exact head approved
+- [ ] Independent review in a fresh session, findings answered
 
 ## Acceptance criteria
 
