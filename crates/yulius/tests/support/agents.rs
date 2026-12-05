@@ -17,9 +17,9 @@ use yulius_domain::time::Timestamp;
 /// Fake-agent behaviour for every launch planned by [`FakeAgentHarness`].
 #[derive(Debug, Clone, Default)]
 pub struct FakeAgentOptions {
-    /// Counts the Codex CLI installs asked of the harness (`provide_codex(true)`).
+    /// Counts the Codex CLI installs asked of the harness (`provide_cli(Codex, true)`).
     pub codex_installs: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-    /// Count the Antigravity CLI installs asked for (`provide_antigravity(true)`).
+    /// Count the Antigravity CLI installs asked for (`provide_cli(Antigravity, true)`).
     pub antigravity_installs: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     /// Write a Claude-shaped transcript at the path Yulius watches.
     pub transcript: bool,
@@ -227,36 +227,44 @@ impl FakeAgentHarness {
 }
 
 impl HarnessPort for FakeAgentHarness {
-    fn provide_codex(&self, install: bool) -> yulius_app::ports::harness::ProvideFuture<'_> {
-        if let (true, Some(count)) = (install, &self.options.codex_installs) {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    fn provide_cli(
+        &self,
+        harness: Harness,
+        install: bool,
+    ) -> yulius_app::ports::harness::ProvideFuture<'_> {
+        match harness {
+            Harness::ClaudeCode => Box::pin(async { Ok(None) }),
+            Harness::Codex => {
+                if let (true, Some(count)) = (install, &self.options.codex_installs) {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let provided = self.options.provided_codex.clone();
+                let unavailable = self.options.codex_unavailable.clone();
+                let gate = self.options.codex_gate.clone();
+                Box::pin(async move {
+                    if let Some(gate) = gate {
+                        let _permit = gate.acquire_owned().await;
+                    }
+                    match unavailable {
+                        Some(reason) => Err(yulius_app::error::AppError::Upstream(reason)),
+                        None => Ok(provided),
+                    }
+                })
+            }
+            Harness::Antigravity => {
+                if let (true, Some(count)) = (install, &self.options.antigravity_installs) {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                let provided = self.options.provided_antigravity.clone();
+                let gate = self.options.antigravity_gate.clone();
+                Box::pin(async move {
+                    if let Some(gate) = gate {
+                        let _permit = gate.acquire_owned().await;
+                    }
+                    Ok(provided)
+                })
+            }
         }
-        let provided = self.options.provided_codex.clone();
-        let unavailable = self.options.codex_unavailable.clone();
-        let gate = self.options.codex_gate.clone();
-        Box::pin(async move {
-            if let Some(gate) = gate {
-                let _permit = gate.acquire_owned().await;
-            }
-            match unavailable {
-                Some(reason) => Err(yulius_app::error::AppError::Upstream(reason)),
-                None => Ok(provided),
-            }
-        })
-    }
-
-    fn provide_antigravity(&self, install: bool) -> yulius_app::ports::harness::ProvideFuture<'_> {
-        if let (true, Some(count)) = (install, &self.options.antigravity_installs) {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
-        let provided = self.options.provided_antigravity.clone();
-        let gate = self.options.antigravity_gate.clone();
-        Box::pin(async move {
-            if let Some(gate) = gate {
-                let _permit = gate.acquire_owned().await;
-            }
-            Ok(provided)
-        })
     }
 
     fn plan(&self, launch: &HarnessLaunch) -> AppResult<HarnessPlan> {
@@ -666,14 +674,20 @@ impl HarnessPort for FakeAgentHarness {
         self.inner
             .discover_antigravity_session(gemini_dir, brain, worktree, since)
     }
-    fn antigravity_api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
-        self.inner.antigravity_api_key_credential(key)
+    fn api_key_credential(&self, harness: Harness, key: &str) -> Option<Vec<u8>> {
+        self.inner.api_key_credential(harness, key)
     }
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
         self.inner.antigravity_sign_in_credential(token_file)
     }
-    fn antigravity_refreshed_credential(&self, fresh: &[u8], stored: &[u8]) -> Option<Vec<u8>> {
-        self.inner.antigravity_refreshed_credential(fresh, stored)
+    fn refreshed_credential(
+        &self,
+        harness: Harness,
+        fresh: &[u8],
+        held: &[u8],
+        now: Timestamp,
+    ) -> Option<Vec<u8>> {
+        self.inner.refreshed_credential(harness, fresh, held, now)
     }
     fn antigravity_transcript(&self, brain: &Path, session: &str) -> PathBuf {
         self.inner.antigravity_transcript(brain, session)
@@ -694,12 +708,6 @@ impl HarnessPort for FakeAgentHarness {
     }
     fn codex_import_problem(&self, auth_json: &[u8]) -> Option<String> {
         self.inner.codex_import_problem(auth_json)
-    }
-    fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>> {
-        self.inner.codex_api_key_auth(api_key)
-    }
-    fn codex_auth_replaces(&self, fresh: &[u8], stored: &[u8], now: Timestamp) -> bool {
-        self.inner.codex_auth_replaces(fresh, stored, now)
     }
     fn codex_login_config(&self) -> Vec<u8> {
         self.inner.codex_login_config()

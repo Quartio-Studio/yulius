@@ -129,16 +129,13 @@ pub struct DisplayConfig {
     pub scale: f64,
     /// Highest frames per second of the video (the stream's tier may use fewer).
     pub fps: u32,
-    /// Time between periodic keyframes; `None` (the default): keyframes only when the encoder
-    /// starts, which the video hub does when a viewer needs one (F 2026-10-10).
-    pub keyframe_interval: Option<Duration>,
     /// Maximum wait for the X server.
     pub startup_timeout: Duration,
 }
 
 impl DisplayConfig {
     /// Defaults: `Xvfb` and `ffmpeg` from `PATH`, displays from :100, at most 1920×1200 CSS
-    /// pixels, scale 1, up to 60 frames per second, keyframes on demand, 10 s startup.
+    /// pixels, scale 1, up to 60 frames per second, 10 s startup.
     #[must_use]
     pub fn new(runtime_root: PathBuf) -> Self {
         Self {
@@ -150,7 +147,6 @@ impl DisplayConfig {
             max_size: (1920, 1200),
             scale: 1.0,
             fps: 60,
-            keyframe_interval: None,
             startup_timeout: Duration::from_secs(10),
         }
     }
@@ -778,7 +774,6 @@ impl VirtualDisplay {
                         display: format!(":{number}"),
                         xauthority: xauthority.clone(),
                         fps: config.fps.clamp(5, 60),
-                        keyframe_seconds: config.keyframe_interval.map(|i| i.as_secs_f64()),
                     };
                     return Ok(Self {
                         video: VideoHub::new(encoder, size),
@@ -1342,11 +1337,6 @@ mod tests {
             }
         }
         Ok(())
-    }
-
-    #[test]
-    fn keyframes_are_on_demand_by_default() {
-        assert_eq!(DisplayConfig::new("/run".into()).keyframe_interval, None);
     }
 }
 

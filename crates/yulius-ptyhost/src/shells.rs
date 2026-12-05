@@ -117,7 +117,7 @@ pub fn is_ns_init(status: &str) -> bool {
 /// What one probe found below an agent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShellCount {
-    /// Background shells that run something ([`count_shells`]).
+    /// Background shells that run something ([`count_background_with_tty`]).
     pub shells: u32,
     /// Agent-owned `yulius wait` processes or wrapper shells that only wait (DSK-102): the agent waits for
     /// Yulius and is woken when the wait ends.
@@ -126,27 +126,11 @@ pub struct ShellCount {
 
 /// Counts the background shells below `root` in `table` (the root itself never counts): wrapper
 /// shells with no wrapper shell above them, at most [`MAX_PROCESSES`] processes and
-/// [`MAX_DEPTH`] levels deep. A shell whose only processes are `yulius wait` does not count, nor
-/// an orphan a namespace init adopted, nor anything under it.
-#[must_use]
-pub fn count_shells(table: &[ProcessEntry], root: u32) -> u32 {
-    count_background(table, root).shells
-}
-
-/// [`count_shells`], with the shells that only run `yulius wait` counted apart.
-#[must_use]
-pub fn count_background(table: &[ProcessEntry], root: u32) -> ShellCount {
-    let root_tty = table
-        .iter()
-        .find(|entry| entry.pid == root)
-        .map_or(0, |entry| entry.tty_nr);
-    count_background_with_tty(table, root, root_tty)
-}
-
-/// [`count_background`] with the root process's controlling terminal (`root_tty`, 0 when unknown),
-/// so agent-owned commands spawned on their own PTY (Antigravity `run_command`, Codex PTY
-/// commands) are distinguished from long-lived stdio/shared-TTY helpers like `yulius mcp`
-/// (SPEC-580 AWM-001).
+/// [`MAX_DEPTH`] levels deep. A shell whose only processes are `yulius wait` is counted apart
+/// (as a wait), and an orphan a namespace init adopted does not count, nor anything under it.
+/// The root process's controlling terminal (`root_tty`, 0 when unknown) tells agent-owned
+/// commands spawned on their own PTY (Antigravity `run_command`, Codex PTY commands) apart from
+/// long-lived stdio/shared-TTY helpers like `yulius mcp` (SPEC-580 AWM-001).
 #[must_use]
 pub fn count_background_with_tty(table: &[ProcessEntry], root: u32, root_tty: u64) -> ShellCount {
     // Per wrapper (Claude Bash wrapper or PTY-hosted background command), keep its ownership and
@@ -253,21 +237,12 @@ pub fn count_background_with_tty(table: &[ProcessEntry], root: u32, root_tty: u6
     count
 }
 
-/// Background shells left under the agent process `root`; `None` when the process table cannot
-/// be read (the process is gone, `/proc` is hidden, `ps` failed or timed out).
+/// Background shells left under the agent process `root` ([`background_report`]); `None` when
+/// the process table cannot be read (the process is gone, `/proc` is hidden, `ps` failed or
+/// timed out).
 #[must_use]
 pub fn background_shells(root: u32) -> Option<u32> {
-    background_probe(root).map(|count| count.shells)
-}
-
-/// [`background_shells`], with the shells that only run `yulius wait` counted apart.
-#[must_use]
-pub fn background_probe(root: u32) -> Option<ShellCount> {
-    if root <= 1 {
-        return None;
-    }
-    let table = imp::table_under(root)?;
-    Some(count_background_with_tty(&table, root, imp::tty_nr(root)))
+    background_report(root).map(|(count, _)| count.shells)
 }
 
 /// A stray: a process the run's sandbox init adopted, other than the agent, with everything below
@@ -656,6 +631,19 @@ mod tests {
     use super::*;
     use std::process::{Command, Stdio};
     use std::time::Instant;
+
+    fn count_shells(table: &[ProcessEntry], root: u32) -> u32 {
+        count_background(table, root).shells
+    }
+
+    /// [`count_background_with_tty`] with the root's terminal as `table` has it.
+    fn count_background(table: &[ProcessEntry], root: u32) -> ShellCount {
+        let root_tty = table
+            .iter()
+            .find(|entry| entry.pid == root)
+            .map_or(0, |entry| entry.tty_nr);
+        count_background_with_tty(table, root, root_tty)
+    }
 
     fn entry(pid: u32, ppid: u32, shell: bool) -> ProcessEntry {
         ProcessEntry {
