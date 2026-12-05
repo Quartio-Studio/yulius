@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use yulius_domain::harness::{Harness, Provider};
+pub use yulius_domain::launch::{SessionFork, SessionMode};
 use yulius_domain::task::GoalOutcome;
 use yulius_domain::time::Timestamp;
 use yulius_domain::usage::{AccountUsage, LimitScope, ModelTokens, TokenUsage};
@@ -11,39 +12,6 @@ use yulius_domain::usage::{AccountUsage, LimitScope, ModelTokens, TokenUsage};
 use crate::error::AppResult;
 use crate::model::Secret;
 use crate::ports::session::LaunchPlan;
-
-/// New session or native resume.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionMode {
-    /// New session.
-    New {
-        /// Session id to assign.
-        session_id: Option<String>,
-        /// Initial prompt.
-        prompt: Option<String>,
-    },
-    /// Resume an existing provider session.
-    Resume {
-        /// Provider session id.
-        session_id: String,
-        /// Continuation prompt.
-        prompt: Option<String>,
-        /// The run continues the turn a usage limit cut (SPEC-034): the transcript steps back
-        /// over the limit and the agent redoes the lost turn by itself; no prompt is sent.
-        continue_interrupted: bool,
-        /// Continue a copy of the session under a new id instead: a forked task's first launch
-        /// (SPEC-628 FRK-006). The original session is never written.
-        fork: Option<SessionFork>,
-    },
-}
-
-/// A forked resume (SPEC-628 FRK-006).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionFork {
-    /// The new session's id where the harness lets Yulius name it (Claude Code); `None`: the CLI
-    /// names it (Codex) and Yulius learns it from the hook or rollout.
-    pub session_id: Option<String>,
-}
 
 /// An MCP server to attach.
 #[derive(Debug, Clone, PartialEq, Eq)]
