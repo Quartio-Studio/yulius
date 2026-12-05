@@ -240,6 +240,16 @@ impl Harness {
         }
     }
 
+    /// The model a task of this harness runs when it names none.
+    #[must_use]
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => DEFAULT_CLAUDE_MODEL,
+            Self::Codex => DEFAULT_CODEX_MODEL,
+            Self::Antigravity => DEFAULT_ANTIGRAVITY_MODEL,
+        }
+    }
+
     /// Stable wire name (`claude`, `codex` or `antigravity`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -389,6 +399,19 @@ mod tests {
         assert_eq!(Harness::implied_by(" Gemini-3.1-pro"), Harness::Antigravity);
         assert_eq!(Harness::implied_by("claude-opus-5-5"), Harness::ClaudeCode);
         assert_eq!(Harness::implied_by("opus"), Harness::ClaudeCode);
+    }
+
+    #[test]
+    fn each_harness_has_its_own_default_model() {
+        assert_eq!(Harness::ClaudeCode.default_model(), DEFAULT_CLAUDE_MODEL);
+        assert_eq!(Harness::Codex.default_model(), DEFAULT_CODEX_MODEL);
+        assert_eq!(
+            Harness::Antigravity.default_model(),
+            DEFAULT_ANTIGRAVITY_MODEL
+        );
+        for harness in Harness::ALL {
+            assert_eq!(Harness::implied_by(harness.default_model()), harness);
+        }
     }
 
     /// SPEC-519 NEO-001: an Antigravity task that names no model runs Gemini 4 Neon at high
