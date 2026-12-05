@@ -202,4 +202,32 @@ mod tests {
         assert!(helper.status().is_none(), "an oversized status is ignored");
         Ok(())
     }
+
+    /// SPEC-700: the server reads the helper's last signature verdict, and nothing else.
+    #[test]
+    fn the_last_signature_verdict_is_read_from_the_helper_s_state() -> TestResult {
+        use yulius_contracts::update::{SignatureHalf, SignatureState};
+        let dir = tempfile::tempdir()?;
+        let helper = FileUpdateHelper::new(dir.path(), dir.path().to_path_buf());
+        assert!(helper.signature().is_none());
+        let verdict = ReleaseSignature {
+            id: "run-1-build".into(),
+            commit: "a".repeat(40),
+            state: SignatureState::Unsigned,
+            ed25519: SignatureHalf::Missing,
+            ml_dsa_65: SignatureHalf::Missing,
+            key: None,
+            reason: "Not signed.".into(),
+            required: false,
+            checked_at: 1,
+        };
+        std::fs::write(
+            dir.path().join(SIGNATURE_FILE),
+            serde_json::to_vec(&verdict)?,
+        )?;
+        assert_eq!(helper.signature(), Some(verdict));
+        std::fs::write(dir.path().join(SIGNATURE_FILE), b"{}")?;
+        assert!(helper.signature().is_none(), "not a verdict");
+        Ok(())
+    }
 }
