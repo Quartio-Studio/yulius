@@ -31,7 +31,7 @@ const SPEC_SYNC_INTERVAL: Duration = Duration::from_secs(5);
 /// Reattach attempts after an unexpected host disconnect.
 pub const REATTACH_ATTEMPTS: u32 = 3;
 
-/// Longest gap between live metrics saves of a run in progress (#31).
+/// Longest gap between live metrics saves of a run in progress.
 const LIVE_METRICS_MS: i64 = 30_000;
 
 /// Whether `observation` is a workflow agent's limit of another model family than `family`, the one
@@ -108,9 +108,9 @@ impl App {
                 welcome.snapshot.as_deref().unwrap_or_default(),
             )
             .await;
-        // The run takes input before anything of it shows: a viewer who sees the agent's screen
-        // can type into it (F 2026-10-13: input right after the banner was refused as "not
-        // running" on a fast machine).
+        // The run takes input before anything of it shows: a viewer who sees the agent's screen can
+        // type into it (input right after the banner was refused as "not running" on a fast
+        // machine).
         let codex = attempt.harness == Harness::Codex;
         let codex_input = codex.then(|| CodexInput::load(&attempt.run_dir));
         let repaint_size = codex_input.as_ref().and_then(|input| input.repaint_size);
@@ -141,7 +141,7 @@ impl App {
         }
         // A viewer who took the size while the run was starting (the PTY spawned at the size before
         // it): the screen shows that viewer's size from the start, never the spawn size first, and
-        // the PTY follows (F 2026-10-10).
+        // the PTY follows.
         let (cols, rows) = runtime
             .hub
             .controller_size()
@@ -776,9 +776,9 @@ impl App {
                         .await;
                 }
             }
-            // Live metrics (#31): the dashboard counts a run while it goes, saved after each turn
-            // and at most every 30 s while something changes (a turn in progress grows its
-            // active time with each line).
+            // Live metrics: the dashboard counts a run while it goes, saved after each turn and at
+            // most every 30 s while something changes (a turn in progress grows its active time
+            // with each line).
             let now = self.now();
             if saved.as_ref() != Some(&usage)
                 && (turn_ended || now.millis_since(saved_at) >= LIVE_METRICS_MS)
@@ -908,9 +908,9 @@ impl App {
                     crate::race::Point::UserTurnChecked,
                     Path::new(task_id.as_str()),
                 );
-                // A prompt reached the agent while its turn or prompt was held for capacity:
-                // the CLI gave the hold up (an interrupt, its own hook timeout), so the task
-                // runs again (F 2026-10-10: the task follows its session).
+                // A prompt reached the agent while its turn or prompt was held for capacity: the
+                // CLI gave the hold up (an interrupt, its own hook timeout), so the task runs again
+                // (the task follows its session).
                 self.hold_overtaken(task_id, at, Activity::Working).await;
                 runtime.at_limit.store(false, Ordering::SeqCst);
                 runtime.background_agents.store(0, Ordering::SeqCst);

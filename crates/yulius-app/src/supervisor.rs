@@ -1,4 +1,4 @@
-//! Session supervisor: owns the lifecycle of every agent run (SPEC-002 §6.1–§6.3, §7.1).
+//! Session supervisor: owns the lifecycle of every agent run.
 //!
 //! Invariants:
 //! - at most one live attempt per task (store index + CAS transitions);
@@ -73,7 +73,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Default PTY size before the first viewer reports its size.
 pub const DEFAULT_SIZE: (u16, u16) = (120, 40);
 /// How many times a stop makes its status change: each lost one means another writer changed the
-/// status, and the status machine has no cycle a stop can keep losing to (SPEC-250 STW-001).
+/// status, and the status machine has no cycle a stop can keep losing to.
 const STOP_ROUNDS: usize = 4;
 
 /// Why Yulius is ending a run.
@@ -82,18 +82,18 @@ enum EndIntent {
     Cancel,
     /// A finished task is closed (archived when Done): it ends as a clean exit, `closed`.
     Close,
-    /// An idle task's session is parked (SPEC-512 PRK-003): it ends as a close does and the task
-    /// becomes `parked`, keeping its activity.
+    /// An idle task's session is parked: it ends as a close does and the task becomes `parked`,
+    /// keeping its activity.
     Park,
     /// Account/provider switch; the sender is told when the old run has exited, or why the switch
     /// was overtaken.
     Switch(oneshot::Sender<SwitchEnd>),
-    /// A switch gave the run up when it did not end in time, and terminates its host (SPEC-483
-    /// SWT-002): whoever records the run's end, the task rests as after that timeout.
+    /// A switch gave the run up when it did not end in time, and terminates its host: whoever
+    /// records the run's end, the task rests as after that timeout.
     SwitchTimeout,
 }
 
-/// A task end the reader can hand to the competing loss recorder (SPEC-563).
+/// A task end the reader can hand to the competing loss recorder.
 #[derive(Clone, Copy)]
 enum TakenRequest {
     Close,
@@ -101,7 +101,7 @@ enum TakenRequest {
     Park,
 }
 
-/// How the wait of a switch for its old run ended (SPEC-250 STW-006).
+/// How the wait of a switch for its old run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SwitchEnd {
     /// The old run exited: the switch goes on.
@@ -110,16 +110,16 @@ enum SwitchEnd {
     Stopped,
     /// A close took over the old run's end.
     Closed,
-    /// A park took over the old run's end (SPEC-512 PRK-003).
+    /// A park took over the old run's end.
     Parked,
     /// The old run was lost.
     Lost,
-    /// The old run did not end in time and the switch ended it (SPEC-483 SWT-002).
+    /// The old run did not end in time and the switch ended it.
     TimedOut,
 }
 
 /// Puts `next` in a task's end intent slot. A switch whose intent it replaces is told `why` it was
-/// overtaken, so it says so whatever the run's end has recorded yet (SPEC-250 STW-006).
+/// overtaken, so it says so whatever the run's end has recorded yet.
 fn replace_intent(slot: &mut Option<EndIntent>, next: Option<EndIntent>, why: SwitchEnd) {
     if let Some(EndIntent::Switch(waiting)) = std::mem::replace(slot, next) {
         let _ = waiting.send(why);
@@ -198,13 +198,13 @@ pub struct TaskRuntime {
     pub hub: Hub,
     run: tokio::sync::Mutex<Option<ActiveRun>>,
     /// The run whose screen `hub` shows: set when its attach resets the hub, kept after it ends
-    /// until the next run's attach (SPEC-301 LRS-001).
+    /// until the next run's attach.
     screen_of: Mutex<Option<AttemptId>>,
     intent: Mutex<Option<EndIntent>>,
     usage: Arc<Mutex<UsageSnapshot>>,
     /// The run whose transcript `usage` has read to its end at least once: only then is the
-    /// snapshot that run's figures (SPEC-143 RDM-001). A run that ends before (it ended while
-    /// Yulius was down, or right after a reattach) is counted from its transcript instead.
+    /// snapshot that run's figures. A run that ends before (it ended while Yulius was down, or
+    /// right after a reattach) is counted from its transcript instead.
     usage_read: Mutex<Option<AttemptId>>,
     watcher_alive: Arc<AtomicBool>,
     /// The latest transcript watcher started: an older one ends even when the next run starts
@@ -214,82 +214,78 @@ pub struct TaskRuntime {
     pub last_input_ms: AtomicI64,
     /// Proactive switch requested at the next turn boundary.
     pub proactive_switch: AtomicBool,
-    /// The subscription past its rebalance threshold this idle task stays on because no other
-    /// has room, and when that episode was told (SPEC-629 RBL-007): told once per episode.
+    /// The subscription past its rebalance threshold this idle task stays on because no other has
+    /// room, and when that episode was told: told once per episode.
     pub(crate) rebalance_no_room: Mutex<Option<(AccountId, Timestamp)>>,
     /// A review round's reviewer a usage limit cut off, not yet resumed: a relaunch tells the
-    /// session to resume it (SPEC-493 RLM-002).
+    /// session to resume it.
     pub(crate) cut_off_reviewer: tokio::sync::Mutex<Option<crate::review::CutOffReviewer>>,
-    /// The session moves for its cut-off reviewer at its next turn's end (RLM-002).
+    /// The session moves for its cut-off reviewer at its next turn's end.
     pub(crate) reviewer_move: AtomicBool,
     /// The current run called a Yulius hook: its Stop hook is the turn boundary that decides
-    /// switches and pauses, not the transcript (SPEC-002 §7.5).
+    /// switches and pauses, not the transcript.
     pub(crate) hooks_seen: AtomicBool,
-    /// The current run's last turn ended at a usage limit: no prompt or agent work since
-    /// (SPEC-072 LRS-002). A person's switch then resumes past the limit even without a `limit`
-    /// pause (an automatic switch after the limit was refused).
+    /// The current run's last turn ended at a usage limit: no prompt or agent work since. A
+    /// person's switch then resumes past the limit even without a `limit` pause (an automatic
+    /// switch after the limit was refused).
     pub(crate) at_limit: AtomicBool,
-    /// The dynamic workflows the session launched whose end was not read (SPEC-486 WFL-003).
+    /// The dynamic workflows the session launched whose end was not read.
     pub(crate) workflows: Mutex<crate::dynamic_workflow::Unfinished>,
-    /// The goal pause Claude Code wrote at that limit, held for the limit path, or that path's
-    /// word that the session stays there (SPEC-464 UCL-007).
+    /// The goal pause Claude Code wrote at that limit, held for the limit path, or that path's word
+    /// that the session stays there.
     pub(crate) limit_goal_pause: Mutex<crate::goal_retry::LimitGoalPause>,
-    /// When Claude Code recorded that limit (ms, 0 = unknown): what was audited at or after it
-    /// is this limit's (SPEC-464 UCL-007).
+    /// When Claude Code recorded that limit (ms, 0 = unknown): what was audited at or after it is
+    /// this limit's.
     pub(crate) limit_at_ms: AtomicI64,
     /// The limits nothing says the end of that left the task with nowhere to go: how often in a
-    /// row, and the subscription the pool no longer starts it on by itself (SPEC-464 UCL-010).
+    /// row, and the subscription the pool no longer starts it on by itself.
     pub(crate) blind_limits: Mutex<crate::moves::BlindLimits>,
     /// The model family a limit refused after the session's person switched to it (`/model`),
-    /// recorded with the reporting attempt before either a pool move or an ownership restart
-    /// can launch its replacement (SPEC-493 MDL-002).
+    /// recorded with the reporting attempt before either a pool move or an ownership restart can
+    /// launch its replacement.
     switched_limit: Mutex<Option<(AttemptId, ModelFamily)>>,
-    /// When the current turn started (ms, 0 = no turn in progress). Active agent time comes
-    /// from the transcript (SPEC-087 MET-001), not from this.
+    /// When the current turn started (ms, 0 = no turn in progress). Active agent time comes from
+    /// the transcript, not from this.
     turn_started_ms: AtomicI64,
     pub(crate) candidate_observation: Mutex<crate::pr_watch::CandidateObservation>,
-    /// The head Yulius last tried to open a pull request for by itself (#35), so a failed try is
-    /// not repeated every turn.
+    /// The head Yulius last tried to open a pull request for by itself, so a failed try is not
+    /// repeated every turn.
     pub(crate) auto_pr_head: Mutex<Option<String>>,
-    /// The head and merged pull request Yulius last found to add nothing to that pull request
-    /// (SPEC-425 FUP-002), so a merged task's later Stops ask GitHub only for a new head.
+    /// The head and merged pull request Yulius last found to add nothing to that pull request, so a
+    /// merged task's later Stops ask GitHub only for a new head.
     pub(crate) merged_covers: Mutex<Option<(String, u64)>>,
-    /// When a person last typed into the task's terminal (ms, 0 = never): a prompt submitted
-    /// soon after is theirs (TSK-013).
+    /// When a person last typed into the task's terminal (ms, 0 = never): a prompt submitted soon
+    /// after is theirs.
     pub(crate) typed_at_ms: AtomicI64,
     /// Who typed last.
     pub(crate) typed_by: Mutex<Option<yulius_domain::ids::UserId>>,
     /// When Yulius last typed a message into the session for it to submit (ms, 0 = never): a
-    /// person's message, a pull request's news (`type_into_session`). It counts as a draft
-    /// until its submit, which Claude Code makes at Yulius's own Enter. The wait in Claude
-    /// Code's queue while a turn runs comes after that: [`Self::queue`] knows it (SPEC-468
-    /// CCF-011, SPEC-471).
+    /// person's message, a pull request's news (`type_into_session`). It counts as a draft until
+    /// its submit, which Claude Code makes at Yulius's own Enter. The wait in Claude Code's queue
+    /// while a turn runs comes after that: [`Self::queue`] knows it.
     pub(crate) message_typed_ms: AtomicI64,
-    /// When the session's prompt box was last known empty (ms, 0 = not known): its run's
-    /// launch, or the last prompt submitted from it. What was typed after that may still sit
-    /// there (SPEC-468 CCF-010, CCF-011).
+    /// When the session's prompt box was last known empty (ms, 0 = not known): its run's launch, or
+    /// the last prompt submitted from it. What was typed after that may still sit there.
     pub(crate) box_emptied_ms: AtomicI64,
     /// The keystroke ([`Self::typed_at_ms`]) whose possible draft the session's terminal said a
-    /// message of Yulius's own waits for (SPEC-480 DRF-006): one line per keystroke.
+    /// message of Yulius's own waits for: one line per keystroke.
     pub(crate) draft_told_ms: AtomicI64,
-    /// The run's folder holds the mark of a person's possible draft (`person-typed`, SPEC-480
-    /// DRF-009). The guard orders a key's timestamp and file write with the submit hook's
-    /// check and file removal (SPEC-537).
+    /// The run's folder holds the mark of a person's possible draft (`person-typed`). The guard
+    /// orders a key's timestamp and file write with the submit hook's check and file removal.
     pub(crate) draft_mark: tokio::sync::Mutex<DraftMark>,
     pub(crate) viewer_prompt: Mutex<crate::terminal::ViewerPrompt>,
     /// Fingerprints of recent instructions Yulius emitted to this session.
     prompt_receipts: Mutex<PromptReceipts>,
-    /// Sequence of the last viewer input in this run. Before the first, only the durable
-    /// mark identifies a possible draft, and a prompt may predate it (DRF-009).
+    /// Sequence of the last viewer input in this run. Before the first, only the durable mark
+    /// identifies a possible draft, and a prompt may predate it.
     pub(crate) typed_seq: AtomicU64,
     /// The task's owner had a message typed behind their possible draft and Yulius is about to
-    /// submit both (SPEC-487 TCT-006): the next prompt that goes on from the box carried that
-    /// draft to the agent, also one this server knows from its mark alone. The mark is taken
-    /// by whichever prompt from the box goes on next; it is not checked to be that message.
-    /// It matters only for a draft known from its mark alone (no key seen by this server),
-    /// and there only if another prompt, held since before the restart, goes on while Claude
-    /// Code did not take Yulius's Enter as a submit: the draft would then read as ended
-    /// while its text is still in the box.
+    /// submit both: the next prompt that goes on from the box carried that draft to the agent, also
+    /// one this server knows from its mark alone. The mark is taken by whichever prompt from the
+    /// box goes on next; it is not checked to be that message. It matters only for a draft known
+    /// from its mark alone (no key seen by this server), and there only if another prompt, held
+    /// since before the restart, goes on while Claude Code did not take Yulius's Enter as a submit:
+    /// the draft would then read as ended while its text is still in the box.
     pub(crate) sent_past_draft: AtomicBool,
     /// The viewer input sequence when the submit that emptied the box arrived. Keys after that submit
     /// win ties in the millisecond clock, including while a held prompt is answered.
@@ -304,30 +300,29 @@ pub struct TaskRuntime {
     /// A reattach owns the old attempt's recovery until any required hand-over finishes.
     /// A limit move from its transcript waits here before deciding which attempt to move.
     pub(crate) reattach_move: Arc<tokio::sync::Mutex<()>>,
-    /// Whose personal MCP servers the current run was started with (SPEC-332 MSC-009): a live
-    /// run keeps its MCP configuration, so a hand-over restarts it, and only that person messages
-    /// it meanwhile.
+    /// Whose personal MCP servers the current run was started with: a live run keeps its MCP
+    /// configuration, so a hand-over restarts it, and only that person messages it meanwhile.
     pub(crate) personal_mcp_of: Mutex<Option<yulius_domain::ids::UserId>>,
-    /// Claude Code recorded the session goal as achieved and no prompt came since (TSK-014).
+    /// Claude Code recorded the session goal as achieved and no prompt came since.
     pub(crate) goal_achieved: AtomicBool,
     /// Claude Code recorded something about the goal since the `/goal` was typed: it was
     /// submitted, not left in the prompt box (a prompt alone proves nothing: it may be another).
     pub(crate) goal_submitted: AtomicBool,
-    /// The latest turn end Yulius knows of (ms): when a Stop that reached Yulius was sent, or
-    /// when Claude Code recorded a goal verdict Yulius applied (clamped to now). A prompt sent
-    /// before it belongs to a turn that is over (SPEC-346 LPH-002).
+    /// The latest turn end Yulius knows of (ms): when a Stop that reached Yulius was sent, or when
+    /// Claude Code recorded a goal verdict Yulius applied (clamped to now). A prompt sent before it
+    /// belongs to a turn that is over.
     pub(crate) turn_end_ms: AtomicI64,
     /// Orders a prompt's turn start with a later turn end: a prompt holds it from its
     /// [`Self::turn_end_ms`] check until it set Working, and a Stop or verdict takes it to move
-    /// `turn_end_ms`, so their settling never lands before a prompt that passed the check. The
-    /// same for a prompt read from the transcript and its [`Self::last_stop_ms`] check, which a
-    /// clean Stop moves under it (SPEC-453 TPO-001).
+    /// `turn_end_ms`, so their settling never lands before a prompt that passed the check. The same
+    /// for a prompt read from the transcript and its [`Self::last_stop_ms`] check, which a clean
+    /// Stop moves under it.
     pub(crate) turn_order: tokio::sync::Mutex<()>,
     /// Latest native Antigravity turn hook's send time. Serialize the full Stop decision
     /// with invocations, independently of transcript reads that need `turn_order`.
     pub(crate) antigravity_hook_ms: tokio::sync::Mutex<i64>,
-    /// Claude Code's SessionStart hook arrived for the current attempt: its prompt box reads
-    /// input (typing before it is lost or left unsubmitted, F 2026-10-12).
+    /// Claude Code's SessionStart hook arrived for the current attempt: its prompt box reads input
+    /// (typing before it is lost or left unsubmitted).
     pub(crate) session_started: AtomicBool,
     /// The redaction state of the terminal `hub` shows (the attached run's): while it withholds
     /// output the screen is not what the program drew (ADR-0317).
@@ -337,171 +332,164 @@ pub struct TaskRuntime {
     /// The goal-mode session opened with a first message (a resumed session's continuation)
     /// whose turn has not ended yet: its goal is typed after that turn's Stop hook.
     pub opening_turn: AtomicBool,
-    /// Yulius types the run's first message (SPEC-030): from the spawn until its Enter, a
-    /// person's keys are not written into it (SPEC-117 ONE-006).
+    /// Yulius types the run's first message: from the spawn until its Enter, a person's keys are
+    /// not written into it.
     pub(crate) typing_opening: AtomicBool,
     /// A person was told their keys wait for the first message (once per first message).
     pub(crate) typing_opening_said: AtomicBool,
-    /// Yulius types a Superagent's message into the run (SPEC-230): one at a time.
+    /// Yulius types a Superagent's message into the run: one at a time.
     pub(crate) typing_message: AtomicBool,
     /// When the current run was spawned (ms; a reattached run's attempt start): without a
     /// SessionStart, its prompt box is taken to read input half
-    /// [`crate::context::AppConfig::goal_ready_ms`] later, as the goal typist does (SPEC-230).
+    /// [`crate::context::AppConfig::goal_ready_ms`] later, as the goal typist does.
     pub(crate) spawned_ms: AtomicI64,
-    /// A merge `delivery_merge` armed while the checks still ran (SPEC-011), Yulius's decisions
-    /// of it in progress and how the last one ended (SPEC-028 MSR-003), under one lock so
-    /// `yulius wait` reads them together (SPEC-064 WAI-003).
+    /// A merge `delivery_merge` armed while the checks still ran, Yulius's decisions of it in
+    /// progress and how the last one ended, under one lock so `yulius wait` reads them together.
     pub(crate) armed: Mutex<crate::agent_wait::ArmedSlot>,
     /// Orders durable singleton decisions with an operator or agent changing its arm.
     pub(crate) arm_writer: Arc<tokio::sync::RwLock<()>>,
     /// Why Yulius could not push or deliver the agent's head, for `yulius wait`: the agent learns
-    /// it instead of waiting for a run that never comes (SPEC-050 DLV-201, DLV-204).
+    /// it instead of waiting for a run that never comes.
     pub(crate) push_problem: Mutex<Option<crate::delivery::PushNote>>,
     /// The last local head already checked for open-PR CI repair publication by `yulius wait` or
     /// `pr_watch`, so periodic passes and long-poll reconnects do not repeat GitHub calls for the
-    /// same head while the server stays up (SPEC-553 REP-004).
+    /// same head while the server stays up.
     pub(crate) repair_checked_head: Mutex<Option<String>>,
     /// When the last clean Stop ended a turn (ms), so a prompt of that turn read late from the
     /// transcript does not reopen it.
     pub(crate) last_stop_ms: AtomicI64,
     /// Background shells the agent left running, as last probed (-1 = not known).
     pub(crate) background_shells: AtomicI64,
-    /// The sandbox's limit counters when this server attached to the run (SPEC-268 PID-005).
+    /// The sandbox's limit counters when this server attached to the run.
     limits_at_start: Mutex<Option<(AttemptId, LimitCounters)>>,
     /// Background shells of the idle agent that only run `yulius wait`, as last probed (-1 = not
-    /// known): it waits for Yulius and goes on by itself (SPEC-085 STT-002).
+    /// known): it waits for Yulius and goes on by itself.
     pub(crate) background_waits: AtomicI64,
-    /// Open `POST /internal/agent/wait` (`yulius wait`) requests currently served for this task
-    /// (SPEC-580 AWM-001): complements the process probe before the first probe runs and in tests.
+    /// Open `POST /internal/agent/wait` (`yulius wait`) requests currently served for this task:
+    /// complements the process probe before the first probe runs and in tests.
     pub(crate) active_waits: AtomicU32,
     /// Since when (ms) the idle agent's background shells have been running (0 = none).
     pub(crate) shells_since_ms: AtomicI64,
     /// The run's strays as last probed, by their first process `(pid, started)`, to when (ms) each
-    /// was first seen (SPEC-353 LAP-004).
+    /// was first seen.
     pub(crate) strays_seen: Mutex<HashMap<(u32, u64), i64>>,
-    /// Background agents Claude Code still waited for when the last turn ended (its
-    /// `turn_duration` record, STA-001): they wake the session by themselves, so the idle task
-    /// is not done. Counted with the shells.
+    /// Background agents Claude Code still waited for when the last turn ended (its `turn_duration`
+    /// record): they wake the session by themselves, so the idle task is not done. Counted with the
+    /// shells.
     pub(crate) background_agents: AtomicU32,
-    /// When (ms) a notice that asks a person to act, or a request Yulius opened because the
-    /// session did not go on by itself (SPEC-469, SPEC-464 UCL-010), flagged the task
-    /// `needs_attention` (0 = no such flag): the agent's work after it shows the person
-    /// answered, or the session went on (STA-003).
+    /// When (ms) a notice that asks a person to act, or a request Yulius opened because the session
+    /// did not go on by itself, flagged the task `needs_attention` (0 = no such flag): the agent's
+    /// work after it shows the person answered, or the session went on.
     pub(crate) notice_attention_ms: AtomicI64,
     /// The state time (ms) of the `needs_attention` flag an agent's secret request raised (0 =
-    /// none): a person's answer ends only that flag, while the task still reads it (SPEC-213).
+    /// none): a person's answer ends only that flag, while the task still reads it.
     pub(crate) secret_wait_at: AtomicI64,
     /// Held while a `needs_attention` flag is raised, or a secret request's flag is marked or
-    /// ended, so that none of them reads a state another is changing (SPEC-213).
+    /// ended, so that none of them reads a state another is changing.
     pub(crate) attention_lock: tokio::sync::Mutex<()>,
-    /// Held by each writer of the task's steps (the spec sync, `steps_set`, `step_update`, a
-    /// person skipping steps) from its read to its write, so none writes back a status another
-    /// just changed (SPEC-341 LSS-002). Spec and native goal updates share this lock with
-    /// the final parking check. Public for the integration tests that hold it.
+    /// Held by each writer of the task's steps (the spec sync, `steps_set`, `step_update`, a person
+    /// skipping steps) from its read to its write, so none writes back a status another just
+    /// changed. Spec and native goal updates share this lock with the final parking check. Public
+    /// for the integration tests that hold it.
     pub steps_lock: tokio::sync::Mutex<()>,
-    /// When (ms) the record that closes a turn was last seen: the background agents it counts
-    /// are known from then on (STA-001), which the chain and Done decisions wait for.
+    /// When (ms) the record that closes a turn was last seen: the background agents it counts are
+    /// known from then on, which the chain and Done decisions wait for.
     pub(crate) turn_record_ms: AtomicI64,
     /// The task was made Working again by the goal verdict or by work after a stop, not by a
     /// prompt: when the turn closes without any Stop hook (an error ended it) it is idle again.
     pub(crate) resumed_turn: AtomicBool,
-    /// Claude Code armed a goal retry after the turn an error ended (SPEC-333 AER-001): the turn
-    /// that closes stays Working until the retry's prompt, or a person's, starts the next one.
+    /// Claude Code armed a goal retry after the turn an error ended: the turn that closes stays
+    /// Working until the retry's prompt, or a person's, starts the next one.
     pub(crate) goal_retry_armed: AtomicBool,
     /// Yulius asked a person because the session does not go on by itself (a goal Claude Code
-    /// stopped retrying, or a usage limit nothing says the end of, SPEC-464 UCL-010), and the
-    /// session's agent has not worked since: its next work ends that request (SPEC-469 GPW-001).
-    /// It outlives the run: a session Yulius restarts answers it too.
+    /// stopped retrying, or a usage limit nothing says the end of), and the session's agent has not
+    /// worked since: its next work ends that request. It outlives the run: a session Yulius
+    /// restarts answers it too.
     pub(crate) goal_pause_asked: AtomicBool,
-    /// When Yulius last answered a Stop hook of this run, whatever it decided (ms, 0 = never).
-    /// A turn that began later and closes had no Stop Yulius answered: its hook failed open
-    /// (SPEC-290 GDW-001).
+    /// When Yulius last answered a Stop hook of this run, whatever it decided (ms, 0 = never). A
+    /// turn that began later and closes had no Stop Yulius answered: its hook failed open.
     pub(crate) stop_answered_ms: AtomicI64,
     /// When the last turn began (ms): its prompt's transcript time, or when work resumed it.
     pub(crate) turn_began_ms: AtomicI64,
-    /// Stop hooks of this run Yulius is answering now: the record that closes their turn leaves
-    /// the turn to them (SPEC-290 GDW-001; a client that gave up still has it answered, ADR-0115).
+    /// Stop hooks of this run Yulius is answering now: the record that closes their turn leaves the
+    /// turn to them (a client that gave up still has it answered, ADR-0115).
     pub(crate) stops_in_flight: AtomicU32,
-    /// When the last record that closes a turn was written (its own time, ms; 0 = none or no
-    /// time): a failed Stop settles its turn only after that turn's record (SPEC-290 GDW-001).
+    /// When the last record that closes a turn was written (its own time, ms; 0 = none or no time):
+    /// a failed Stop settles its turn only after that turn's record.
     pub(crate) turn_record_at_ms: AtomicI64,
     /// When the last record that closes the session's turn was written (ms; 0 = none), from the
-    /// replayed transcript and live: Yulius wakes a task whose turn closed while it was down
-    /// (SPEC-358 MSB-007).
+    /// replayed transcript and live: Yulius wakes a task whose turn closed while it was down.
     pub(crate) turn_closed_ms: AtomicI64,
-    /// When the session's last prompt or answer was recorded (ms; 0 = none), replayed and live:
-    /// a Stop answered after it was the last turn's (MSB-007).
+    /// When the session's last prompt or answer was recorded (ms; 0 = none), replayed and live: a
+    /// Stop answered after it was the last turn's.
     pub(crate) turn_moved_ms: AtomicI64,
-    /// The server start (ms) after whose outage this task was woken, once (SPEC-358 MSB-007).
+    /// The server start (ms) after whose outage this task was woken, once.
     pub(crate) woken_after_outage_ms: AtomicI64,
-    /// When the session's MCP client last reached `POST /mcp` on this server (ms, 0 = never)
-    /// (SPEC-432 MCR-002).
+    /// When the session's MCP client last reached `POST /mcp` on this server (ms, 0 = never).
     pub(crate) mcp_seen_ms: AtomicI64,
     /// When its bridge last pinged (ms, 0 = never): it pings every minute.
     pub(crate) mcp_pinged_ms: AtomicI64,
-    /// The `/mcp reconnect yulius` typed since its Yulius MCP was last heard (MCR-003).
+    /// The `/mcp reconnect yulius` typed since its Yulius MCP was last heard.
     pub(crate) mcp_reconnects: Mutex<crate::mcp_watch::Reconnects>,
-    /// Why its pull request is stalled, while it is (SPEC-444 PRN-009): the task list shows it.
+    /// Why its pull request is stalled, while it is: the task list shows it.
     pub(crate) pr_stalled: Mutex<Option<String>>,
-    /// The red after-merge gate that holds its armed, green merge, while it does (SPEC-688
-    /// GHW-004): the task shows it waits for the gate's repair.
+    /// The red after-merge gate that holds its armed, green merge, while it does: the task shows it
+    /// waits for the gate's repair.
     pub(crate) pr_gate_hold: Mutex<Option<crate::pr_watch::GateHold>>,
-    /// News the pull request watch typed into the session whose turn has not begun yet: until
-    /// then the task goes on by itself (SPEC-487 CHN-002).
+    /// News the pull request watch typed into the session whose turn has not begun yet: until then
+    /// the task goes on by itself.
     pub(crate) pr_news: Mutex<Option<crate::pr_watch::TypedNews>>,
     /// The last head and integration commit pair whose conflict was checked, and whether they
-    /// conflict (PRN-004).
+    /// conflict.
     pub(crate) pr_conflict: Mutex<Option<(String, bool)>>,
-    /// The merge notice of its pull request, read from GitHub once until typed (PRN-005).
+    /// The merge notice of its pull request, read from GitHub once until typed.
     pub(crate) pr_merged_note: Mutex<Option<(u64, String)>>,
     /// Background work the transcript says the session started and no notification ended yet:
-    /// Monitor streams and background agents by Claude Code's task id (SPEC-079 BGW-002).
+    /// Monitor streams and background agents by Claude Code's task id.
     pub(crate) launches: Mutex<std::collections::BTreeMap<String, crate::finish::Launch>>,
     /// The working stretch this idle task's lack of background work last ended: a turn the task
-    /// goes on with by itself from that same state continues it (SPEC-309 WSW-001).
+    /// goes on with by itself from that same state continues it.
     pub(crate) ended_stretch: Mutex<Option<crate::tasks::EndedStretch>>,
     /// Claude Code recorded a goal that is active and not achieved (set, or "not met"): its
-    /// evaluator gives a verdict after each Stop (SPEC-079 BGW-005).
+    /// evaluator gives a verdict after each Stop.
     pub(crate) goal_open: AtomicBool,
-    /// Claude Code last recorded the goal as set, not met or failed: an idle agent that stopped
-    /// has work left, so it is the person's turn (SPEC-429 ANS-002).
+    /// Claude Code last recorded the goal as set, not met or failed: an idle agent that stopped has
+    /// work left, so it is the person's turn.
     pub(crate) goal_unfinished: AtomicBool,
     /// The clean Stop (ms) whose turn waits for the goal verdict before it reads idle (0 = none).
-    /// Whoever takes it settles that turn (SPEC-079 BGW-005).
+    /// Whoever takes it settles that turn.
     pub(crate) verdict_stop_ms: crate::finish::VerdictSlot,
     /// What waits in Claude Code's queue, as the run's `queue-operation` records say: a prompt
-    /// entered while a turn runs, or a notification of its own, which the process holds in
-    /// memory alone, so a restart loses it (SPEC-471 CCQ-001). A run starts with none.
+    /// entered while a turn runs, or a notification of its own, which the process holds in memory
+    /// alone, so a restart loses it. A run starts with none.
     pub(crate) queue: Mutex<yulius_domain::agent_cli::Queue>,
     /// When a prompt from the session's prompt box last went on to Claude Code (ms, 0 = none in
-    /// this run): where it went (a turn of its own, or the queue) is written a moment later
-    /// (SPEC-471 CCQ-004).
+    /// this run): where it went (a turn of its own, or the queue) is written a moment later.
     pub(crate) prompt_passed_ms: AtomicI64,
-    /// How many prompts from the prompt box went on so far (it only grows): a turn's end that
-    /// looks at the session reads it twice and so sees that one went on meanwhile (SPEC-471
-    /// CCQ-004).
+    /// How many prompts from the prompt box went on so far (it only grows): a turn's end that looks
+    /// at the session reads it twice and so sees that one went on meanwhile.
     pub(crate) prompts_passed: AtomicU64,
-    /// The run was reattached after a restart of the server and its lines were not read again
-    /// yet: what waits in Claude Code's queue is not known (SPEC-471 CCQ-001).
+    /// The run was reattached after a restart of the server and its lines were not read again yet:
+    /// what waits in Claude Code's queue is not known.
     pub(crate) queue_unread: AtomicBool,
-    /// Polls of the transcript watcher so far: the Stop hook waits for one more before it decides
-    /// a switch, so the lines written before the Stop are read (SPEC-079 BGW-004).
+    /// Polls of the transcript watcher so far: the Stop hook waits for one more before it decides a
+    /// switch, so the lines written before the Stop are read.
     pub(crate) watch_polls: AtomicU64,
     /// The run was reattached after a restart: the transcript it already wrote is history.
     pub(crate) replay_transcript: AtomicBool,
     /// Why Claude Code said the current session ends (`SessionEnd` hook), until the run exits.
     pub(crate) session_end: Mutex<Option<String>>,
     /// When a held hook of the current run last asked again (ms, 0 = not since this server
-    /// started): a hold nobody polls any more was given up by the CLI (ADR-17).
+    /// started): a hold nobody polls any more was given up by the CLI.
     pub(crate) hold_polled_ms: AtomicI64,
-    /// How a person's pause of the current run stands (SPEC-191 PER-001, `pause::PersonFreeze`).
+    /// How a person's pause of the current run stands (`pause::PersonFreeze`).
     pub(crate) person_freeze: std::sync::atomic::AtomicU8,
     /// When a hook of the current run was last held for a person's pause (ms, 0 = not held).
     pub(crate) person_held_ms: AtomicI64,
     /// Turn-end step nudges already given to the agent (`Nudge::key`), so each is given once.
     pub(crate) nudged: Mutex<std::collections::BTreeSet<String>>,
-    /// The terminal already said that this task acts on GitHub as the App, not its owner
-    /// (F 2026-10-11), so it is said once.
+    /// The terminal already said that this task acts on GitHub as the App, not its owner, so it is
+    /// said once.
     pub(crate) acting_as_app_said: AtomicBool,
     /// The terminal already said that the agent gets no GitHub credential because of its owner's
     /// standing (ADR-0481), so it is said once per refusal episode (a credential issued again or
@@ -512,34 +500,33 @@ pub struct TaskRuntime {
     pub(crate) switch_refused_ms: AtomicI64,
     /// When a restart of this task's session on a newer Claude Code was last refused before it
     /// started (ms, 0 = never): the next one waits [`SWITCH_COOLDOWN_MS`] too. Apart from
-    /// `switch_refused_ms`: a refused restart keeps no subscription switch waiting, and is
-    /// neither shown nor recorded (SPEC-461 CCM-013).
+    /// `switch_refused_ms`: a refused restart keeps no subscription switch waiting, and is neither
+    /// shown nor recorded.
     pub(crate) claude_move_refused_ms: AtomicI64,
-    /// The recovery of a session whose context is full (SPEC-060); outlives a run, so a fresh
-    /// session counts as its second stage.
+    /// The recovery of a session whose context is full; outlives a run, so a fresh session counts
+    /// as its second stage.
     pub(crate) context: Mutex<crate::context_full::ContextEpisode>,
     /// Run endings being recorded (`finalize_attempt`, `mark_lost`): raised before the attempt is
-    /// marked ended, lowered once its chains and queue work is done (SPEC-065 END-003).
+    /// marked ended, lowered once its chains and queue work is done.
     finalizing: tokio::sync::watch::Sender<u32>,
     /// Serializes final-screen publication and the corresponding attempt transition.
     recording_exit: tokio::sync::Mutex<()>,
     /// Run-ending observers using the old terminal or run, before onboarding and chain work.
     terminal_cleanup: tokio::sync::watch::Sender<u32>,
-    /// The run whose host could not be terminated after its stop or close escalation, and why
-    /// (SPEC-065 END-001): it stays live until its processes are gone.
+    /// The run whose host could not be terminated after its stop or close escalation, and why: it
+    /// stays live until its processes are gone.
     end_failed: Mutex<Option<(AttemptId, String)>>,
     /// Taken by each session activity write with its look at `end_failed`, and by the record of
-    /// that failure: a write lands before the failure is recorded, or sees it and leaves the
-    /// flag (SPEC-635 EFL-003).
+    /// that failure: a write lands before the failure is recorded, or sees it and leaves the flag.
     end_gate: tokio::sync::Mutex<()>,
-    /// How many raises of a could-not-end flag are under way (from the failure's record until
-    /// the raise is over, [`FlagPending`]): a session write meanwhile is held as if the flag
-    /// stood, since it would land on top of it (EFL-003).
+    /// How many raises of a could-not-end flag are under way (from the failure's record until the
+    /// raise is over, [`FlagPending`]): a session write meanwhile is held as if the flag stood,
+    /// since it would land on top of it.
     end_flag_pending: AtomicU32,
     /// The attempt committed to park and its idle activity. Kept until the stored
     /// task state settles, including when a switch cleared its activity meanwhile.
     parked_activity: Mutex<Option<(AttemptId, Activity)>>,
-    /// The request a reader took before it recorded this attempt's end (SPEC-563).
+    /// The request a reader took before it recorded this attempt's end.
     taken_request: Mutex<Option<(AttemptId, TakenRequest)>>,
 }
 
@@ -625,9 +612,9 @@ impl TaskRuntime {
         written
     }
 
-    /// Runs `write` on the hub only while it shows the screen of `run`, under the lock an
-    /// attach takes to switch the screen to its run: output, snapshots and reattachments of a
-    /// replaced run never reach its replacement's screen (SPEC-614, #1624).
+    /// Runs `write` on the hub only while it shows the screen of `run`, under the lock an attach
+    /// takes to switch the screen to its run: output, snapshots and reattachments of a replaced run
+    /// never reach its replacement's screen.
     pub(crate) fn on_screen_of(&self, run: &AttemptId, write: impl FnOnce(&Hub)) {
         let shown = self
             .screen_of
@@ -638,8 +625,8 @@ impl TaskRuntime {
         }
     }
 
-    /// Makes the hub show `run`'s screen (SPEC-301 LRS-001): `restore` resets it under the lock
-    /// [`Self::on_screen_of`] checks, so nothing of the previous run is drawn after it.
+    /// Makes the hub show `run`'s screen: `restore` resets it under the lock [`Self::on_screen_of`]
+    /// checks, so nothing of the previous run is drawn after it.
     fn show_screen_of(&self, run: &AttemptId, restore: impl FnOnce(&Hub)) {
         let mut shown = self
             .screen_of
@@ -676,9 +663,9 @@ impl TaskRuntime {
             .map_or(true, |kept| kept.is_some())
     }
 
-    /// A committed park's run end is being recorded (SPEC-634 PSP-003): the reader took the
-    /// park's intent, so `App::parking` no longer says so, and the task may still read
-    /// Running until it settles. Nothing typed now reaches a session.
+    /// A committed park's run end is being recorded: the reader took the park's intent, so
+    /// `App::parking` no longer says so, and the task may still read Running until it settles.
+    /// Nothing typed now reaches a session.
     pub(crate) fn park_end_recording(&self) -> bool {
         *self.terminal_cleanup.borrow() > 0 && self.park_committed()
     }
@@ -731,8 +718,7 @@ impl TaskRuntime {
     }
 
     /// When something was last typed into the session's prompt box (ms, 0 = never): a person's
-    /// keystroke, or a message Yulius typed for Claude Code to submit (SPEC-468 CCF-010,
-    /// CCF-011).
+    /// keystroke, or a message Yulius typed for Claude Code to submit.
     pub(crate) fn last_typed_ms(&self) -> i64 {
         self.typed_at_ms
             .load(Ordering::SeqCst)
@@ -752,14 +738,13 @@ impl TaskRuntime {
         }
     }
 
-    /// A run starts at `now_ms`, in a new process: its prompt box is empty, and no prompt of
-    /// it is held (one held in the run before went with that run's hook client; SPEC-468
-    /// CCF-010). Nothing waits in its queue and no prompt of it went on: what the run before
-    /// queued went with its process (SPEC-471 CCQ-001).
+    /// A run starts at `now_ms`, in a new process: its prompt box is empty, and no prompt of it is
+    /// held (one held in the run before went with that run's hook client). Nothing waits in its
+    /// queue and no prompt of it went on: what the run before queued went with its process.
     pub(crate) async fn run_starts(&self, now_ms: i64) {
         let mut mark = self.draft_mark.lock().await;
         self.box_emptied_ms.store(now_ms, Ordering::SeqCst);
-        // Its folder is new: no draft is marked there (SPEC-480 DRF-009).
+        // Its folder is new: no draft is marked there.
         *mark = DraftMark::default();
         *self
             .viewer_prompt
@@ -787,16 +772,16 @@ impl TaskRuntime {
             || self.queue.lock().map_or(true, |queue| queue.holds())
     }
 
-    /// Whether Claude Code's queue may hold something a turn's end hands on, which a move of
-    /// the session at that end would lose (SPEC-479 SWQ-001): its records say so, or they were
-    /// not read yet, or what they said cannot be read. An entry a turn's end left behind does
-    /// not count ([`yulius_domain::agent_cli::Queue::hands_on`]).
+    /// Whether Claude Code's queue may hold something a turn's end hands on, which a move of the
+    /// session at that end would lose: its records say so, or they were not read yet, or what they
+    /// said cannot be read. An entry a turn's end left behind does not count
+    /// ([`yulius_domain::agent_cli::Queue::hands_on`]).
     pub(crate) fn queue_may_hand_on(&self) -> bool {
         self.queue_unread.load(Ordering::SeqCst)
             || self.queue.lock().map_or(true, |queue| queue.hands_on())
     }
 
-    /// Reads or changes what is known of the session's dynamic workflows (SPEC-486).
+    /// Reads or changes what is known of the session's dynamic workflows.
     pub(crate) fn with_workflows<T: Default>(
         &self,
         change: impl FnOnce(&mut crate::dynamic_workflow::Unfinished) -> T,
@@ -811,9 +796,9 @@ impl TaskRuntime {
     pub(crate) fn with_queue(&self, change: impl FnOnce(&mut yulius_domain::agent_cli::Queue)) {
         if let Ok(mut queue) = self.queue.lock() {
             change(&mut queue);
-            // News the watch typed while a turn ran shows in the queue, which decides from
-            // here on how long it waits (SPEC-487 CHN-002). Whatever the queue hands on after
-            // the typing counts: what leaves it leaves in the order it came.
+            // News the watch typed while a turn ran shows in the queue, which decides from here on
+            // how long it waits. Whatever the queue hands on after the typing counts: what leaves
+            // it leaves in the order it came.
             if queue.hands_on()
                 && let Ok(mut news) = self.pr_news.lock()
                 && let Some(news) = news.as_mut()
@@ -943,7 +928,7 @@ impl TaskRuntime {
         }
     }
 
-    /// Why the host of `attempt` could not be terminated, if it could not (SPEC-065 END-001).
+    /// Why the host of `attempt` could not be terminated, if it could not.
     fn end_failed_for(&self, attempt: &AttemptId) -> Option<String> {
         self.end_failed
             .lock()
@@ -959,7 +944,7 @@ impl TaskRuntime {
     }
 
     /// How many rounds the transcript watcher has begun: once two more began, the lines written
-    /// before were read and applied (what tests and the Stop hook wait on, SPEC-079 BGW-004).
+    /// before were read and applied (what tests and the Stop hook wait on).
     pub fn transcript_rounds(&self) -> u64 {
         self.watch_polls.load(Ordering::SeqCst)
     }
@@ -993,7 +978,7 @@ impl TaskRuntime {
     }
 
     /// A usage limit or a refused subscription, recorded `at`, cut the run's turn: the run is at
-    /// its limit, and nothing is known yet of a goal pause written there (SPEC-464 UCL-007).
+    /// its limit, and nothing is known yet of a goal pause written there.
     fn limit_cut_the_turn(
         &self,
         attempt: &AttemptId,
@@ -1026,10 +1011,10 @@ pub struct SupervisorState {
     viewer_submits: Mutex<HashMap<TaskId, VecDeque<ViewerSubmission>>>,
     input_seq: AtomicU64,
     runtimes: Mutex<HashMap<TaskId, Arc<TaskRuntime>>>,
-    /// Shared, so an install on the blocking pool can own its guard (SPEC-507 SKR-005).
+    /// Shared, so an install on the blocking pool can own its guard.
     launch: Arc<tokio::sync::Mutex<()>>,
-    /// The task the one launch under `launch` works on: `Starting` with no run on record yet,
-    /// which the start-up reconciliation must not take for a dead server's (SPEC-458 RUN-001).
+    /// The task the one launch under `launch` works on: `Starting` with no run on record yet, which
+    /// the start-up reconciliation must not take for a dead server's.
     launching: Mutex<Option<TaskId>>,
 }
 
@@ -1098,8 +1083,7 @@ fn is_could_not_end(reason: &AttentionRecord) -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-621 FIN-003: from its Close intent until its run's end has settled, a session
-    /// refuses a new merge arm.
+    /// From its Close intent until its run's end has settled, a session refuses a new merge arm.
     #[test]
     fn a_close_intent_or_a_settling_run_counts_as_closing() {
         let runtime = super::TaskRuntime::new();
@@ -1115,8 +1099,8 @@ mod tests {
         assert!(runtime.closing_or_settling());
     }
 
-    /// SPEC-634 PSP-003: only a committed park whose run end is being recorded refuses typed
-    /// input as parking; another run's end, or a park not yet ending, does not.
+    /// Only a committed park whose run end is being recorded refuses typed input as parking;
+    /// another run's end, or a park not yet ending, does not.
     #[test]
     fn only_a_committed_parks_recorded_end_counts_as_park_end_recording()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1138,9 +1122,9 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-468 CCF-010: a run starts with an empty prompt box and holds no prompt: one held
-    /// in the run before went with that run's hook client, so the new run's first prompt is a
-    /// submit, not that prompt sent again.
+    /// A run starts with an empty prompt box and holds no prompt: one held in the run before went
+    /// with that run's hook client, so the new run's first prompt is a submit, not that prompt sent
+    /// again.
     #[tokio::test]
     async fn a_new_run_starts_with_an_empty_prompt_box_and_no_held_prompt() {
         use std::sync::atomic::Ordering;
@@ -1152,9 +1136,8 @@ mod tests {
         assert!(!runtime.prompt_held.load(Ordering::SeqCst));
     }
 
-    /// SPEC-471 CCQ-001: what the run before left in Claude Code's queue went with its process,
-    /// and a resumed session does not get it back: a run starts with an empty queue and with
-    /// no prompt that just went on.
+    /// What the run before left in Claude Code's queue went with its process, and a resumed session
+    /// does not get it back: a run starts with an empty queue and with no prompt that just went on.
     #[tokio::test]
     async fn a_new_run_starts_with_an_empty_queue() {
         use std::sync::atomic::Ordering;
@@ -1177,8 +1160,8 @@ mod tests {
         assert!(!runtime.queue_may_hold());
     }
 
-    /// SPEC-471 CCQ-001: what the queue's records said cannot be read any more once a thread
-    /// died holding them: that is "not known", which counts as holding something.
+    /// What the queue's records said cannot be read any more once a thread died holding them: that
+    /// is "not known", which counts as holding something.
     #[test]
     fn a_queue_that_cannot_be_read_counts_as_holding() {
         let runtime = std::sync::Arc::new(super::TaskRuntime::new());
@@ -1194,9 +1177,9 @@ mod tests {
         assert!(runtime.queue_may_hold());
     }
 
-    /// SPEC-479 SWQ-001, SWQ-002: what a move at a turn's end asks of the queue. An entry that
-    /// waits counts until a turn's closing record found it waiting; a queue that is not known
-    /// (a reattached run not read yet, a lock a thread died with) counts; a new run has none.
+    /// What a move at a turn's end asks of the queue. An entry that waits counts until a turn's
+    /// closing record found it waiting; a queue that is not known (a reattached run not read yet, a
+    /// lock a thread died with) counts; a new run has none.
     #[tokio::test]
     async fn a_move_asks_the_queue_for_what_a_turns_end_hands_on() {
         use std::sync::atomic::Ordering;
@@ -1223,9 +1206,9 @@ mod tests {
         assert!(runtime.queue_may_hand_on());
     }
 
-    /// SPEC-635 (review round 3): a could-not-end flag counts as being raised until its raise is
-    /// over, however it ends (a cancelled future drops it too), and two raises of one task are
-    /// counted apart: the first one's end does not end the second's.
+    /// A could-not-end flag counts as being raised until its raise is over, however it ends (a
+    /// cancelled future drops it too), and two raises of one task are counted apart: the first
+    /// one's end does not end the second's.
     #[test]
     fn a_flag_being_raised_counts_until_its_raise_is_dropped() {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -1246,9 +1229,9 @@ mod tests {
         assert_eq!(pending.load(Ordering::SeqCst), 0, "nothing is left pending");
     }
 
-    /// SPEC-635 (review round 2): a run's could-not-end flag is known by its wording, whatever
-    /// the failure's words: a second failure of the same run says something else (a pid), and
-    /// the flag keeps its first reason. Another flag of Yulius's, or Claude Code's, is not it.
+    /// A run's could-not-end flag is known by its wording, whatever the failure's words: a second
+    /// failure of the same run says something else (a pid), and the flag keeps its first reason.
+    /// Another flag of Yulius's, or Claude Code's, is not it.
     #[test]
     fn a_could_not_end_flag_is_known_whatever_the_failures_words() {
         use crate::attention::AttentionRecord;
@@ -1280,8 +1263,8 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-614 TRO-001, TRO-003: the hub takes a run's writes only while it shows that run, and
-    /// an attach resets the hub while it holds the lock those writes check.
+    /// The hub takes a run's writes only while it shows that run, and an attach resets the hub
+    /// while it holds the lock those writes check.
     #[test]
     fn the_hub_takes_writes_only_of_the_run_it_shows() -> Result<(), Box<dyn std::error::Error>> {
         let runtime = super::TaskRuntime::new();
@@ -1323,8 +1306,8 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-268 PID-005, review round 1: an attempt reads only its own start counters, and a late
-    /// end of an older attempt (or an observer that lost the transition) leaves the newer one's.
+    /// An attempt reads only its own start counters, and a late end of an older attempt (or an
+    /// observer that lost the transition) leaves the newer one's.
     #[test]
     fn a_runs_start_counters_are_its_own() -> Result<(), Box<dyn std::error::Error>> {
         use crate::ports::isolation::LimitCounters;

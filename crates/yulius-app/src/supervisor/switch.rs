@@ -281,9 +281,9 @@ impl App {
             })
             .await?;
         let runtime = self.runtime(task_id);
-        // The subscription changes under the hood (F 2026-10-10): viewers see that the session
-        // continues, not which accounts are involved (Task details lists the switches).
-        // The policy may pick the same subscription (a limit that reset): no "another" then.
+        // The subscription changes under the hood: viewers see that the session continues, not
+        // which accounts are involved (Task details lists the switches). The policy may pick the
+        // same subscription (a limit that reset): no "another" then.
         let elsewhere = account.is_some()
             && attempt.as_ref().map(|a| a.account_id.as_ref()) != Some(account.as_ref());
         let fresh = matches!(start, RunStart::Fresh { .. } | RunStart::GoalFresh { .. });

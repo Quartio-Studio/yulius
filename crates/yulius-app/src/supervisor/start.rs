@@ -644,8 +644,7 @@ impl App {
 
     /// Sessions that count against the session limit: live ones, except those of Done tasks. A Done
     /// task keeps its idle session for follow-ups, but it no longer works, so it does not keep
-    /// queued tasks waiting (F 2026-10-12: "tasks put in Done doesn't unlock queue"). A follow-up
-    /// prompt can take the instance over the limit for a while.
+    /// queued tasks waiting. A follow-up prompt can take the instance over the limit for a while.
     ///
     /// # Errors
     /// Store failures.
