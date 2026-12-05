@@ -48,7 +48,7 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR5: one bracketed-paste helper, one resume and one logged audit for delivery (F12)
 - [x] PR5: independent review approved
 - [x] PR6a: ID and review-history comments stripped in supervisor/** (F13)
-- [ ] PR6a: independent review approved
+- [x] PR6a: independent review approved
 - [x] PR6b: ID and review-history comments stripped in supervisor.rs, hooks.rs and the other files (F13)
 - [ ] PR6b: independent review approved
 - [ ] PR7: hook_stop generic part moved into one turn_boundary, or reported why not
