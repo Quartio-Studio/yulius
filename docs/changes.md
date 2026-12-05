@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-05
+
+- Yulius's own staging CD asks its SSH connection for the hybrid post-quantum key exchange first (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`), only those the local OpenSSH knows, with every classical one kept after them, so a staging VM whose sshd is classical-only still accepts it. Each CD run's log says which key exchange it offered first and the type of `STAGING_VM_SSH_KEY` (Ed25519).
+
 ## 2026-12-04
 
 - A `[cd.<name>]` table of `yulius.toml` may name up to 64 agent secrets instead of 16, so a deploy that needs post-quantum keys beside the classical ones (ML-DSA, hybrid ML-KEM) fits in one table. Past 64, Yulius CI and the CD page say "[cd.dev] names 65 secrets, Yulius takes at most 64 per table" instead of repeating the list. A deploy gets every secret its table names, as before.
