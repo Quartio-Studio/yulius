@@ -20,12 +20,12 @@ use yulius_contracts::api::tasks::ParkedPr;
 /// Maximum concurrent reads per batch and active native Git workers per application.
 pub(crate) const PARKED_READS: usize = 8;
 
-/// Time allowed for remote verification of one parked task, from the read time `now`.
+/// Time allowed for remote verification of one parked task, from the timer instant `now`.
 pub(crate) fn parked_pr_deadline(now: Instant, budget_ms: u64) -> Instant {
     now + std::time::Duration::from_millis(budget_ms)
 }
 
-/// Reserve a share of the remaining deadline for each unvisited batch, on the read time `now`.
+/// Reserve a share of the remaining deadline for each unvisited batch, on the timer instant `now`.
 pub(crate) fn fair_batches<T>(
     rows: &[T],
     deadline: Instant,

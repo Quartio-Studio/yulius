@@ -6211,7 +6211,7 @@ async fn a_parked_external_pr_keeps_its_identity_when_the_app_has_no_installatio
     Ok(())
 }
 
-/// The real-time bound of one list on the held read clock: only a broken fixture reaches it.
+/// The real-time bound of one list on the held timer: only a broken fixture reaches it.
 const HELD_LIST_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Runs `list` with the parked reads on `reads`: once the held PR's read began (the fake GitHub
@@ -7406,7 +7406,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         asks.updated_at = Timestamp(now.0 + number);
         f.h.store.insert_task(&asks).await?;
     }
-    // These lists read no held PR, so the held read clock bounds nothing: a real bound does.
+    // These lists read no held PR, so the held timer bounds nothing: a real bound does.
     let empty = tokio::time::timeout(
         HELD_LIST_BOUND,
         f.h.app

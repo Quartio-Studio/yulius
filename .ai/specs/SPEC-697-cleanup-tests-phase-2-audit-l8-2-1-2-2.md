@@ -32,9 +32,9 @@ each delivered before the next starts.
 
 ## Plan
 
-- [ ] PR1: the Clock port's one timer (instant, sleep_until) replaces the parked-read pair
-- [ ] PR1: the merge train's head-poll gap waits on that timer; the stale-read train tests pass it
-- [ ] PR1: review findings answered
+- [x] PR1: the Clock port's one timer (instant, sleep_until) replaces the parked-read pair
+- [x] PR1: the merge train's head-poll gap waits on that timer; the stale-read train tests pass it
+- [x] PR1: review findings answered
 - [ ] PR2: merge-train own-run decisions as an app-level table without CI processes
 - [ ] PR2: end-to-end merge-train tests cut to one per path
 - [ ] PR2: review findings answered
