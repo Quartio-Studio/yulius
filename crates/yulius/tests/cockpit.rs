@@ -1169,8 +1169,12 @@ impl HarnessPort for RecordingHarness {
         self.inner
             .discover_antigravity_session(gemini_dir, brain, worktree, since)
     }
-    fn antigravity_api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
-        self.inner.antigravity_api_key_credential(key)
+    fn api_key_credential(
+        &self,
+        harness: yulius_domain::harness::Harness,
+        key: &str,
+    ) -> Option<Vec<u8>> {
+        self.inner.api_key_credential(harness, key)
     }
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
         self.inner.antigravity_sign_in_credential(token_file)
@@ -1203,9 +1207,6 @@ impl HarnessPort for RecordingHarness {
     }
     fn codex_import_problem(&self, auth_json: &[u8]) -> Option<String> {
         self.inner.codex_import_problem(auth_json)
-    }
-    fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>> {
-        self.inner.codex_api_key_auth(api_key)
     }
     fn codex_login_config(&self) -> Vec<u8> {
         self.inner.codex_login_config()
