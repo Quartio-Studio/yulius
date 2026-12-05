@@ -42,8 +42,8 @@ not change, and lists any conflict.
 - [x] PR 2b: one refreshed-credential port method; one write-back routine would change behaviour (Not done)
 - [x] PR 2b: tests, quick checks, review approved, merge armed
 - [x] PR 2c: HarnessPort methods take a harness instead of naming a CLI (provide_cli, api_key_credential; other shapes Not done)
-- [ ] PR 2c: tests, quick checks, review approved, merge armed
-- [ ] PR 3a: capability methods on Harness replace scattered comparisons
+- [x] PR 2c: tests, quick checks, review approved, merge armed
+- [x] PR 3a: capability methods on Harness replace scattered comparisons
 - [ ] PR 3a: tests, quick checks, review approved, merge armed
 - [ ] PR 3b: one adapter per CLI in yulius-harness behind the port
 - [ ] PR 3b: tests, quick checks, review approved, merge armed

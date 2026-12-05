@@ -420,7 +420,7 @@ impl App {
             .filter(|activity| {
                 activity.is_idle()
                     && task.status == TaskStatus::Running
-                    && (task.mode == TaskMode::Prompt || task.harness == Harness::Codex)
+                    && (task.mode == TaskMode::Prompt || !task.harness.goal_restart_opens_with_turn())
                     && matches!(start, RunStart::Resume { prompt: None })
                     // A session told to resume its workflow opens with that turn.
                     && runtime.with_workflows(|workflows| workflows.runs().is_empty())
