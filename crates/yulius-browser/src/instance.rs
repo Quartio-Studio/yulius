@@ -737,47 +737,42 @@ impl BrowserInstance {
         match event.method.as_str() {
             "Target.targetCreated" | "Target.targetInfoChanged" => {
                 let info = event.params.get("targetInfo");
-                if let Some((id, _, url)) = info.and_then(page_entry) {
-                    let opened_by_a_page = info
-                        .and_then(|info| info.get("openerId"))
-                        .and_then(Value::as_str)
-                        .is_some_and(|opener| !opener.is_empty());
-                    let mut state = lock(&self.state);
-                    // The policy probe's own tab, known by the id Chrome gave it (never by its
-                    // address, which a page can copy), is nobody's tab.
-                    if state.probe_tabs.contains(&id) {
-                        return;
-                    }
-                    let known = state.has(&id);
-                    // The probe's tab may be announced before Chrome answers with its id, under
-                    // whatever address: a new page no page opened waits for the id.
-                    if !known && state.probing && !opened_by_a_page {
-                        state.probe_held.push(event.clone());
-                        return;
-                    }
-                    // A page of Chrome's own never becomes a tab; a tab that went to one stays
-                    // a tab (Chrome still shows it).
-                    if !known && chromes_own(&url) {
-                        return;
-                    }
+                let Some((id, title, url)) = info.and_then(page_entry) else {
+                    return;
+                };
+                let opened_by_a_page = info
+                    .and_then(|info| info.get("openerId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|opener| !opener.is_empty());
+                let mut state = lock(&self.state);
+                // The policy probe's own tab, known by the id Chrome gave it (never by its
+                // address, which a page can copy), is nobody's tab.
+                if state.probe_tabs.contains(&id) {
+                    return;
                 }
-                if let Some((id, title, url)) = info.and_then(page_entry) {
-                    // A page a page opened (a link to a new tab, a popup) comes to the front on
-                    // the display: it is the shown tab now.
-                    let opened = event.method == "Target.targetCreated"
-                        && self.display.is_some()
-                        && info
-                            .and_then(|info| info.get("openerId"))
-                            .and_then(Value::as_str)
-                            .is_some_and(|opener| !opener.is_empty());
-                    let mut state = lock(&self.state);
-                    state.upsert(id.clone(), title, url);
-                    if opened {
-                        state.active = Some(id);
-                    }
-                    drop(state);
-                    self.publish();
+                let known = state.has(&id);
+                // The probe's tab may be announced before Chrome answers with its id, under
+                // whatever address: a new page no page opened waits for the id.
+                if !known && state.probing && !opened_by_a_page {
+                    state.probe_held.push(event.clone());
+                    return;
                 }
+                // A page of Chrome's own never becomes a tab; a tab that went to one stays
+                // a tab (Chrome still shows it).
+                if !known && chromes_own(&url) {
+                    return;
+                }
+                // A page a page opened (a link to a new tab, a popup) comes to the front on
+                // the display: it is the shown tab now.
+                let opened = event.method == "Target.targetCreated"
+                    && self.display.is_some()
+                    && opened_by_a_page;
+                state.upsert(id.clone(), title, url);
+                if opened {
+                    state.active = Some(id);
+                }
+                drop(state);
+                self.publish();
             }
             "Target.targetDestroyed" => {
                 let tab = event
