@@ -35,7 +35,7 @@ use yulius_contracts::events::UiEvent;
 use yulius_contracts::terminal::TerminalServerMsg;
 use yulius_domain::harness::{
     CLAUDE_TOKEN_MIN_BODY, CLAUDE_TOKEN_PREFIX, CODEX_AUTH_MAX_BYTES as CODEX_LOGIN_AUTH_MAX,
-    DEFAULT_CLAUDE_MODEL, OFFERED_CLAUDE_MODELS, Provider,
+    DEFAULT_CLAUDE_MODEL, Harness, OFFERED_CLAUDE_MODELS, Provider,
 };
 use yulius_domain::ids::AccountId;
 use yulius_domain::time::Timestamp;
@@ -1158,12 +1158,16 @@ impl App {
             let accounts = app.deps.store.accounts().await.unwrap_or_default();
             let has = |provider: Provider| accounts.iter().any(|a| a.provider == provider);
             if has(Provider::OpenAi)
-                && let Err(error) = app.deps.harness.provide_codex(true).await
+                && let Err(error) = app.deps.harness.provide_cli(Harness::Codex, true).await
             {
                 tracing::warn!(%error, "the Codex CLI is not ready; the next Codex start tries again");
             }
             if has(Provider::Google)
-                && let Err(error) = app.deps.harness.provide_antigravity(true).await
+                && let Err(error) = app
+                    .deps
+                    .harness
+                    .provide_cli(Harness::Antigravity, true)
+                    .await
             {
                 tracing::warn!(%error, "the Antigravity CLI is not ready; the next Antigravity start tries again");
             }
@@ -1234,7 +1238,7 @@ impl App {
             (Some(key), None) if provider == Provider::Google => Some((
                 self.deps
                     .harness
-                    .antigravity_api_key_credential(key.trim())
+                    .api_key_credential(Harness::Antigravity, key.trim())
                     .ok_or_else(|| {
                         AppError::Invalid("the API key is not a Gemini API key".into())
                     })?,
@@ -1250,7 +1254,7 @@ impl App {
             (Some(key), None) => Some((
                 self.deps
                     .harness
-                    .codex_api_key_auth(key.trim())
+                    .api_key_credential(Harness::Codex, key.trim())
                     .ok_or_else(|| {
                         AppError::Invalid("the API key is not an OpenAI API key (sk-…)".into())
                     })?,
@@ -1270,7 +1274,10 @@ impl App {
         // A Codex or Antigravity sign-in needs its CLI: installed before the account exists, so a
         // request that waits for it and goes away leaves no account without a sign-in.
         if sealed.is_none() {
-            self.deps.harness.provide_cli(provider, true).await?;
+            self.deps
+                .harness
+                .provide_cli(provider.harness(), true)
+                .await?;
         }
         let store = &self.deps.store;
         let now = self.now();
@@ -1313,7 +1320,7 @@ impl App {
             // does not wait for it (SPEC-503 CLI-001, SPEC-505 AGY-007).
             let app = Arc::clone(self);
             tokio::spawn(async move {
-                if let Err(err) = app.deps.harness.provide_cli(provider, true).await {
+                if let Err(err) = app.deps.harness.provide_cli(provider.harness(), true).await {
                     tracing::warn!(error = %err, "the agent CLI is not ready; the next start tries again");
                 }
             });
@@ -1973,7 +1980,7 @@ impl App {
         let program = self
             .deps
             .harness
-            .provide_cli(account.provider, true)
+            .provide_cli(account.provider.harness(), true)
             .await?
             .map(|cli| cli.program);
         let _serialized = self.logins.start.lock().await;

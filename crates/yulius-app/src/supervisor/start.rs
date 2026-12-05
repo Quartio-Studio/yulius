@@ -279,11 +279,7 @@ impl App {
             // The Codex or Antigravity CLI is installed before the launch lock, so a first install
             // does not hold other tasks' starts; the launch asks again and reports a failure.
             if let Ok(Some(task)) = self.deps.store.task(task_id).await {
-                let _ = self
-                    .deps
-                    .harness
-                    .provide_cli(task.harness.provider(), true)
-                    .await;
+                let _ = self.deps.harness.provide_cli(task.harness, true).await;
             }
             crate::race::reached(
                 crate::race::Point::StartPreflightFinished,

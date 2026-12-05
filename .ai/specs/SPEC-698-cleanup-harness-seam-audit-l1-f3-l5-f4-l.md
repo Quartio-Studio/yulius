@@ -40,8 +40,8 @@ not change, and lists any conflict.
 - [x] PR 2a: one default model per harness and one transcript path
 - [x] PR 2a: tests, quick checks, review approved, merge armed
 - [x] PR 2b: one refreshed-credential port method; one write-back routine would change behaviour (Not done)
-- [ ] PR 2b: tests, quick checks, review approved, merge armed
-- [ ] PR 2c: HarnessPort methods take a harness instead of naming a CLI
+- [x] PR 2b: tests, quick checks, review approved, merge armed
+- [x] PR 2c: HarnessPort methods take a harness instead of naming a CLI (provide_cli, api_key_credential; other shapes Not done)
 - [ ] PR 2c: tests, quick checks, review approved, merge armed
 - [ ] PR 3a: capability methods on Harness replace scattered comparisons
 - [ ] PR 3a: tests, quick checks, review approved, merge armed

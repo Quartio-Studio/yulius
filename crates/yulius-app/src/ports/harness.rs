@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use yulius_domain::harness::{Harness, Provider};
+use yulius_domain::harness::Harness;
 pub use yulius_domain::launch::{SessionFork, SessionMode};
 use yulius_domain::task::GoalOutcome;
 use yulius_domain::time::Timestamp;
@@ -517,45 +517,24 @@ pub struct ProvidedCli {
     pub dir: PathBuf,
 }
 
-/// What [`HarnessPort::provide_codex`] and [`HarnessPort::provide_antigravity`] return.
+/// What [`HarnessPort::provide_cli`] returns.
 pub type ProvideFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = AppResult<Option<ProvidedCli>>> + Send + 'a>,
 >;
 
 /// Harness operations.
 pub trait HarnessPort: Send + Sync {
-    /// The Codex CLI Codex runs and sign-ins start (SPEC-503 CLI-002), installed first when
-    /// `install` (else only what is ready: a caller holding a lock never waits for a download);
-    /// `None`: the `codex` on the run's `PATH`.
+    /// The CLI Codex and Antigravity runs and sign-ins start (SPEC-503 CLI-002, SPEC-505
+    /// AGY-007), installed first when `install` (else only what is ready: a caller holding a lock
+    /// never waits for a download); `None`: the `codex` or `agy` on the run's `PATH`, and always
+    /// for Claude Code.
     ///
     /// # Errors
     /// `Upstream` when the pinned CLI cannot be installed (or, without `install`, is not
-    /// installed yet) and the host has no `codex` either.
-    fn provide_codex(&self, install: bool) -> ProvideFuture<'_> {
-        let _ = install;
+    /// installed yet) and the host has no `codex` or `agy` either.
+    fn provide_cli(&self, harness: Harness, install: bool) -> ProvideFuture<'_> {
+        let _ = (harness, install);
         Box::pin(async { Ok(None) })
-    }
-    /// The Antigravity CLI Antigravity runs and sign-ins start (SPEC-505 AGY-007), installed
-    /// first when `install` (else only what is ready); `None`: the `agy` on the run's `PATH`.
-    ///
-    /// # Errors
-    /// `Upstream` when the pinned CLI cannot be installed (or, without `install`, is not
-    /// installed yet) and the host has no `agy` either.
-    fn provide_antigravity(&self, install: bool) -> ProvideFuture<'_> {
-        let _ = install;
-        Box::pin(async { Ok(None) })
-    }
-    /// The CLI Yulius provides for `provider`'s harness, as [`Self::provide_codex`] and
-    /// [`Self::provide_antigravity`] say; `None` for Claude Code, which is on the run's `PATH`.
-    ///
-    /// # Errors
-    /// As theirs.
-    fn provide_cli(&self, provider: Provider, install: bool) -> ProvideFuture<'_> {
-        match provider {
-            Provider::OpenAi => self.provide_codex(install),
-            Provider::Google => self.provide_antigravity(install),
-            Provider::Anthropic => Box::pin(async { Ok(None) }),
-        }
     }
     /// Plans a launch.
     ///
@@ -656,8 +635,9 @@ pub trait HarnessPort: Send + Sync {
     }
     /// The credential to store after a run of `harness` left `fresh` (its credential file,
     /// written where the agent can write) in place of `held`: `None` keeps `held`. Codex takes a
-    /// genuine refresh of the same sign-in not dated after `now` as is (SPEC-503 CDX-006);
-    /// Antigravity takes a changed Google sign-in token file in a new envelope (SPEC-505 AGY-008).
+    /// genuine refresh of the same sign-in, dated at most a few minutes' skew after `now`, as is
+    /// (SPEC-503 CDX-006); Antigravity takes a changed Google sign-in token file in a new
+    /// envelope (SPEC-505 AGY-008).
     fn refreshed_credential(
         &self,
         harness: Harness,
@@ -665,12 +645,10 @@ pub trait HarnessPort: Send + Sync {
         held: &[u8],
         now: Timestamp,
     ) -> Option<Vec<u8>>;
-    /// The credential of an Antigravity account made of a Gemini API key, `None` for text that
-    /// cannot be one (SPEC-505 AGY-008).
-    fn antigravity_api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
-        let _ = key;
-        None
-    }
+    /// The credential of an account of `harness` made of an API key, `None` for text that cannot
+    /// be one: Codex's `auth.json` of an OpenAI key, Antigravity's envelope of a Gemini key
+    /// (SPEC-505 AGY-008); none for Claude Code.
+    fn api_key_credential(&self, harness: Harness, key: &str) -> Option<Vec<u8>>;
     /// The credential of an Antigravity account made of the token file its Google sign-in wrote,
     /// `None` for an empty or oversized one (SPEC-505 AGY-008).
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
@@ -702,8 +680,6 @@ pub trait HarnessPort: Send + Sync {
     /// Why an imported `auth.json` is not a full ChatGPT sign-in of Codex, `None` when it is
     /// (SPEC-503 CDX-011). The reason never quotes the file.
     fn codex_import_problem(&self, auth_json: &[u8]) -> Option<String>;
-    /// The `auth.json` of an OpenAI API key, `None` when the key is not one.
-    fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>>;
     /// The `config.toml` of a Codex home Yulius prepares for a sign-in: credentials in a file.
     fn codex_login_config(&self) -> Vec<u8>;
     /// Login command for a provider account.

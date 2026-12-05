@@ -198,32 +198,32 @@ fn language_server_plugins(config_dir: &Path, sandbox_dir: &Path, worktree: &Pat
 }
 
 impl HarnessPort for HarnessAdapter {
-    fn provide_codex(&self, install: bool) -> ProvideFuture<'_> {
-        Box::pin(provide(
-            self.codex_cli.as_ref(),
-            install,
-            self.host_codex.as_ref(),
-            (
-                "Codex",
-                "a",
-                launch::CODEX_PROGRAM,
-                yulius_domain::agent_cli::codex::VERSION,
-            ),
-        ))
-    }
-
-    fn provide_antigravity(&self, install: bool) -> ProvideFuture<'_> {
-        Box::pin(provide(
-            self.antigravity_cli.as_ref(),
-            install,
-            self.host_antigravity.as_ref(),
-            (
-                "Antigravity",
-                "an",
-                launch::ANTIGRAVITY_PROGRAM,
-                yulius_domain::agent_cli::antigravity::VERSION,
-            ),
-        ))
+    fn provide_cli(&self, harness: Harness, install: bool) -> ProvideFuture<'_> {
+        match harness {
+            Harness::ClaudeCode => Box::pin(async { Ok(None) }),
+            Harness::Codex => Box::pin(provide(
+                self.codex_cli.as_ref(),
+                install,
+                self.host_codex.as_ref(),
+                (
+                    "Codex",
+                    "a",
+                    launch::CODEX_PROGRAM,
+                    yulius_domain::agent_cli::codex::VERSION,
+                ),
+            )),
+            Harness::Antigravity => Box::pin(provide(
+                self.antigravity_cli.as_ref(),
+                install,
+                self.host_antigravity.as_ref(),
+                (
+                    "Antigravity",
+                    "an",
+                    launch::ANTIGRAVITY_PROGRAM,
+                    yulius_domain::agent_cli::antigravity::VERSION,
+                ),
+            )),
+        }
     }
 
     fn plan(&self, l: &HarnessLaunch) -> AppResult<HarnessPlan> {
@@ -435,8 +435,14 @@ impl HarnessPort for HarnessAdapter {
         (written >= to_system(since)).then_some(id)
     }
 
-    fn antigravity_api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
-        login::antigravity_api_key_credential(key)
+    fn api_key_credential(&self, harness: Harness, key: &str) -> Option<Vec<u8>> {
+        match harness {
+            Harness::ClaudeCode => None,
+            Harness::Codex => {
+                login::valid_openai_api_key(key).then(|| login::codex_api_key_auth(key))
+            }
+            Harness::Antigravity => login::antigravity_api_key_credential(key),
+        }
     }
 
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
@@ -519,10 +525,6 @@ impl HarnessPort for HarnessAdapter {
         login::validate_codex_import(auth_json)
             .err()
             .map(|e| e.to_string())
-    }
-
-    fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>> {
-        login::valid_openai_api_key(api_key).then(|| login::codex_api_key_auth(api_key))
     }
 
     fn codex_login_config(&self) -> Vec<u8> {

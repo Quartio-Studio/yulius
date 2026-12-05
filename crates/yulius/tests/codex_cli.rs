@@ -20,6 +20,7 @@ use yulius::wiring::pinned_cli::CodexCli;
 use yulius_app::error::AppError;
 use yulius_app::ports::harness::HarnessPort;
 use yulius_domain::agent_cli::codex::{self, Platform};
+use yulius_domain::harness::Harness;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -550,18 +551,21 @@ async fn codex_runs_get_the_provided_cli_or_a_reason() -> TestResult {
     let tarball = tarball_of(&release_entries())?;
     let s = setup(tarball.clone(), false).await?;
     let plain = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1");
-    assert_eq!(plain.provide_codex(true).await?, None);
+    assert_eq!(plain.provide_cli(Harness::Codex, true).await?, None);
 
     let adapter = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1")
         .with_codex_cli(Arc::new(cli(&s, pinned(&tarball)?)?));
-    let provided = adapter.provide_codex(true).await?.ok_or("provided")?;
+    let provided = adapter
+        .provide_cli(Harness::Codex, true)
+        .await?
+        .ok_or("provided")?;
     assert_eq!(provided.program, s.root.join("0.170.0-linux-x64/bin/codex"));
 
     let broken = setup(b"not a tarball".to_vec(), false).await?;
     let mut failing = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1")
         .with_codex_cli(Arc::new(cli(&broken, pinned(&tarball)?)?));
     failing.host_codex = None;
-    match failing.provide_codex(true).await {
+    match failing.provide_cli(Harness::Codex, true).await {
         Err(AppError::Upstream(reason)) => {
             assert!(reason.contains("could not be installed"), "{reason}");
             assert!(reason.contains(codex::VERSION), "{reason}");
@@ -569,24 +573,31 @@ async fn codex_runs_get_the_provided_cli_or_a_reason() -> TestResult {
         other => return Err(format!("expected a reason, got {other:?}").into()),
     }
     failing.host_codex = Some("/usr/local/bin/codex".into());
-    assert_eq!(failing.provide_codex(true).await?, None, "the host's codex");
+    assert_eq!(
+        failing.provide_cli(Harness::Codex, true).await?,
+        None,
+        "the host's codex"
+    );
 
     // A caller that must not wait (`install` false) gets only what is ready: the installed
     // release, the recent failure's reason, or, before any install, that it is not installed.
     assert_eq!(
-        adapter.provide_codex(false).await?.map(|cli| cli.program),
+        adapter
+            .provide_cli(Harness::Codex, false)
+            .await?
+            .map(|cli| cli.program),
         Some(s.root.join("0.170.0-linux-x64/bin/codex"))
     );
     failing.host_codex = None;
     assert!(
-        matches!(failing.provide_codex(false).await, Err(AppError::Upstream(ref r)) if r.contains("tarball")),
+        matches!(failing.provide_cli(Harness::Codex, false).await, Err(AppError::Upstream(ref r)) if r.contains("tarball")),
         "the recent failure's reason"
     );
     let untried = setup(tarball.clone(), false).await?;
     let mut waiting = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1")
         .with_codex_cli(Arc::new(cli(&untried, pinned(&tarball)?)?));
     waiting.host_codex = None;
-    match waiting.provide_codex(false).await {
+    match waiting.provide_cli(Harness::Codex, false).await {
         Err(AppError::Upstream(reason)) => {
             assert!(reason.contains("not installed yet"), "{reason}")
         }
@@ -599,7 +610,7 @@ async fn codex_runs_get_the_provided_cli_or_a_reason() -> TestResult {
     );
     waiting.host_codex = Some("/usr/local/bin/codex".into());
     assert_eq!(
-        waiting.provide_codex(false).await?,
+        waiting.provide_cli(Harness::Codex, false).await?,
         None,
         "the host's codex"
     );
