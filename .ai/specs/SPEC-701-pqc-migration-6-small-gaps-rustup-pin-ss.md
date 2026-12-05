@@ -66,10 +66,10 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 
 ## Plan
 
-- [ ] CD SSH offers the hybrid kex first, built from the local ssh's names
-- [ ] Real sshd proves the hybrid and the classical-only fallback for the CD
-- [ ] STAGING_VM_SSH_KEY type recorded and logged by each CD run
-- [ ] Gap 8 documented in cryptography, operations and changes
+- [x] CD SSH offers the hybrid kex first, built from the local ssh's names
+- [x] Real sshd proves the hybrid and the classical-only fallback for the CD
+- [x] STAGING_VM_SSH_KEY type recorded and logged by each CD run
+- [x] Gap 8 documented in cryptography, operations and changes
 - [ ] Independent review of the staging CD SSH change answered
 - [ ] Staging deploy and rollback drill pass with the hybrid kex list
 - [ ] sshd KEXINIT reader names the kex a server offers
