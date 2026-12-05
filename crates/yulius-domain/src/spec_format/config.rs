@@ -1882,8 +1882,9 @@ mod tests {
         );
         assert_eq!(parse_yulius_toml_local(raw)?, None);
         let prod = cd.target("prod").ok_or("prod")?;
-        // SPEC-700: production's deploy signs the release it promotes; its rollback makes sure
-        // the release returned to is signed (no branch moves), with the two production secrets.
+        // SPEC-700: production's deploy signs the release it promotes, best effort; its rollback
+        // makes sure the release returned to is signed (no branch moves). It names no secret: a
+        // named one that is not allowed would refuse the deploy before it promotes.
         assert!(prod.promote);
         assert_eq!(
             prod.deploy.as_deref(),
@@ -1898,10 +1899,7 @@ mod tests {
             Some("scripts/cd/release_signature.sh rollback")
         );
         assert!(prod.migrations.is_some());
-        assert_eq!(
-            prod.secrets,
-            ["RELEASE_SIGNING_KEY", "RELEASE_TAG_DEPLOY_KEY"]
-        );
+        assert!(prod.secrets.is_empty(), "{:?}", prod.secrets);
         assert_eq!(cd.state("prod", CdStage::Prod), CdState::Ready);
         // SPEC-418 AC4: the line says how an instance rolls back an update.
         let about = prod.about.as_deref().unwrap_or_default();

@@ -1808,16 +1808,45 @@ target/release/yulius-release-signature verify --repo . --commit "$c"
 # exit 0: verified; 1: not verified (the reason is printed); 2: could not check
 ```
 
+**Signing: production CD.** `[cd.prod]`'s deploy is `scripts/cd/release_signature.sh sign`: after
+the promotion it builds `yulius-release-signature` from the promoted files (`deploy/build/Dockerfile`
+with `YULIUS_PACKAGE=yulius-signing`, kept per commit in the CD cache), fetches the new head of
+`main` from GitHub over SSH (`git@github.com`, GitHub's host keys pinned in
+`scripts/cd/github_known_hosts`, the deploy key in an agent of the run's own), signs it with
+`RELEASE_SIGNING_KEY`, checks the new tag with the keys that release pins (a key that is not the
+pinned one pushes nothing), pushes it only over what it listed (`--force-with-lease`) and reads
+it back from GitHub. A tag that already verifies is kept; any other tag of that name is replaced.
+`verify` checks the tag GitHub serves; `rollback` moves no branch (instances keep what they run)
+and signs the release it returns to if it is not signed yet.
+
+- **Best effort: signing never stops a release.** Without the secrets, or when anything fails
+  (the signer's build, a key that is not the pinned one, GitHub, a refused push, the 20-minute
+  bound; verify's is 5), the run prints `cd: WARNING: release <commit> is unsigned (…)` after the
+  reason and passes: the promotion stands, and instances install the release with their own
+  "unsigned" warning. The next production deploy, or a rollback to that release, signs it.
+- `[cd.prod]` names no secret, because a named secret that is not allowed refuses the whole deploy
+  before it promotes. Until production runs get the two secrets, every release is unsigned.
+  The Delivery page's **Promote** promotes without signing; a production deploy afterwards
+  finds nothing to promote and signs the head.
+- The deploy key's public half goes on GitHub (repository → Settings → Deploy keys, **Allow write
+  access**): `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN0X8JdJajJzWySp7OoLa+YX9x0Zr/p8cL+PUjej2k+C`
+  (`SHA256:JtaOotKNt0bX5P9ueXGx0OnCkR1FarNKkFLhEjmZaKc`). A branch ruleset that limits pushes to
+  `main` does not apply to tags.
+- GitHub's host keys changed (a run fails "Host key verification failed"): compare GitHub's
+  published fingerprints with `ssh-keyscan github.com`, and pin the new keys in a pull request.
+
 **The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE=1`, in the root unit only (a request cannot set
 it), makes any verdict but `verified` refuse the build before cargo runs; nothing is staged and the
 running version stays. A build staged before the switch was turned on is not installed either
 unless its verdict was `verified`. It is off by default (`yulius_signing::REQUIRE_BY_DEFAULT`). Turn it on for
 an instance only when all of these hold:
 
-1. production CD signs: the owner allowed `RELEASE_SIGNING_KEY` and the tag deploy key for
+1. production CD signs: the owner allowed `RELEASE_SIGNING_KEY` and `RELEASE_TAG_DEPLOY_KEY` for
    production deploys, and the deploy key may push to the repository;
-2. the last few promotions each have a verified tag (`verify` above on each, exit 0), and a failed
-   signing fails production CD's verify, so nobody promotes past an unsigned head unnoticed;
+2. the last few promotions each have a verified tag (`verify` above on each, exit 0), and whoever
+   deploys production reads its run for `WARNING: release … is unsigned` (signing is best effort
+   and never fails the run; with the switch on, an unsigned head holds every opted-in instance's
+   updates until a production deploy signs it);
 3. the instance runs a release with the check, and its `yulius doctor` prints `ok  release
    signature`;
 4. a GitHub tag ruleset lets only the signing deploy key create, change or delete

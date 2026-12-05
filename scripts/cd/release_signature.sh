@@ -7,10 +7,18 @@
 #   rollback  [cd.prod] rollback: the same for $YULIUS_CD_RELEASE_SHA. A rollback does not move
 #             main (instances keep what they run), so the one thing to make true is that the
 #             release returned to is signed too.
-#   verify    after either: the tag GitHub serves now verifies with the keys this release pins.
+#   verify    after either: whether the tag GitHub serves now verifies with the keys this release
+#             pins.
+#
+# Best effort: signing never fails a run. Whatever stops it (secrets not given, the signer not
+# building or failing, GitHub unreachable, a refused push, a tag that does not verify, the time
+# bound) ends in a WARNING that the release is unsigned, and the script exits 0: the promotion
+# stands and instances install the release with their own "unsigned" warning. Only a usage error
+# (the table naming no action) exits 2.
 #
 # What Yulius gives the run: YULIUS_CD_SHA (the commit whose files run here), YULIUS_CD_CACHE,
-# YULIUS_CD_ROLLBACK and YULIUS_CD_RELEASE_SHA (rollbacks), and the production secrets
+# YULIUS_CD_ROLLBACK and YULIUS_CD_RELEASE_SHA (rollbacks), and, once the owner allows them for
+# production deploys, the production secrets
 #   RELEASE_SIGNING_KEY     the hybrid release key (one line; never printed, given to the signer only)
 #   RELEASE_TAG_DEPLOY_KEY  an SSH key that may push to Quartio-Studio/yulius (loaded into an agent)
 # GitHub's host keys are pinned in scripts/cd/github_known_hosts. The signer,
@@ -19,24 +27,50 @@
 set -eu
 . "$(dirname "$0")/lib.sh"
 
+usage() {
+  echo "usage: $0 sign|verify|rollback" >&2
+  exit 2
+}
+
+# The commit an action is about.
+commit_of() {
+  case "$1" in
+    sign) echo "${YULIUS_CD_SHA:-}" ;;
+    rollback) echo "${YULIUS_CD_RELEASE_SHA:-}" ;;
+    verify)
+      if [ "${YULIUS_CD_ROLLBACK:-}" = 1 ]; then echo "${YULIUS_CD_RELEASE_SHA:-}"; else echo "${YULIUS_CD_SHA:-}"; fi
+      ;;
+  esac
+}
+
+if [ "${1:-}" != --inner ]; then
+  [ $# -eq 1 ] || usage
+  case "$1" in sign | verify | rollback) ;; *) usage ;; esac
+  # Signing, then verifying, each within its bound: the run's own limit is 30 minutes, and a
+  # first build of the signer takes a few.
+  if [ "$1" = verify ]; then limit=300; else limit=1200; fi
+  limit="${RELEASE_SIGNATURE_TIMEOUT:-$limit}"
+  rc=0
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 30 "$limit" sh "$0" --inner "$1" || rc=$?
+  else
+    sh "$0" --inner "$1" || rc=$?
+  fi
+  [ "$rc" -ne 0 ] || exit 0
+  commit="$(commit_of "$1")"
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then why="it took longer than $limit s"; else why="see the line above"; fi
+  echo "cd: WARNING: release ${commit:-?} is unsigned ($1 did not complete: $why). The run goes on: instances install it with an \"unsigned\" warning; docs/operations.md, \"Release signatures\"" >&2
+  exit 0
+fi
+shift
+action="$1"
+commit="$(commit_of "$action")"
+
 remote_url="git@github.com:Quartio-Studio/yulius.git"
 host_alias="github.com"
 known_hosts="$cd_dir/github_known_hosts"
 bin="yulius-release-signature"
 
-[ $# -eq 1 ] || set -- ""
-action="$1"
-case "$action" in
-  sign) commit="${YULIUS_CD_SHA:-}" ;;
-  rollback) commit="${YULIUS_CD_RELEASE_SHA:-}" ;;
-  verify)
-    if [ "${YULIUS_CD_ROLLBACK:-}" = 1 ]; then commit="${YULIUS_CD_RELEASE_SHA:-}"; else commit="${YULIUS_CD_SHA:-}"; fi
-    ;;
-  *)
-    echo "usage: $0 sign|verify|rollback" >&2
-    exit 2
-    ;;
-esac
 if [ "$action" = rollback ] || [ "${YULIUS_CD_ROLLBACK:-}" = 1 ]; then
   [ -n "$commit" ] || die "YULIUS_CD_RELEASE_SHA is not set: Yulius names the release a rollback returns to"
 fi
@@ -56,7 +90,7 @@ missing=""
 [ -n "$deploy_key" ] || missing="RELEASE_TAG_DEPLOY_KEY"
 if [ "$action" != verify ] && [ -z "$signing_key" ]; then missing="RELEASE_SIGNING_KEY $missing"; fi
 [ -z "$missing" ] ||
-  die "missing for production: $(echo $missing): the owner allows them for production deploys on the Secrets page (docs/operations.md, \"Release signatures\")"
+  die "not signed: this run was not given $(echo $missing): the owner allows them for production deploys on the Secrets page and [cd.prod] names them (docs/operations.md, \"Release signatures\")"
 
 need git ssh ssh-agent ssh-add awk timeout
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0

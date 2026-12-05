@@ -93,10 +93,17 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   makes a key pair (`keygen`: the private half into a 0600 file, never printed), signs a commit of
   a Git repository with the key from `RELEASE_SIGNING_KEY` (`sign`), and verifies a commit's
   tag with the pinned keys (`verify`).
-- **SIG-009 Production signs each release.** `[cd.prod]`'s `deploy` builds the signer, fetches
-  `main` over SSH with a deploy key, checks that `YULIUS_CD_SHA` is its head, signs it, pushes the
-  tag, and its `verify` fetches the tag back and verifies it with the pinned keys. Re-running the
-  deploy signs a promoted commit that has no valid signature yet and leaves a valid one alone.
+- **SIG-009 Production signs each release, best effort.** `[cd.prod]`'s `deploy` builds the
+  signer from the promoted files, fetches `YULIUS_CD_SHA` over SSH (GitHub's host keys pinned)
+  with a deploy key, signs it, checks the tag with the pinned keys, pushes it, and its `verify`
+  fetches the tag back and verifies it. Re-running the deploy signs a promoted commit that has no
+  valid signature yet and leaves a valid one alone; a rollback signs the release it returns to.
+- **SIG-012 Signing never stops a release** (the owner's coordinator, 2026-12-05). Missing or
+  not-allowed secrets, a failing signer, a refused push, a tag that does not verify or a step past
+  its bound leave the release unsigned: the run prints a warning naming the reason and passes, as
+  instances warn. Only a successful signature is pushed and verified. A CD table names the
+  signing secrets only where a secret that is not allowed is left out instead of refusing the run
+  (`[cd_optional_secrets]`, PR 3); older servers ignore that table.
 - **SIG-010 Keys.** The production key pair is generated in the sandbox without printing it: the
   private half goes to the vault (`secret_create_from_file`), the public half is pinned in
   `crates/yulius-signing/release-keys/`. Several pinned keys may be trusted at once (rotations
@@ -118,10 +125,12 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
 - [x] Continuity tests: install from the current release, rollback, skipped releases, forged or missing ML-DSA half
 - [x] Cross-version proof with real binaries and the release builds (CD Docker, macOS)
 - [x] ADR-0488, cryptography inventory, operations, architecture and changes for the check
-- [ ] Review of the check (PR 1) approved
+- [x] Review of the check (PR 1) approved
 - [ ] Production CD signs the promoted commit: signer build, deploy key, pinned GitHub host keys, tag pushed and verified
-- [ ] `[cd.prod]` deploy, verify and secrets, with the script's tests and the owner's one request prepared
+- [ ] `[cd.prod]` deploy, verify and rollback, best effort (never fails a run), with the script's tests and docs
 - [ ] Review of the signing (PR 2) approved
+- [ ] CD tables name optional secrets (`[cd_optional_secrets]`): given when allowed, left out with a line otherwise; `prod` names the two signing secrets
+- [ ] Review of the optional secrets (PR 3) approved
 
 ## Acceptance criteria
 
@@ -192,10 +201,19 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   view shows the verdict from the build on.
 - **Tests that the helper trusts other keys** set them through a field the command line cannot
   reach (`#[arg(skip)]`); a release binary trusts only the pinned keys.
-- **Two pull requests.** PR 1 (the check, the tool, the pinned key) changes nothing for
-  production CD. PR 2 (`[cd.prod]` signs) names production secrets, so a promotion is refused
-  (before it promotes, with the reason) until a person allows them: the owner's one request is
-  raised when PR 2 merges.
+- **Three pull requests.** PR 1 (the check, the tool, the pinned key) changes nothing for
+  production CD. PR 2 (`[cd.prod]` signs, best effort) names no secret: Yulius refuses a whole run
+  whose table names a secret that is not allowed, and that would hold every release until the
+  owner acts (the coordinator's correction, SIG-012). PR 3 adds optional CD secrets in a new
+  top-level table, `[cd_optional_secrets]`, rather than a key of `[cd.prod]`: `[cd.*]` keys are
+  strict, so a new key would make the running instance (an older release) refuse the whole
+  `yulius.toml` of `dev`, CI included, until it updates; unknown top-level tables are ignored by
+  design. The owner's one request (allow the two secrets, add the deploy key) is raised once PR 3
+  merges; nothing waits on it.
+- **A deploy in `[cd.prod]` adds the drill condition** (a production deploy needs a passed
+  staging drill at the same tree). Accepted: staging drills after every verified deploy and Yulius
+  runs one first when missing (SPEC-438); only a failing staging drill holds a release, which is
+  a staging incident anyway. Recorded in ADR-0488.
 - **The verdict lives in files of its own**, not in `HelperStatus` or `HelperRequest`:
   `signature.json` (last build, for the update view, matched by request id and commit),
   `staged/signature.json` (beside the staged binary) and `installed-signature.json` (after a

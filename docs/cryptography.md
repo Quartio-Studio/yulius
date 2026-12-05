@@ -291,9 +291,11 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 1. ~~**Update authenticity.**~~ The check is done by task #685 (SPEC-700, ADR-0488): the update
    helper checks each commit's hybrid signature tag (Ed25519 and ML-DSA-65) with keys pinned in
    the running binary, and reports the verdict in the update view and `yulius doctor`. Left:
-   - **Signing.** Production CD signs each promoted commit once the owner allows the secrets
-     `RELEASE_SIGNING_KEY` and the tag deploy key for production and adds that key on GitHub;
-     until then every instance warns "unsigned".
+   - **Signing.** Production CD's deploy signs each promoted commit and pushes the tag over SSH
+     to GitHub's pinned host keys (`scripts/cd/release_signature.sh`), best effort: it never
+     stops a release, and an unsigned one only warns. Left: production runs get the secrets
+     `RELEASE_SIGNING_KEY` and `RELEASE_TAG_DEPLOY_KEY` (the owner allows them for production and
+     adds the deploy key on GitHub with write access); until then every instance warns "unsigned".
    - **The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE` is off: an unsigned or badly signed commit is
      installed with a warning. Turn it on per instance when
      [operations](operations.md#release-signatures) says so; making it the default is the owner's

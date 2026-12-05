@@ -1,6 +1,7 @@
 """Tests of production CD's release signature, scripts/cd/release_signature.sh (SPEC-700, ADR-0488).
 
-The script runs unchanged against a fake GitHub: `ssh` is a stub that checks the options the script
+Signing is best effort: whatever stops it ends in a warning that the release is unsigned, and the
+run still passes. The script runs unchanged against a fake GitHub: `ssh` is a stub that checks the options the script
 must pass (GitHub's pinned host keys, batch mode, strict checking) and that the deploy key is held
 by the agent the script started, then runs git's command locally in a directory that holds
 `Quartio-Studio/yulius.git`. The signer is a fake with the real tool's command line, placed in the
@@ -135,7 +136,9 @@ class Files(unittest.TestCase):
         self.assertTrue(config["promote"])
         for step in ("deploy", "verify", "rollback"):
             self.assertEqual(config[step], f"scripts/cd/release_signature.sh {'sign' if step == 'deploy' else step}")
-        self.assertEqual(config["secrets"].split(), ["RELEASE_SIGNING_KEY", "RELEASE_TAG_DEPLOY_KEY"])
+        # A named secret that is not allowed would refuse the whole deploy before it promotes:
+        # production names none until a CD table can name a secret it does without.
+        self.assertNotIn("secrets", config)
         self.assertTrue(config["migrations"].strip())
 
     def test_the_release_build_defaults_to_the_server(self) -> None:
@@ -240,6 +243,16 @@ class ReleaseSignature(unittest.TestCase):
             self.assertNotIn(secret, p.stdout + p.stderr, "a secret was printed")
         return p
 
+    def assert_unsigned(self, p: subprocess.CompletedProcess, *why: str) -> None:
+        """The run went on (exit 0) with the warning, and the reasons."""
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("WARNING: release", p.stderr)
+        self.assertIn("is unsigned", p.stderr)
+        for text in why:
+            self.assertIn(text, p.stderr)
+        self.assertNotIn("signed:", p.stdout)
+        self.assertNotIn("verified:", p.stdout)
+
     def remote_tag(self, commit: str) -> str | None:
         out = run(
             ["git", "-C", self.remote, "for-each-ref", "--format=%(objectname) %(objecttype) %(*objectname)",
@@ -312,18 +325,50 @@ class ReleaseSignature(unittest.TestCase):
     def test_a_key_the_release_does_not_trust_pushes_nothing(self) -> None:
         self.cache_tool(self.c2)
         p = self.script("sign", RELEASE_SIGNING_KEY=self.wrong_key)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("does not verify", p.stderr)
+        self.assert_unsigned(p, "does not verify", "nothing was pushed")
         self.assertIsNone(self.remote_tag(self.c2))
 
-    def test_missing_secrets_are_named(self) -> None:
+    def test_without_the_secrets_the_deploy_goes_on_unsigned(self) -> None:
         self.cache_tool(self.c2)
-        p = self.script("sign", RELEASE_SIGNING_KEY="", RELEASE_TAG_DEPLOY_KEY=None)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("RELEASE_SIGNING_KEY", p.stderr)
-        self.assertIn("RELEASE_TAG_DEPLOY_KEY", p.stderr)
+        for action in ("sign", "rollback", "verify"):
+            with self.subTest(action=action):
+                p = self.script(action, RELEASE_SIGNING_KEY="", RELEASE_TAG_DEPLOY_KEY=None,
+                                YULIUS_CD_RELEASE_SHA=self.c1)
+                self.assert_unsigned(p, "RELEASE_TAG_DEPLOY_KEY")
+                if action != "verify":
+                    self.assertIn("RELEASE_SIGNING_KEY", p.stderr)
         self.assertIsNone(self.remote_tag(self.c2))
         self.assertFalse(self.ssh_log.exists(), "nothing connects without the keys")
+
+    def test_a_failing_signer_leaves_the_release_unsigned(self) -> None:
+        write_exe(
+            self.cache / "signer" / self.c2 / "yulius-release-signature",
+            "#!/bin/sh\ncase \"$1\" in verify) echo unsigned; exit 1 ;; esac\necho 'error: signer broke' >&2\nexit 2\n",
+        )
+        p = self.script("sign")
+        self.assert_unsigned(p, "signer broke", "did not sign")
+        self.assertIsNone(self.remote_tag(self.c2))
+
+    def test_a_refused_push_leaves_the_release_unsigned(self) -> None:
+        self.cache_tool(self.c2)
+        write_exe(self.remote / "hooks" / "pre-receive", "#!/bin/sh\necho 'protected tag' >&2\nexit 1\n")
+        p = self.script("sign")
+        self.assert_unsigned(p, "cannot push")
+        self.assertIsNone(self.remote_tag(self.c2))
+
+    def test_a_signer_that_does_not_build_leaves_the_release_unsigned(self) -> None:
+        write_exe(self.bin / "docker", "#!/bin/sh\necho 'no space left on device' >&2\nexit 1\n")
+        p = self.script("sign")
+        self.assert_unsigned(p, "the signer does not build")
+        self.assertIsNone(self.remote_tag(self.c2))
+
+    def test_a_hanging_step_is_bounded(self) -> None:
+        write_exe(
+            self.cache / "signer" / self.c2 / "yulius-release-signature",
+            "#!/bin/sh\ncase \"$1\" in verify) echo unsigned; exit 1 ;; esac\nexec sleep 60\n",
+        )
+        p = self.script("sign", RELEASE_SIGNATURE_TIMEOUT="3")
+        self.assert_unsigned(p, "longer than 3 s")
 
     def test_a_deploy_key_on_one_line_is_loaded(self) -> None:
         self.cache_tool(self.c2)
@@ -334,16 +379,14 @@ class ReleaseSignature(unittest.TestCase):
     def test_a_commit_github_does_not_have_is_refused(self) -> None:
         self.cache_tool("f" * 40)
         p = self.script("sign", "f" * 40)
-        self.assertNotEqual(p.returncode, 0)
+        self.assert_unsigned(p, "does not serve commit")
         self.assertIsNone(self.remote_tag("f" * 40))
 
     def test_usage_and_ids_are_checked(self) -> None:
         self.assertEqual(self.script("publish").returncode, 2)
-        p = self.script("sign", "abc1234")
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("not a full commit id", p.stderr)
-        p = self.script("sign", YULIUS_CD_CACHE="")
-        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.script("").returncode, 2)
+        self.assert_unsigned(self.script("sign", "abc1234"), "not a full commit id")
+        self.assert_unsigned(self.script("sign", YULIUS_CD_CACHE=""), "YULIUS_CD_CACHE")
 
     def test_the_signer_is_built_once_per_commit_and_kept(self) -> None:
         write_exe(
@@ -367,12 +410,9 @@ class ReleaseSignature(unittest.TestCase):
 
     def test_verify_fails_without_a_valid_tag(self) -> None:
         self.cache_tool(self.c2)
-        p = self.script("verify")
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("no signature tag", p.stderr)
+        self.assert_unsigned(self.script("verify"), "no signature tag")
         self.push_tag(self.c2, "not a signature")
-        p = self.script("verify")
-        self.assertNotEqual(p.returncode, 0)
+        self.assert_unsigned(self.script("verify"), "does not verify")
         self.assertEqual(self.script("sign").returncode, 0)
         p = self.script("verify")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -382,8 +422,7 @@ class ReleaseSignature(unittest.TestCase):
         self.cache_tool(self.c2)
         self.assertEqual(self.script("sign").returncode, 0)
         run(["git", "-C", self.remote, "tag", "-d", f"yulius-signature/{self.c2}"], env=self.env)
-        p = self.script("verify")
-        self.assertNotEqual(p.returncode, 0, "the tag GitHub dropped no longer counts")
+        self.assert_unsigned(self.script("verify"), "no signature tag")
 
     # --- rollback ---
 
@@ -400,9 +439,7 @@ class ReleaseSignature(unittest.TestCase):
 
     def test_rollback_needs_the_release(self) -> None:
         self.cache_tool(self.c2)
-        p = self.script("rollback", YULIUS_CD_ROLLBACK="1")
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("YULIUS_CD_RELEASE_SHA", p.stderr)
+        self.assert_unsigned(self.script("rollback", YULIUS_CD_ROLLBACK="1"), "YULIUS_CD_RELEASE_SHA")
 
 
 if __name__ == "__main__":

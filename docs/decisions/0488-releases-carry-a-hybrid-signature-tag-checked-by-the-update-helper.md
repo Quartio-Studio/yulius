@@ -26,8 +26,8 @@ the release before reads the helper's status.
    new crate `yulius-signing` is the one place that signs and checks releases (ADR-0485 item 9).
 2. **Library: aws-lc-rs**, the version `yulius-tls` already builds for ML-KEM (task #675, 1.18.1,
    features `aws-lc-sys` and `prebuilt-nasm`, as rustls builds it). It offers both ML-DSA-65 (from
-   a 32-byte seed) and Ed25519, and adds no new dependency to the build. `ml-dsa` from RustCrypto was not chosen: a second, younger implementation of the same
-   scheme, pre-1.0, unaudited.
+   a 32-byte seed) and Ed25519, and adds no new dependency to the build. `ml-dsa` from RustCrypto
+   was not chosen: a second, younger implementation of the same scheme, pre-1.0, unaudited.
 3. **What is signed.** A text manifest (`yulius-release-signature-v1`) that names the repository,
    the commit, its tree, a SHA-256 digest of the tree's content and the key id. The content digest
    runs over each entry's mode, path and the SHA-256 of its bytes (`yulius-tree-content-v1`), so
@@ -39,11 +39,17 @@ the release before reads the helper's status.
    other object under `yulius-signature/` reaches the root-owned checkout, and a tag replaced
    between the two steps is not fetched instead; what remains is that one tag object, up to the
    host's object size limit. A failed listing or fetch is a verdict ("unchecked"), never a failed
-   build; each step is bounded by 2 minutes and killed with its process group. Tags need no new service, no token and no API.
-5. **Who signs, where.** Production CD, right after the promotion to `main`, signs the promoted
-   commit and pushes the tag with a write deploy key (PR 2 of SPEC-700). The private key is the
-   production secret `RELEASE_SIGNING_KEY` (one line, two seeds), which only production CD may
-   read once the owner allows it. Nothing in dev or staging, where agents run, can read it.
+   build; each step is bounded by 2 minutes and killed with its process group. Tags need no new
+   service, no token and no API.
+5. **Who signs, where.** Production CD, right after the promotion to `main`: `[cd.prod]`'s
+   deploy (`scripts/cd/release_signature.sh`) builds the signer from the promoted files, signs the
+   new head, checks the tag with the keys that release pins and pushes it over SSH with the write
+   deploy key `RELEASE_TAG_DEPLOY_KEY`, GitHub's host keys pinned in the repository; its verify
+   reads the tag back from GitHub. Best effort: signing never fails a production deploy, verify
+   or rollback; whatever stops it leaves the release unsigned with a warning, as instances warn,
+   so no release waits on signing. The private key is the production secret `RELEASE_SIGNING_KEY`
+   (one line, two seeds), which only production CD may read once the owner allows it. Nothing in
+   dev or staging, where agents run, can read it.
 6. **What is trusted.** The public keys compiled into the binary (`crates/yulius-signing/release-keys/`,
    key `009674df0f8bdbe5`, generated in the sandbox without being printed). A new key is added
    beside the old one; the old leaves only once every release is signed with the new one and every
@@ -80,8 +86,11 @@ the release before reads the helper's status.
 - The release that brings the check installs unchecked; the check applies from the next release.
   Instances that skip releases are fine: each build is checked by the binary that runs.
 - Until the owner allows the two production secrets and adds the deploy key on GitHub, no commit
-  is signed and every instance warns "unsigned". Production CD's promotion is refused before it
-  promotes while those secrets are missing (PR 2).
+  is signed and every instance warns "unsigned"; production deploys go on unsigned meanwhile.
+  `[cd.prod]` names no secret, because a named one that is not allowed refuses the whole deploy.
+- `[cd.prod]` now has a deploy, so a production deploy also needs a passed staging drill at the
+  same tree (docs/api.md, Rollback). Staging drills after each verified deploy, and Yulius runs
+  one first when it is missing (SPEC-438); only a failing staging drill holds a release.
 - While the switch is off, an attacker who can serve a different `main` can also drop the tag; the
   instance then warns but installs. The switch closes that once releases are reliably signed.
 - Anyone with push access (agents' tokens included) can create, delete or replace a signature
