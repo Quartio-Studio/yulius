@@ -706,6 +706,7 @@ dependencies = [
 name = "fake-agent"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "nix 0.31.3",
  "serde_json",
  "signal-hook",

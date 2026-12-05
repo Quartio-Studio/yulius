@@ -619,7 +619,7 @@ impl App {
             }
             if watch.is_none()
                 && let Some(id) = &session_id
-                && let path = self.transcript_path(&sandbox, &worktree, attempt.harness, id)
+                && let path = self.transcript_path(&sandbox.id, &worktree, attempt.harness, id)
                 && path.exists()
             {
                 // A resumed session's transcript holds its earlier runs' lines: the run reads its

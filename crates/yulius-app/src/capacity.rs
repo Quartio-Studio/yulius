@@ -215,15 +215,13 @@ pub(crate) fn run_family(launched: Option<&str>, task_model: Option<&str>) -> Mo
     model_family(launched.or(task_model))
 }
 
-/// The model `task` runs: its own, else its agent's default (SPEC-511, SPEC-505), or `None` for
-/// Claude Code's, which [`model_family`] reads as the default model.
+/// The model `task` runs: its own, else its agent's default (SPEC-511, SPEC-505).
 pub(crate) fn task_model(task: &TaskRecord) -> Option<&str> {
-    use yulius_domain::harness::{DEFAULT_ANTIGRAVITY_MODEL, DEFAULT_CODEX_MODEL, Harness};
-    task.model.as_deref().or(match task.harness {
-        Harness::Codex => Some(DEFAULT_CODEX_MODEL),
-        Harness::Antigravity => Some(DEFAULT_ANTIGRAVITY_MODEL),
-        Harness::ClaudeCode => None,
-    })
+    Some(
+        task.model
+            .as_deref()
+            .unwrap_or(task.harness.default_model()),
+    )
 }
 
 /// The result of accepting a resting owner's Continue in the store.
