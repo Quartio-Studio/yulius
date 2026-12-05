@@ -17,7 +17,8 @@ use crate::instance::migrate::remote::PQ_KEX;
 pub const SSHD: ([u8; 4], u16) = ([127, 0, 0, 1], 22);
 /// How long the whole probe may take: the connection, the version lines and the KEXINIT.
 const WAIT: Duration = Duration::from_secs(5);
-/// What is read at most: RFC 4253 §6.1 lets a packet be 35 000 bytes, a KEXINIT is far smaller.
+/// What is read at most, in all: RFC 4253 §6.1 lets a packet be 35 000 bytes, a KEXINIT is far
+/// smaller, and the lines before the version line count too.
 pub const MAX_READ: usize = 35_000;
 /// The version line the probe sends (RFC 4253 §4.2).
 const VERSION: &[u8] = b"SSH-2.0-yulius-doctor\r\n";
@@ -86,19 +87,57 @@ pub fn parse(bytes: &[u8]) -> Parsed {
         return Parsed::Bad("a KEXINIT without its kex list".into());
     };
     let size = u32::from_be_bytes([list[0], list[1], list[2], list[3]]) as usize;
-    let Some(names) = payload.get(21..21 + size) else {
+    let Some(names) = 21_usize
+        .checked_add(size)
+        .and_then(|end| payload.get(21..end))
+    else {
         return Parsed::Bad("a kex list longer than its KEXINIT".into());
     };
-    let Ok(names) = std::str::from_utf8(names) else {
-        return Parsed::Bad("a kex list that is not text".into());
-    };
-    Parsed::Kex(
-        names
-            .split(',')
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .collect(),
-    )
+    if names.is_empty() {
+        return Parsed::Kex(Vec::new());
+    }
+    // RFC 4251 §6: each name is 1 to 64 printable US-ASCII characters, none of them a comma.
+    let mut out = Vec::new();
+    for name in names.split(|b| *b == b',') {
+        if name.is_empty() || name.len() > 64 || !name.iter().all(|b| (0x21..=0x7e).contains(b)) {
+            return Parsed::Bad("a kex name that is not 1 to 64 printable ASCII characters".into());
+        }
+        out.push(String::from_utf8_lossy(name).into_owned());
+    }
+    Parsed::Kex(out)
+}
+
+/// The first line a server sent before its version line, cleaned for a terminal: printable
+/// ASCII only, at most 80 characters (sshd's "Not allowed at this time", "Exceeded MaxStartups").
+fn first_words(bytes: &[u8]) -> Option<String> {
+    let line = bytes.split(|b| *b == b'\n').next()?;
+    if line.starts_with(b"SSH-") {
+        return None;
+    }
+    let clean: String = line
+        .iter()
+        .filter(|b| (0x20..=0x7e).contains(*b))
+        .take(80)
+        .map(|b| char::from(*b))
+        .collect();
+    (!clean.trim().is_empty()).then(|| clean.trim().to_owned())
+}
+
+/// `why`, with what the server said before closing when it said something.
+fn with_words(why: &str, bytes: &[u8]) -> String {
+    match first_words(bytes) {
+        Some(words) => format!("{why} (it said \"{words}\")"),
+        None => why.to_owned(),
+    }
+}
+
+/// `wait` as people read it: "5 s", "0.3 s".
+fn seconds(wait: Duration) -> String {
+    if wait.subsec_millis() == 0 {
+        format!("{} s", wait.as_secs())
+    } else {
+        format!("{:.1} s", wait.as_secs_f64())
+    }
 }
 
 /// What asking the sshd gave.
@@ -120,40 +159,59 @@ pub fn ask(addr: SocketAddr, wait: Duration) -> Asked {
         Ok(s) => s,
         Err(e) if e.kind() == ErrorKind::ConnectionRefused => return Asked::Nothing,
         Err(e) if e.kind() == ErrorKind::TimedOut => {
-            return Asked::Failed(format!("no answer within {} s", wait.as_secs()));
+            return Asked::Failed(format!("no answer within {}", seconds(wait)));
         }
         Err(e) => return Asked::Failed(e.to_string()),
     };
     if let Err(e) = stream.write_all(VERSION) {
         return Asked::Failed(e.to_string());
     }
+    let late = || Asked::Failed(format!("no KEXINIT within {}", seconds(wait)));
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 4096];
     loop {
+        // One deadline for the whole probe: each read waits only for what is left of it.
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Asked::Failed(format!("no KEXINIT within {} s", wait.as_secs()));
+            return late();
         }
         if let Err(e) = stream.set_read_timeout(Some(left)) {
             return Asked::Failed(e.to_string());
         }
-        match stream.read(&mut chunk) {
-            Ok(0) => return Asked::Failed("it closed the connection before its KEXINIT".into()),
+        // Never more than MAX_READ bytes in all.
+        let room = chunk.len().min(MAX_READ - bytes.len());
+        match stream.read(&mut chunk[..room]) {
+            Ok(0) => {
+                return Asked::Failed(with_words(
+                    "it closed the connection before its KEXINIT",
+                    &bytes,
+                ));
+            }
             Ok(n) => bytes.extend_from_slice(&chunk[..n]),
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                return Asked::Failed(format!("no KEXINIT within {} s", wait.as_secs()));
+                return late();
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => return Asked::Failed(e.to_string()),
+            Err(e) => return Asked::Failed(with_words(&e.to_string(), &bytes)),
         }
         match parse(&bytes) {
             Parsed::Kex(names) => return Asked::Kex(names),
             Parsed::Bad(why) => return Asked::Failed(why),
-            Parsed::More if bytes.len() > MAX_READ + 300 => {
-                return Asked::Failed(format!("no KEXINIT in its first {} bytes", bytes.len()));
+            Parsed::More if bytes.len() >= MAX_READ => {
+                return Asked::Failed(format!("no KEXINIT in its first {MAX_READ} bytes"));
             }
             Parsed::More => {}
         }
+    }
+}
+
+/// At most 12 of `names`, then how many more.
+fn listed(names: &[&str]) -> String {
+    const SHOWN: usize = 12;
+    let head = names[..names.len().min(SHOWN)].join(", ");
+    match names.len().saturating_sub(SHOWN) {
+        0 => head,
+        more => format!("{head}, … and {more} more"),
     }
 }
 
@@ -193,28 +251,30 @@ pub fn verdict(asked: &Asked) -> Check {
         .map(String::as_str)
         .filter(|n| PQ_KEX.contains(n))
         .collect();
-    let classical: Vec<&str> = names
+    // Every other name: classical ones, or hybrids Yulius does not list in PQ_KEX.
+    let others: Vec<&str> = names
         .iter()
         .map(String::as_str)
         .filter(|n| !PQ_KEX.contains(n) && !MARKERS.contains(n))
         .collect();
-    match (hybrid.is_empty(), classical.is_empty()) {
+    match (hybrid.is_empty(), others.is_empty()) {
         (false, false) => check(
             NAME,
             Level::Ok,
             format!(
-                "sshd offers {} (hybrid post-quantum) and {} classical ones (for older clients)",
+                "sshd offers {} (hybrid post-quantum) and {} others (for older clients)",
                 hybrid.join(", "),
-                classical.len()
+                others.len()
             ),
         ),
         (true, false) => check(
             NAME,
             Level::Warn,
             format!(
-                "sshd offers classical key exchange only ({}): OpenSSH 8.9+ offers \
-                 sntrup761x25519-sha512@openssh.com, 9.9+ mlkem768x25519-sha256; see {HOW}",
-                classical.join(", ")
+                "sshd offers none of the hybrid key exchanges Yulius knows, only {}: OpenSSH \
+                 8.9+ offers sntrup761x25519-sha512@openssh.com, 9.9+ mlkem768x25519-sha256; \
+                 see {HOW}",
+                listed(&others)
             ),
         ),
         (false, true) => check(
@@ -330,23 +390,25 @@ mod tests {
             both.detail
                 .contains("mlkem768x25519-sha256, sntrup761x25519-sha512")
         );
-        assert!(
-            both.detail.contains("and 9 classical ones"),
-            "{}",
-            both.detail
-        );
+        assert!(both.detail.contains("and 9 others"), "{}", both.detail);
         let classical = verdict(&Asked::Kex(names("curve25519-sha256,ext-info-s")));
         assert_eq!(classical.level, Level::Warn);
         assert!(
             classical
                 .detail
-                .contains("classical key exchange only (curve25519-sha256)")
+                .contains("none of the hybrid key exchanges Yulius knows, only curve25519-sha256:"),
+            "{}",
+            classical.detail
         );
         let only = verdict(&Asked::Kex(names(
             "mlkem768x25519-sha256,kex-strict-s-v00@openssh.com",
         )));
         assert_eq!(only.level, Level::Warn);
-        assert!(only.detail.contains("put the classical ones back"));
+        assert!(
+            only.detail.contains("put the classical ones back"),
+            "{}",
+            only.detail
+        );
         assert_eq!(verdict(&Asked::Nothing).level, Level::Ok);
         assert_eq!(verdict(&Asked::Failed("x".into())).level, Level::Warn);
         for asked in [
@@ -359,43 +421,191 @@ mod tests {
     }
 
     /// A fake server on loopback: what it sends, and the version line it got.
+    /// RFC 4251 §6: names are 1 to 64 printable US-ASCII characters; anything else (a terminal
+    /// escape, a line break, a long string) is refused, never printed.
+    #[test]
+    fn kex_names_that_are_no_names_are_refused() {
+        for bad in [
+            "curve25519-sha256,\u{1b}[2K",
+            "curve25519-sha256\nok    forged line",
+            "curve25519-sha256,,ecdh-sha2-nistp256",
+            "kex-é",
+        ] {
+            assert!(
+                matches!(parse(&server_start("", bad)), Parsed::Bad(_)),
+                "{bad:?}"
+            );
+        }
+        let long = "a".repeat(65);
+        assert!(matches!(parse(&server_start("", &long)), Parsed::Bad(_)));
+        assert_eq!(
+            parse(&server_start("", &"a".repeat(64))),
+            Parsed::Kex(vec!["a".repeat(64)])
+        );
+    }
+
+    #[test]
+    fn every_malformed_kexinit_is_named() {
+        let start = server_start("", "curve25519-sha256");
+        let packet = start
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .map_or(0, |at| at + 2);
+        let mut padding = start.clone();
+        padding[packet + 4] = 255;
+        assert_eq!(
+            parse(&padding),
+            Parsed::Bad("padding longer than the packet".into())
+        );
+        // A KEXINIT that ends inside its cookie.
+        let mut short = b"SSH-2.0-x\r\n".to_vec();
+        short.extend(12_u32.to_be_bytes());
+        short.extend([4, KEXINIT, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0]);
+        assert_eq!(
+            parse(&short),
+            Parsed::Bad("a KEXINIT without its kex list".into())
+        );
+    }
+
+    #[test]
+    fn a_long_list_or_unknown_hybrids_are_named_as_they_are() {
+        // Names Yulius does not know as hybrids are not called classical.
+        let other = verdict(&Asked::Kex(names("mlkem1024nistp384-sha384")));
+        assert_eq!(other.level, Level::Warn);
+        assert!(
+            other
+                .detail
+                .contains("none of the hybrid key exchanges Yulius knows"),
+            "{}",
+            other.detail
+        );
+        assert!(!other.detail.contains("classical"), "{}", other.detail);
+        // At most 12 names are printed.
+        let many: Vec<String> = (0..40).map(|i| format!("kex-{i}")).collect();
+        let line = verdict(&Asked::Kex(many));
+        assert!(
+            line.detail.contains("kex-11, … and 28 more"),
+            "{}",
+            line.detail
+        );
+        assert!(!line.detail.contains("kex-12"), "{}", line.detail);
+    }
+
+    /// What a fake server does after it accepted the probe.
+    enum Peer {
+        /// Sends `bytes`, then reads until the probe closes and returns what it got.
+        Says(Vec<u8>),
+        /// Sends `bytes`, then holds the connection open until the test lets go.
+        Holds(Vec<u8>, std::sync::mpsc::Receiver<()>),
+        /// Sends `bytes` and closes, as sshd does when it refuses.
+        Closes(Vec<u8>),
+        /// Sends `head`, then `byte` every `every`, until the probe goes away.
+        Trickles(Vec<u8>, u8, Duration),
+    }
+
     type Served = std::thread::JoinHandle<std::io::Result<Vec<u8>>>;
 
-    fn serve(reply: Vec<u8>, hold: bool) -> std::io::Result<(SocketAddr, Served)> {
+    fn serve(peer: Peer) -> std::io::Result<(SocketAddr, Served)> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let handle = std::thread::spawn(move || {
             let (mut s, _) = listener.accept()?;
-            s.write_all(&reply)?;
-            let mut got = vec![0_u8; VERSION.len()];
-            let _ = s.read_exact(&mut got);
-            if hold {
-                std::thread::sleep(Duration::from_millis(900));
+            let mut got = Vec::new();
+            match peer {
+                Peer::Says(bytes) => {
+                    s.write_all(&bytes)?;
+                    // Everything the probe sends, until it closes.
+                    let _ = s.read_to_end(&mut got);
+                }
+                Peer::Holds(bytes, release) => {
+                    s.write_all(&bytes)?;
+                    let _ = release.recv();
+                }
+                Peer::Closes(bytes) => s.write_all(&bytes)?,
+                Peer::Trickles(head, byte, every) => {
+                    s.write_all(&head)?;
+                    while s.write_all(&[byte]).is_ok() {
+                        std::thread::sleep(every);
+                    }
+                }
             }
             Ok(got)
         });
         Ok((addr, handle))
     }
 
+    fn joined(server: Served) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        Ok(server.join().map_err(|_| "the fake server panicked")??)
+    }
+
     #[test]
     fn the_probe_sends_only_its_version_line_and_reads_the_kexinit()
     -> Result<(), Box<dyn std::error::Error>> {
-        let (addr, server) = serve(server_start("", OPENSSH_10_2), false)?;
+        let (addr, server) = serve(Peer::Says(server_start("", OPENSSH_10_2)))?;
         assert_eq!(ask(addr, WAIT), Asked::Kex(names(OPENSSH_10_2)));
-        let got = server.join().map_err(|_| "the fake server panicked")??;
-        assert_eq!(got, VERSION);
-        // A server that sends its version line and then nothing: bounded by the wait.
-        let (addr, server) = serve(b"SSH-2.0-slow\r\n".to_vec(), true)?;
-        let start = Instant::now();
-        assert!(matches!(
-            ask(addr, Duration::from_millis(300)),
-            Asked::Failed(_)
-        ));
-        assert!(start.elapsed() < Duration::from_millis(850));
-        let _ = server.join();
+        // All it sent, until it closed: its version line and nothing else.
+        assert_eq!(joined(server)?, VERSION);
         // Nothing listening.
         let free = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
         assert_eq!(ask(free, WAIT), Asked::Nothing);
+        Ok(())
+    }
+
+    /// DOC-002: one deadline for the whole probe, also against a peer that keeps every read
+    /// short of the wait, and a bound on what is read.
+    #[test]
+    fn a_slow_trickling_or_endless_peer_is_given_up_on() -> Result<(), Box<dyn std::error::Error>> {
+        // A version line, then nothing.
+        let (release, held) = std::sync::mpsc::channel();
+        let (addr, server) = serve(Peer::Holds(b"SSH-2.0-slow\r\n".to_vec(), held))?;
+        let start = Instant::now();
+        let asked = ask(addr, Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_millis(2500));
+        assert_eq!(asked, Asked::Failed("no KEXINIT within 0.3 s".into()));
+        release.send(())?;
+        joined(server)?;
+        // A byte every 50 ms: no single read waits long, the deadline still ends it.
+        let (addr, server) = serve(Peer::Trickles(
+            // A line that never ends: every read gets a byte, the parser always wants more.
+            Vec::new(),
+            b'x',
+            Duration::from_millis(50),
+        ))?;
+        let start = Instant::now();
+        let asked = ask(addr, Duration::from_millis(300));
+        assert!(
+            start.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(asked, Asked::Failed("no KEXINIT within 0.3 s".into()));
+        joined(server)?;
+        // Short lines without end: at most MAX_READ bytes are read.
+        let (addr, server) = serve(Peer::Trickles(Vec::new(), b'\n', Duration::ZERO))?;
+        assert_eq!(
+            ask(addr, WAIT),
+            Asked::Failed(format!("no KEXINIT in its first {MAX_READ} bytes"))
+        );
+        joined(server)?;
+        Ok(())
+    }
+
+    /// sshd's refusal before its version line (OpenSSH 9.8+ penalties, MaxStartups) is named,
+    /// cleaned of control characters.
+    #[test]
+    fn a_refusal_before_the_version_line_is_named() -> Result<(), Box<dyn std::error::Error>> {
+        let (addr, server) = serve(Peer::Closes(
+            b"Not allowed at this time\x1b[2K\r\n".to_vec(),
+        ))?;
+        let asked = ask(addr, WAIT);
+        joined(server)?;
+        let Asked::Failed(why) = asked else {
+            return Err(format!("{asked:?}").into());
+        };
+        assert!(
+            why.ends_with("(it said \"Not allowed at this time[2K\")"),
+            "{why}"
+        );
         Ok(())
     }
 
@@ -488,7 +698,7 @@ mod tests {
             (
                 "curve25519-sha256,ecdh-sha2-nistp384",
                 Level::Warn,
-                "classical key exchange only (curve25519-sha256, ecdh-sha2-nistp384)",
+                "Yulius knows, only curve25519-sha256, ecdh-sha2-nistp384",
             ),
             (
                 "sntrup761x25519-sha512@openssh.com",
