@@ -148,6 +148,7 @@ mod trusted_proxy;
 #[cfg(target_os = "linux")]
 mod tunnel_handoff;
 mod ui_contract;
+mod update_signature;
 mod update_supervision;
 mod uploads;
 mod usage_credits;

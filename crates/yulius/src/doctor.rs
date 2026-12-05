@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+mod release_signature;
 pub mod ssh_kex;
 pub mod tls_groups;
 
@@ -835,6 +836,14 @@ pub struct DoctorArgs {
           default_value = crate::wiring::sandbox::DEFAULT_CHANNEL,
           value_parser = crate::wiring::sandbox::parse_channel)]
     pub claude_updates: yulius_domain::agent_cli::Channel,
+    /// The update helper's state directory: the installed release's signature verdict
+    /// (SPEC-700); no line when it is missing.
+    #[arg(
+        long,
+        env = "YULIUS_UPDATE_STATE",
+        default_value = "/var/lib/yulius-update"
+    )]
+    pub update_state: PathBuf,
 }
 
 /// `yulius doctor`: prints the checks; exits 1 when any check fails.
@@ -845,6 +854,7 @@ pub fn doctor(
     proxy_secret_file: Option<&Path>,
     public_url: Option<&str>,
     claude_updates: yulius_domain::agent_cli::Channel,
+    update_state: &Path,
 ) -> ExitCode {
     let mut checks = run_checks(data_dir, contained, extra);
     if contained {
@@ -858,6 +868,7 @@ pub fn doctor(
     checks.extend(public_url.and_then(tls_groups::public_tls_check));
     // Read-only, never a failure (SPEC-701 DOC-001): whether the host's sshd offers a hybrid kex.
     checks.push(ssh_kex::host_sshd_check());
+    checks.extend(release_signature::release_signature_check(update_state));
     for c in &checks {
         let tag = match c.level {
             Level::Ok => "ok  ",
