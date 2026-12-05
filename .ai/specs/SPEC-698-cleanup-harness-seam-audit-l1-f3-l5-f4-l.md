@@ -1,6 +1,6 @@
 ---
 yulius-task: abe332b5-9b50-4d00-9446-060c50978996
-status: in-progress
+status: done
 ---
 
 # SPEC-698: Cleanup: harness seam (audit L1 F3, L5 F4, L5 F5)
@@ -46,8 +46,8 @@ not change, and lists any conflict.
 - [x] PR 3a: capability methods on Harness replace scattered comparisons
 - [x] PR 3a: tests, quick checks, review approved, merge armed
 - [x] PR 3b: one adapter per CLI in yulius-harness behind the port
-- [ ] PR 3b: tests, quick checks, review approved, merge armed
-- [ ] Closing summary with Not done list
+- [x] PR 3b: tests, quick checks, review approved, merge armed
+- [x] Closing summary with Not done list
 
 ## Acceptance criteria
 
@@ -64,3 +64,38 @@ behaviour, so no new tests beyond those pinning a shape the change relies on.
 ## Decisions
 
 - This file is the minimum Yulius needs to run CI for a chore (see above). No ADR.
+
+## Evidence
+
+Each pull request was reviewed independently on its exact head, with Fable 5.2 (`yulius-reviewer`), and merged into `dev` on green Yulius CI. Its description gives the finding, the lines before and after, the behaviour, what was run and what is not done.
+
+| Step | Pull request | Merged at |
+|---|---|---|
+| L5 F5a: hook, MCP and session helpers; `plan_cockpit` built from `plan_claude`'s helpers | #1891 | ed610c995 |
+| L5 F5b: `SessionMode`, `SessionFork` and `PlannedFile` in yulius-domain | #1900 | 662e4e204 |
+| L1 F3 steps 1-2: `Harness::default_model`, one `transcript_path` | #1907 | 1c5936c96 |
+| L1 F3 step 3: one `refreshed_credential` port method | #1913 | b81966ac5 |
+| L1 F3 step 4: `provide_cli` and `api_key_credential` take a harness | #1917 | 1f3fd4b97 |
+| L5 F4a: `Harness` capability methods | #1922 | 7f13e0529 |
+| L5 F4b: `CliAdapter` per CLI; workflow-agent parser in yulius-harness | #1929 | by the merge queue after this file (see `delivery_status`) |
+
+- Launch plans: a differential test compared the old and new planners over 65,664 launch and Cockpit requests and found the same argv, environment and files for each. The reviewers added about 5 million random requests. The scaffolding was never committed.
+- Each pull request: clippy on the touched crates with all targets, `scripts/dev quick`, and the touched test binaries in full. The largest run was 5,135 tests (`-p yulius-domain -p yulius-app -p yulius`). No assertion was changed or removed; the one deleted test covered `PlannedFile::write`, deleted with it, whose only caller was that test.
+- Security scan: Vidoc is turned off for this project. It was not run, so it did not pass.
+- Not testable here: nothing beyond what the suites cover. No behaviour changed, so no real CLI run was needed.
+
+### Not done
+
+- **One credential write-back routine for Codex and Antigravity (L1 F3 step 2, second half).** The two routines differ in what they compare with (the account's current credential versus the one given to the run), in retries (a swap loop versus one try) and in where the file lives (a shared home under the launch lock versus the run's directory). One routine would change behaviour, so it is left to the owner.
+- **`LaunchPlan` stays two types.** The app's plan holds `containment`, which uses app types the domain cannot name.
+- **Three planned-file writers stay.** They have different guarantees, and two of them are in #680's files.
+- **The `CliAdapter` (#1929) adds about 164 product lines.** The port did not lose its per-CLI methods, which is where the audit's saving was to come from.
+- **12 harness-named `HarnessPort` methods remain (16 before).** They take different arguments or results, or answer one CLI's own question inside per-CLI flows in `supervisor/**`.
+- **Antigravity goal sessions get no idle rest on a move,** although nothing is typed into them. `goal_restart_opens_with_turn` keeps this behaviour and its doc says so. Changing it would change behaviour, so it is the owner's decision.
+- **Outside the task:**
+  - L1 F3 step 4 of the audit (`holds_credential` and `take_credential` in `accounts.rs`) and step 5 (the `transcripts.rs` display parsers) were not among the requested steps.
+  - The supervisor computes the sandbox's Codex sessions and Antigravity brain folders itself (#680's files).
+  - The planners keep the `DEFAULT_*_MODEL` constants.
+  - `capacity::task_model` keeps its `Option` type, because changing it would need an edit in `supervisor/watch.rs`.
+- **Conflicts with #680:** one, when merging dev for #1922. #1921's comment strip clashed in three comment hunks of `supervisor/launch.rs`. The resolution kept #680's wording.
+- **Not done, already done:** none of the requested findings was already done on dev.
