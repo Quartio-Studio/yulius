@@ -177,6 +177,9 @@ function seed(params) {
       helper: params.get('helper') !== '0',
       deploying: params.get('deploying'),
       build: params.get('build'),
+      // The helper's check of the release signature (SPEC-700): `signature=verified|unsigned`;
+      // none by default, like a helper from before the check.
+      signature: params.get('signature'),
       checkedAt: ['1', 'fail'].includes(params.get('update')) ? iso(10 * MIN) : null,
       run: null,
     },
@@ -5248,6 +5251,14 @@ function runUpdate(db, id) {
       });
       emit(db, { type: 'update.updated', phase: 'building' });
     }, UPDATE_STEP_MS + 100);
+  }
+  // The helper checks the release signature after fetching, before compiling (SPEC-700).
+  const signature = {
+    verified: { state: 'verified', ed25519: 'valid', ml_dsa_65: 'valid', key: '009674df0f8bdbe5', reason: 'Signed with key 009674df0f8bdbe5: Ed25519 and ML-DSA-65 both verify.' },
+    unsigned: { state: 'unsigned', ed25519: 'valid', ml_dsa_65: 'missing', key: '009674df0f8bdbe5', reason: 'Not hybrid-signed: the ML-DSA-65 half is missing.' },
+  }[db.update.signature];
+  if (signature) {
+    Object.assign(db.update.run, { signature: { id: `${id}-build`, commit: db.update.run.target.commit, required: false, checked_at: Date.now(), ...signature } });
   }
   for (let i = 1; i <= steps; i += 1) {
     later(() => {

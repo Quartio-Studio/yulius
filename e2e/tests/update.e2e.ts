@@ -308,6 +308,27 @@ test('a rolled-back update is said plainly', async ({ app, browser, screen }) =>
   await expect.poll(() => browser.evaluate(() => document.body.innerText), { timeout: 5000 }).toMatch(/The update was rolled back; the previous version runs/);
 });
 
+// SPEC-700 SIG-007: the helper's check of the release signature shows while the update runs and
+// in its outcome; an unsigned release warns and says it is installed anyway (the switch is off).
+test('an unsigned release warns while it installs, and a verified one says so quietly', async ({ app, browser, screen }) => {
+  await app.open(mock('/admin/instance', '&update=1&signature=unsigned'));
+  await screen.getByRole('button', 'Update now…').click();
+  await screen.getByRole('dialog', /to 9c1e7d3\?$/).getByRole('button', 'Update to 9c1e7d3').click();
+  await expect(screen.getByText(/This server does not require a verified signature yet, so the update goes on/)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => document.body.innerText), { timeout: 15000 }).toMatch(/Updated to 9c1e7d3/);
+  const text = await browser.evaluate(() => document.body.innerText);
+  expect(text).toContain('This release is not hybrid-signed. Not hybrid-signed: the ML-DSA-65 half is missing. It was installed anyway: this server does not require a verified signature yet.');
+  expect(await axeViolations(browser)).toEqual([]);
+
+  await app.open(mock('/admin/instance', '&update=1&signature=verified'));
+  await screen.getByRole('button', 'Update now…').click();
+  await screen.getByRole('dialog', /to 9c1e7d3\?$/).getByRole('button', 'Update to 9c1e7d3').click();
+  await expect.poll(() => browser.evaluate(() => document.body.innerText), { timeout: 15000 }).toMatch(/Updated to 9c1e7d3/);
+  const verified = await browser.evaluate(() => document.body.innerText);
+  expect(verified).toContain('Release signature: Signed with key 009674df0f8bdbe5: Ed25519 and ML-DSA-65 both verify.');
+  expect(verified).not.toContain('hybrid-signed');
+});
+
 test('members see no offer and no instance page', async ({ app, browser, screen }) => {
   await app.open(mock('/', '&update=1&role=member'));
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText('Sandboxes');
