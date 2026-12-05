@@ -51,17 +51,7 @@ use yulius_contracts::ptyhost::TOKEN_BYTES;
 /// [`LaunchSpec::token_sha256`](yulius_contracts::ptyhost::LaunchSpec::token_sha256).
 #[must_use]
 pub fn token_sha256_hex(token: &[u8; TOKEN_BYTES]) -> String {
-    hex_lower(&Sha256::digest(token))
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    out
+    hex::encode(Sha256::digest(token))
 }
 
 #[cfg(test)]
