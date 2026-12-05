@@ -408,6 +408,17 @@ export function mountTaskView(ctx, sandbox, task) {
     h('div', { class: 'quickbar-input' }, quickInput, h('button', { type: 'button', class: 'btn btn-primary', onClick: sendQuick }, 'Send')),
     h('div', { class: 'quickbar-keys', role: 'group', 'aria-label': 'Keys' }, QUICK_KEYS.map(([label, seq]) => h('button', { type: 'button', class: 'btn', onClick: () => terminal.sendKeys(seq), 'aria-label': `Send ${label}` }, label))));
 
+  // What the attention bar and the queue card read of this view: the task as it is now, its
+  // details, the screen in front, whether the view is still shown.
+  const view = {
+    get task() { return current; },
+    get detail() { return detail; },
+    set detail(next) { detail = next; },
+    get terminal() { return terminal; },
+    get alive() { return alive; },
+    get reads() { return reads; },
+    owner, me, closeHistory, quickInput, typeAndSubmit, destroyers,
+  };
   // ---- attention bar (UX-03): what the agent needs from the user, with the way to do it. It
   // floats over the top of the terminal: coming and going with every turn, it must not resize
   // the terminal (each resize makes Claude Code redraw its whole screen, F 2026-10-09).
@@ -419,7 +430,7 @@ export function mountTaskView(ctx, sandbox, task) {
   const focusReply = () => {
     closeHistory(false);
     if (isPhone()) quickInput.focus();
-    else terminal.answerHere();
+    else view.terminal.answerHere();
   };
   // Reply when the question is in the terminal: one button kept across the bar's renders, so the
   // keyboard stays on it through task updates (#406).
@@ -436,7 +447,7 @@ export function mountTaskView(ctx, sandbox, task) {
     if (!pressed) return;
     pressed = false;
     setTimeout(() => {
-      if (pressed || !attentionStale || !alive) return;
+      if (pressed || !attentionStale || !view.alive) return;
       attentionStale = false;
       renderAttention();
     }, 0);
@@ -460,7 +471,7 @@ export function mountTaskView(ctx, sandbox, task) {
     // Someone else's task has no terminal to type in: its Needs you is answered in the field
     // (SPEC-516).
     if (isPhone() && !owner()) { quickInput.focus(); return; }
-    replyAskedAtMs = current.needs_you && Number.isFinite(current.needs_you.at_ms) ? current.needs_you.at_ms : null;
+    replyAskedAtMs = view.task.needs_you && Number.isFinite(view.task.needs_you.at_ms) ? view.task.needs_you.at_ms : null;
     replying = true;
     renderAttention();
     replyInput.focus();
@@ -478,7 +489,7 @@ export function mountTaskView(ctx, sandbox, task) {
     if (owner()) {
       // The question shown is no longer the one the field was opened on (SPEC-512 ANS-004): the
       // person is told and reads it; the field answers it from the next send on.
-      const shown = current.needs_you && Number.isFinite(current.needs_you.at_ms) ? current.needs_you.at_ms : null;
+      const shown = view.task.needs_you && Number.isFinite(view.task.needs_you.at_ms) ? view.task.needs_you.at_ms : null;
       if (shown !== null && replyAskedAtMs !== null && shown !== replyAskedAtMs) {
         replyAskedAtMs = shown;
         toast('The question you answered was replaced by a new one: read it and answer again.', { kind: 'warn' });
@@ -489,11 +500,11 @@ export function mountTaskView(ctx, sandbox, task) {
       // into the session; control stays with the owner. Refused, the field keeps its text.
       answering = true;
       replyInput.readOnly = true;
-      const answered = await answerNeedsYou(ctx, current, text, replyAskedAtMs).finally(() => {
+      const answered = await answerNeedsYou(ctx, view.task, text, replyAskedAtMs).finally(() => {
         answering = false;
         replyInput.readOnly = false;
       });
-      if (!alive) return;
+      if (!view.alive) return;
       if (!answered) { if (replying) replyInput.focus(); return; }
       replyInput.value = '';
       replying = false;
@@ -502,14 +513,14 @@ export function mountTaskView(ctx, sandbox, task) {
     }
     // A parked task resumes through the supervisor with the owner's reply as its prompt
     // (SPEC-553 PRK-102): typing into a dead PTY would fail.
-    if (current.status === 'parked') {
+    if (view.task.status === 'parked') {
       answering = true;
       replyInput.readOnly = true;
-      const resumed = await continueTask(ctx, current, text).finally(() => {
+      const resumed = await continueTask(ctx, view.task, text).finally(() => {
         answering = false;
         replyInput.readOnly = false;
       });
-      if (!alive) return;
+      if (!view.alive) return;
       if (!resumed) { if (replying) replyInput.focus(); return; }
       replyInput.value = '';
       replying = false;
@@ -522,7 +533,7 @@ export function mountTaskView(ctx, sandbox, task) {
     replyInput.value = '';
     replying = false;
     renderAttention();
-    terminal.focus();
+    view.terminal.focus();
   };
   replyInput.addEventListener('keydown', (event) => {
     if (event.isComposing || event.keyCode === 229) return; // an IME's Enter (Safari: keyCode 229)
@@ -536,24 +547,24 @@ export function mountTaskView(ctx, sandbox, task) {
   function renderAttention() {
     if (pressed) { attentionStale = true; return; }
     attentionStale = false;
-    const pr = ctx.store.pullsOf(current.sandbox_id).get(current.id);
-    const info = taskInfo(current, ctx.store.state.actionRequests, ctx.store.pullForStatus(current));
+    const pr = ctx.store.pullsOf(view.task.sandbox_id).get(view.task.id);
+    const info = taskInfo(view.task, ctx.store.state.actionRequests, ctx.store.pullForStatus(view.task));
     // Failed checks already have their PR action in the strip.
-    const waitingForReply = current.status === 'running' && current.activity === 'waiting' && info.group === 'needs' && !info.pr;
-    const parkedWaiting = current.status === 'parked' && current.activity === 'waiting' && info.group === 'needs';
+    const waitingForReply = view.task.status === 'running' && view.task.activity === 'waiting' && info.group === 'needs' && !info.pr;
+    const parkedWaiting = view.task.status === 'parked' && view.task.activity === 'waiting' && info.group === 'needs';
     let content = null;
     let asksPerson = false; // the bar shows a `needs_you` request
     let textAnswer = false; // the bar asks for an answer written in its reply field
     const access = (ctx.store.sandboxById(sandbox.id) || sandbox).access;
-    const can = taskActions(current, access, pr, me(), Boolean(ctx.guest && ctx.guest()));
-    const request = current.control_request;
+    const can = taskActions(view.task, access, pr, me(), Boolean(ctx.guest && ctx.guest()));
+    const request = view.task.control_request;
     // Control of the task (SPEC-070), on its own row above what else the task needs.
     let control = null;
-    if (owner() && allows(access, 'write') && current.control_from && current.control_from.login === me()) {
+    if (owner() && allows(access, 'write') && view.task.control_from && view.task.control_from.login === me()) {
       // You handed it over, or it was taken from you: you take it back without asking (SPEC-490
       // OWN-009, OWN-010, SPEC-510 TKC-002).
       control = [icon('lock', { size: 16 }), h('span', { class: 'attention-text' }, h('strong', null, `@${owner()} has control of this task now. `), 'It acts on GitHub as them; you can take it back at any time.'),
-        h('button', { type: 'button', class: 'btn btn-sm btn-primary', title: 'It acts on GitHub as you again', onClick: () => takeBackTask(ctx, current) }, 'Take back')];
+        h('button', { type: 'button', class: 'btn btn-sm btn-primary', title: 'It acts on GitHub as you again', onClick: () => takeBackTask(ctx, view.task) }, 'Take back')];
     } else if (owner() && allows(access, 'write')) {
       // Someone else's task: it acts on GitHub as them. Control is taken at once (SPEC-510), or,
       // from an owner who chose to be asked, requested: they may hand it over, and asking again
@@ -561,55 +572,55 @@ export function mountTaskView(ctx, sandbox, task) {
       const mine = request && request.by.login === me();
       // A playground's guest takes no one's task (TKC-007): they ask, as of an owner who asks first.
       const guest = Boolean(ctx.guest && ctx.guest());
-      const asksFirst = Boolean(current.owner_asks_first) || guest;
-      const take = h('button', { type: 'button', class: 'btn btn-sm btn-primary', title: `It acts on GitHub as you from then on; @${owner()} is told and can take it back`, onClick: () => takeControl(ctx, current) }, 'Take control');
+      const asksFirst = Boolean(view.task.owner_asks_first) || guest;
+      const take = h('button', { type: 'button', class: 'btn btn-sm btn-primary', title: `It acts on GitHub as you from then on; @${owner()} is told and can take it back`, onClick: () => takeControl(ctx, view.task) }, 'Take control');
       control = [icon('lock', { size: 16 }), h('span', { class: 'attention-text' },
         mine ? [h('strong', null, `You asked @${owner()} for control. `), 'Until they hand it over, the task acts on GitHub as them.']
           : [h('strong', null, `You are watching @${owner()}'s task. `), guest ? `To type in it or change it, ask @${owner()} for control.` : asksFirst ? `You can stop, archive or delete it; to type in it or change it, ask @${owner()} for control.` : 'You can stop, archive or delete it; to type in it or change it, take control.', request ? ` @${request.by.login} asked for control.` : '']),
-      mine && asksFirst ? h('button', { type: 'button', class: 'btn btn-sm', title: `Takes control at once when @${owner()} can no longer act`, onClick: () => requestControl(ctx, current) }, 'Ask again') : null,
-      mine ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => dropControlRequest(ctx, current) }, 'Withdraw') : null,
-      !asksFirst ? take : mine || request ? null : h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => requestControl(ctx, current) }, 'Request control')];
+      mine && asksFirst ? h('button', { type: 'button', class: 'btn btn-sm', title: `Takes control at once when @${owner()} can no longer act`, onClick: () => requestControl(ctx, view.task) }, 'Ask again') : null,
+      mine ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => dropControlRequest(ctx, view.task) }, 'Withdraw') : null,
+      !asksFirst ? take : mine || request ? null : h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => requestControl(ctx, view.task) }, 'Request control')];
     } else if (!owner() && request && allows(access, 'write')) {
       control = [icon('st-attention', { size: 16 }), h('span', { class: 'attention-text' }, h('strong', null, `@${request.by.login} asks to take control of this task: `), 'it will act on GitHub as them.'),
-        h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => handOverTask(ctx, current) }, 'Hand over'),
-        h('button', { type: 'button', class: 'btn btn-sm', onClick: () => dropControlRequest(ctx, current) }, 'Decline')];
+        h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => handOverTask(ctx, view.task) }, 'Hand over'),
+        h('button', { type: 'button', class: 'btn btn-sm', onClick: () => dropControlRequest(ctx, view.task) }, 'Decline')];
     }
-    if (current.status === 'chained') {
+    if (view.task.status === 'chained') {
       // Waiting in a chain (TSK-012): the way out is always here.
-      const after = current.after;
+      const after = view.task.after;
       const label = after && after.blocked
         ? [h('strong', null, 'Waiting for you. '), after.blocked]
         : after && after.rule ? [h('strong', null, 'Queued by a rule. '), `It starts by itself when ${after.rule}.`]
         : [h('strong', null, after ? `Queued after #${after.number}. ` : 'Queued. '), after ? `It starts by itself when #${after.number} is done.` : ''];
       content = [icon(after && after.blocked ? 'st-attention' : 'clock', { size: 16 }), h('span', { class: 'attention-text' }, label),
         // Not started yet: how it starts can change (SPEC-126).
-        can.startNow ? waitingStartChip(ctx, sandbox, current) : null,
-        can.startNow ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => startNow(ctx, current) }, 'Start now') : null,
-        can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, current) }, 'Cancel') : null];
-    } else if (current.status === 'prepared') {
+        can.startNow ? waitingStartChip(ctx, sandbox, view.task) : null,
+        can.startNow ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => startNow(ctx, view.task) }, 'Start now') : null,
+        can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, view.task) }, 'Cancel') : null];
+    } else if (view.task.status === 'prepared') {
       // Written now, started later (SPEC-105): Start now, a time, or Cancel.
-      content = [icon(current.start_at ? 'clock' : 'st-prepared', { size: 16 }), h('span', { class: 'attention-text' },
-        h('strong', null, current.start_at ? 'Scheduled. ' : 'Prepared. '), preparedLine(current)),
-      can.startNow ? waitingStartChip(ctx, sandbox, current) : null,
-      can.startNow ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => startNow(ctx, current) }, 'Start now') : null,
-      can.schedule ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => rescheduleTask(ctx, current) }, current.start_at ? 'Change time…' : 'Schedule…') : null,
-      can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, current) }, 'Cancel') : null];
-    } else if (current.status === 'queued' && heldBy(current).length) {
+      content = [icon(view.task.start_at ? 'clock' : 'st-prepared', { size: 16 }), h('span', { class: 'attention-text' },
+        h('strong', null, view.task.start_at ? 'Scheduled. ' : 'Prepared. '), preparedLine(view.task)),
+      can.startNow ? waitingStartChip(ctx, sandbox, view.task) : null,
+      can.startNow ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => startNow(ctx, view.task) }, 'Start now') : null,
+      can.schedule ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => rescheduleTask(ctx, view.task) }, view.task.start_at ? 'Change time…' : 'Schedule…') : null,
+      can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, view.task) }, 'Cancel') : null];
+    } else if (view.task.status === 'queued' && heldBy(view.task).length) {
       // Held by a supertask (SPEC-071): it starts by itself; Cancel is the way out. The
       // server's sentence says what each holder is doing and what clears the wait (SPEC-689
       // QWT-004).
-      const held = heldBy(current);
-      content = [icon('clock', { size: 16 }), h('span', { class: 'attention-text' }, ...(current.queue_reason
-        ? [current.queue_reason]
-        : [h('strong', null, current.supertask ? 'Supertask. ' : `Queued after supertask #${held[0]}. `), supertaskLine(current)])),
-      can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, current) }, 'Cancel') : null];
+      const held = heldBy(view.task);
+      content = [icon('clock', { size: 16 }), h('span', { class: 'attention-text' }, ...(view.task.queue_reason
+        ? [view.task.queue_reason]
+        : [h('strong', null, view.task.supertask ? 'Supertask. ' : `Queued after supertask #${held[0]}. `), supertaskLine(view.task)])),
+      can.stop ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => stopTask(ctx, view.task) }, 'Cancel') : null];
     } else if (info.paused) {
       // Its run is paused (SPEC-191): by an update, which ends by itself, or by a person, who
       // resumes it here. What is typed meanwhile waits in the terminal.
       const byPerson = info.paused.by === 'person';
       content = [icon('st-paused', { size: 16 }), h('span', { class: 'attention-text' }, h('strong', null, `${pauseLine(info.paused).replace(/\.?$/, '.')} `),
         byPerson ? 'What you type waits until it resumes.' : ''),
-      can.resume ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => resumeTask(ctx, current) }, 'Resume') : null];
+      can.resume ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => resumeTask(ctx, view.task) }, 'Resume') : null];
     } else if (info.held) {
       content = null; // the held-prompt card says it
     } else if (info.needsYou) {
@@ -620,8 +631,8 @@ export function mountTaskView(ctx, sandbox, task) {
       // typed there would pick the menu's options unseen, so Reply goes to the terminal then.
       // A live browser handoff also sets `activity = needs_attention` via a Yulius flag and still
       // accepts an inline Reply unless a terminal prompt took over (SPEC-578).
-      const isBrowserAttention = Boolean(asked.browser_tab && (!current.attention || current.attention.kind !== 'terminal'));
-      const asksInTerminal = current.activity === 'needs_attention' && !isBrowserAttention;
+      const isBrowserAttention = Boolean(asked.browser_tab && (!view.task.attention || view.task.attention.kind !== 'terminal'));
+      const asksInTerminal = view.task.activity === 'needs_attention' && !isBrowserAttention;
       // Someone else's task: anyone who may work there but a guest answers it without taking
       // control (SPEC-516), while it runs and unless the agent asks in its terminal.
       // A request that names people is theirs and its owner's (SPEC-512 ANS-002).
@@ -629,13 +640,13 @@ export function mountTaskView(ctx, sandbox, task) {
       const who = Array.isArray(asked.who) ? asked.who : [];
       const forMe = !named || who.includes(String(me() || '').toLowerCase());
       // A parked task's question stays open: an answer resumes it (SPEC-512 ANS-002).
-      const answers = !owner() || (['running', 'parked'].includes(current.status) && allows(access, 'write') && !(ctx.guest && ctx.guest()) && !asksInTerminal && forMe);
+      const answers = !owner() || (['running', 'parked'].includes(view.task.status) && allows(access, 'write') && !(ctx.guest && ctx.guest()) && !asksInTerminal && forMe);
       textAnswer = answers && !asksInTerminal;
       asksPerson = true;
       replyButton.title = owner() ? 'Answers the agent without taking control of the task' : '';
       // Whom it asks besides the owner, whom the owner withdraws (SPEC-512 ANS-005).
       const asks = who.length ? h('div', { class: 'needs-you-who small' }, `Asks ${who.map((login) => `@${login}`).join(', ')}`,
-        owner() ? null : who.map((login) => h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'aria-label': `Withdraw @${login}`, title: `@${login} no longer answers this question`, onClick: () => withdrawNeedsYou(ctx, current, login) }, `Withdraw @${login}`))) : null;
+        owner() ? null : who.map((login) => h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'aria-label': `Withdraw @${login}`, title: `@${login} no longer answers this question`, onClick: () => withdrawNeedsYou(ctx, view.task, login) }, `Withdraw @${login}`))) : null;
       content = [icon('st-attention', { size: 16 }), needsYouText(asked), asks,
         asked.browser_tab && ctx.openBrowserTab
           ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => ctx.openBrowserTab(sandbox, asked.browser_tab) }, 'Open browser tab')
@@ -644,12 +655,12 @@ export function mountTaskView(ctx, sandbox, task) {
     } else if (info.request) {
       content = [icon('globe', { size: 16 }), h('span', { class: 'attention-text' }, h('strong', null, 'Action needed in the browser: '), info.request.reason || 'the agent asked you to do something there.'),
         h('button', { type: 'button', class: 'btn btn-sm', onClick: () => ctx.openBrowserTab && ctx.openBrowserTab(sandbox, info.request.tab_id) }, 'Open browser tab')];
-    } else if (current.status === 'running' && current.activity === 'needs_attention') {
+    } else if (view.task.status === 'running' && view.task.activity === 'needs_attention') {
       // Why the task was flagged (SPEC-472). A reason of Yulius's own reads as a request does,
       // with the page where it is answered: the terminal shows no question for it. Reply still
       // goes to the terminal, never to a field: a menu may have opened there since (RPL-006).
       // A watcher has no terminal and cannot type (SPEC-179): the answer is the owner's (#576).
-      const why = current.attention;
+      const why = view.task.attention;
       if (why && why.kind === 'yulius' && (why.problem || why.action)) {
         asksPerson = true;
         content = [icon('st-attention', { size: 16 }), needsYouText({ problem: why.problem, action: why.action }),
@@ -665,25 +676,25 @@ export function mountTaskView(ctx, sandbox, task) {
             asks ? 'Its question is in the terminal below.' : 'Look at its terminal below.']),
           owner() ? null : terminalReply];
       }
-    } else if (info.group === 'needs' && current.needs_you_notice) {
+    } else if (info.group === 'needs' && view.task.needs_you_notice) {
       // Every Needs You state — including stopped open-step tasks, parked tasks, and failing PR
       // checks — shows what happened, what to do, and where to do it (SPEC-578).
-      const notice = current.needs_you_notice;
+      const notice = view.task.needs_you_notice;
       asksPerson = true;
-      const canParkedAct = current.status === 'parked' && !owner() && can.continue;
-      const canLiveReply = current.status === 'running' && !owner();
+      const canParkedAct = view.task.status === 'parked' && !owner() && can.continue;
+      const canLiveReply = view.task.status === 'running' && !owner();
       textAnswer = canParkedAct || canLiveReply;
       replyButton.title = '';
       const targetBtn = notice.browser_tab && ctx.openBrowserTab
         ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => ctx.openBrowserTab(sandbox, notice.browser_tab) }, 'Open browser tab')
-        : isExternalTarget(notice.link, sandbox, current)
+        : isExternalTarget(notice.link, sandbox, view.task)
           ? openLink(notice.link, notice.link.includes('/ci?run=') ? 'Inspect CI' : 'Open')
           : null;
       content = [
-        icon(current.status === 'parked' ? 'st-paused' : 'st-attention', { size: 16 }),
+        icon(view.task.status === 'parked' ? 'st-paused' : 'st-attention', { size: 16 }),
         needsYouText(notice),
         targetBtn,
-        canParkedAct ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => continueTask(ctx, current) }, 'Resume') : null,
+        canParkedAct ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => continueTask(ctx, view.task) }, 'Resume') : null,
         textAnswer ? (replying ? null : replyButton) : null,
       ];
     } else if (waitingForReply) {
@@ -699,7 +710,7 @@ export function mountTaskView(ctx, sandbox, task) {
       content = [icon('st-paused', { size: 16 }), h('span', { class: 'attention-text' }, owner()
         ? [h('strong', null, `This idle session was parked while waiting for @${owner()}. `), 'Its session and worktree are intact.']
         : [h('strong', null, 'This idle session was parked (your turn). '), 'Resume it or reply to continue in the same session.']),
-      !owner() && can.continue ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => continueTask(ctx, current) }, 'Resume') : null,
+      !owner() && can.continue ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => continueTask(ctx, view.task) }, 'Resume') : null,
       !owner() && can.continue ? (replying ? null : replyButton) : null];
       replyButton.title = '';
       textAnswer = !owner() && can.continue;
@@ -710,7 +721,7 @@ export function mountTaskView(ctx, sandbox, task) {
     attention.classList.toggle('waiting', !control && !info.request && (waitingForReply || parkedWaiting));
     attention.classList.toggle('stacked', Boolean(control && content));
     // A waiting task's start chip and buttons go below its words (SPEC-126).
-    const waits = (current.status === 'chained' || current.status === 'prepared') && can.startNow;
+    const waits = (view.task.status === 'chained' || view.task.status === 'prepared') && can.startNow;
     attention.classList.toggle('wrap', waits && !control);
     // No text answer asked any more: the field closes (its words wait for the next Reply).
     if (!textAnswer) replying = false;
@@ -821,7 +832,7 @@ export function mountTaskView(ctx, sandbox, task) {
     queueError.textContent = '';
     renderQueue();
     closeHistory(false);
-    if (!isPhone()) terminal.focus();
+    if (!isPhone()) view.terminal.focus();
   } }, 'Dismiss');
   // The request's files (SPEC-168): each a placeholder where it sits, `Image N` for an image (N
   // its number among the request's images), its name otherwise; a click reads the file from the
@@ -840,7 +851,7 @@ export function mountTaskView(ctx, sandbox, task) {
     const name = path.split('/').pop();
     const key = `${index}\n${path}`;
     if (requestReads.has(key)) return;
-    const fileUrl = `/api/tasks/${enc(current.id)}/prompt/attachments/${index}`;
+    const fileUrl = `/api/tasks/${enc(view.task.id)}/prompt/attachments/${index}`;
     let url = requestUrls.get(key);
     if (!url) {
       requestReads.add(key);
@@ -848,16 +859,16 @@ export function mountTaskView(ctx, sandbox, task) {
         // Another file can be as large as an upload (1 GiB, a screen recording: SPEC-325): the
         // browser downloads it from its link.
         if (!image) {
-          await ctx.api.download(fileUrl, name, { signal: reads.signal });
+          await ctx.api.download(fileUrl, name, { signal: view.reads.signal });
           return;
         }
         // An image can be as large too: longer than a JSON read.
-        const blob = await ctx.api.get(fileUrl, { as: 'blob', signal: reads.signal, timeoutMs: 120000 });
-        if (!alive) return;
+        const blob = await ctx.api.get(fileUrl, { as: 'blob', signal: view.reads.signal, timeoutMs: 120000 });
+        if (!view.alive) return;
         url = URL.createObjectURL(blob);
         requestUrls.set(key, url);
       } catch (error) {
-        if (!alive || error.code === 'aborted') return;
+        if (!view.alive || error.code === 'aborted') return;
         // Gone (drafts are removed after a week), or never one of this task's files.
         if (error.status === 404) toast(`${name} is not on the server.`, { kind: 'warn' });
         else errorToast(error, `Couldn’t open ${name}`);
@@ -899,14 +910,14 @@ export function mountTaskView(ctx, sandbox, task) {
     box: queueCompose,
     prompt: queueBox,
     label: 'Drop to add to the message',
-    upload: (file, options) => taskAttachments(ctx, current.id)(file, options),
+    upload: (file, options) => taskAttachments(ctx, view.task.id)(file, options),
     // A task that started meanwhile takes no more queued files (its card is gone or kept read-only).
-    writable: () => alive && !queueSlot.hidden,
+    writable: () => view.alive && !queueSlot.hidden,
     unwritable: 'The task has started: the file was not added.',
     // In the card's error line, which keeps a kept card until dismissed (SPEC-306); a card already
     // gone (the task ended or was archived) takes none, so none comes back with it.
     onRefused: (message) => {
-      if (!alive || queueSlot.hidden) return;
+      if (!view.alive || queueSlot.hidden) return;
       queueError.textContent = message;
       renderQueue();
     },
@@ -926,34 +937,34 @@ export function mountTaskView(ctx, sandbox, task) {
     queueButton.disabled = true;
     queueError.textContent = '';
     try {
-      const out = await ctx.api.post(`/api/tasks/${enc(current.id)}/queued-messages`, { text });
-      if (!alive) return;
+      const out = await ctx.api.post(`/api/tasks/${enc(view.task.id)}/queued-messages`, { text });
+      if (!view.alive) return;
       queueBox.setValue('');
       queueImages = [];
       queueBox.refresh();
-      if (detail) detail = { ...detail, request: out.request };
+      if (view.detail) view.detail = { ...view.detail, request: out.request };
       renderQueue();
     } catch (error) {
       // The text stays in the box; the reason shows in place (UI-050).
-      if (alive) queueError.textContent = error.message || 'Couldn’t queue the message.';
+      if (view.alive) queueError.textContent = error.message || 'Couldn’t queue the message.';
     } finally {
       queueing = false;
-      if (alive) renderQueue();
+      if (view.alive) renderQueue();
     }
   }
   /** Whether the task waits, has never started and takes queued messages from this person. */
   function queueOpen() {
     const access = (ctx.store.sandboxById(sandbox.id) || sandbox).access;
-    return Boolean(detail && detail.id === current.id && detail.started === false
-      && WAITING.has(current.status) && !current.archived && allows(access, 'write') && !owner());
+    return Boolean(view.detail && view.detail.id === view.task.id && view.detail.started === false
+      && WAITING.has(view.task.status) && !view.task.archived && allows(access, 'write') && !owner());
   }
   function renderQueue() {
     const waiting = queueOpen();
     // The task started while the box held text or a refusal: the card stays with them, so the
     // person can copy the text into the session (SPEC-052 QMS-006, SPEC-056 WUI-106). A task that
     // ended or was archived instead takes the card away.
-    const started = current.status === 'starting' || RAN.has(current.status);
-    const kept = !waiting && started && !current.archived && !queueSlot.hidden && Boolean(queueBox.value.trim() || queueError.textContent || queueBox.el.querySelector('.pi-pending'));
+    const started = view.task.status === 'starting' || RAN.has(view.task.status);
+    const kept = !waiting && started && !view.task.archived && !queueSlot.hidden && Boolean(queueBox.value.trim() || queueError.textContent || queueBox.el.querySelector('.pi-pending'));
     // Back to waiting before it ran: a refusal from the start no longer holds.
     if (waiting && !queueDismiss.hidden) queueError.textContent = '';
     queueSlot.hidden = !waiting && !kept;
@@ -963,7 +974,7 @@ export function mountTaskView(ctx, sandbox, task) {
     queueButton.disabled = queueing || kept;
     queueDismiss.hidden = !kept;
     if (kept) return;
-    const text = detail.request || '';
+    const text = view.detail.request || '';
     if (requestShown !== text) {
       requestShown = text;
       drawRequest(text);
