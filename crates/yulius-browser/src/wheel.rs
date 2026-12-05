@@ -91,8 +91,6 @@ impl WheelEvent {
 pub(crate) struct WheelQueue {
     pending: VecDeque<WheelEvent>,
     in_flight: usize,
-    /// Events folded into a pending one.
-    coalesced: u64,
 }
 
 impl WheelQueue {
@@ -103,7 +101,6 @@ impl WheelQueue {
             self.in_flight += 1;
             return Some(event);
         }
-        self.coalesced += 1;
         let full = self.pending.len() >= MAX_PENDING;
         match self.pending.back_mut() {
             Some(last) if full || last.compatible(&event) => last.absorb(event),
@@ -156,11 +153,6 @@ impl WheelDispatcher {
             let this = self.clone();
             tokio::spawn(async move { this.run(event).await });
         }
-    }
-
-    /// Wheel events folded into others so far.
-    pub(crate) fn coalesced(&self) -> u64 {
-        lock(&self.queue).coalesced
     }
 
     async fn run(self, first: WheelEvent) {
@@ -225,7 +217,6 @@ mod tests {
         assert_eq!(queue.done(), None);
         assert_eq!(queue.done(), None);
         assert_eq!(queue.in_flight(), 0);
-        assert_eq!(queue.coalesced, 10);
     }
 
     #[test]

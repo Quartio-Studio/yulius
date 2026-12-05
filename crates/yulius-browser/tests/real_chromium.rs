@@ -311,11 +311,14 @@ async fn drives_a_real_chromium_when_configured() -> TestResult {
     assert!(after.outline.contains("clicked hello"), "{}", after.outline);
 
     let shot = browser
-        .tool_screenshot(&ScreenshotParams {
-            tab_id: tab.clone(),
-        })
+        .tool_screenshot_within(
+            &ScreenshotParams {
+                tab_id: tab.clone(),
+            },
+            yulius_contracts::browser::SCREENSHOT_MAX_BASE64_BYTES,
+        )
         .await?;
-    let png = base64::engine::general_purpose::STANDARD.decode(shot.data_base64)?;
+    let png = base64::engine::general_purpose::STANDARD.decode(shot.result.data_base64)?;
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
 
     // SPEC-450 on a real page: the probe reads a password field as masked, so a secret typed

@@ -36,9 +36,6 @@ pub struct BrowserConfig {
     pub profile_root: PathBuf,
     /// How browsers render: headless, or headful on a virtual display (SPEC-002 ADR-15).
     pub display: DisplayMode,
-    /// Without a display: run with `--headless=new` (`false` only for local debugging, where
-    /// Chrome opens a window on the developer's desktop).
-    pub headless: bool,
     /// Initial viewport (width, height) in CSS pixels.
     pub default_viewport: (u32, u32),
     /// Stop a browser after this long without activity and without viewers.
@@ -50,8 +47,6 @@ pub struct BrowserConfig {
     /// Pass `--no-sandbox`. Off by default; only for hosts where Chromium's sandbox cannot run
     /// (e.g. inside some containers) and with that trade-off accepted explicitly.
     pub no_sandbox: bool,
-    /// Additional Chromium switches appended before the initial URL.
-    pub extra_args: Vec<String>,
     /// CDP limits.
     pub cdp: CdpConfig,
     /// Screencast parameters.
@@ -82,13 +77,11 @@ impl BrowserConfig {
             chromium_exe,
             profile_root,
             display: DisplayMode::Headless,
-            headless: true,
             default_viewport: instance.viewport,
             idle_timeout: Duration::from_secs(30 * 60),
             startup_timeout: Duration::from_secs(30),
             stop: StopTimeouts::default(),
             no_sandbox: false,
-            extra_args: Vec::new(),
             cdp: instance.cdp,
             screencast: instance.screencast,
             max_tabs: instance.max_tabs,
@@ -129,8 +122,7 @@ impl BrowserConfig {
                 let display = fake.config();
                 args.extend(display.chromium_args(display.device_size(self.default_viewport)));
             }
-            DisplayMode::Headless if self.headless => args.push("--headless=new".into()),
-            DisplayMode::Headless => {}
+            DisplayMode::Headless => args.push("--headless=new".into()),
         }
         args.extend(
             [
@@ -157,7 +149,6 @@ impl BrowserConfig {
         if let Some(proxy) = proxy {
             args.extend(crate::network::proxy_args(proxy));
         }
-        args.extend(self.extra_args.iter().map(OsString::from));
         args.push("about:blank".into());
         args
     }
@@ -916,12 +907,10 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some("about:blank"));
         let explicit = BrowserConfig {
             no_sandbox: true,
-            headless: false,
             ..config
         };
         let args = explicit.chromium_args(Path::new("/p"), None);
         assert!(args.iter().any(|arg| arg == "--no-sandbox"));
-        assert!(!args.iter().any(|arg| arg == "--headless=new"));
     }
 
     #[test]
@@ -951,13 +940,10 @@ mod tests {
 
     /// SPEC-483 E2: behind a proxy, Chrome is told to use it for every address (the loopback
     /// too, which it reaches directly otherwise), to resolve no name itself and to send no UDP
-    /// past it; a switch an operator adds comes after and the page to open stays last.
+    /// past it; the page to open stays last.
     #[test]
     fn chromium_args_send_everything_through_the_browsers_proxy() {
-        let config = BrowserConfig {
-            extra_args: vec!["--lang=pl".into()],
-            ..BrowserConfig::new("chromium".into(), "/data/browsers".into())
-        };
+        let config = BrowserConfig::new("chromium".into(), "/data/browsers".into());
         let proxy = SocketAddr::from(([127, 0, 0, 1], 41234));
         let args: Vec<String> = config
             .chromium_args(Path::new("/p"), Some(proxy))
@@ -972,7 +958,6 @@ mod tests {
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--disable-quic",
         ] {
-            assert!(at(expected) < at("--lang=pl"), "{expected} in {args:?}");
             assert!(at(expected).is_some(), "{expected} in {args:?}");
         }
         assert_eq!(args.last().map(String::as_str), Some("about:blank"));

@@ -1733,42 +1733,6 @@ impl BrowserInstance {
         })
     }
 
-    /// `browser_screenshot`: PNG of the viewport as base64, at most
-    /// [`SCREENSHOT_MAX_BASE64_BYTES`].
-    ///
-    /// # Errors
-    /// [`BrowserError::SecretOnPage`] while the page may show a secret typed with
-    /// [`Self::tool_type_secret`]; [`BrowserError::ResultTooLarge`], tab or CDP failures.
-    pub async fn tool_screenshot(
-        &self,
-        params: &ScreenshotParams,
-    ) -> Result<ScreenshotResult, BrowserError> {
-        self.touch();
-        let session = self.session(&params.tab_id).await?;
-        let _input = self.input_lock.lock().await;
-        let checked = self.check_page(&params.tab_id, &session, None).await?;
-        let shot = self
-            .cdp
-            .call_session(&session, "Page.captureScreenshot", json!({"format": "png"}))
-            .await?;
-        let data = shot
-            .get("data")
-            .and_then(Value::as_str)
-            .ok_or_else(|| malformed("Page.captureScreenshot", "missing data"))?;
-        if data.len() > SCREENSHOT_MAX_BASE64_BYTES {
-            return Err(BrowserError::ResultTooLarge {
-                limit: SCREENSHOT_MAX_BASE64_BYTES,
-            });
-        }
-        let data = data.to_owned();
-        self.check_again(&params.tab_id, &session, None, checked)
-            .await?;
-        Ok(ScreenshotResult {
-            mime_type: "image/png".to_owned(),
-            data_base64: data,
-        })
-    }
-
     /// `browser_screenshot` within a byte budget (e.g. an MCP result cap): a PNG of the
     /// viewport when it fits, otherwise JPEGs of decreasing quality and scale
     /// ([`BOUNDED_SCREENSHOT_STEPS`]) until one fits. The result says which step was used so
