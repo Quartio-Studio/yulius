@@ -6,7 +6,7 @@ impl Transcript {
     /// A Codex rollout at `path` (SPEC-503).
     pub(super) fn open_codex(path: PathBuf, session_id: &str) -> io::Result<Self> {
         let mut transcript = Self::open(path, session_id)?;
-        transcript.codex = true;
+        transcript.kind = TranscriptKind::Codex;
         Ok(transcript)
     }
 

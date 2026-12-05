@@ -741,12 +741,10 @@ struct Transcript {
     last_uuid: Option<String>,
     /// The evaluator installed from the old process’s last open goal on resume.
     restored_goal: Option<String>,
-    /// A Codex rollout (SPEC-503) instead of a Claude Code transcript.
-    codex: bool,
+    /// Whose records it writes: a Claude Code transcript, a Codex rollout or Antigravity steps.
+    kind: TranscriptKind,
     /// Codex: the session's tokens so far (`total_token_usage`).
     total_tokens: u64,
-    /// An Antigravity transcript (SPEC-505): one step per line.
-    antigravity: bool,
     /// Antigravity: the conversation's steps so far.
     steps: u64,
     /// Antigravity: the turn's prompt step is written already (before its prompt hook).
@@ -797,9 +795,8 @@ impl Transcript {
             turns: 0,
             last_uuid: None,
             restored_goal: None,
-            codex: false,
+            kind: TranscriptKind::Claude,
             total_tokens: 0,
-            antigravity: false,
             steps: 0,
             prompt_written: false,
         })
@@ -835,11 +832,11 @@ impl Transcript {
     }
 
     fn turn(&mut self, prompt: &str, answer: &str) -> io::Result<()> {
-        if self.antigravity {
+        if self.kind == TranscriptKind::Antigravity {
             self.turns += 1;
             return self.agy_answer(prompt, answer);
         }
-        if self.codex {
+        if self.kind == TranscriptKind::Codex {
             self.turns += 1;
             self.codex_begin(prompt)?;
             return self.codex_answer(prompt, answer);
@@ -890,11 +887,11 @@ impl Transcript {
 
     /// The user line of a turn that takes a while (`/work`).
     fn begin(&mut self, prompt: &str) -> io::Result<()> {
-        if self.antigravity {
+        if self.kind == TranscriptKind::Antigravity {
             self.turns += 1;
             return self.agy_prompt(prompt);
         }
-        if self.codex {
+        if self.kind == TranscriptKind::Codex {
             self.turns += 1;
             return self.codex_begin(prompt);
         }
@@ -970,10 +967,10 @@ impl Transcript {
 
     /// The answer that ends a `/work` turn.
     fn answer(&mut self, prompt: &str, answer: &str) -> io::Result<()> {
-        if self.antigravity {
+        if self.kind == TranscriptKind::Antigravity {
             return self.agy_answer(prompt, answer);
         }
-        if self.codex {
+        if self.kind == TranscriptKind::Codex {
             return self.codex_answer(prompt, answer);
         }
         let n = self.turns;
@@ -1065,7 +1062,7 @@ impl Transcript {
 
     /// The person interrupted the turn, as recorded in the provider's transcript.
     fn interrupted(&mut self) -> io::Result<()> {
-        if self.codex {
+        if self.kind == TranscriptKind::Codex {
             return self.append_codex(&[Self::codex_event(
                 &rfc3339(now_ms()),
                 json!({"type": "turn_aborted", "turn_id": self.turns.to_string(), "reason": "interrupted"}),
@@ -1363,7 +1360,7 @@ impl Transcript {
     }
 
     fn limit(&mut self) -> io::Result<()> {
-        if self.antigravity {
+        if self.kind == TranscriptKind::Antigravity {
             // The plan's quota, as the CLI writes it at an attempt (one step per attempt).
             self.prompt_written = false;
             return self.agy_step(
@@ -1372,7 +1369,7 @@ impl Transcript {
                 json!({"error": "Individual quota reached. Your quota resets in 5 hours."}),
             );
         }
-        if self.codex {
+        if self.kind == TranscriptKind::Codex {
             // Codex: the account's window is full, and the turn ends with the limit's error.
             let timestamp = rfc3339(now_ms());
             return self.append_codex(&[

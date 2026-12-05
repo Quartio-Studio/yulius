@@ -7,7 +7,7 @@ impl Transcript {
     /// the ones it has.
     pub(super) fn open_antigravity(path: PathBuf, session_id: &str) -> io::Result<Self> {
         let mut transcript = Self::open(path, session_id)?;
-        transcript.antigravity = true;
+        transcript.kind = TranscriptKind::Antigravity;
         transcript.steps =
             std::fs::read_to_string(&transcript.path).map_or(0, |text| text.lines().count() as u64);
         Ok(transcript)
