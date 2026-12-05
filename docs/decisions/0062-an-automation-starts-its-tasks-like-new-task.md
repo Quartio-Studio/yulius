@@ -26,7 +26,7 @@ chain's predecessor ends once, and New task's chain refuses a predecessor that h
 - An update that sends the stored choice back unchanged keeps it without checking it again, so
   an automation whose task was deleted since can still be paused or renamed; a new choice is
   checked.
-- A run creates its task through `create_task_ruled` with that choice. **After a task that has
+- A run creates its task through `create_task_drawn` with that choice. **After a task that has
   ended** becomes the rule `#N done`, with Done as the rule language defines it (TSK-014: for a
   closed task, a complete plan and its pull request merged, or open and green). For such a
   predecessor the rule is true, and the task starts at once. Otherwise it can never be true: a
