@@ -104,15 +104,15 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
 
 ## Plan
 
-- [ ] `yulius-signing`: hybrid Ed25519 + ML-DSA-65 keys, manifest, content digest, sign and verify, with tests
-- [ ] `yulius-release-signature` tool: keygen, sign and verify a commit of a Git repository
-- [ ] Production release key generated in the sandbox, private half in the vault, public half pinned
-- [ ] Update helper fetches and checks the signature tag before compiling; verdict in the build, install and installed records
-- [ ] Switch `YULIUS_UPDATE_REQUIRE_SIGNATURE`, off: any verdict but verified refuses the build when on
-- [ ] Update view and `yulius doctor` show the verdict; unsigned warns
-- [ ] Continuity tests: install from the current release, rollback, skipped releases, forged or missing ML-DSA half
-- [ ] Cross-version proof with real binaries and the release builds (CD Docker, macOS)
-- [ ] ADR-0488, cryptography inventory, operations, architecture and changes for the check
+- [x] `yulius-signing`: hybrid Ed25519 + ML-DSA-65 keys, manifest, content digest, sign and verify, with tests
+- [x] `yulius-release-signature` tool: keygen, sign and verify a commit of a Git repository
+- [x] Production release key generated in the sandbox, private half in the vault, public half pinned
+- [x] Update helper fetches and checks the signature tag before compiling; verdict in the build, install and installed records
+- [x] Switch `YULIUS_UPDATE_REQUIRE_SIGNATURE`, off: any verdict but verified refuses the build when on
+- [x] Update view and `yulius doctor` show the verdict; unsigned warns
+- [x] Continuity tests: install from the current release, rollback, skipped releases, forged or missing ML-DSA half
+- [x] Cross-version proof with real binaries and the release builds (CD Docker, macOS)
+- [x] ADR-0488, cryptography inventory, operations, architecture and changes for the check
 - [ ] Review of the check (PR 1) approved
 - [ ] Production CD signs the promoted commit: signer build, deploy key, pinned GitHub host keys, tag pushed and verified
 - [ ] `[cd.prod]` deploy, verify and secrets, with the script's tests and the owner's one request prepared
@@ -200,3 +200,41 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
 - **The doctor names whose verdict it read.** A verdict of another commit than the running
   binary's (installed by CD or by hand, or rolled back by a release without the check) warns as
   such instead of being shown as this release's; no helper state directory, no line.
+
+## Evidence
+
+PR 1 (the check), head after merging `origin/dev` at 5dfe2d666:
+
+- `scripts/cargo nextest run -p yulius-signing -p yulius-contracts -p yulius-app -p yulius
+  --no-fail-fast`: 4561 tests run, 4561 passed (before the last dev merge); after it, the update,
+  helper, doctor and update-file tests again: 83 + 91 passed.
+- `scripts/cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`,
+  `python3 scripts/check_repository.py`: clean.
+- e2e `npx e2e run update.e2e.ts`: 26 passed, among them "an unsigned release warns while it
+  installs, and a verified one says so quietly".
+- Mutants (`cargo mutants`, `TMPDIR` in `target/`): `yulius-signing` 197 mutants, the 36 missed in
+  the first run answered with tests; the helper's `signature.rs`, `doctor/release_signature.rs` and
+  `FileUpdateHelper::signature`: all caught after two added tests (misses left only in
+  pre-existing `read_bounded`, `host_check`, `restart_blocker`).
+- **Cross-version proof with real binaries** (`target/sigproof/run.py`, log `target/sigproof/log.txt`):
+  real git, real `cargo build --release --locked`, fake systemctl, health and host check.
+  1. The release before (origin/main's tree, built in 243 s) built this change (234 s) and
+     installed it: `done / succeeded`; it wrote no verdict files.
+  2. This change's helper (the binary the old helper built) checked the next commit X, signed with
+     a key it does not pin: with `YULIUS_UPDATE_REQUIRE_SIGNATURE=1` "Refused: Signed with key
+     f8bd53ca9308fc46, which this release does not trust. … nothing was built." in 1 s; with the
+     switch off, built (133 s) with the verdict `invalid` kept in `signature.json` and
+     `staged/signature.json`.
+  3. A broken install of X (health 500) rolled back to this change: `rolled_back`, no installed
+     verdict (this change was installed by a helper without the check).
+  4. X installed healthy; `installed-signature.json` names X; `yulius doctor` printed
+     `warn  release signature  Signed with key f8bd53ca9308fc46, which this release does not
+     trust. …`.
+- Release builds: `scripts/dev macos` exit 0 (aarch64-apple-darwin, Clippy); `scripts/cd/build.sh
+  <head>` exit 0 (Ubuntu 24.04 image, `yulius version` names the commit). A first `build.sh` run
+  from this worktree failed with unresolved imports in `yulius-contracts`: the shared Docker cache
+  `yulius-cd-target` held artifacts of another tree newer than this worktree's file mtimes, so
+  cargo reused them; from a `git archive | tar -m` copy it builds. CD's own runs were not shown to
+  be affected.
+- Not proven with real binaries: a `verified` verdict (it needs the production key, which this
+  task never uses); the unit tests prove it with a test key trusted through the test-only field.
