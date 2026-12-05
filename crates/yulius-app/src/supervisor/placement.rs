@@ -426,23 +426,12 @@ impl App {
         current: Option<AccountId>,
         trigger: Trigger,
     ) {
-        self.rotate_at(task_id, current, trigger, false).await;
-    }
-
-    /// [`Self::rotate`]; `blind` says the limit that asks for it is a model's that nothing says
-    /// the end of (SPEC-464 UCL-010).
-    async fn rotate_at(
-        self: &Arc<Self>,
-        task_id: &TaskId,
-        current: Option<AccountId>,
-        trigger: Trigger,
-        blind: bool,
-    ) {
-        self.rotate_past(task_id, current, trigger, blind, None)
+        self.rotate_past(task_id, current, trigger, false, None)
             .await;
     }
 
-    /// [`Self::rotate_at`]; `ran` is the model family the limit binds when that is not the one
+    /// [`Self::rotate`]; `blind` says the limit that asks for it is a model's that nothing says
+    /// the end of (SPEC-464 UCL-010); `ran` is the model family the limit binds when that is not the one
     /// the run was launched with ([`switched_model`]). The run placed past the limit is the
     /// task's own model again, so the subscription it sits on still counts, and the session's
     /// terminal says why it goes on with another model than its person chose inside it.
