@@ -11,6 +11,9 @@ use super::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+/// Release signatures (SPEC-700).
+mod signature;
+
 const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]
@@ -148,6 +151,8 @@ esac"#,
             git: PathBuf::from("git"),
             systemctl: bin.join("systemctl"),
             host_check: None,
+            require_signature: false,
+            trusted_keys: None,
             cgroup_root: root.join("cgroup"),
         };
         Ok(Self {

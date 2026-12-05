@@ -149,7 +149,9 @@ every later wait keeps the runner's budgets (#354, ADR-0262). Change a
 task as the server would announce it with `touchTask` from `tests/support.ts`: it waits until the
 page is connected to its live updates (`eventsConnected`), because a change announced before is
 lost to the page, as on the server (#506). A check that names tasks the mock changes by itself
-(studio's #8 starts about 12 s after the page opens) opens the mock with `&ambient=0`. Prefer
+(studio's #8 starts about 12 s after the page opens) opens the mock with `&ambient=0`. `tests/support.ts` also opens the Editor (`openEditor`), drops
+files as a drag from the computer does (`dropFiles`) and drives a second window signed in as bob
+(`openBobWindow`, `bobClick`). Prefer
 locators by role and accessible name (`screen.getByRole('button', 'Start task')`): they test what
 assistive technology sees, and they survive markup changes.
 

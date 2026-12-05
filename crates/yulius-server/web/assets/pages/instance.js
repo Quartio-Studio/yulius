@@ -93,6 +93,30 @@ function stepper(run) {
   }));
 }
 
+/** The update helper's check of the target commit's release signature (SPEC-700 SIG-007): a quiet
+ * line when Ed25519 and ML-DSA-65 both verify, a warning that says what is wrong otherwise, and
+ * whether the server installs it anyway (the switch off) or refused it. */
+function signatureLine(signature, state) {
+  if (!signature) return null;
+  if (signature.state === 'verified') {
+    return h('p', { class: 'muted small update-signature' }, icon('shield', { size: 14 }), ` Release signature: ${signature.reason}`);
+  }
+  const title = {
+    unsigned: 'This release is not hybrid-signed.',
+    invalid: 'This release’s signature does not verify.',
+    unchecked: 'This release’s signature could not be checked.',
+  }[signature.state] || 'This release’s signature is not verified.';
+  const then = signature.required
+    ? 'This server requires a verified release signature, so the build was refused.'
+    : state === 'succeeded'
+      ? 'It was installed anyway: this server does not require a verified signature yet.'
+      : OUTCOMES.has(state)
+        ? 'This server did not require a verified signature for this build.'
+        : 'This server does not require a verified signature yet, so the update goes on.';
+  return h('div', { class: 'banner banner-warn update-signature', role: 'status' }, icon('warn', { size: 16 }),
+    h('div', { class: 'banner-text' }, h('strong', null, title), ` ${signature.reason} ${then}`));
+}
+
 /** The outcome of the last update or restart. */
 function outcome(run) {
   const tone = { succeeded: 'ok', failed: 'danger', rolled_back: 'danger', cancelled: '' }[run.state];
@@ -112,6 +136,7 @@ function outcome(run) {
       h('strong', null, title), h('span', { class: 'muted small' }, [when, run.requested_by ? `started by ${run.requested_by}` : null].filter(Boolean).join(' · '))),
     run.state === 'rolled_back' ? h('p', { class: 'small' }, 'The previous version and its database were restored and run again. Tasks continued.') : null,
     run.error ? h('p', { class: 'small' }, run.error) : null,
+    signatureLine(run.signature, run.state),
     dockerRecheck(run.docker),
     run.log_tail && run.log_tail.length
       ? h('details', null, h('summary', { class: 'muted small' }, 'Last lines of the helper’s output'), h('pre', { class: 'update-log mono' }, run.log_tail.join('\n')))
@@ -190,6 +215,7 @@ export function mountInstancePage(ctx) {
           ? h('div', { class: 'row' }, h('strong', null, `Restarting ${BRAND.name}`), h('span', { class: 'muted small' }, `with ${shortSha(run.target.commit) || 'unknown'}`))
           : h('div', { class: 'row' }, h('strong', null, `Updating to ${shortSha(run.target.commit) || 'unknown'}`), h('span', { class: 'muted small' }, run.summary)),
         stepper(run),
+        signatureLine(run.signature, run.state),
         h('div', { class: 'row' },
           run.can_proceed
             ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => proceed() }, 'Continue without waiting')

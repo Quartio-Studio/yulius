@@ -1,25 +1,15 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import { surface } from '../chromium.ts';
-import { failOnPageErrors, mock, promptText } from './support.ts';
+import { failOnPageErrors, mock, promptText, dropFiles } from './support.ts';
 
 failOnPageErrors();
 
 // The new-task composer keeps its draft (SPEC-026; F 2026-10-12): "If I type something here and
 // I change tab, I want it to be saved, including attachements."
 
-type Dropping = Window & { __e2eDrop?: (selector: string, files: [string, string, string][]) => void };
-
 /** Drops files (name, text, type) on the composer box as a drag from the computer does. */
-async function drop(browser: Browser, files: [string, string, string][]): Promise<void> {
-  await browser.evaluate((list) => {
-    const target = document.querySelector('.composer-box');
-    if (!target) throw new Error('no composer');
-    const data = new DataTransfer();
-    for (const [name, text, type] of list) data.items.add(new File([text], name, { type }));
-    for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
-  }, files);
-}
+const drop = (browser: Browser, files: [string, string, string][]) => dropFiles(browser, '.composer-box', files);
 
 /** A 2×2 PNG, so an image thumbnail can be drawn from it. */
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=';

@@ -53,6 +53,7 @@ yulius-browser = { workspace = true }
 yulius-egress = { workspace = true }
 reqwest = { workspace = true }
 yulius-tls = { workspace = true }
+yulius-signing = { workspace = true }
 sysinfo = { workspace = true }
 base64 = { workspace = true }
 nix = { workspace = true }
