@@ -1,8 +1,8 @@
 //! GitHub adapter: App JWT and installation tokens, OAuth, permissions, repositories, rulesets,
 //! pull requests, checks, commit statuses and branch deletion (SPEC-002 ADR-08, ADR-21).
 //!
-//! [`GitHubClient`] is an async REST client over `reqwest` + `rustls` (ring provider, installed
-//! once per process). Every request sends `User-Agent: yulius`,
+//! [`GitHubClient`] is an async REST client over `reqwest` + `rustls` (the provider `yulius_tls`
+//! installs once per process: X25519MLKEM768 first). Every request sends `User-Agent: yulius`,
 //! `X-GitHub-Api-Version: 2022-11-28` and `Accept: application/vnd.github+json` (the OAuth
 //! token endpoint gets `Accept: application/json`, which it needs to answer JSON). Bodies are
 //! bounded to [`http::MAX_RESPONSE_BYTES`]; listings to [`client::MAX_PAGES`] pages.

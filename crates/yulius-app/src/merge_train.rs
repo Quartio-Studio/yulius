@@ -435,10 +435,10 @@ fn note_of(train: &Train, task: &str, arm: Option<(&str, i64)>) -> Option<QueueN
             )
         };
         return Some(QueueNote {
-            text: format!("{text} {QUEUE_BASE_GUIDANCE}"),
             awaits_own_run: train
                 .own_wait
                 .is_some_and(|(pr, _)| pr == train.members[index].pr),
+            ..QueueNote::current(format!("{text} {QUEUE_BASE_GUIDANCE}"))
         });
     }
     train.left_out.iter().find(|l| l.task == task).map(|left| {

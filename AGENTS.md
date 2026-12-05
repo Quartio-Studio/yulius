@@ -12,7 +12,8 @@ Project map, configured in [yulius.toml](yulius.toml) `[docs]`: [product](docs/p
 [architecture](docs/architecture.md), [decisions](docs/decisions/README.md), specs in
 [.ai/specs](.ai/specs), [changes](docs/changes.md); references for running and driving it:
 [HTTP and MCP API](docs/api.md), [operations](docs/operations.md),
-[remote control](docs/remote-control.md). Yulius CI is the only CI: it runs `[[ci.jobs]]` of
+[remote control](docs/remote-control.md),
+[cryptography inventory](docs/cryptography.md). Yulius CI is the only CI: it runs `[[ci.jobs]]` of
 `yulius.toml` and publishes the `yulius/ci` commit status. CD is `[cd.dev]` (Yulius's own staging
 VM, merge-first: [operations](docs/operations.md#yuliuss-own-staging-vm)) and `[cd.prod]` (promotion
 of `dev` to `main`, a person's). A CI job or CD script names its stages with `::yulius-stage <name>`

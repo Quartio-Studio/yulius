@@ -544,30 +544,56 @@ pub(crate) async fn audit_parked(app: &App, task: &TaskRecord) {
     }
 }
 
-/// What a queued task waits for (SPEC-512 PRK-007), when it is not a supertask's hold (the
-/// task says that itself, `held_by`): an update, or a free session while `in_use` of `limit` are
-/// taken; `None` when it starts at the queue's next pass.
-#[must_use]
-pub fn queue_reason(update: bool, held: bool, in_use: u32, limit: u32) -> Option<String> {
-    if held {
-        None
-    } else if update {
-        Some("Waiting for the Yulius update to finish".into())
-    } else if in_use >= limit {
-        Some(format!(
-            "Waiting for a free session: {in_use} of {limit} in use"
-        ))
-    } else {
-        Some("Starting: a session is free".into())
+/// What a queued task that no supertask holds waits for, first cause first (SPEC-512 PRK-007,
+/// SPEC-689 QWT-001, QWT-006). Its own reason says it, and so does a task that a queued
+/// supertask holds, of that supertask (`supertask::HolderState`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unheld {
+    /// An update holds every start.
+    Update,
+    /// A free session, while this many of the limit are in use.
+    Session(u32, u32),
+    /// A start of the queue that has not returned for five minutes, in the task's own sentence
+    /// (`queue_starts::slow_start_reason`).
+    SlowStart(String),
+    /// Nothing: it starts at the queue's next pass.
+    Nothing,
+}
+
+impl Unheld {
+    /// An update, a free session while `in_use` of `limit` are taken, a `slow` start of the
+    /// queue, or nothing: in that order.
+    fn of(update: bool, in_use: u32, limit: u32, slow: Option<String>) -> Self {
+        if update {
+            Self::Update
+        } else if in_use >= limit {
+            Self::Session(in_use, limit)
+        } else {
+            slow.map_or(Self::Nothing, Self::SlowStart)
+        }
+    }
+
+    /// The task's reason.
+    fn reason(self) -> String {
+        match self {
+            Self::Update => "Waiting for the Yulius update to finish".into(),
+            Self::Session(in_use, limit) => {
+                format!("Waiting for a free session: {in_use} of {limit} in use")
+            }
+            Self::SlowStart(kept) => kept,
+            Self::Nothing => "Starting: a session is free".into(),
+        }
     }
 }
 
 impl App {
-    /// [`queue_reason`] for `task` now: `None` unless it is queued.
+    /// What the queued `task` waits for, never empty (SPEC-689 QWT-001): the hold of the
+    /// supertasks in `holders` (`supertask::hold_reason`), else what [`Unheld`] says. `None`
+    /// unless it is queued.
     pub(crate) async fn queue_reason_of(
         &self,
         task: &TaskRecord,
-        held_by: &[u32],
+        holders: &[crate::supertask::Holder],
     ) -> Option<String> {
         if task.status != TaskStatus::Queued {
             return None;
@@ -576,12 +602,25 @@ impl App {
             crate::race::Point::QueuedRowCapacity,
             task.id.as_str().as_ref(),
         );
+        Some(
+            match crate::supertask::hold_reason(task.supertask, holders) {
+                Some(hold) => hold,
+                None => self.unheld(task).await.reason(),
+            },
+        )
+    }
+
+    /// What the queued `task`, which no supertask holds, waits for now.
+    pub(crate) async fn unheld(&self, task: &TaskRecord) -> Unheld {
         let in_use = self.sessions_in_use().await.unwrap_or(u32::MAX);
-        queue_reason(
+        let slow = self
+            .queue_starts
+            .not_started(&task.id, &task.sandbox_id, self.now().0);
+        Unheld::of(
             self.update_holds_starts(),
-            !held_by.is_empty(),
             in_use,
             self.max_live_sessions(),
+            slow,
         )
     }
 }
@@ -590,26 +629,31 @@ impl App {
 mod tests {
     use super::*;
 
-    /// PRK-007: a queued task says what it waits for; a supertask's hold says it itself.
+    /// PRK-007, SPEC-689 QWT-001, QWT-006: a queued task that no supertask holds always says what
+    /// it waits for: an update first, then the session limit, then a start of the queue that
+    /// has not returned; else it starts.
     #[test]
     fn a_queued_task_says_what_it_waits_for() {
+        let slow = || Some("A session is free, but …".to_owned());
+        let said = |update, in_use, slow| Unheld::of(update, in_use, 8, slow).reason();
         assert_eq!(
-            queue_reason(false, false, 8, 8).as_deref(),
-            Some("Waiting for a free session: 8 of 8 in use")
+            said(false, 8, None),
+            "Waiting for a free session: 8 of 8 in use"
         );
         assert_eq!(
-            queue_reason(false, false, 9, 8).as_deref(),
-            Some("Waiting for a free session: 9 of 8 in use")
+            said(false, 9, slow()),
+            "Waiting for a free session: 9 of 8 in use"
         );
         assert_eq!(
-            queue_reason(true, false, 1, 8).as_deref(),
-            Some("Waiting for the Yulius update to finish")
+            said(true, 1, None),
+            "Waiting for the Yulius update to finish"
         );
-        assert_eq!(queue_reason(true, true, 8, 8), None);
         assert_eq!(
-            queue_reason(false, false, 2, 8).as_deref(),
-            Some("Starting: a session is free")
+            said(true, 8, slow()),
+            "Waiting for the Yulius update to finish"
         );
+        assert_eq!(said(false, 2, slow()), "A session is free, but …");
+        assert_eq!(said(false, 2, None), "Starting: a session is free");
     }
 
     #[test]

@@ -113,6 +113,18 @@ export const WAITS_LINE = 'Waits for its checks or merge; goes on by itself';
  */
 const WAITING_ON_YULIUS = { glyph: '⧗', icon: 'branch', tone: 'queued', label: 'Waiting for checks or merge', group: 'working', waits: true, detail: WAITS_LINE };
 
+/** What a merge held by the integration branch's red gate waits for, in words (SPEC-688 GHW-004). */
+export const GATE_WAIT_LINE = 'Its merge stays armed and merges by itself once the gate is green';
+
+/**
+ * "Waiting for the gate repair by #450": the tasks the red gate's failures are attributed to
+ * (SPEC-688 GHW-004); without them when Yulius names none.
+ */
+export function gateWaitLabel(wait) {
+  const tasks = (wait && wait.tasks) || [];
+  return tasks.length ? `Waiting for the gate repair by ${tasks.map((n) => `#${n}`).join(', ')}` : 'Waiting for the gate repair';
+}
+
 /**
  * Whether the idle agent goes on by itself (SPEC-085 STT-003): its background work wakes it, or
  * Yulius does when its `yulius wait` returns.
@@ -191,6 +203,11 @@ export function statusInfo(task) {
     if (task.staging_wait && (activity === 'waiting' || activity === 'done')) {
       return { ...WAITING_ON_YULIUS, label: task.staging_wait, detail: task.staging_wait, staging: true };
     }
+    // Its armed merge waits only for the repair of the integration branch's red gate (SPEC-688
+    // GHW-004): nobody is asked, and Yulius merges it once the gate is green.
+    if (task.gate_wait && (activity === 'waiting' || activity === 'done')) {
+      return { ...WAITING_ON_YULIUS, label: gateWaitLabel(task.gate_wait), detail: task.gate_wait.text || GATE_WAIT_LINE, gate: true };
+    }
     if (activity === 'done') {
       const shells = backgroundShells(task);
       if (shells) return stillWorking(shells, task.background_shells_since);
@@ -215,11 +232,13 @@ export function statusInfo(task) {
   if (status === 'queued') {
     // Held by a supertask (SPEC-071): a supertask waits for the project's running tasks, any
     // other task for the supertask.
+    // What it waits for, in the server's sentence (SPEC-512 PRK-007; a hold's too, with what each
+    // holder is doing and what clears it: SPEC-689 QWT-004).
+    const detail = task.queue_reason || undefined;
     const held = heldBy(task);
-    if (held.length && task.supertask) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Supertask · waits for ${numbers(held)}`, group: 'working' };
-    if (held.length) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Queued after supertask #${held[0]}`, group: 'working' };
-    // What it waits for, when the server says (SPEC-512 PRK-007).
-    return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: 'Queued', group: 'working', detail: task.queue_reason || undefined };
+    if (held.length && task.supertask) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Supertask · waits for ${numbers(held)}`, group: 'working', detail };
+    if (held.length) return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: `Queued after supertask #${held[0]}`, group: 'working', detail };
+    return { glyph: '⧗', icon: 'st-queued', tone: 'queued', label: 'Queued', group: 'working', detail };
   }
   if (status === 'starting') return { glyph: '◌', icon: 'st-starting', tone: 'queued', label: 'Starting', group: 'working' };
   // The pool moves the session to another subscription at a turn end (ROT-003): under the hood,
@@ -262,7 +281,7 @@ export function statusInfo(task) {
 
 /** A parked task as the idle running task it was, with no live overlay (SPEC-512 PRK-004). */
 function asIdleRun(task) {
-  return { ...task, status: 'running', staging_wait: null, background_shells: 0, yulius_wait: false, merge_armed: false, candidate_pending: false, pause: null };
+  return { ...task, status: 'running', staging_wait: null, gate_wait: null, background_shells: 0, yulius_wait: false, merge_armed: false, candidate_pending: false, pause: null };
 }
 
 // Keep the more specific reason already shown for a person's decision or failing PR.
@@ -330,6 +349,7 @@ export function activityLine(task, info = statusInfo(task)) {
     return [notice.happened, notice.action].filter(Boolean).join(' · ').replaceAll('`', '');
   }
   if (info.staging && info.group === 'working' && !info.paused) return task.staging_wait;
+  if (info.gate && info.group === 'working' && !info.paused) return GATE_WAIT_LINE;
   if (task.status === 'parked') return PARKED_LINE;
   if (info.paused) return pauseLine(info.paused);
   if (info.request) return info.request.reason || 'Do something in the sandbox browser';
@@ -366,8 +386,9 @@ export function activityLine(task, info = statusInfo(task)) {
   }
   if (task.status === 'prepared') return preparedLine(task);
   if (task.status === 'waiting_capacity') return pausedLine(task);
-  if (task.status === 'queued' && heldBy(task).length) return supertaskLine(task);
+  // The server's sentence first: it says what each holder is doing (SPEC-689 QWT-004).
   if (task.status === 'queued' && task.queue_reason) return task.queue_reason;
+  if (task.status === 'queued' && heldBy(task).length) return supertaskLine(task);
   if (info.group === 'ended' && steps.total) return `${info.label} · ${steps.done || 0}/${steps.total} steps`;
   return info.label;
 }
@@ -377,7 +398,7 @@ export function preparedLine(task) {
   return task.start_at ? `It starts by itself ${whenLabel(task.start_at)}.` : 'It starts when you press Start now.';
 }
 
-/** Why a queued task waits for a supertask, in a sentence (SPEC-071). */
+/** Why a queued task waits for a supertask, in a sentence (SPEC-071): what the page says when the server sent none. */
 export function supertaskLine(task) {
   const held = heldBy(task);
   if (task.supertask) return `It starts once ${numbers(held)} ${held.length === 1 ? 'finishes' : 'finish'}, then runs alone; the project's other tasks wait for it.`;
@@ -462,6 +483,9 @@ function taskInfoOf(task, actionRequests, pr) {
   // yulius-domain).
   const finished = task.status === 'running' && (task.activity === 'waiting' || task.activity === 'done');
   if (finished && info.staging) return { ...info, pr };
+  // A merge the red gate holds waits for the gate's repair, whatever its own checks say
+  // (SPEC-688 GHW-004).
+  if (finished && info.gate) return { ...info, pr };
   // Yulius settles an achieved goal's integration failure first, whatever its checks say, as
   // `AttentionFacts::group` does (SPEC-621 FIN-004).
   if (finished && task.activity === 'done' && task.candidate_pending === true) return { ...info, pr };

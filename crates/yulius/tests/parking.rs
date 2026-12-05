@@ -3500,11 +3500,16 @@ fn the_digest_parks_a_quiet_task_that_asks_nobody_and_lists_its_last_message() -
     Ok(())
 }
 
-/// SPEC-676 RGS-009: the worker whose merge brought the failure in owns its repair, ahead of a
-/// worker with a lower number, and while the merge queue is stopped every worker hears that
-/// merges wait for that repair.
+/// SPEC-688 GRR-001 to GRR-003, GRR-005 (in place of SPEC-676 RGS-009 while the queue is
+/// stopped): the task whose merge turned the gate red is told at once in its session, although
+/// its own work is finished (a machine notice is refused there otherwise), and once. No working
+/// task is assigned the repair or told who owns it. When its turn ends with no pull request of
+/// the repair, its person is asked after two ticks, once; a pull request of the repair takes
+/// the request away. Its repair merged, nobody is asked while the gate has not judged it; a
+/// red verdict on the merged revision tells the task that the gate is still red, once; when
+/// the gate is green what was told is forgotten.
 #[test]
-fn the_breaker_owns_the_repair_and_every_worker_hears_that_merges_wait() -> TestResult {
+fn the_task_that_turned_the_gate_red_is_told_at_once_although_it_finished() -> TestResult {
     use yulius_app::delivery::{
         DeliveryRecord,
         evidence::{Landing, LandingSource},
@@ -3514,22 +3519,23 @@ fn the_breaker_owns_the_repair_and_every_worker_hears_that_merges_wait() -> Test
     let rt = runtime()?;
     rt.block_on(async {
         let app = app(&data, 8, 0).await?;
-        let (_finished, caller) = answered(&app, &data).await?;
+        // The breaker: its turn ended and nothing of its is open.
+        let (finished, caller) = answered(&app, &data).await?;
         let project = app
             .deps
             .store
             .sandbox(&caller.sandbox)
             .await?
             .ok_or("project")?;
-        let mut ids = Vec::new();
-        for prompt in ["Other worker", "Breaking worker"] {
+        let mut workers = Vec::new();
+        for prompt in ["One worker", "Another worker"] {
             let id = new_task(&app, &project.id, &caller.user, prompt, TaskMode::Prompt).await?;
             eventually("worker ready", Duration::from_secs(30), || async {
                 status_of(&app, &id).await.1 == Some(Activity::Waiting)
             })
             .await?;
             crate::support::pr_watch::leave_verification_step(&app, &id).await?;
-            ids.push(id);
+            workers.push(id);
         }
         // A merge-first project: its gate's red after-merge run stops the merge queue.
         let repo = data
@@ -3556,7 +3562,7 @@ fn the_breaker_owns_the_repair_and_every_worker_hears_that_merges_wait() -> Test
         )?;
         let sha = crate::support::git(&repo, &["rev-parse", "HEAD"])?;
         crate::support::git(&repo, &["update-ref", "refs/remotes/origin/dev", &sha])?;
-        // The breaker merged a slice and still has a step ahead: it stays a worker.
+        // The finished task's merge made the red revision.
         let landing = Landing {
             branch: "dev".into(),
             head: sha.clone(),
@@ -3564,14 +3570,14 @@ fn the_breaker_owns_the_repair_and_every_worker_hears_that_merges_wait() -> Test
             source: LandingSource::MergeCommand,
         };
         let merged = DeliveryRecord {
-            task_id: ids[1].clone(),
+            task_id: finished.clone(),
             pr_number: Some(9),
             stage: DeliveryStage::MergedIntegration,
             updated_at: app.now(),
         };
+        let store = &app.deps.store;
         assert!(
-            app.deps
-                .store
+            store
                 .transition_with_landing(&DeliveryStage::None, &merged, None, Some(&landing))
                 .await?
         );
@@ -3583,27 +3589,650 @@ fn the_breaker_owns_the_repair_and_every_worker_hears_that_merges_wait() -> Test
             Some("---- delivery::gate stdout ----\nassertion failed\n"),
         )
         .await?;
-        let breaker = app.deps.store.task(&ids[1]).await?.ok_or("breaker")?.number;
-        assert_eq!(app.tell_gate_repairs(&project).await?, 2);
+        let breaker = store.task(&finished).await?.ok_or("breaker")?.number;
+
+        assert_eq!(app.tell_gate_repairs(&project).await?, 1, "the breaker");
         eventually(
-            "workers saw their assignments",
+            "the breaker saw its message",
+            Duration::from_secs(30),
+            || async { screen(&app, &finished).contains("Repair it first") },
+        )
+        .await?;
+        let shown = screen(&app, &finished);
+        for said in ["delivery::gate", "repairs_gate: true", "ci_status"] {
+            assert!(shown.contains(said), "{said}: {shown}");
+        }
+        for worker in &workers {
+            let shown = screen(&app, worker);
+            assert!(!shown.contains("this repair"), "no assignment: {shown}");
+        }
+        // Its turn ends with no pull request of the repair: its person is asked at the second
+        // tick after that, once.
+        eventually(
+            "the breaker's turn ended",
+            Duration::from_secs(30),
+            || async { status_of(&app, &finished).await.1 == Some(Activity::Waiting) },
+        )
+        .await?;
+        let requests = || async {
+            Ok::<_, Error>(
+                store
+                    .notices_by_prefix(Some(&project.id), "merge-stop:", app.now())
+                    .await?
+                    .into_iter()
+                    .map(|notice| (notice.id, notice.title, notice.user))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0, "told once");
+        assert!(requests().await?.is_empty(), "one tick is no stop");
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        let asked = requests().await?;
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(
+            asked[0].1,
+            format!(
+                "Task #{breaker}'s merge turned the gate of `dev` red, and the task was told and \
+                 stopped without a repair"
+            )
+        );
+        assert_eq!(asked[0].2.as_ref(), Some(&caller.user), "its owner");
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        assert_eq!(requests().await?, asked, "asked once");
+        // A red verdict that judged nothing of its (here a rerun of the same revision) is no
+        // news for it: it is not told again, and its person's request stays the one it was
+        // (review round 2 of slice 2).
+        crate::support::staging::recorded_gate_as(
+            &app,
+            &project.id,
+            &sha,
+            RunState::Failed,
+            Some("---- delivery::gate stdout ----\nassertion failed\n"),
+            "ci-rerun-red".into(),
+        )
+        .await?;
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0, "not told again");
+        assert_eq!(requests().await?, asked, "the same request");
+        assert!(!screen(&app, &finished).contains("is still red"));
+        for worker in &workers {
+            assert!(!screen(&app, worker).contains("this repair"));
+        }
+        // The repair's pull request is open: nobody is asked any more.
+        let repair = DeliveryRecord {
+            pr_number: Some(10),
+            stage: DeliveryStage::PrOpen,
+            updated_at: app.now(),
+            ..merged.clone()
+        };
+        assert!(
+            store
+                .transition_delivery(&DeliveryStage::MergedIntegration, &repair)
+                .await?
+        );
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        assert!(requests().await?.is_empty(), "the repair is on its way");
+        let routes = || {
+            std::fs::read_to_string(data.join(yulius_app::stop_routing::ROUTES_FILE))
+                .unwrap_or_default()
+        };
+        assert!(
+            routes().contains(&format!(
+                "\"{breaker}\":{{\"key\":\"{sha}\",\"landed\":\"#9\"}}"
+            )),
+            "kept for a restart: {}",
+            routes()
+        );
+        // The repair merges. Until the gate judges the merged revision nobody is asked: the
+        // task did not stop without a repair (review round 1 of slice 2).
+        std::fs::write(repo.join("repair.txt"), "repaired\n")?;
+        crate::support::git(&repo, &["add", "repair.txt"])?;
+        crate::support::git(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "repair",
+            ],
+        )?;
+        let repaired = crate::support::git(&repo, &["rev-parse", "HEAD"])?;
+        crate::support::git(&repo, &["update-ref", "refs/remotes/origin/dev", &repaired])?;
+        let landed = Landing {
+            branch: "dev".into(),
+            head: repaired.clone(),
+            sha: repaired.clone(),
+            source: LandingSource::MergeCommand,
+        };
+        let merged_repair = DeliveryRecord {
+            stage: DeliveryStage::MergedIntegration,
+            updated_at: app.now(),
+            ..repair.clone()
+        };
+        assert!(
+            store
+                .transition_with_landing(
+                    &DeliveryStage::PrOpen,
+                    &merged_repair,
+                    None,
+                    Some(&landed)
+                )
+                .await?
+        );
+        for _ in 0..3 {
+            assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+            assert!(requests().await?.is_empty(), "its repair is not judged yet");
+        }
+        // A red verdict of the older revision comes first (its rerun): it did not judge the
+        // repair, so the task is not told that the gate is "still red".
+        crate::support::staging::recorded_gate_as(
+            &app,
+            &project.id,
+            &sha,
+            RunState::Failed,
+            Some("---- delivery::gate stdout ----\nassertion failed\n"),
+            "ci-older-red".into(),
+        )
+        .await?;
+        assert_eq!(
+            app.tell_gate_repairs(&project).await?,
+            0,
+            "not its repair's"
+        );
+        assert!(requests().await?.is_empty());
+        assert!(!screen(&app, &finished).contains("is still red"));
+        // The gate judges the merged revision, and the test still fails: the task is told that
+        // the gate is still red, with the new run, once.
+        let again = crate::support::staging::recorded_gate(
+            &app,
+            &project.id,
+            &repaired,
+            RunState::Failed,
+            Some("---- delivery::gate stdout ----\nassertion failed\n"),
+        )
+        .await?;
+        assert_eq!(app.tell_gate_repairs(&project).await?, 1, "told again");
+        eventually(
+            "the breaker saw that the gate is still red",
+            Duration::from_secs(30),
+            || async { screen(&app, &finished).contains("is still red after its newest run") },
+        )
+        .await?;
+        assert!(screen(&app, &finished).contains(&again), "the new run");
+        assert!(
+            routes().contains(&format!(
+                "\"{breaker}\":{{\"key\":\"{sha}\",\"landed\":\"#10\"}}"
+            )),
+            "{}",
+            routes()
+        );
+        eventually(
+            "the breaker's turn ended again",
+            Duration::from_secs(30),
+            || async { status_of(&app, &finished).await.1 == Some(Activity::Waiting) },
+        )
+        .await?;
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0, "told once");
+        assert!(requests().await?.is_empty());
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        assert_eq!(
+            requests().await?.len(),
+            1,
+            "it stopped again without a repair"
+        );
+        // A rerun passes: the stop is over, and what was told is forgotten.
+        crate::support::staging::recorded_gate_as(
+            &app,
+            &project.id,
+            &repaired,
+            RunState::Passed,
+            None,
+            "ci-rerun".into(),
+        )
+        .await?;
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        assert!(requests().await?.is_empty(), "ended by itself");
+        assert_eq!(routes(), "{}", "nothing is routed");
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// A finished task whose merge (pull request #9) turned the gate red on a merge-first project
+/// and that was told to repair it: its message is read and its turn has ended.
+struct ToldBreaker {
+    app: Arc<App>,
+    project: yulius_app::model::SandboxRecord,
+    finished: TaskId,
+    /// The revision its merge made.
+    sha: String,
+    /// Its delivery as recorded with that merge.
+    merged: yulius_app::delivery::DeliveryRecord,
+    /// The sandbox's clone.
+    repo: std::path::PathBuf,
+}
+
+impl ToldBreaker {
+    async fn start(data: &Path) -> Result<Self, Error> {
+        let app = app(data, 8, 0).await?;
+        let (finished, caller) = answered(&app, data).await?;
+        let project = app
+            .deps
+            .store
+            .sandbox(&caller.sandbox)
+            .await?
+            .ok_or("project")?;
+        let (sha, merged) =
+            crate::support::staging::breaks_the_gate(&app, data, &project.id, &finished, 9).await?;
+        assert_eq!(app.tell_gate_repairs(&project).await?, 1, "the breaker");
+        eventually(
+            "the breaker saw its message",
+            Duration::from_secs(30),
+            || async { screen(&app, &finished).contains("Repair it first") },
+        )
+        .await?;
+        let repo = data
+            .join("sandboxes")
+            .join(project.id.as_str())
+            .join("repo");
+        let told = Self {
+            app,
+            project,
+            finished,
+            sha,
+            merged,
+            repo,
+        };
+        told.idle().await?;
+        Ok(told)
+    }
+
+    /// Waits until its turn has ended.
+    async fn idle(&self) -> TestResult {
+        eventually(
+            "the breaker's turn ended",
+            Duration::from_secs(30),
+            || async { status_of(&self.app, &self.finished).await.1 == Some(Activity::Waiting) },
+        )
+        .await
+    }
+
+    /// One staging tick's routing: how many breakers were told.
+    async fn tick(&self) -> Result<usize, Error> {
+        Ok(self.app.tell_gate_repairs(&self.project).await?)
+    }
+
+    /// Its delivery becomes pull request `pull`, open.
+    async fn opens(&self, pull: u64) -> TestResult {
+        use yulius_app::delivery::DeliveryRecord;
+        use yulius_domain::delivery::DeliveryStage;
+        let open = DeliveryRecord {
+            pr_number: Some(pull),
+            stage: DeliveryStage::PrOpen,
+            updated_at: self.app.now(),
+            ..self.merged.clone()
+        };
+        assert!(
+            self.app
+                .deps
+                .store
+                .transition_delivery(&DeliveryStage::MergedIntegration, &open)
+                .await?
+        );
+        Ok(())
+    }
+
+    /// A new commit on the integration branch, as the merge of a pull request makes it.
+    fn commit(&self, file: &str) -> Result<String, Error> {
+        std::fs::write(self.repo.join(file), "repaired\n")?;
+        crate::support::git(&self.repo, &["add", file])?;
+        crate::support::git(
+            &self.repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "repair",
+            ],
+        )?;
+        let sha = crate::support::git(&self.repo, &["rev-parse", "HEAD"])?;
+        crate::support::git(&self.repo, &["update-ref", "refs/remotes/origin/dev", &sha])?;
+        Ok(sha)
+    }
+
+    /// Its open pull request `pull` is recorded as merged at `sha`.
+    async fn lands(&self, pull: u64, sha: &str) -> TestResult {
+        use yulius_app::delivery::{
+            DeliveryRecord,
+            evidence::{Landing, LandingSource},
+        };
+        use yulius_domain::delivery::DeliveryStage;
+        let landing = Landing {
+            branch: "dev".into(),
+            head: sha.to_owned(),
+            sha: sha.to_owned(),
+            source: LandingSource::MergeCommand,
+        };
+        let merged = DeliveryRecord {
+            pr_number: Some(pull),
+            stage: DeliveryStage::MergedIntegration,
+            updated_at: self.app.now(),
+            ..self.merged.clone()
+        };
+        assert!(
+            self.app
+                .deps
+                .store
+                .transition_with_landing(&DeliveryStage::PrOpen, &merged, None, Some(&landing))
+                .await?
+        );
+        Ok(())
+    }
+
+    /// The gate's full suite fails again at `sha`: the run that says so.
+    async fn red_at(&self, sha: &str) -> Result<String, Error> {
+        crate::support::staging::recorded_gate(
+            &self.app,
+            &self.project.id,
+            sha,
+            yulius_domain::ci::RunState::Failed,
+            Some("---- delivery::gate stdout ----\nassertion failed\n"),
+        )
+        .await
+    }
+
+    /// The titles of the requests the routing has posted.
+    async fn asked(&self) -> Result<Vec<String>, Error> {
+        Ok(self
+            .app
+            .deps
+            .store
+            .notices_by_prefix(Some(&self.project.id), "merge-stop:", self.app.now())
+            .await?
+            .into_iter()
+            .map(|notice| notice.title)
+            .collect())
+    }
+
+    fn routes(&self, data: &Path) -> String {
+        std::fs::read_to_string(data.join(yulius_app::stop_routing::ROUTES_FILE))
+            .unwrap_or_default()
+    }
+}
+
+/// SPEC-688 GRR-001 (review of #1873): the red verdict on a breaker's repair tells it that the
+/// gate is still red also when the task has opened its next pull request before the verdict
+/// came. What it landed is read from its landings, not from the pull request its delivery is
+/// at: the verdict used to be noted as judging nothing of its, for good.
+#[test]
+fn a_repairs_red_verdict_is_told_although_the_task_opened_its_next_pull_request() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let b = ToldBreaker::start(&data).await?;
+        // Its repair, pull request #10, merges; nobody is asked while no verdict has come.
+        b.opens(10).await?;
+        let repaired = b.commit("repair.txt")?;
+        b.lands(10, &repaired).await?;
+        assert_eq!(b.tick().await?, 0);
+        // The task goes on with its own work: its next pull request opens before the verdict.
+        b.opens(11).await?;
+        assert_eq!(b.tick().await?, 0);
+        // The gate judges the repair's revision: still red.
+        let again = b.red_at(&repaired).await?;
+        assert_eq!(b.tick().await?, 1, "told that its repair left the gate red");
+        eventually(
+            "the breaker saw that the gate is still red",
             Duration::from_secs(30),
             || async {
-                screen(&app, &ids[1]).contains("You own this repair")
-                    && screen(&app, &ids[0]).contains(&format!("Task #{breaker} owns this repair"))
+                let shown = screen(&b.app, &b.finished);
+                shown.contains("is still red after its newest run") && shown.contains(&again)
             },
         )
         .await?;
+        b.idle().await?;
+        for _ in 0..3 {
+            assert_eq!(b.tick().await?, 0, "told once");
+        }
+        assert!(b.asked().await?.is_empty(), "its next pull request is open");
+        let kept = b.routes(&data);
         assert!(
-            screen(&app, &ids[1]).contains("`repairs_gate: true`"),
-            "{}",
-            screen(&app, &ids[1])
+            kept.contains(&format!("{{\"key\":\"{}\",\"landed\":\"#10\"}}", b.sha)),
+            "told with what it had landed: {kept}"
         );
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-688 GRR-001, GRR-003 (review of #1873): the red verdict on a repair is seen before
+/// the repair's merge is recorded in the task's delivery. Once the merge is recorded, the
+/// breaker is told that the gate is still red; its person is not asked about "a repair no
+/// verdict is known of".
+#[test]
+fn a_repairs_red_verdict_seen_before_its_merge_is_recorded_is_told_when_it_is() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let b = ToldBreaker::start(&data).await?;
+        b.opens(10).await?;
+        let repaired = b.commit("repair.txt")?;
+        // Merged on GitHub, and judged red, before the delivery says merged.
+        let again = b.red_at(&repaired).await?;
+        assert_eq!(b.tick().await?, 0, "its pull request still reads open");
+        assert!(b.asked().await?.is_empty());
+        b.lands(10, &repaired).await?;
+        assert_eq!(b.tick().await?, 1, "told that its repair left the gate red");
+        eventually(
+            "the breaker saw that the gate is still red",
+            Duration::from_secs(30),
+            || async {
+                let shown = screen(&b.app, &b.finished);
+                shown.contains("is still red after its newest run") && shown.contains(&again)
+            },
+        )
+        .await?;
+        b.idle().await?;
+        for _ in 0..12 {
+            assert_eq!(b.tick().await?, 0, "told once");
+            let asked = b.asked().await?;
+            assert!(
+                asked.iter().all(|title| !title.contains("merged a repair")),
+                "its repair was judged: {asked:?}"
+            );
+        }
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-688 GRR-001 (second review of #1873): a record of the first form that has no landed
+/// revision was written while the breaker's delivery was at an open pull request. What it had
+/// landed then is its newest landing, the merge that broke the gate: read so, it is no repair,
+/// and the breaker is not told that the gate is "still red" with no new verdict.
+#[test]
+fn a_first_form_record_without_a_landing_tells_nobody_again() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let b = ToldBreaker::start(&data).await?;
+        // Its repair's pull request is open, as when #1870 told it.
+        b.opens(10).await?;
+        let breaker = b
+            .app
+            .deps
+            .store
+            .task(&b.finished)
+            .await?
+            .ok_or("breaker")?
+            .number;
+        let stop = b.app.merge_stop(&b.project).await.ok_or("stopped")?;
+        let routes = data.join(yulius_app::stop_routing::ROUTES_FILE);
+        std::fs::write(
+            &routes,
+            json!({b.project.id.as_str(): {"told": {breaker.to_string():
+                {"key": format!("{}@{}", b.sha, stop.run), "landed": null}}}})
+            .to_string(),
+        )?;
+        // A server started on that file.
+        let next = App::new(b.app.config.clone(), b.app.deps.clone());
+        for _ in 0..2 {
+            assert_eq!(next.tell_gate_repairs(&b.project).await?, 0, "told already");
+        }
+        assert!(!screen(&b.app, &b.finished).contains("is still red"));
+        let kept = std::fs::read_to_string(&routes)?;
         assert!(
-            screen(&app, &ids[0]).contains("Your merges wait until the gate is green"),
-            "{}",
-            screen(&app, &ids[0])
+            kept.contains(&format!(
+                "\"{breaker}\":{{\"key\":\"{}\",\"landed\":\"#9\"}}",
+                b.sha
+            )),
+            "kept as of now: {kept}"
         );
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-688 GRR-001 (review of #1873): a routes file written while the told key still held
+/// the red run (#1870) reads as what it says: the breaker was told of these failures. After an
+/// update with a stop in force nobody is told a second time, and the record is kept in the
+/// form of now.
+#[test]
+fn a_routes_file_with_the_run_in_its_key_tells_nobody_again() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let app = app(&data, 8, 0).await?;
+        let (finished, caller) = answered(&app, &data).await?;
+        let project = app
+            .deps
+            .store
+            .sandbox(&caller.sandbox)
+            .await?
+            .ok_or("project")?;
+        let (sha, _) =
+            crate::support::staging::breaks_the_gate(&app, &data, &project.id, &finished, 9)
+                .await?;
+        let breaker = app
+            .deps
+            .store
+            .task(&finished)
+            .await?
+            .ok_or("breaker")?
+            .number;
+        let stop = app.merge_stop(&project).await.ok_or("stopped")?;
+        // As #1870 wrote it: the key with the run, and the landed revision.
+        let routes = data.join(yulius_app::stop_routing::ROUTES_FILE);
+        std::fs::write(
+            &routes,
+            json!({project.id.as_str(): {"told": {breaker.to_string():
+                {"key": format!("{sha}@{}", stop.run), "landed": sha}}}})
+            .to_string(),
+        )?;
+        for _ in 0..2 {
+            assert_eq!(app.tell_gate_repairs(&project).await?, 0, "told already");
+        }
+        let shown = screen(&app, &finished);
+        assert!(
+            !shown.contains("Repair it first") && !shown.contains("is still red"),
+            "{shown}"
+        );
+        let kept = std::fs::read_to_string(&routes)?;
+        let of_now = format!("\"{breaker}\":{{\"key\":\"{sha}\",\"landed\":\"#9\"}}");
+        assert!(kept.contains(&of_now), "kept as of now: {kept}");
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-688 GRR-003 (review round 1 of slice 2): a told breaker that ended its turn with
+/// background work still running (here a shell it left) and no pull request of the repair is
+/// not left alone for ever. The work may be the repair's tests, so it gets an hour of ticks;
+/// then its person is asked, once, with that reason.
+#[test]
+fn a_told_breaker_that_left_background_work_asks_its_person_after_an_hour() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let app = app(&data, 8, 0).await?;
+        let (finished, caller) = answered(&app, &data).await?;
+        let project = app
+            .deps
+            .store
+            .sandbox(&caller.sandbox)
+            .await?
+            .ok_or("project")?;
+        crate::support::staging::breaks_the_gate(&app, &data, &project.id, &finished, 9).await?;
+        assert_eq!(app.tell_gate_repairs(&project).await?, 1, "the breaker");
+        eventually(
+            "the breaker saw its message",
+            Duration::from_secs(30),
+            || async { screen(&app, &finished).contains("Repair it first") },
+        )
+        .await?;
+        eventually("its turn ended", Duration::from_secs(30), || async {
+            status_of(&app, &finished).await.1 == Some(Activity::Waiting)
+        })
+        .await?;
+        // It answers that it looks into it, leaves a shell running, and its turn ends.
+        let (owner, terminal) =
+            crate::support::task_message::terminal(&app, &caller, &finished).await?;
+        app.terminal_input(&owner, &terminal, b"/bg sleep 120\r", false)
+            .await?;
+        eventually("the background shell", Duration::from_secs(30), || async {
+            screen(&app, &finished).contains("BACKGROUND ")
+        })
+        .await?;
+        eventually(
+            "the turn's end with it",
+            Duration::from_secs(30),
+            || async { status_of(&app, &finished).await.1 == Some(Activity::Waiting) },
+        )
+        .await?;
+        let requests = || async {
+            Ok::<_, Error>(
+                app.deps
+                    .store
+                    .notices_by_prefix(Some(&project.id), "merge-stop:", app.now())
+                    .await?
+                    .into_iter()
+                    .map(|notice| (notice.id, notice.title))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for tick in 1..yulius_app::stop_routing::BUSY_TICKS {
+            assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+            assert!(requests().await?.is_empty(), "tick {tick}: within its hour");
+        }
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        let asked = requests().await?;
+        let breaker = app
+            .deps
+            .store
+            .task(&finished)
+            .await?
+            .ok_or("breaker")?
+            .number;
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(
+            asked[0].1,
+            format!(
+                "Task #{breaker}'s merge turned the gate of `dev` red, and the task was told and \
+                 left background work running with no repair on its way"
+            )
+        );
+        assert_eq!(app.tell_gate_repairs(&project).await?, 0);
+        assert_eq!(requests().await?, asked, "asked once");
         Ok::<_, Error>(())
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));

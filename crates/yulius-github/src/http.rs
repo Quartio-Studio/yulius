@@ -1,7 +1,7 @@
 //! HTTP transport: fixed headers, bounded bodies, status mapping and GET-only retries.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue};
@@ -93,15 +93,6 @@ pub(crate) struct Transport {
     reset_at_ms: AtomicI64,
 }
 
-static CRYPTO_PROVIDER: Once = Once::new();
-
-/// Installs the `ring` rustls provider once per process (ignores "already installed").
-pub(crate) fn install_crypto_provider() {
-    CRYPTO_PROVIDER.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
-
 impl Transport {
     pub(crate) fn new(
         config: &GitHubConfig,
@@ -109,7 +100,7 @@ impl Transport {
         meter: crate::RequestMeter,
         purpose: fn() -> yulius_contracts::api::status::GitHubPurpose,
     ) -> Result<Self, GitHubError> {
-        install_crypto_provider();
+        yulius_tls::install_client_provider();
         let http = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(config.request_timeout)

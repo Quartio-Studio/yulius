@@ -118,6 +118,55 @@ async fn a_person_deploys_dev_from_the_integration_head_with_its_allowed_secret(
     Ok(())
 }
 
+/// SPEC-694 CDS-001/003: a `[cd.dev]` table naming 64 secrets (the most a table takes) deploys
+/// through the real ptyhost, and its scripts get every one of them; the CD page lists all 64.
+#[tokio::test]
+async fn a_dev_deploy_gets_all_64_secrets_its_table_names() -> TestResult {
+    let more: Vec<String> = (0..63).map(|i| format!("PQC_KEY_{i}")).collect();
+    let cd = format!(
+        "[cd.dev]\n\
+         deploy = \"echo keys=$(env | grep -c ^PQC_KEY_) last=$PQC_KEY_62 && \
+         MARKS={{marks}} sh scripts/cd/deploy.sh\"\n\
+         verify = \"MARKS={{marks}} sh scripts/cd/verify.sh\"\n\
+         secrets = \"DEV_TOKEN {}\"\n",
+        more.join(" ")
+    );
+    let f = fixture(&cd).await?;
+    for name in &more {
+        let created = call(
+            &f.h.router,
+            Method::POST,
+            "/api/sandboxes/s1/agent-secrets",
+            Some(json!({"name": name, "value": format!("{name}-value-x"), "env_files": true})),
+            &f.alice,
+        )
+        .await?;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    f.allow_secret().await?;
+    let overview = f.get("/api/sandboxes/s1/cd").await?;
+    let secrets = overview["environments"][0]["secrets"]
+        .as_array()
+        .ok_or("secrets")?;
+    assert_eq!(secrets.len(), 64, "{overview}");
+    assert!(secrets.iter().all(|s| s["state"] == "ready"), "{overview}");
+
+    let started = f.deploy(&f.alice, "dev", None).await?;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.body);
+    let run = f
+        .ended(started.body["run_id"].as_str().ok_or("id")?)
+        .await?;
+    let output = run["output"].as_str().unwrap_or_default();
+    assert_eq!(run["state"], "passed", "{output}");
+    assert!(
+        output.contains("keys=63 last=[secret:PQC_KEY_62]"),
+        "{output}"
+    );
+    assert!(output.contains("token-ok"), "{output}");
+    assert!(!output.contains("PQC_KEY_62-value-x"), "{output}");
+    Ok(())
+}
+
 /// A task branch that rewrites `[cd.dev]` changes nothing a deploy runs until it
 /// is merged into the integration branch.
 #[tokio::test]
@@ -2255,7 +2304,7 @@ async fn deploys_restore_write_and_save_an_agent_state_with_one_writer() -> Test
     f.prove("main").await?;
     let served = support::serve(f.h.router.clone()).await?;
     // As `yulius` does before its first client (plain HTTP here; reqwest still asks for one).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let web = Web {
         client: reqwest::Client::new(),
         base: format!("http://{}", served.addr),
@@ -2521,7 +2570,7 @@ async fn a_state_left_alone_broken_or_waited_for_keeps_its_version() -> TestResu
         ],
     )?;
     let served = support::serve(f.h.router.clone()).await?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let web = Web {
         client: reqwest::Client::new(),
         base: format!("http://{}", served.addr),

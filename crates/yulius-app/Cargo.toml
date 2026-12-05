@@ -33,7 +33,7 @@ vt100 = { workspace = true }
 unicode-width = { workspace = true }
 # MCP server connection test (Streamable HTTP and stdio process-group kill).
 reqwest = { workspace = true }
-rustls = { workspace = true }
+yulius-tls = { workspace = true }
 # Import server (CP10): chunk digests and snapshot archives.
 sha2 = { workspace = true, features = ["zeroize"] }
 tar = { workspace = true }
@@ -47,6 +47,8 @@ nix = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# A paused clock for the tests of a bounded wait (SPEC-688).
+tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The leftovers test of an unreadable directory drops its thread's DAC capabilities (#680).

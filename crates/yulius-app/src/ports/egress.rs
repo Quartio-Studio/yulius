@@ -151,6 +151,28 @@ impl std::fmt::Debug for EgressDecision {
     }
 }
 
+/// What follows a run's proxy user to name the egress CA its bundle trusts newest (SPEC-693
+/// PQK-002): `yulius.ca-0123456789abcdef`. Only unreserved URL characters, so every client sends
+/// it as written; a release before SPEC-693 reads only the token and ignores it.
+const PROXY_USER_CA: &str = ".ca-";
+
+/// The proxy user of a run whose bundle trusts the egress CA `ca_id` newest (`None`: a run
+/// without a bundle names none).
+#[must_use]
+pub fn proxy_user(base: &str, ca_id: Option<&str>) -> String {
+    match ca_id {
+        Some(id) => format!("{base}{PROXY_USER_CA}{id}"),
+        None => base.to_owned(),
+    }
+}
+
+/// The egress CA id a proxy user names: 16 lowercase hex digits after `.ca-`, else none.
+#[must_use]
+pub fn proxy_user_ca(user: &str) -> Option<&str> {
+    let (_, id) = user.rsplit_once(PROXY_USER_CA)?;
+    (id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(id)
+}
+
 /// The application side of the egress proxy.
 #[async_trait]
 pub trait EgressPolicy: Send + Sync {
@@ -169,6 +191,28 @@ pub trait EgressPolicy: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-693 PQK-002: a proxy user names a CA id only in its own form (16 lowercase hex
+    /// digits after `.ca-`); a user of a release before it, or any other text, names none. A
+    /// run without a bundle sends its user as before.
+    #[test]
+    fn a_proxy_user_names_its_ca_in_one_form_only() {
+        let named = proxy_user("yulius-ci", Some("0123456789abcdef"));
+        assert_eq!(named, "yulius-ci.ca-0123456789abcdef");
+        assert_eq!(proxy_user_ca(&named), Some("0123456789abcdef"));
+        assert_eq!(proxy_user("yulius", None), "yulius");
+        for none in [
+            "yulius",
+            "yulius-ci",
+            "yulius.ca-",
+            "yulius.ca-0123456789ABCDEF",
+            "yulius.ca-0123456789abcde",
+            "yulius.ca-0123456789abcdef0",
+            "yulius.ca-0123456789abcdeg",
+        ] {
+            assert_eq!(proxy_user_ca(none), None, "{none}");
+        }
+    }
 
     /// SPEC-483 V6 (ADR-0324): a production secret applies to no client of the proxy, whoever
     /// it is; any other agent secret applies to an agent run and a Superagent, and to a CI job

@@ -5,8 +5,8 @@
 use crate::support;
 use crate::support::cockpit::{
     Fixture, ORIGIN, answer_record, attach, cockpit_id, cockpit_tool, conversation, fixture,
-    fixture_with, insert_account, limited_conversation, mcp, predate_launch_digest, printed,
-    project_of, prompt_record, read_message, read_until, task_rests,
+    fixture_with, insert_account, limit_record, limited_conversation, mcp, predate_launch_digest,
+    printed, project_of, prompt_record, read_message, read_until, task_rests,
 };
 use crate::support::eventually;
 use std::future::ready;
@@ -709,6 +709,79 @@ async fn a_usage_limit_moves_the_global_superagent_and_keeps_it_global() -> Test
     assert!(printed(&screen, "bearer")?.starts_with("gs_"));
     assert_eq!(global_id(&f, &f.alice).await?, again, "the panel finds it");
     f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-688 SCF-001 (review of slice 3): the Global Superagent that moved past a usage limit
+/// redoes the turn the limit cut, as a sandbox's does, and is in that turn from its start. A
+/// Yulius that adopts it then (an update) starts it again for its new tools only once a record
+/// of the new process closes the turn.
+#[tokio::test]
+async fn a_moved_global_superagent_is_in_the_turn_it_redoes() -> TestResult {
+    let wait = crate::support::cockpit::WAIT;
+    let f = fixture_with(false, None).await?;
+    insert_account(&f.h, "acc-a", "token-a", 5.0).await?;
+    insert_account(&f.h, "acc-b", "token-b", 60.0).await?;
+    let served = serve(f.h.router.clone()).await?;
+    let id = global_id(&f, &f.alice).await?;
+    let mut socket = attach(served.addr, &id, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    let project = project_of(&screen)?;
+    std::fs::create_dir_all(&project)?;
+    let transcript = project.join("conv-1.jsonl");
+    // A turn of this process, cut by the limit ten minutes into it (its record is older than
+    // the process that follows).
+    let mut text = prompt_record("u1", None, 5);
+    std::fs::write(&transcript, &text)?;
+    f.h.clock.0.fetch_add(10 * 60_000, Ordering::SeqCst);
+    text.push_str(&limit_record("new-limit", "u1", 10 * 60 - 1, 1_791_400_000));
+    std::fs::write(&transcript, &text)?;
+    let other = |f: &Fixture, id: &str| {
+        globals(f)
+            .into_iter()
+            .map(|(_, other)| other)
+            .find(|other| other != id)
+    };
+    let mut moved = None;
+    eventually(
+        "the Global Superagent on another subscription",
+        wait,
+        || {
+            ready({
+                moved = other(&f, &id);
+                moved.is_some()
+            })
+        },
+    )
+    .await?;
+    let moved = moved.ok_or("moved")?;
+    let mut socket = attach(served.addr, &moved, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    assert_eq!(printed(&screen, "interrupted")?, "1", "started to redo it");
+
+    // An update of Yulius while it redoes the turn: its restart for new tools waits.
+    predate_launch_digest(&f, &moved)?;
+    f.h.app.stop_workspace_services().await;
+    let g = fixture_with(false, Some(f.data.clone())).await?;
+    insert_account(&g.h, "acc-b", "token-b", 60.0).await?;
+    g.h.clock
+        .0
+        .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    eventually("the restart to wait for the redone turn", wait, || {
+        ready(g.h.app.cockpit_refresh_state(&moved) == "waiting")
+    })
+    .await?;
+    // The redone turn ends: it starts again.
+    text.push_str(&answer_record("a1", "new-limit", 10 * 60 + 70));
+    std::fs::write(&transcript, &text)?;
+    eventually("the Global Superagent to start again", wait, || {
+        ready(other(&g, &moved).is_some())
+    })
+    .await?;
+    g.h.app.end_all_shells().await;
     Ok(())
 }
 

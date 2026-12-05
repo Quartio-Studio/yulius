@@ -285,6 +285,7 @@ serves agents' MCP, hooks and Git credentials; it must stay on loopback and is n
 WebSockets are used for terminals, the event stream and the browser panel. The proxy's body limit
 must be above the upload limit (`YULIUS_UPLOAD_MAX_MB`, 1 GiB by default; 1100 MB below; change
 both together). Let the proxy compress responses: Yulius serves its web UI uncompressed.
+For hybrid post-quantum key exchange see [Post-quantum TLS and SSH](#post-quantum-tls-and-ssh).
 
 Caddy:
 
@@ -475,6 +476,85 @@ Without DNS or TLS for the previews everything else keeps working; only "Open li
 fails to load.
 
 [details](archive/operations-until-2026-11-26.md#optional-live-previews-wildcard-dns-and-tls)
+
+### Post-quantum TLS and SSH
+
+Hybrid key exchange pairs a classical scheme with ML-KEM, so a connection stays private while
+either half holds. Add the hybrids **beside** the classical groups: never remove a classical group,
+never require the hybrid, never narrow `ssl_protocols` or ciphers. Browsers without it, GitHub's
+webhook deliveries, earlier Yulius CLIs and people's SSH clients keep the classical ones.
+
+**HTTPS (the reverse proxy).** The group is X25519MLKEM768, on TLS 1.3 only. TLS 1.2 stays
+allowed wherever it is allowed today and keeps classical ECDHE. Browsers offer the hybrid from
+Chrome and Edge 131, Firefox 132 and Safari 26.
+
+| Proxy | Minimum | What to set |
+| --- | --- | --- |
+| Caddy | 2.10.0 | Nothing: it offers `x25519mlkem768` first, then `x25519`, `secp256r1`, `secp384r1`. Ubuntu 24.04's `caddy` package is 2.6.2: install Caddy from [its apt repository](https://caddyserver.com/docs/install#debian-ubuntu-raspbian). If a `tls { curves … }` names groups, put `x25519mlkem768` first and keep the rest. |
+| nginx | OpenSSL 3.5.0 (`nginx -V`: "built with"; `openssl version`: the library) | Nothing without `ssl_ecdh_curve`: OpenSSL 3.5's default puts X25519MLKEM768 first and keeps X25519, P-256, X448, P-384, P-521 and FFDHE (Debian 13, Ubuntu 26.04). If a list is set, put the hybrid in front, e.g. `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1:secp521r1:X448;`. With an older OpenSSL `nginx -t` refuses that line (`group 'X25519MLKEM768' cannot be set`): leave it out there. |
+| A CDN in front | the CDN's | The CDN decides what browsers get, for example Cloudflare offers the hybrid by default. |
+
+Upgrade Caddy with `caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile` before
+`systemctl restart caddy`, and nginx with `nginx -t && systemctl reload nginx`. Check:
+
+```sh
+# On the host: "ok  public TLS  … takes X25519MLKEM768 … and X25519"
+sudo -u yulius yulius doctor --public-url https://yulius.example.com
+# From any machine with OpenSSL 3.5+:
+openssl s_client -connect yulius.example.com:443 -servername yulius.example.com \
+  -groups X25519MLKEM768 </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'   # X25519MLKEM768
+openssl s_client -connect yulius.example.com:443 -servername yulius.example.com \
+  -groups X25519 </dev/null 2>&1 | grep 'Peer Temp Key'                      # X25519: the fallback
+```
+
+The doctor's line never fails it. It says `warn` when only X25519 is taken (upgrade as above), or
+when only the hybrid is (put the classical groups back). In a browser, the Security panel of
+Chrome's DevTools names X25519MLKEM768 in its connection line, and Firefox's Page Info, Security,
+names mlkem768x25519.
+**Roll back** by installing the previous Caddy (`apt install --allow-downgrades caddy=<version>`,
+as `apt-cache policy caddy` lists it) or by restoring the previous `ssl_ecdh_curve` line and
+running `nginx -t && systemctl reload nginx`.
+
+**SSH to the host.** In SSH the client's order decides: the first of its algorithms that the server
+also offers. A move (`yulius instance migrate`) puts `mlkem768x25519-sha256`,
+`sntrup761x25519-sha512` and `sntrup761x25519-sha512@openssh.com` first, those of them the local
+`ssh -Q kex` lists, ahead of everything its `ssh` offers anyway, and only when the local `ssh`
+takes the list. An older OpenSSH gets nothing it does not know, and a `KexAlgorithms` that root's
+or the system's ssh configuration sets for the host is kept as it is. OpenSSH clients offer
+sntrup761 by default from 8.9 (after the ECDH curves), prefer it from 9.0 and prefer ML-KEM from
+10.0. An 8.5–8.9 client can add `KexAlgorithms ^sntrup761x25519-sha512@openssh.com` to
+`~/.ssh/config`, also for an [instance copy](#copy-or-move-the-whole-instance) over your own `ssh`. Check with `ssh -v root@host true 2>&1 | grep 'kex: algorithm'`.
+
+The host's `sshd_config` is yours, and Yulius never writes it. sshd knows sntrup761 from OpenSSH
+8.5 and offers it by default from 8.9, ML-KEM from 9.9. OpenSSH 8.2
+(Ubuntu 20.04) has neither, and only an OS upgrade adds them. A hardening line may have removed
+them. **Keep a root session open** while you change it, until a new session has signed in after
+the change:
+
+```sh
+sudo sshd -T | grep '^kexalgorithms'   # names mlkem768x25519-sha256 or sntrup761x25519-*: stop here
+want=""
+for k in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+  ssh -Q kex | grep -qx "$k" && want="$want$k,"
+done
+rest=$(sudo sshd -T | awk '/^kexalgorithms /{print $2}' | tr , '\n' |
+  grep -vxE 'mlkem768x25519-sha256|sntrup761x25519-sha512(@openssh.com)?' | paste -sd, -)
+f=/etc/ssh/sshd_config.d/00-pq-kex.conf
+if [ -n "$want" ] && [ -n "$rest" ]; then
+  echo "KexAlgorithms $want$rest" | sudo tee "$f"
+  sudo sshd -t && sudo systemctl try-reload-or-restart ssh || sudo rm -f "$f"
+fi
+sudo sshd -T | grep '^kexalgorithms'   # the hybrids first, and curve25519-sha256 still listed
+```
+
+The drop-in keeps every algorithm sshd offered and adds the hybrids in front; it is written only
+when sshd told its list and the local OpenSSH knows a hybrid, and removed again when `sshd -t`
+refuses it or the reload fails (on a host whose unit is `sshd`, as on Fedora or RHEL, put `sshd`
+in both `systemctl` lines, the rollback's too). sshd takes the first `KexAlgorithms` it reads, and Debian's and Ubuntu's `sshd_config`
+include `sshd_config.d/*.conf` near its top. Without that `Include`, put the line at the top of
+`sshd_config` instead. From a second terminal, `ssh -v root@host true` must sign in. **Roll back**
+with
+`sudo rm /etc/ssh/sshd_config.d/00-pq-kex.conf && sudo sshd -t && sudo systemctl try-reload-or-restart ssh`.
 
 ### Sandbox browser (virtual displays)
 
@@ -834,6 +914,21 @@ The key is managed like the Jev key (setup's step after Jev, or Settings → Ins
   off for the instance` while switched off.
 
 [details](archive/operations-until-2026-11-26.md#security-scans-vidoc)
+
+### Outbound TLS (post-quantum key exchange)
+
+Every HTTPS connection Yulius makes (GitHub API, model and subscription APIs, update checks, Telegram,
+webhooks, MCP servers, the egress proxy's upstream, the `yulius` CLI) offers the hybrid
+X25519MLKEM768 first and falls back to X25519, P-384 and P-256 for servers without it
+([ADR-0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)). The
+first message of a handshake is about 1.5 KB with it. If some network in between (an old firewall
+or TLS-inspecting proxy) drops such messages and outbound HTTPS starts failing after an update,
+`Environment=YULIUS_TLS_HYBRID=off` in `yulius.service` leaves the hybrid group out until that
+network is fixed; restart the server for it to apply, and its log says "YULIUS_TLS_HYBRID=off" at
+start. Only the value `off` counts. A move's health check runs in its own process: set the same line
+in `yulius-migrate.service` for a move from Settings → Instance, and pass it through `sudo` for one
+by hand (`sudo YULIUS_TLS_HYBRID=off yulius instance migrate …`); a `yulius` CLI command takes it
+from its shell.
 
 ## 5. First run
 
@@ -1217,7 +1312,7 @@ sudo -u yulius yulius backup --data-dir /var/lib/yulius /var/backups/yulius-$(da
 (it encrypts every stored secret; without it the database's credentials are unreadable) and, if
 wanted, `sandboxes/` (clones and worktrees can be re-created from GitHub, uncommitted work cannot).
 Restore: stop the service, put the database copy at `yulius.db`, restore `master.key`, start. The
-database copy holds the secrets vault and the egress CA key as ciphertext only; keep `master.key`
+database copy holds the secrets vault and the egress CA keys as ciphertext only; keep `master.key`
 apart from database backups (whoever has both can read every secret). For a copy of everything,
 files included, see [Copy or move the whole instance](#copy-or-move-the-whole-instance); to move to
 another host, use the next section.
@@ -1245,6 +1340,8 @@ It prints one checklist (`ok`, `changed`, `manual`, `FAIL`); exit 0: nothing fai
 failed, 2: refused before anything changed. **Run the same command again to continue a move that
 stopped.** The new host needs SSH for root and the same architecture, and no Yulius instance; the old
 unit must run unfrozen (else use `yulius instance export`, below). `--public-url` is `https://host`.
+Its `ssh` offers the hybrid post-quantum key exchanges first where the local OpenSSH has them
+([Post-quantum TLS and SSH](#post-quantum-tls-and-ssh)).
 
 1. **Plan** (nothing frozen; only `/var/lib/yulius-migrate` changes). It signs in once to add a
    one-time key to root's `authorized_keys` on the new host (with `--no-sign-in`, or when that fails,
@@ -1425,10 +1522,16 @@ of the data directory moved to another disk instead of linking it.
 
 ### Secrets vault (agent secrets, ADR-20)
 
-Nothing to configure. On first start the server creates the egress CA (its key sealed in the
-database) and serves the agents' egress proxy on the internal listener (`YULIUS_INTERNAL_BIND`):
-agent runs get `HTTPS_PROXY` pointing there. Claude Code's own API traffic (`*.anthropic.com`,
-`claude.ai`) and loopback bypass it. Runs trust the CA through `<run>/egress-ca.pem`, built from the
+Nothing to configure. On first start the server creates the egress CAs (their keys sealed in the
+database: `egress-ca`, ECDSA P-256, and since SPEC-693 `egress-ca-p384`, ECDSA P-384, ADR-0487) and
+serves the agents' egress proxy on the internal listener (`YULIUS_INTERNAL_BIND`): agent runs get
+`HTTPS_PROXY` pointing there, with a user that names the P-384 CA (`yulius.ca-<id>`). Their bundle
+trusts both CAs, so a run keeps its egress after an update and after a rollback; a run started
+before the update is served by the P-256 CA. Never delete either CA's row: a running session trusts
+the CAs of its start. A trust store filled by copying the Yulius CA out of an earlier bundle (a Java
+truststore, a container image) lacks the P-384 CA: rebuild it from a new run's bundle, which holds
+both; a client that sends the plain user `yulius` stays on the P-256 CA. Claude Code's own API traffic (`*.anthropic.com`,
+`claude.ai`) and loopback bypass it. Runs trust the CAs through `<run>/egress-ca.pem`, built from the
 host's CA roots (`/etc/ssl/certs/ca-certificates.crt` on Ubuntu, from the `ca-certificates`
 package); if the server logs that the roots were not found, install `ca-certificates`. Every Bash
 command of an agent runs through `<run>/scrub-exec` (`yulius --scrub-exec`), every tool result

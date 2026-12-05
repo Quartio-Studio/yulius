@@ -203,6 +203,57 @@ test('a task whose pull request stalled says so on the task list', async ({ app,
   await expect(browser.locator('.strip-status')).not.toHaveText(/PR stalled/);
 });
 
+// SPEC-688 GHW-004 (2026-12-01: five tasks showed "Needs you" for a gate another task had to
+// repair): a task whose armed merge the integration branch's red gate holds shows that it waits
+// for the repair and by which task, in the muted tone of a wait, among the working tasks; nobody
+// is asked. When the gate is green again it reads as any armed merge.
+test('a task whose merge the red gate holds shows that it waits for the repair', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12'));
+  await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
+  await touchStudioTask(browser, 12, { activity: 'waiting', yulius_wait: true, merge_armed: true });
+  const strip = browser.locator('.strip-status');
+  await expect(strip).toHaveText(/Waiting for checks or merge/);
+
+  const text = 'Pull request #12 waits: the after-merge gate of `dev` is red (`tests::broken` (first at 7713224a587f, task #11); run ci-7713224a587f). Hands off meanwhile.';
+  await touchStudioTask(browser, 12, { gate_wait: { tasks: [11], text } });
+  await expect(strip).toHaveText(/Waiting for the gate repair by #11/);
+  await expect(strip).not.toHaveText(/Waiting for checks or merge/);
+  await expect(strip).toHaveAttribute('data-tone', 'queued');
+  const listed = screen.getByRole('region', 'Working').getByRole('link', /Checkout API/);
+  await expect(listed).toBeVisible();
+  await expect(listed).toHaveAttribute('title', /Waiting for the gate repair by #11/);
+  await expect(screen.getByRole('region', 'Needs you').getByRole('link', /Checkout API/)).toHaveCount(0);
+
+  // No task is named for the failure.
+  await touchStudioTask(browser, 12, { gate_wait: { tasks: [], text } });
+  await expect(strip).toHaveText(/Waiting for the gate repair/);
+  await expect(strip).not.toHaveText(/ by #/);
+
+  // The gate is green again.
+  await touchStudioTask(browser, 12, { gate_wait: null });
+  await expect(strip).toHaveText(/Waiting for checks or merge/);
+});
+
+// SPEC-688 GHW-004: the held merge keeps its wait whatever its pull request says: a green, open
+// pull request of an achieved goal is not "Done", and the row's second line says what happens.
+test('a held merge reads as a wait with its pull request open or its goal achieved', async ({ app, browser }) => {
+  await app.open(mock('/s/studio'));
+  const rows = await browser.evaluate(async () => {
+    const statusUrl = '/assets/status.js';
+    const { taskInfo, activityLine, gateWaitLabel } = await import(statusUrl);
+    const pr = { state: 'open', number: 8, checks: 'success' };
+    const held = { status: 'running', merge_armed: true, yulius_wait: true, steps: { total: 2, done: 2 }, gate_wait: { tasks: [3, 7], text: 'why' } };
+    return ['waiting', 'done'].map((activity) => {
+      const row = { ...held, activity };
+      const info = taskInfo(row, null, pr);
+      const asked = taskInfo({ ...row, needs_you: { action: 'Add a key' } }, null, pr);
+      return [info.group, info.label, info.detail, activityLine(row, info), asked.group, gateWaitLabel(null)];
+    });
+  });
+  const row = ['working', 'Waiting for the gate repair by #3, #7', 'why', 'Its merge stays armed and merges by itself once the gate is green', 'needs', 'Waiting for the gate repair'];
+  expect(rows).toEqual([row, row]);
+});
+
 // SPEC-493 SCO-002: another live task claims paths this one claims: the task's header and its row
 // on the list say which, until a claim is released.
 test('a task whose claims overlap those of another says so', async ({ app, browser, screen }) => {

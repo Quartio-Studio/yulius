@@ -29,6 +29,9 @@ pub(crate) const QUEUE_BASE_GUIDANCE: &str =
 pub(crate) struct QueueNote {
     pub(crate) text: String,
     pub(crate) awaits_own_run: bool,
+    /// The note of a merge the red after-merge gate holds (SPEC-688 GHW-001): once the queue
+    /// is no longer stopped it says nothing, until the next decision replaces it.
+    pub(crate) held_by_gate: bool,
 }
 
 impl QueueNote {
@@ -36,6 +39,15 @@ impl QueueNote {
         Self {
             text,
             awaits_own_run: false,
+            held_by_gate: false,
+        }
+    }
+
+    /// The waiting note of a merge the red gate holds.
+    pub(crate) fn gate(text: String) -> Self {
+        Self {
+            held_by_gate: true,
+            ..Self::current(text)
         }
     }
 }
@@ -1418,8 +1430,8 @@ impl App {
                 )
             };
             lock_slot(&self.runtime(&task.id)).pending_note = Some(QueueNote {
-                text: note,
                 awaits_own_run: true,
+                ..QueueNote::current(note)
             });
             return Verdict::Keep(armed);
         }
@@ -1441,7 +1453,8 @@ impl App {
             .as_ref()
             .filter(|stop| !stop.lets_through(task.number, armed.repair))
         {
-            self.note_armed(&task.id, stop.waiting_note(pr.number, &integration));
+            lock_slot(&self.runtime(&task.id)).pending_note =
+                Some(QueueNote::gate(stop.waiting_note(pr.number, &integration)));
             return Verdict::Keep(armed);
         }
         // Green but behind its base: the next merge candidate tests it on top of the base

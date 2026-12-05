@@ -147,6 +147,9 @@ pub struct ShellRuntime {
     pub(crate) kind: ShellKind,
     /// The conversation a Cockpit was started to resume, and when its process was spawned.
     pub(crate) resumed: OnceLock<(String, Timestamp)>,
+    /// A Cockpit started to redo the turn its predecessor was cut in (a move past a usage
+    /// limit): it is in that turn from its start (SPEC-688 SCF-001). Kept with its record.
+    pub(crate) redoes: AtomicBool,
     /// The pool subscription a Cockpit runs on (SPEC-074 SUP-001); unknown for records written
     /// before it was kept.
     pub(crate) account: OnceLock<AccountId>,
@@ -203,8 +206,12 @@ pub struct ShellRuntime {
     /// When its person's last keystroke frame came, and when a draft's mark was last kept.
     pub(crate) last_key_ms: AtomicI64,
     pub(crate) draft_saved_ms: AtomicI64,
-    /// When Yulius last typed one of its checks into this Cockpit (SPEC-487 CHK-003).
+    /// When Yulius last typed one of its checks into this Cockpit, or tried to (SPEC-487
+    /// CHK-003).
     pub(crate) check_typed_ms: AtomicI64,
+    /// Yulius let go of the terminal's connection, a write having been cut in it: the
+    /// reconnect that follows is none of the shell's reattaches (SPEC-688 SCF-005).
+    pub(crate) let_go: AtomicBool,
     /// The task that forwards the host's output; aborted when the server lets go of the shell.
     pump: Mutex<Option<JoinHandle<()>>>,
     /// A Cockpit's usage-limit watch (SPEC-074); aborted with the pump.
@@ -274,6 +281,9 @@ struct ShellFile {
     /// A Global Superagent's record (absent for every other shell, SPEC-427).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     global: bool,
+    /// A Cockpit started to redo the turn its predecessor was cut in (SPEC-688 SCF-001).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    redoes: bool,
     /// Sealed host token, lowercase hex.
     token: String,
 }
@@ -368,6 +378,16 @@ impl ShellRuntime {
     /// Listed and attachable: not ended and not being closed.
     pub(crate) fn is_live(&self) -> bool {
         !self.has_ended() && !self.closing.load(Ordering::SeqCst)
+    }
+
+    /// Why nothing can be written to the shell's terminal: the shell has ended, or its
+    /// connection was let go of and is being made anew (SPEC-688 SCF-005).
+    fn no_terminal(&self) -> AppError {
+        AppError::Conflict(if self.has_ended() {
+            "the shell has ended".into()
+        } else {
+            "the shell's terminal is reconnecting: try again in a moment".into()
+        })
     }
 
     pub(crate) fn info(&self) -> ShellInfo {
@@ -881,6 +901,7 @@ impl App {
             )
             .then(|| runtime.typed_ms.load(Ordering::SeqCst)),
             global: runtime.global,
+            redoes: runtime.redoes.load(Ordering::SeqCst),
             token: hex_token(&sealed.0),
         };
         write_shell_file(&runtime.run_dir, &file).map_err(AppError::internal)
@@ -909,6 +930,7 @@ impl App {
             id: id.to_owned(),
             kind,
             resumed: OnceLock::new(),
+            redoes: AtomicBool::new(false),
             account: OnceLock::new(),
             model: OnceLock::new(),
             switching: AtomicBool::new(false),
@@ -940,6 +962,7 @@ impl App {
             last_key_ms: AtomicI64::new(0),
             draft_saved_ms: AtomicI64::new(0),
             check_typed_ms: AtomicI64::new(0),
+            let_go: AtomicBool::new(false),
             pump: Mutex::new(None),
             watch: Mutex::new(None),
             child_pid: AtomicU32::new(0),
@@ -1082,10 +1105,15 @@ impl App {
                 }
                 Ok(Some(RunEvent::Exit(exit))) => break Some(exit),
                 Ok(None) | Err(_) => {
-                    if reattaches < REATTACH_ATTEMPTS && !runtime.has_ended() {
-                        reattaches += 1;
-                        tokio::time::sleep(Duration::from_millis(200 * u64::from(reattaches)))
-                            .await;
+                    // A connection Yulius let go of itself is not a lost one: connecting
+                    // anew for it spends none of the shell's reattaches (SPEC-688 SCF-005).
+                    let let_go = runtime.let_go.swap(false, Ordering::SeqCst);
+                    if (let_go || reattaches < REATTACH_ATTEMPTS) && !runtime.has_ended() {
+                        if !let_go {
+                            reattaches += 1;
+                        }
+                        let wait = 200 * u64::from(reattaches.max(1));
+                        tokio::time::sleep(Duration::from_millis(wait)).await;
                         if let Ok(again) = self.attach_shell(&runtime).await {
                             reader = again;
                         }
@@ -1352,7 +1380,7 @@ impl App {
         }
         match attach.runtime.writer.lock().await.as_mut() {
             Some(writer) => writer.input(data).await,
-            None => Err(AppError::Conflict("the shell has ended".into())),
+            None => Err(attach.runtime.no_terminal()),
         }
     }
 
@@ -1381,7 +1409,7 @@ impl App {
         }
         match runtime.writer.lock().await.as_mut() {
             Some(writer) => writer.resize(cols, rows).await?,
-            None => return Err(AppError::Conflict("the shell has ended".into())),
+            None => return Err(runtime.no_terminal()),
         }
         runtime.hub.resize(cols, rows);
         Ok(())
@@ -1550,6 +1578,7 @@ impl App {
             id: file.id.clone(),
             kind: file.kind,
             resumed: OnceLock::new(),
+            redoes: AtomicBool::new(file.redoes),
             account,
             model: file.model.clone().map(OnceLock::from).unwrap_or_default(),
             switching: AtomicBool::new(false),
@@ -1582,6 +1611,7 @@ impl App {
             last_key_ms: AtomicI64::new(0),
             draft_saved_ms: AtomicI64::new(0),
             check_typed_ms: AtomicI64::new(0),
+            let_go: AtomicBool::new(false),
             pump: Mutex::new(None),
             watch: Mutex::new(None),
             child_pid: AtomicU32::new(0),

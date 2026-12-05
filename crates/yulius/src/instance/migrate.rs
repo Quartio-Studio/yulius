@@ -3039,7 +3039,7 @@ impl World for RealWorld {
     }
 
     fn healthz(&mut self, url: &str, address: Option<&str>) -> Result<(), String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        yulius_tls::install_client_provider();
         let mut client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none());

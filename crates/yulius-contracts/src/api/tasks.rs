@@ -208,9 +208,12 @@ pub struct TaskSummary {
     /// the project's pending supertasks. Empty otherwise.
     #[serde(default)]
     pub held_by: Vec<u32>,
-    /// While `queued` and not held by a supertask: what it waits for, one line ("Waiting for a
-    /// free session: 8 of 8 in use", "Waiting for the Yulius update to finish", "Starting: a
-    /// session is free"; SPEC-512 PRK-007). Null otherwise.
+    /// While `queued`: what it waits for, never empty ("Waiting for a free session: 8 of 8 in
+    /// use", "Waiting for the Yulius update to finish", "Starting: a session is free"; SPEC-512
+    /// PRK-007), or, held by a supertask, a sentence that names each holder with what it is
+    /// doing and says what clears the wait (SPEC-689 QWT-002), or, with nothing to wait for, the
+    /// start of the queue that has not returned for five minutes (QWT-006). Null when it is not
+    /// queued.
     #[serde(default)]
     pub queue_reason: Option<String>,
     /// While `prepared` (SPEC-105): when it starts by itself, RFC 3339; null when it waits for a
@@ -237,6 +240,20 @@ pub struct TaskSummary {
     /// claim is released or a task is no longer live. Empty otherwise.
     #[serde(default)]
     pub overlaps: Vec<ClaimOverlap>,
+    /// Its armed, green merge waits only for the repair of the integration branch's red
+    /// after-merge gate (SPEC-688 GHW-004): nobody is asked, and it merges by itself. Null
+    /// otherwise.
+    #[serde(default)]
+    pub gate_wait: Option<GateWait>,
+}
+
+/// A merge held by the red after-merge gate of the integration branch (SPEC-688 GHW-004).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateWait {
+    /// The tasks Yulius attributes the open failures to, by number; empty when it names none.
+    pub tasks: Vec<u32>,
+    /// Why it waits, which failures hold it and what ends the wait, in Yulius's words.
+    pub text: String,
 }
 
 /// Another live task whose claims overlap a task's (SPEC-493 SCO-002).

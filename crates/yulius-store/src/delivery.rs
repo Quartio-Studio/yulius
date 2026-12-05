@@ -303,6 +303,23 @@ impl DeliveryStore for SqliteStore {
         .await
     }
 
+    async fn latest_landing(&self, task: &TaskId) -> AppResult<Option<(Option<u64>, String)>> {
+        let task = task.to_string();
+        self.call(move |c| {
+            Ok(c.query_row(
+                "SELECT pr_number, merged_sha FROM task_merges WHERE task_id = ?1
+                 ORDER BY rowid DESC LIMIT 1",
+                params![task],
+                |r| {
+                    let pull: Option<i64> = r.get(0)?;
+                    Ok((pull.and_then(|n| u64::try_from(n).ok()), r.get(1)?))
+                },
+            )
+            .optional()?)
+        })
+        .await
+    }
+
     async fn landed_sha(
         &self,
         task: &TaskId,
@@ -638,6 +655,62 @@ mod tests {
                 .terminal_branches_for_discovery(&sandbox, Some(&second[0].task), 1)
                 .await?
                 .is_empty()
+        );
+        Ok(())
+    }
+
+    /// SPEC-688 GRR-001: a task's newest landing is the last one recorded for it, whatever
+    /// pull request its delivery is at since.
+    #[tokio::test]
+    async fn the_newest_landing_of_a_task_outlives_its_next_pull_request() -> TestResult {
+        let store = SqliteStore::open_in_memory()?;
+        let task = seed(&store).await?;
+        assert_eq!(store.latest_landing(&task).await?, None);
+        let landing = |sha: &str| Landing {
+            source: LandingSource::MergeCommand,
+            branch: "dev".into(),
+            head: sha.repeat(40),
+            sha: sha.repeat(40),
+        };
+        let record = |pull: u64, stage: DeliveryStage| DeliveryRecord {
+            task_id: task.clone(),
+            stage,
+            pr_number: Some(pull),
+            updated_at: Timestamp(1),
+        };
+        let merged = DeliveryStage::MergedIntegration;
+        let first = record(9, merged.clone());
+        let lands = Some(landing("a"));
+        assert!(
+            store
+                .transition_with_landing(&DeliveryStage::None, &first, None, lands.as_ref())
+                .await?
+        );
+        assert_eq!(
+            store.latest_landing(&task).await?,
+            Some((Some(9), "a".repeat(40)))
+        );
+        let open = DeliveryStage::PrOpen;
+        assert!(
+            store
+                .transition_delivery(&merged, &record(10, open.clone()))
+                .await?
+        );
+        let lands = Some(landing("b"));
+        assert!(
+            store
+                .transition_with_landing(&open, &record(10, merged.clone()), None, lands.as_ref())
+                .await?
+        );
+        assert!(
+            store
+                .transition_delivery(&merged, &record(11, open))
+                .await?
+        );
+        assert_eq!(
+            store.latest_landing(&task).await?,
+            Some((Some(10), "b".repeat(40))),
+            "its next pull request is open; what it landed last is #10"
         );
         Ok(())
     }

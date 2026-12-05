@@ -99,16 +99,24 @@ test('a queued task says what it waits for (unit, in the page)', async ({ app, b
     const { taskInfo, activityLine } = await import(statusUrl);
     const full = { status: 'queued', queue_reason: 'Waiting for a free session: 8 of 8 in use' };
     const held = { status: 'queued', held_by: [3], queue_reason: null };
+    // The server's sentence for a hold (SPEC-689 QWT-004) is shown as it is.
+    const told = { status: 'queued', held_by: [3], queue_reason: 'Queued after supertask #3, which runs alone in this project. #3 is working. It starts when #3 is done, parked, stopped or closed.' };
     const plain = { status: 'queued' };
     return {
       full: [activityLine(full), taskInfo(full, null, null).detail],
       held: activityLine(held),
+      told: [activityLine(told), taskInfo(told, null, null).label, taskInfo(told, null, null).detail],
       plain: activityLine(plain),
     };
   });
   expect(read).toEqual({
     full: ['Waiting for a free session: 8 of 8 in use', 'Waiting for a free session: 8 of 8 in use'],
     held: 'It starts once #3 is done: a supertask runs alone in this project.',
+    told: [
+      'Queued after supertask #3, which runs alone in this project. #3 is working. It starts when #3 is done, parked, stopped or closed.',
+      'Queued after supertask #3',
+      'Queued after supertask #3, which runs alone in this project. #3 is working. It starts when #3 is done, parked, stopped or closed.',
+    ],
     plain: 'Queued',
   });
 });
@@ -149,6 +157,10 @@ test('a parked task shows where it was, marked parked; a queued task page says w
   expect(await axeViolations(browser)).toEqual([]);
   await touchTask(browser, 'sb_studio', 13, { status: 'queued', activity: null, queue_reason: 'Waiting for a free session: 8 of 8 in use' });
   await expect(browser.locator('.strip-status')).toHaveText(/Queued · Waiting for a free session: 8 of 8 in use/);
+  // A task that nothing holds says which start of the queue keeps it (SPEC-689 QWT-006).
+  const late = 'A session is free, but the queue has been starting #12 for over 5 min and has not come to this task. The queue goes on when that start returns or Yulius is restarted; Yulius\'s log may say what it waits for.';
+  await touchTask(browser, 'sb_studio', 13, { status: 'queued', activity: null, queue_reason: late });
+  await expect(browser.locator('.strip-status')).toHaveText(`Queued · ${late}`);
 });
 
 // SPEC-553 PRK-101, PRK-102: a parked Codex/Claude task renders the calm info-tone parked banner

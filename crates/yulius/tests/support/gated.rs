@@ -17,8 +17,8 @@ use tokio::sync::watch;
 use yulius::wiring::session::PtySessionHost;
 use yulius_app::error::{AppError, AppResult};
 use yulius_app::ports::session::{
-    AttachedRun, BackgroundProbe, LaunchPlan, RunInspection, RunSignal, RunWriter, SessionHost,
-    SpawnedRun, StrayProcess,
+    AttachedRun, BackgroundProbe, LaunchPlan, RunEvent, RunInspection, RunReader, RunSignal,
+    RunWriter, SessionHost, SpawnedRun, StrayProcess,
 };
 
 /// Runs once during the next probe (a prompt written meanwhile).
@@ -79,6 +79,16 @@ pub struct GatedHost {
     refused: Arc<watch::Sender<u32>>,
     /// Runs do not hear a request to end; `terminate` still ends them.
     deaf: Arc<AtomicBool>,
+    /// Runs take no input: what is typed into them fails.
+    mute: Arc<AtomicBool>,
+    /// Runs take their input only once this is false again: typing into them stalls.
+    stalled: Arc<watch::Sender<bool>>,
+    /// Inputs that found their run stalled, so far.
+    stalled_inputs: Arc<AtomicU32>,
+    /// Attaches that connected, so far.
+    attaches: AtomicU32,
+    /// Connections lost on purpose, so far: every reader attached before reads its end.
+    lost: Arc<watch::Sender<u32>>,
     /// The look at a run's background shells gives no answer.
     probe_silent: AtomicBool,
     /// The look at a run's background work (shells and `yulius wait`) gives no answer.
@@ -103,6 +113,11 @@ impl GatedHost {
             refusing: Arc::new(AtomicBool::new(false)),
             refused: Arc::new(watch::channel(0).0),
             deaf: Arc::new(AtomicBool::new(false)),
+            mute: Arc::new(AtomicBool::new(false)),
+            stalled: Arc::new(watch::channel(false).0),
+            stalled_inputs: Arc::new(AtomicU32::new(0)),
+            attaches: AtomicU32::new(0),
+            lost: Arc::new(watch::channel(0).0),
             probe_silent: AtomicBool::new(false),
             work_probe_silent: AtomicBool::new(false),
             strays: Mutex::new(None),
@@ -159,6 +174,36 @@ impl GatedHost {
     /// ends it, as it ends a session that hangs.
     pub fn deafen(&self, deaf: bool) {
         self.deaf.store(deaf, Ordering::SeqCst);
+    }
+
+    /// While `refuse` holds, a run takes no input: typing into it fails (a terminal whose host
+    /// does not take it).
+    pub fn refuse_input(&self, refuse: bool) {
+        self.mute.store(refuse, Ordering::SeqCst);
+    }
+
+    /// While `stall` holds, typing into a run does not return (a host that stopped reading);
+    /// what was being typed goes in once it is released.
+    pub fn stall_input(&self, stall: bool) {
+        self.stalled.send_replace(stall);
+    }
+
+    /// Every run's connection is lost now: its reader reads the end, as when a host drops
+    /// its client, and its shell or run connects anew.
+    pub fn lose_connection(&self) {
+        self.lost.send_modify(|lost| *lost += 1);
+    }
+
+    /// How many times a run was connected to so far (its start, and each time anew).
+    #[must_use]
+    pub fn attaches(&self) -> u32 {
+        self.attaches.load(Ordering::SeqCst)
+    }
+
+    /// How many inputs found their run stalled so far (each waits, or was given up).
+    #[must_use]
+    pub fn stalled_inputs(&self) -> u32 {
+        self.stalled_inputs.load(Ordering::SeqCst)
     }
 
     /// While `silent` holds, the look at a run's background shells gives no answer (a probe
@@ -231,11 +276,20 @@ impl SessionHost for GatedHost {
     async fn attach(&self, run_dir: &Path, token: &[u8; 32]) -> AppResult<AttachedRun> {
         self.attach.pass().await;
         let mut attached = self.inner.attach(run_dir, token).await?;
+        self.attaches.fetch_add(1, Ordering::SeqCst);
+        attached.reader = Box::new(LosableReader {
+            inner: attached.reader,
+            seen: *self.lost.borrow(),
+            lost: self.lost.subscribe(),
+        });
         attached.writer = Box::new(RefusingWriter {
             inner: attached.writer,
             refusing: Arc::clone(&self.refusing),
             refused: Arc::clone(&self.refused),
             deaf: Arc::clone(&self.deaf),
+            mute: Arc::clone(&self.mute),
+            stalled: Arc::clone(&self.stalled),
+            stalled_inputs: Arc::clone(&self.stalled_inputs),
         });
         Ok(attached)
     }
@@ -297,17 +351,50 @@ impl SessionHost for GatedHost {
     }
 }
 
+/// A run's reader that reads the end once its host loses the connection on purpose.
+struct LosableReader {
+    inner: Box<dyn RunReader>,
+    /// Losses before this reader was attached.
+    seen: u32,
+    lost: watch::Receiver<u32>,
+}
+
+#[async_trait]
+impl RunReader for LosableReader {
+    async fn next(&mut self) -> AppResult<Option<RunEvent>> {
+        let seen = self.seen;
+        tokio::select! {
+            event = self.inner.next() => event,
+            _ = self.lost.wait_for(|lost| *lost > seen) => Ok(None),
+        }
+    }
+}
+
 /// A run's writer whose shutdown requests are dropped while its host refuses ends.
 struct RefusingWriter {
     inner: Box<dyn RunWriter>,
     refusing: Arc<AtomicBool>,
     refused: Arc<watch::Sender<u32>>,
     deaf: Arc<AtomicBool>,
+    mute: Arc<AtomicBool>,
+    stalled: Arc<watch::Sender<bool>>,
+    stalled_inputs: Arc<AtomicU32>,
 }
 
 #[async_trait]
 impl RunWriter for RefusingWriter {
     async fn input(&mut self, bytes: &[u8]) -> AppResult<()> {
+        let mut stalled = self.stalled.subscribe();
+        if *stalled.borrow() {
+            self.stalled_inputs.fetch_add(1, Ordering::SeqCst);
+        }
+        // The sender lives as long as its host: an error here is the test's end.
+        let _ = stalled.wait_for(|stalled| !*stalled).await;
+        if self.mute.load(Ordering::SeqCst) {
+            return Err(yulius_app::error::AppError::Upstream(
+                "the terminal takes no input".into(),
+            ));
+        }
         self.inner.input(bytes).await
     }
 

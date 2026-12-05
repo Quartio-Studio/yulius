@@ -14,6 +14,8 @@ version = 2
 # - BSD-2-Clause: alternative grant on serial2 (portable-pty).
 # - Zlib: foldhash (hashbrown).
 # - CDLA-Permissive-2.0: webpki-root-certs (root certificate data via rustls-platform-verifier).
+# - 2026-12-04 (SPEC-691): aws-lc-rs (ISC AND (Apache-2.0 OR ISC)) and aws-lc-sys (adds Apache-2.0, MIT,
+#   BSD-3-Clause), the X25519MLKEM768 key exchange of the TLS clients: no new license.
 # All are permissive; copyleft licenses remain disallowed.
 allow = [
     "MIT",

@@ -7,7 +7,8 @@
 //! Contract:
 //! - what a task says about itself (`App::waits_why`) is what its page shows: the list's
 //!   group, the task's request (`needs_you`), the reason of its flag, a held prompt, a pause,
-//!   and what a queued task waits for (`queue_reason`, SPEC-512 PRK-007).
+//!   and what a queued task waits for (`queue_reason`, SPEC-512 PRK-007; with `held_by` for a
+//!   supertask's hold, SPEC-689 QWT-003).
 //!   It is read by everyone who reads the task list, a task's agent included (without a held
 //!   prompt's words); the texts are an agent's, Claude Code's or a person's own words, each
 //!   shown as one bounded line without what hides or reverses text;
@@ -719,14 +720,18 @@ impl App {
                 .await
                 .and_then(|pause| serde_json::to_value(pause).ok()),
         );
-        // What a queued task waits for (SPEC-512 PRK-007): a supertask's hold is said by the
-        // brief's own fields.
+        // What a queued task waits for (SPEC-512 PRK-007), a supertask's hold too, with the
+        // numbers that hold it (SPEC-689 QWT-003).
         if task.status == yulius_domain::task::TaskStatus::Queued {
-            let held = self.supertask_holders(task).await.unwrap_or_default();
+            let holders = self.supertask_holds(task).await.unwrap_or_default();
             add(
                 "queue_reason",
-                self.queue_reason_of(task, &held).await.map(Value::String),
+                self.queue_reason_of(task, &holders)
+                    .await
+                    .map(Value::String),
             );
+            let numbers: Vec<u32> = holders.iter().map(|holder| holder.number).collect();
+            add("held_by", (!numbers.is_empty()).then(|| json!(numbers)));
         }
         add(
             "staging_outcome",
@@ -738,6 +743,14 @@ impl App {
                 .flatten()
                 .and_then(|r| r.outcome_label())
                 .map(Value::String),
+        );
+        // Its armed merge waits only for the repair of the red after-merge gate (SPEC-688
+        // GHW-004): the tasks Yulius attributes the failures to. Nobody is asked.
+        add(
+            "gate_wait",
+            self.pr_gate_hold(&task.id)
+                .filter(|_| task.status == yulius_domain::task::TaskStatus::Running)
+                .map(|hold| json!({"tasks": hold.tasks})),
         );
         drop(add);
         // Merge any request or held prompt that arrived after `facts` was computed (e.g. after

@@ -245,7 +245,13 @@ fn waits_for(
 ) -> Vec<String> {
     let text = |key: &str| brief.get(key).and_then(Value::as_str);
     let mut waits = Vec::new();
-    if merge_armed {
+    if let Some(tasks) = brief.pointer("/gate_wait/tasks").and_then(Value::as_array) {
+        waits.push(format!(
+            "the repair of the integration branch's red after-merge gate ({}): its armed merge \
+             is made by Yulius once the gate is green",
+            crate::mcp_text::gate_repairers(tasks)
+        ));
+    } else if merge_armed {
         waits.push("its armed merge, which Yulius makes once its checks pass".to_owned());
     } else if yulius_wait {
         waits.push("Yulius's news of its pull request: checks, delivery or merge".to_owned());
@@ -342,5 +348,19 @@ mod tests {
             ["Yulius's news of its pull request: checks, delivery or merge"]
         );
         assert!(waits_for(TaskStatus::Running, &json!({}), false, false).is_empty());
+        // SPEC-688 GHW-004: an armed merge the red gate holds waits for the repair, not for its
+        // checks.
+        assert_eq!(
+            waits_for(
+                TaskStatus::Running,
+                &json!({"gate_wait": {"tasks": [450]}}),
+                true,
+                true
+            ),
+            [
+                "the repair of the integration branch's red after-merge gate (task #450): its \
+              armed merge is made by Yulius once the gate is green"
+            ]
+        );
     }
 }

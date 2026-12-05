@@ -2433,7 +2433,12 @@ fn the_status_names_the_request_a_run_answers() -> TestResult {
 fn the_connection_of_a_run_without_a_sign_in_is_key_only() -> TestResult {
     let mut s = setup()?;
     let state = s.state()?;
-    let args = |opts: &Options| super::super::connection(opts, &state).args(true, "true");
+    // No real `ssh` is asked for a kex here (SPEC-692): the stub-ssh tests cover that.
+    let args = |opts: &Options| {
+        super::super::connection(opts, &state)
+            .with_kex(None)
+            .args(true, "true")
+    };
     let usual = args(&s.opts);
     assert!(!usual.iter().any(|a| a == "-F"), "{usual:?}");
     s.opts.no_sign_in = true;

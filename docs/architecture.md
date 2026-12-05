@@ -8,7 +8,8 @@ detail and decision citation, is kept in
 [archive/architecture-until-2026-11-26.md](archive/architecture-until-2026-11-26.md); each area
 below links its section there. Crate layering rules are in
 [engineering/architecture.md](engineering/architecture.md), runtime contracts in
-[engineering/runtime-contracts.md](engineering/runtime-contracts.md) and the decision records in
+[engineering/runtime-contracts.md](engineering/runtime-contracts.md), every use of public-key
+cryptography in [cryptography.md](cryptography.md) and the decision records in
 [decisions](decisions/README.md).
 
 ## Overview
@@ -80,6 +81,12 @@ The main parts of the server:
 - **Adapters**: `yulius-store` (SQLite), `yulius-ptyhost`, `yulius-sandbox` (containment, holders,
   cgroups), `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`,
   `yulius-import`.
+- **Outbound TLS**: every HTTPS connection Yulius makes (GitHub API, model and subscription APIs,
+  updates, Telegram, webhooks, MCP probes, the egress proxy's upstream, `yulius` CLI calls) is a
+  `reqwest` client on rustls with one process-wide provider from `yulius-tls`: the hybrid
+  post-quantum X25519MLKEM768 first, then X25519, P-384 and P-256 (`YULIUS_TLS_HYBRID=off`
+  leaves the first out); the egress interception server takes ring's provider from the same crate
+  ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)).
 
 People reach Yulius through the web UI and the public API (browser sessions), the remote MCP and the
 `yulius` CLI (personal API tokens), and a linked Telegram chat. Agents reach it only through the
@@ -95,6 +102,7 @@ them from each crate's `[package.metadata.yulius] layer`.
 | --- | --- |
 | domain | `yulius-domain` |
 | contracts | `yulius-contracts` |
+| platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)) |
 | application | `yulius-app` |
 | adapter | `yulius-store`, `yulius-ptyhost`, `yulius-sandbox`, `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`, `yulius-import` |
 | interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` is left out, ADR-0206) |
@@ -216,6 +224,11 @@ minutes for its response head. A refusal that remains is a connection trouble sh
 orderly Linux shutdown, established opaque CONNECT tunnels are handed to the next server through
 `sandbox-host hold-tunnels`, started from the departing server's own image, with a two-minute
 deadline; intercepted connections close at restart.
+
+The proxy holds two egress CAs, both sealed in the vault (ADR-0487): the first, ECDSA P-256, which
+every bundle ever written trusts, and the current one, ECDSA P-384. A run's bundle trusts both and
+its proxy user names the current one (`yulius.ca-<id>`); the proxy serves each client leaves of the
+CA it names, and a client that names none (a run started before SPEC-693) leaves of the first.
 
 ```mermaid
 flowchart LR
@@ -341,7 +354,14 @@ before it is queued; each of these moves is a compare-and-set.
 
 Every run starts through `App::start_run`: a new task, the queue, a released chain or rule, Start
 now, Continue and the capacity loop. It applies the supertask hold, then the session limit; a start
-that must wait is stored with the task (`tasks.queued_start`). A person's start needs a usable
+that must wait is stored with the task (`tasks.queued_start`). Every queued task's summary says why
+it waits (`queue_reason`): a supertask's hold with each holder's state and what clears it
+(`supertask.rs`), an update, the session limit, or, when nothing holds it and a start of the
+queue's pass has not returned for five minutes, that start (`queue_starts.rs`; the pass starts
+its tasks one after the other). One decision gives these (`Unheld` in `parking.rs`), for the
+task's own reason and for what a task held by a queued supertask says of it. The queued tasks'
+pages are told when it changes: by the queue's pass (a hold's sentence, a slow start) and when
+an update's hold goes on or off (no pass runs during it). A person's start needs a usable
 subscription. The pool places the run (`choose_account`): a subscription of the task's provider that
 can run its model, else the model's fallback (Opus 5.5 for a Fable model), else the task waits for
 the earliest reset. The run records the model it was launched with, and limits bind that model.
@@ -406,11 +426,37 @@ quarantined test. The state is read at most every 15 s per project. While it is 
 - the armed-merge pass and `delivery_merge` keep every other merge armed, with a note naming the
   failures;
 - a merge candidate forms only from repairs, and one under test is dissolved (`gate_red`);
-- the repair assignment prefers the task whose merge brought the failure in.
+- the repair is the breaker's or a person's, never another working task's (SPEC-688,
+  `stop_routing.rs`). Each staging tick tells every task the stop attributes a failure to, in
+  its running session, also when its own work is finished: its tests, the run, the armed pull
+  requests that wait, "repair it first, in a small pull request of its own". Told once per
+  task and failing revisions (`<data>/gate-routes.json`); a red verdict that judges a repair
+  of its tells it that the gate is still red. A breaker that cannot act asks its person with
+  one keyed notice that waits for a decision (`merge-stop:task-N`): at once when it is parked,
+  ended or gone; after 10 ticks when it cannot take the message; and, once told, when its turn
+  ended with nothing of the repair on its way (after 2 ticks, after 60 with background work
+  left running). A repair of its that merged asks only when no gate run judges it for 10
+  ticks, whatever became of the task since. A failure no task is
+  named for asks the project's owner after 10 ticks (`merge-stop:unnamed`), also while its
+  range is still narrowed. A gate run of the branch that is queued or running decides first:
+  its ticks do not count for a told breaker or an unnamed failure. A posted request stays
+  while its cause holds, also across a restart; a stop that cannot be read defers the tick.
+  The repair assignment among working tasks and the per-test `gate:` notices stay where no
+  stop is in force, and the stop's end removes the routing's notices and forgets what was
+  told;
+- a held merge asks nobody (SPEC-688). A merge is held when the stop does not let it through,
+  its own run passed and its head does not conflict with the integration branch
+  (`App::gate_holds`). The pull request watch reads that from the same stop
+  (`PrFacts.gate_hold`): it types one notice per armed head with the failures (five at most,
+  the rest counted) and "Hands off", counts no armed-merge check-in or "Needs you", no stall
+  and no check-in for it, and ends a request the stall opened before. The task's summary
+  carries `gate_wait` (the tasks the failures are attributed to, the note).
 
 A repair is marked with `delivery_merge`'s `repairs_gate`, or its task's merge brought an open
 failure in. The next pass after a green verdict merges as before. The CI tab of the CI/CD page
-shows the stop (`CiOverview.merge_stop`): its failures, its run and the merges it holds.
+shows the stop (`CiOverview.merge_stop`): its failures, its run and the merges it holds. The
+Superagent's `merge_queue` has the same stop with `routing`: the breakers told and the people
+asked.
 
 The GitHub adapter
 keeps GitHub's availability apart from task state: during an outage, task displays use the recorded
@@ -476,8 +522,9 @@ SQLite triggers in the same transaction as the state change. What the database h
   commands and command runs, watches and their outbox, notices, Telegram links and sent messages,
   digests, the instance row (sealed bot, Jev and Vidoc keys, limits, switches), the audit log.
 
-Durable files beside it: `pr-notices.json`, `superagent-requests.json`, `superagent-checks.json`,
-the armed merges' file, `alive-at`, `leftovers-cli.key`, each shell's `shell.json` and `scrub.json`,
+Durable files beside it: `pr-notices.json`, `gate-routes.json`, `superagent-requests.json`,
+`superagent-checks.json`, the armed merges' file, `alive-at`, `leftovers-cli.key`, each shell's
+`shell.json` and `scrub.json`,
 and each run directory's markers and `final-screen`. The data directory also holds the sandboxes
 (`sandboxes/`, `sysroots/`, `runtime/`), CD run files (`cd/<sid>/runs`), playground origins, Git
 couriers, the provided CLIs and the extracted skills.
@@ -682,6 +729,19 @@ section holds the details.
   `ck_` bearer. Its person tools run the function a page's route calls with the person's rights at
   the call; actions in other sandboxes and production releases wait for the person's answer from a
   browser session. [details](archive/architecture-until-2026-11-26.md#superagent-the-cockpit)
+- **Scheduled checks.** A Superagent's standing jobs are held by Yulius (`superagent_checks.rs`,
+  ADR-0335). The Cockpit's watch reads the conversation from its start, but counts a turn or
+  background work only from records the running process wrote: what an earlier process left
+  without its end is history, except the turn a process was started to redo after a usage
+  limit, which it is in from its start. It types a due check once no turn of that process is
+  open and the prompt box is quiet; background work and a restart for new tools that waits or
+  cannot start do not hold it. The typing has five seconds: a terminal in which a write was
+  cut is let go of, and the shell connects to its host anew, which spends none of the
+  reconnects it has for a lost connection.
+  `superagent_checks` says for a due check since when and what it waits
+  for, and counts missed runs; a check overdue by more than its interval posts one
+  `check-overdue:` notice; the minute's tick starts a Superagent that is not running and gives
+  a running one whose watch ended a new one (SPEC-688).
 - **The Global Superagent.** Its `gs_` bearer is served the remote MCP's tools on the internal
   listener, as its person, without `WITHHELD_TOOLS` (secret and variable changes, `cd_deploy` and
   `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).

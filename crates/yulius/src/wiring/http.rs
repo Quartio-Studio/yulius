@@ -1,9 +1,10 @@
 //! The outbound HTTP client every adapter starts from, and its bounded body read.
 
-/// A client builder with the ring TLS provider installed, Yulius's user agent and no redirects
-/// followed; each adapter adds its own timeouts, `https_only` and retry policy.
+/// A client builder with Yulius's TLS client provider installed (`yulius_tls`: X25519MLKEM768
+/// first), Yulius's user agent and no redirects followed; each adapter adds its own timeouts,
+/// `https_only` and retry policy.
 pub fn client_builder() -> reqwest::ClientBuilder {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     reqwest::Client::builder()
         .user_agent(concat!("yulius/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())

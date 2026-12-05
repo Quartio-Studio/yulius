@@ -43,13 +43,38 @@ added one rule: a red after-merge gate stops the merge queue until the branch is
     once a later verdict is green.
   - A candidate under test that holds a pull request that is not a repair is dissolved (why
     `gate_red`). A new candidate forms only from repairs.
+- **A held merge asks nobody**
+  ([SPEC-688](../../.ai/specs/SPEC-688-no-needs-you-for-an-armed-pull-request-h.md), after
+  2026-12-01, when five held tasks each raised a "Needs you" nobody could answer).
+  - The pull request watch reads the hold from the queue's own stop. It types one notice per
+    armed head (the failures, "Hands off": no re-arming, no merge of the integration branch, no
+    push) and counts no armed-merge check-in or "Needs you", no stall and no check-in for it. A
+    request the stall opened before ends.
+  - The task shows that it waits for the gate's repair, with the tasks the failures are
+    attributed to.
 - **A repair merges.** The task marks it with `delivery_merge`'s `repairs_gate: true`, or Yulius
   names its task as the merge owner of an open failure. Both are audited.
-- **The breaker repairs first.**
-  - The repair assignment prefers the task that brought in an open failure among the available
-    workers. The incumbent keeps the repair.
-  - While the queue is stopped, the assignment says that merges wait for the repair and how to
-    mark it.
+- **The breaker repairs first, or a person is asked** (SPEC-688, replacing the first form of
+  this rule, which preferred the breaker among the working tasks).
+  - While the queue is stopped, each task a failure is attributed to is told at once, in its
+    running session, also when its own work is finished: its tests, the run, the armed pull
+    requests that wait, and to repair first in a small pull request of its own. Told once per
+    task and failing revisions; a red verdict that judges a repair of its tells it that the
+    gate is still red, and one that judged nothing of its says nothing again.
+  - No other working task is assigned the repair, and the project's people get no notice per
+    failing test: tasks repairing the branch for one another is what the stop was made to end.
+  - A breaker that cannot act asks its person with one notice that waits for a decision: at
+    once when it is parked, ended or gone; after 10 staging ticks when it cannot take the
+    message; and, once told, when its turn ended with nothing of the repair on its way (2
+    ticks; 60 with background work left running). A repair of its that merged asks only when
+    no gate run judges it for 10 ticks, whatever became of the task since.
+  - A failure no task is named for asks the project's owner once, after 10 ticks, also while
+    its range is still narrowed.
+  - A gate run of the branch that is queued or running decides first: while one is, no tick
+    counts for a told breaker or an unnamed failure. A repair that merged is being judged
+    then, and an attribution narrowed.
+  - A posted request stays while its cause holds, also across a restart. The stop's end
+    removes these notices; a stop that cannot be read changes nothing.
 - **It resumes by itself** at the first pass after a later verdict, or a rerun, passes.
 - The CI tab of the CI/CD page shows the stop: its failures, its run, and the waiting pull
   requests.
@@ -80,7 +105,8 @@ added one rule: a red after-merge gate stops the merge queue until the branch is
   until it is rerun or quarantined: the CI tab offers the rerun.
 - A failure whose job later runs skip (its `paths` no longer match) stops nothing. It would
   otherwise hold every merge until a change touched that job's paths again.
-- When no task repairs the gate, the queue stays stopped until a person reruns the run or starts
-  a task. The CI tab says that nobody is working on the repair.
+- When the breaker cannot repair the gate, the queue stays stopped until its person continues
+  it, reruns the run or starts a task: the request says which, and the CI tab shows the
+  failures until a breaker was told.
 - A person's own Merge of a green pull request on the task page is not held. Their armed merge
   waits like any other.

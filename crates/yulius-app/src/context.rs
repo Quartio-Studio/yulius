@@ -381,6 +381,8 @@ pub struct App {
     /// The Superagents' requests to start tasks in other sandboxes, waiting for their person
     /// (SPEC-335).
     pub(crate) cross_requests: crate::cross_sandbox::CrossRequests,
+    /// Who repairs each project's stopped merge queue (SPEC-688 GRR-001).
+    pub(crate) stop_routes: crate::stop_routing::StopRoutes,
     /// The Superagents' scheduled checks (SPEC-487 CHK-001).
     pub(crate) superagent_checks: crate::superagent_checks::SuperagentChecks,
     /// Script watches' scheduler state (SPEC-630).
@@ -389,6 +391,8 @@ pub struct App {
     pub(crate) ability_reports: crate::ability_reports::AbilityReports,
     /// What each queued task a supertask holds waits for, as last published (SPEC-071).
     pub(crate) supertask_holds: crate::supertask::Holds,
+    /// The starts the queue's passes are in, and since when (SPEC-689 QWT-006).
+    pub(crate) queue_starts: crate::queue_starts::QueueStarts,
     /// The last Docker smoke test started from Settings → Instance (SPEC-203 HST-015).
     pub(crate) docker_smoke: crate::sandbox_docker::SmokeState,
     /// The last leftovers scan and the running or last deletion (SPEC-215).
@@ -493,10 +497,12 @@ impl App {
             armed_restored: std::sync::atomic::AtomicBool::new(false),
             tool_tasks: crate::manage::ToolTaskWindow::default(),
             cross_requests: crate::cross_sandbox::CrossRequests::default(),
+            stop_routes: crate::stop_routing::StopRoutes::default(),
             superagent_checks: crate::superagent_checks::SuperagentChecks::default(),
             watches: crate::watches::WatchRuntime::new(watch_runs),
             ability_reports: crate::ability_reports::AbilityReports::default(),
             supertask_holds: crate::supertask::Holds::default(),
+            queue_starts: crate::queue_starts::QueueStarts::default(),
             docker_smoke: crate::sandbox_docker::SmokeState::default(),
             leftovers: crate::leftovers::LeftoverState::default(),
             disk_watch: crate::pressure::DiskWatch::default(),

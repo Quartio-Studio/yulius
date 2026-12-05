@@ -258,7 +258,7 @@ async fn setup_with_peer(
     response_head_timeout: std::time::Duration,
     peer: Option<SocketAddr>,
 ) -> Result<Setup, Box<dyn std::error::Error>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    yulius_tls::install_client_provider();
     let mut ca = CertificateParams::default();
     ca.distinguished_name
         .push(DnType::CommonName, "test upstream CA");

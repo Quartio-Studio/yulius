@@ -571,8 +571,11 @@ function summary(task) {
     // A supertask, and what a queued task waits for because of one (SPEC-071).
     supertask: Boolean(task.supertask),
     held_by: task.status === 'queued' ? [...(task.heldBy || [])] : [],
-    // What a queued task waits for (SPEC-512 PRK-007): a test sets it with `touchTask`.
-    queue_reason: task.status === 'queued' && !(task.heldBy || []).length ? task.queue_reason || null : null,
+    // What a queued task waits for (SPEC-512 PRK-007): a test sets it with `touchTask`; a
+    // supertask's hold says what each holder is doing and what clears it (SPEC-689 QWT-002).
+    // Never empty for a queued task, as on the server: one nothing holds starts at the queue's
+    // next pass.
+    queue_reason: task.status !== 'queued' ? null : task.queue_reason || ((task.heldBy || []).length ? mockHoldReason(seededDb, task) : 'Starting: a session is free'),
     // A prepared task's time (SPEC-105).
     start_at: task.status === 'prepared' ? task.start_at || null : null,
     // Background shells an idle agent left running (TSK-014).
@@ -596,6 +599,8 @@ function summary(task) {
     pr_stalled: task.status === 'running' ? task.pr_stalled ?? null : null,
     // Other live tasks whose scope claims overlap this one's (SPEC-493 SCO-002).
     overlaps: task.status === 'running' ? (task.overlaps ?? []).map((o) => ({ ...o })) : [],
+    // Its armed merge waits for the repair of the integration branch's red gate (SPEC-688 GHW-004).
+    gate_wait: task.status === 'running' && task.gate_wait ? { ...task.gate_wait } : null,
   };
 }
 
@@ -613,6 +618,55 @@ function mockHeldBy(db, task) {
     .filter((t) => (pending(t) && (!task.supertask || t.number < task.number)) || (task.supertask && working(t)))
     .map((t) => t.number)
     .sort((a, b) => a - b);
+}
+
+/** Whether a running task's turn ended with nothing left going on by itself (the server's `goes_on`): no background shell, no `yulius wait`, no armed merge. It holds as before; only its words differ. */
+function mockTurnEnded(t) {
+  return t.status === 'running' && (t.activity === 'waiting' || t.activity === 'done') && !t.background_shells && !t.yulius_wait && !t.merge_armed;
+}
+
+/** "#3", "#3 and #5", "#3, #5 and #8"; past four, "#3, #5, #8 and 2 more" (the server's `numbers_text`). */
+function mockNumbers(list) {
+  const named = list.slice(0, list.length > 4 ? 3 : 4).map((n) => `#${n}`);
+  const rest = list.length - named.length;
+  if (rest) return `${named.join(', ')} and ${rest} more`;
+  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named.join('');
+}
+
+/** The server's sentence for a supertask's hold (SPEC-689 QWT-002, `hold_reason` in `supertask.rs`). */
+function mockHoldReason(db, task) {
+  const held = task.heldBy || [];
+  if (!held.length) return null;
+  // What each holder is doing.
+  const says = (n) => {
+    const t = db && db.tasks.find((x) => x.sandbox_id === task.sandbox_id && x.number === n);
+    if (!t) return `#${n} is working`;
+    if (t.status === 'starting') return `#${n} is starting`;
+    if (t.status === 'stopping') return `#${n} is being stopped`;
+    if (t.status === 'switching') return `#${n} is moving to another subscription`;
+    if (t.status === 'waiting_capacity') return `#${n} waits for a subscription with capacity`;
+    if (t.status === 'queued' && (t.heldBy || []).length) return `#${n} itself waits for ${mockNumbers(t.heldBy)}`;
+    // A queued supertask that nothing holds: what its own reason says (the server's `Unheld`).
+    if (t.status === 'queued') {
+      const own = t.queue_reason || '';
+      if (own.startsWith('Waiting for the Yulius update')) return `#${n} waits for the Yulius update to finish`;
+      if (own.startsWith('Waiting for a free session')) return `#${n} waits for a free session`;
+      if (own.startsWith('A session is free, but')) return `#${n} waits for a start of the queue that has not returned for over 5 min`;
+      return `#${n} is next to start`;
+    }
+    const who = (t.owner || t.created_by).login;
+    if (mockTurnEnded(t)) return `#${n} waits for its person, @${who}`;
+    if (t.pause && t.pause.by === 'person') return `#${n} is paused by a person`;
+    return t.activity === 'needs_attention' ? `#${n} needs its person, @${who}` : `#${n} is working`;
+  };
+  const said = held.slice(0, held.length > 4 ? 3 : 4).map(says);
+  if (held.length > said.length) said.push(`${held.length - said.length} more hold it too`);
+  const named = mockNumbers(held);
+  const ends = 'done, parked, stopped or closed';
+  if (task.supertask) return `Supertask: it starts once ${named} ${held.length === 1 ? 'is' : 'are'} ${ends}, then runs alone. ${said.join('; ')}.`;
+  return held.length === 1
+    ? `Queued after supertask ${named}, which runs alone in this project. ${said.join('; ')}. It starts when ${named} is ${ends}.`
+    : `Queued after supertasks ${named}, which run alone in this project, one after the other. ${said.join('; ')}. It starts when they are ${ends}.`;
 }
 
 /** Links `task` to run after `before` (TSK-012); both summaries show the chain. */
@@ -6777,6 +6831,9 @@ class TermSession {
     // ?still=1: the agent prints no more of its script after the first screen, so a test that reads
     // or points at its lines finds them where they were drawn however slowly it runs (SPEC-412).
     this.still = params.get('still') === '1';
+    // ?blank=1: a task that has not started has no session yet, so its screen is blank as on the
+    // server, and the view says over it what the task waits for (SPEC-689 QWT-004).
+    this.blank = params.get('blank') === '1';
     this.script = SCRIPT_CLAUDE;
     this.scriptIndex = 0;
     this.timer = null;
@@ -6877,6 +6934,7 @@ class TermSession {
 
   snapshot() {
     if (this.parkedScreen) return this.parkedScreen.text;
+    if (this.blank && !hasStarted(this.task)) return `${E}2J${E}H`;
     const bottom = this.regionBottom();
     const end = this.lines.length - this.scroll;
     const visible = this.lines.slice(Math.max(0, end - bottom), end).map((line) => this.drawn(line));

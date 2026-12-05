@@ -492,6 +492,9 @@ impl App {
         ))
     }
 
+    /// The project's workers that can take the repair now (SPEC-612 GF-004). Not asked while a
+    /// red gate stops the merge queue: the repair is then the breaker's or a person's
+    /// (`App::route_merge_stop`, SPEC-688 GRR-002).
     async fn available_gate_workers(&self, sandbox: &SandboxRecord) -> AppResult<Vec<TaskId>> {
         let candidates = self.deps.store.gate_workers(&sandbox.id).await?;
         if candidates.is_empty() {
@@ -542,7 +545,26 @@ impl App {
         sandbox: &SandboxRecord,
     ) -> AppResult<Vec<GateNotice>> {
         let failures = self.integration_failures(sandbox).await?;
-        if failures.is_empty() || self.available_gate_workers(sandbox).await?.is_empty() {
+        if failures.is_empty() {
+            return Ok(failures);
+        }
+        // While the queue is stopped its routing says who repairs (SPEC-688 GRR-002): a
+        // failure shows to people until the task it is attributed to was told.
+        if self.merge_stop(sandbox).await.is_some() {
+            let told = self
+                .stop_route(&sandbox.id)
+                .map(|route| route.told)
+                .unwrap_or_default();
+            return Ok(failures
+                .into_iter()
+                .filter(|failure| {
+                    !failure
+                        .merge_task
+                        .is_some_and(|task| told.contains_key(&task))
+                })
+                .collect());
+        }
+        if self.available_gate_workers(sandbox).await?.is_empty() {
             Ok(failures)
         } else {
             Ok(Vec::new())
@@ -571,6 +593,32 @@ impl App {
             })
             .collect::<Vec<_>>()
             .join(", ");
+        // The stop is read now, not as kept for the queue (review round 1 of SPEC-676), and
+        // whatever the attributed failures are: a red verdict whose range is still narrowed
+        // stops the queue with nobody named (SPEC-688 GRR-004). A stop that cannot be read
+        // defers the tick: its routing is neither ended nor replaced by an assignment.
+        crate::race::reached(
+            crate::race::Point::GateFailuresRead,
+            &self.sandbox_repo(&sandbox.id),
+        );
+        let stop = self.try_read_merge_stop(sandbox).await?;
+        // While the red gate stops the merge queue, the repair is the breaker's or a person's
+        // (SPEC-688 GRR-001 to GRR-004): no working task is assigned it, and the routing's one
+        // request replaces the people's notice per failing test.
+        if let Some(stop) = &stop {
+            if let Err(err) = self.sync_gate_notices(sandbox, &[], false).await {
+                tracing::warn!(sandbox = %sandbox.slug, error = %err, "gate notices could not be reconciled");
+            }
+            if let Ok(mut ticks) = self.gate_unavailable_ticks.lock() {
+                ticks.remove(&sandbox.id);
+            }
+            store
+                .reconcile_gate_repair(&sandbox.id, "", &[], &[])
+                .await?;
+            return self.route_merge_stop(sandbox, stop).await;
+        }
+        // No stop is in force: what one was routed to ends by itself (GRR-005).
+        self.end_stop_routing(sandbox).await;
         let available = if failures.is_empty() {
             Vec::new()
         } else {
@@ -627,9 +675,6 @@ impl App {
         if recipients.is_empty() || self.update_holds_starts() {
             return Ok(0);
         }
-        // While the red gate stops the merge queue, every worker hears that merges wait: read
-        // now, not as kept for the queue (review round 1).
-        let stopped = self.read_merge_stop(sandbox).await.is_some();
         let mut told = 0;
         for recipient in recipients {
             let Some(task) = store.task(&recipient.task).await? else {
@@ -638,7 +683,7 @@ impl App {
             let Some(attempt) = store.live_attempt(&recipient.task).await? else {
                 continue;
             };
-            let mut assignment = if recipient.assigned {
+            let assignment = if recipient.assigned {
                 "You own this repair. Repair the integration branch before delivering your remaining work.".to_owned()
             } else {
                 format!(
@@ -646,13 +691,6 @@ impl App {
                     recipient.owner
                 )
             };
-            if stopped {
-                assignment.push_str(if recipient.assigned {
-                    " The merge queue merges only the repair until the gate is green: deliver it with `delivery_merge` and `repairs_gate: true`."
-                } else {
-                    " Your merges wait until the gate is green; an armed one merges by itself then."
-                });
-            }
             let message = self
                 .redact_for_sandbox(
                     &sandbox.id,

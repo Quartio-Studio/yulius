@@ -704,7 +704,16 @@ impl App {
     /// none while an update pauses tasks. One pass runs at a time; a call during a pass makes it
     /// go once more (ADR-0054), so a burst of run ends costs at most two passes.
     pub async fn drain_queue(self: &Arc<Self>) {
-        if self.update_holds_starts() || self.supertask_holds.begin_drain() {
+        if self.update_holds_starts() {
+            return;
+        }
+        // When a start of the running pass has not returned for five minutes, the queued tasks'
+        // pages say so (SPEC-689 QWT-006). On its own task: a caller waits for no publish.
+        if self.queue_starts.untold(self.now().0) {
+            let app = self.clone();
+            tokio::spawn(async move { app.tell_slow_starts().await });
+        }
+        if self.supertask_holds.begin_drain() {
             return;
         }
         let app = self.clone();
@@ -741,21 +750,24 @@ impl App {
             .keep(&queued.iter().map(|t| t.id.clone()).collect());
         let mut free = Vec::new();
         // Each project is read once for the pass, not once per queued task (SPEC-483 slice 37).
-        let mut projects: std::collections::HashMap<SandboxId, Vec<TaskRecord>> =
-            std::collections::HashMap::new();
+        // With what the hold rule worked out of it, the same for every task it holds (SPEC-689).
+        let mut projects: std::collections::HashMap<
+            SandboxId,
+            (Vec<TaskRecord>, crate::supertask::HoldMemo),
+        > = std::collections::HashMap::new();
         for task in queued {
-            let project = match projects.entry(task.sandbox_id.clone()) {
+            let (project, memo) = match projects.entry(task.sandbox_id.clone()) {
                 std::collections::hash_map::Entry::Occupied(read) => read.into_mut(),
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     match self.deps.store.tasks(&task.sandbox_id, false).await {
-                        Ok(read) => slot.insert(read),
+                        Ok(read) => slot.insert((read, crate::supertask::HoldMemo::default())),
                         // Unreadable: the task stays queued for this pass, as a failed read did.
                         Err(_) => continue,
                     }
                 }
             };
             if !self
-                .held_by_supertask_among(&task, project)
+                .held_by_supertask_among(&task, project, memo)
                 .await
                 .unwrap_or(true)
             {
@@ -783,9 +795,13 @@ impl App {
             } else {
                 RunStart::Fresh { prompt: None }
             };
+            // Noted while it runs: no queued task starts until it returns, and after five
+            // minutes they say that they wait for it (SPEC-689 QWT-006).
+            self.queue_starts
+                .begin(&task.id, &task.sandbox_id, task.number, self.now().0);
             // Only while it is still queued, checked under the launch lock: a task stopped or
             // started meanwhile is not resumed here.
-            if let Err(err) = self
+            let started = self
                 .start_run_if(
                     &task.id,
                     start,
@@ -794,10 +810,38 @@ impl App {
                     None,
                     None,
                 )
-                .await
-            {
+                .await;
+            // Pages that said that this start had not returned say what is next.
+            self.queue_starts.end(&task.id, self.now().0);
+            self.tell_slow_starts().await;
+            if let Err(err) = started {
                 tracing::warn!(error = %err, task = %task.id, "queued task failed to start");
             }
+        }
+    }
+
+    /// Tells the queued tasks' pages when what they say of the queue's starts changed (SPEC-689
+    /// QWT-006): a start became slow, or none is slow any more. One telling at a time, decided
+    /// when its turn comes, so the pages end with what was decided last.
+    async fn tell_slow_starts(&self) {
+        let _telling = self.queue_starts.telling().await;
+        if self.queue_starts.tell(self.now().0) {
+            self.publish_queued().await;
+        }
+    }
+
+    /// Publishes every queued task: what they wait for changed for all of them at once.
+    pub(crate) async fn publish_queued(&self) {
+        let Ok(queued) = self
+            .deps
+            .store
+            .tasks_with_status(&[TaskStatus::Queued])
+            .await
+        else {
+            return;
+        };
+        for task in queued {
+            self.publish_task(&task.id).await;
         }
     }
 

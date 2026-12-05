@@ -72,7 +72,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 - **Intake** (Jev, with the optional instance key) splits mixed requests, holds scope changes and
   chains dependent tasks; broad work started another way is stopped and offered as a supertask.
   Agents claim the paths they work on (`scope_claim`), and an overlap names the holding task.
-- **Waiting and parking.** A queued task says what it waits for ("8 of 8 in use"). A message sent
+- **Waiting and parking.** A queued task says what it waits for, on its page and in `tasks_list`
+  and `task_get`: a free session ("8 of 8 in use"), an update, or the supertask it is queued
+  after, with what that task is doing and what clears the wait; when nothing holds it and the
+  queue itself stands at a start that does not return, it says which. A message sent
   to a task that has not started is added to its request. A task whose turn ended and that waits
   for a person is **parked** after 30 idle minutes: its process ends and frees the session slot,
   and it keeps its place, last screen, question and pull request. Writing to it or Resume continues
@@ -138,13 +141,17 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   green again. Armed merges wait in their places, and only the repair merges: one marked with
   `repairs_gate`, or one from the task whose merge broke the gate. A quarantined flaky test stops
   nothing, and `[merge_queue] stop_on_red_gate = false` turns the stop off (SPEC-676). The CI tab
-  shows the stop: which failures hold it, which merges wait, and the run to read or rerun.
+  shows the stop: which failures hold it, which merges wait, and the run to read or rerun. A task
+  whose merge waits so shows "Waiting for the gate repair by #N", naming the task the failure is
+  attributed to; its agent is told once to keep its hands off, and nobody is asked to do anything
+  about it (SPEC-688).
   [Delivery and the merge queue](architecture.md#delivery-and-the-merge-queue)
 - **Pull request notices.** Yulius types what happens to a task's open pull request into its
   session with the next step: a red run (failing jobs and tests), a conflict, a dropped or refused
   merge, the merge, why a green head is not merging. A quiet session gets a check-in, and a stalled
-  pull request is shown as stalled. Agents wait with `yulius wait` and read `ci_status` and
-  `delivery_status`; merging by hand is refused with the reason.
+  pull request is shown as stalled; an armed, green pull request that nothing merges asks its
+  person after 20 minutes, except while the red gate holds it. Agents wait with `yulius wait` and
+  read `ci_status` and `delivery_status`; merging by hand is refused with the reason.
 - **After the merge**, a task's delivery links the CI verdicts and deployments of its landed commit,
   and a machine-verification step can close by citing them.
 - **Changes log.** Each task notes a user-visible change in the project's changes log, or in a new
@@ -163,7 +170,9 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   that entry's command, as a placeholder through the egress proxy.
 - A test that fails in the same job on two pull requests within 48 hours is quarantined with a
   flaky-test issue. A red integration branch gets one repair owner, and CI and Status name the
-  failing test and the merge that introduced it.
+  failing test and the merge that introduced it. Where a red gate stops the merge queue, that
+  owner is the task whose merge brought the failure in: it is told at once, also when its work
+  is finished, and its person is asked once when it cannot act.
 - A run has its own page with its stages and jobs; the CI/CD page's Now summary lists what runs.
 - **Vidoc security scan** (optional instance key): agents and the built-in `security` job run
   `yulius security-scan`, which reviews the branch's changes. Open critical or high findings fail
@@ -254,7 +263,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 - It does not answer a permission menu in a task's terminal (it tells its person) and never sees a
   secret's value. A missing ability it reports with `ability_report`, which opens a ready issue.
 - A standing job ("check the disk every hour") is a scheduled check Yulius holds and types into the
-  Superagent when due, starting it if needed; a check a script can decide is a script watch.
+  Superagent when due, starting it if needed; a check a script can decide is a script watch. A
+  check waits only for an open turn or its person's text in the prompt box, says what it waits
+  for and how many runs it missed, and tells its person once when it is overdue by more than
+  its interval.
 - **Global Superagent** (the panel's All sandboxes tab, or `/superagent`): one per person across
   every sandbox they can see, turning "tell every running task to merge dev" into tasks, pull
   requests and messages in each, as the person. It works only through Yulius's tools; deploying,
