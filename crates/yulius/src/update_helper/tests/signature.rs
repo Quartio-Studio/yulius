@@ -455,3 +455,58 @@ fn the_switch_is_off_unless_the_unit_turns_it_on() {
             .all(|a| a.get_id() != "trusted_keys")
     );
 }
+
+/// Continuity (SPEC-700 AC-1): the server and helper of the release before talk to this helper
+/// through `request.json` and `status.json`, which the check left as they were. The request as
+/// that server writes it still parses, and the status carries no new key (the release before
+/// reads it into the same struct); the verdict travels only in files of its own.
+#[test]
+fn the_release_before_reads_the_same_request_and_status() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.c, &key)?;
+    env.health(None)?;
+    let request = format!(
+        r#"{{"version":1,"id":"sig-0009-build","action":"build","commit":"{}","token":null,"requested_at":1}}"#,
+        env.c
+    );
+    let parsed: HelperRequest = serde_json::from_str(&request)?;
+    assert_eq!(parsed.commit, env.c);
+    let keys = |path: &Path| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let mut keys: Vec<String> = value
+            .as_object()
+            .ok_or("not an object")?
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        Ok(keys)
+    };
+    let before = [
+        "action",
+        "commit",
+        "error",
+        "host_check",
+        "id",
+        "log_tail",
+        "previous",
+        "progress",
+        "state",
+        "step",
+        "updated_at",
+        "version",
+    ];
+    assert_eq!(
+        env.build("sig-0009-build", &env.c)?.state,
+        HelperState::Done
+    );
+    assert_eq!(keys(&env.args.state_dir.join("status.json"))?, before);
+    assert_eq!(
+        env.install("sig-0009-install", &env.c)?.state,
+        HelperState::Done
+    );
+    assert_eq!(keys(&env.args.state_dir.join("status.json"))?, before);
+    Ok(())
+}
