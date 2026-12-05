@@ -1,17 +1,17 @@
-// Built-in code editor (SPEC-001 EDT-001..004): a small VS Code-styled editor for quick changes
+// Built-in code editor: a small VS Code-styled editor for quick changes
 // and reviews — explorer, tabs and Monaco (VS Code's editor component) with syntax colors and
 // suggestions (language services for JavaScript/TypeScript, JSON, CSS and HTML; keywords and
 // words of the open files for other popular languages). Each user's view (the open files, the
 // folder, the tab order, the cursor) lives in this browser tab; the text of an open file is shared
-// live with everyone who has it open (SPEC-411, livedoc.js: teammates see each other's keystrokes
+// live with everyone who has it open (livedoc.js: teammates see each other's keystrokes
 // before anything is saved) and saves itself about a second after typing stops and whenever the
 // person leaves it. The file in front follows the disk: looked at every 2 s while shown, a newer
-// version replaces saved text for everyone (SPEC-181); under unsaved text it is never overwritten
-// silently: every Editor offers Keep mine or Take disk version. Word wrap (EDT-005) is one switch
+// version replaces saved text for everyone; under unsaved text it is never overwritten
+// silently: every Editor offers Keep mine or Take disk version. Word wrap is one switch
 // for every open file — the toolbar button or ⌥Z / Alt+Z as in VS Code — off by default and kept
 // per user in this browser.
 //
-// Like the notepads (SPEC-127): the selection is drawn rounded and gliding (editorlayer.js), the
+// Like the notepads: the selection is drawn rounded and gliding (editorlayer.js), the
 // people who have the same file open see each other's caret, name and selection in their colour
 // (presence.js, relayed to the sandbox's writers and stored nowhere), and the tabs go in any order
 // (drag, Alt+←/→, the tab's menu).
@@ -36,10 +36,10 @@ const MONACO_BASE = '/assets/vendor/monaco/vs';
 const LANGUAGE_SERVICES = new Set(['javascript', 'typescript', 'json', 'css', 'scss', 'less', 'html']);
 /** Word wrap preference per user in this browser: `true` wraps long lines (default off). */
 const WRAP_KEY = 'yulius.editorWordWrap';
-/** The explorer's narrowest width, and the room it always leaves the open file (UI-044). */
+/** The explorer's narrowest width, and the room it always leaves the open file. */
 const EXPLORER_MIN = 140;
 const EDITOR_MIN = 240;
-/** How often the file in front is looked at on disk while the Editor is shown (SPEC-181 EDT-015). */
+/** How often the file in front is looked at on disk while the Editor is shown. */
 export const LOOK_MS = 2000;
 
 /** ⌥Z / Alt+Z, the VS Code word-wrap toggle (`code` for macOS, where ⌥Z types "Ω"). */
@@ -76,7 +76,7 @@ let monacoPromise = null;
 /**
  * Loads Monaco once (AMD build; workers come from the same origin), resolving when all of
  * `editor.main` has run. `window.monaco` is no sign of that: Monaco's main chunk sets it before the
- * chunk that registers five of its services has run, and an editor made then lacks them (#394).
+ * chunk that registers five of its services has run, and an editor made then lacks them.
  */
 function loadMonaco() {
   if (monacoPromise) return monacoPromise;
@@ -100,7 +100,7 @@ function loadMonaco() {
 /**
  * Monaco ends a worker it no longer needs (its editor worker once the last file is closed), also
  * while the worker still loads its script: the cut load throws in the worker, and an `error` event
- * nobody cancels is reported on the page as uncaught (#509). Each worker of `editor.main`'s
+ * nobody cancels is reported on the page as uncaught. Each worker of `editor.main`'s
  * `getWorker` cancels its errors once it is ended; a worker still in use reports them as before.
  */
 function quietEndedWorkers(environment) {
@@ -223,18 +223,18 @@ export function createEditorView(ctx, sandbox, getTask) {
   let root = 'sandbox';
   let monaco = null;
   let editor = null;
-  let layer = null; // the drawn selections (SPEC-127 EDT-007)
+  let layer = null; // the drawn selections
   let started = false;
   // {path, root, model, sha, saved, dirty, viewState, presence}; text instead of model while suspended
   const tabs = [];
   let active = null;
-  let suspended = false; // another sandbox is in front: no Monaco models (SPEC-113)
+  let suspended = false; // another sandbox is in front: no Monaco models
   let shown = false; // the Editor is the tool in front
   const expanded = new Map(); // dir path → entries | null (loading)
-  let dropTarget = null; // the folder a file drag is over (EDT-006): its row is marked, also when drawn again
+  let dropTarget = null; // the folder a file drag is over: its row is marked, also when drawn again
 
   const folder = h('select', { class: 'select select-sm', 'aria-label': 'Folder' });
-  // The folders the server lists (SPEC-340 EWT-001): the sandbox and every task worktree on disk,
+  // The folders the server lists: the sandbox and every task worktree on disk,
   // each with its branch and whether this person may change it; null until read.
   let roots = null;
   let rootsReading = null;
@@ -349,7 +349,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   const edRoot = h('div', { class: 'ed-root' }, side, h('div', { class: 'ed-main' }, tabbar, h('div', { class: 'ed-stage' }, host, empty), status));
   setChildren(el, edRoot);
 
-  // The explorer's width (UI-044): dragged on its right edge and kept per user; the stylesheet keeps
+  // The explorer's width: dragged on its right edge and kept per user; the stylesheet keeps
   // it within the panel when the panel narrows (and ignores it on phones).
   const prefs = layoutPrefs(ctx);
   const explorerRange = () => ({ min: EXPLORER_MIN, max: Math.max(EXPLORER_MIN, edRoot.getBoundingClientRect().width - EDITOR_MIN) });
@@ -373,11 +373,11 @@ export function createEditorView(ctx, sandbox, getTask) {
   if (sizeWatch) sizeWatch.observe(edRoot);
 
   const query = (path) => `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`;
-  // Files dropped on the explorer or the editor, or picked with its upload button (EDT-006).
+  // Files dropped on the explorer or the editor, or picked with its upload button.
   const drop = attachEditorDrop({ ctx, sandboxId: sandbox.id, tree, host, head: treeHead, getRoot: () => root, canWrite: writable, markTarget: markDropTarget, activePath: () => (active ? active.path : null), reveal: (dir) => loadDir(dir), refresh: () => refreshTree(), open: (path) => openFile(path) });
 
   /**
-   * A folder this person may not change (another person's task worktree, SPEC-340 EWT-003): Monaco
+   * A folder this person may not change (another person's task worktree): Monaco
    * is read-only and the explorer offers nothing that writes.
    */
   function applyAccess() {
@@ -419,7 +419,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     renderTree();
   }
 
-  /** Marks the folder `path` a file drag is over (null: none); `renderTree` keeps the mark (SPEC-414). */
+  /** Marks the folder `path` a file drag is over (null: none); `renderTree` keeps the mark. */
   function markDropTarget(path) {
     dropTarget = path;
     for (const row of tree.querySelectorAll('.ed-row')) row.classList.toggle('ed-drop-target', path !== null && row.dataset.path === path);
@@ -471,7 +471,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     };
     walk('', 0);
     setChildren(tree, rows.length ? rows : h('div', { class: 'ed-row muted' }, 'Empty folder'));
-    // A folder still listed shows a shimmering row; the tree says it is busy until it is read (SPEC-092).
+    // A folder still listed shows a shimmering row; the tree says it is busy until it is read.
     tree.setAttribute('aria-busy', String(busy));
   }
 
@@ -517,10 +517,10 @@ export function createEditorView(ctx, sandbox, getTask) {
     loadDir(parent);
   }
 
-  // ---------------------------------------------------------------- presence (SPEC-127 EDT-010)
+  // ---------------------------------------------------------------- presence
   // Each open file has its presence; only the one in front is shown, while the Editor is shown,
   // its sandbox is in front and the page is visible. Offsets travel in the shared text at a
-  // revision of its live document (SPEC-411 EDT-021): this tab speaks once its own typing is
+  // revision of its live document: this tab speaks once its own typing is
   // confirmed (its text is then the server's at that revision), and places the others through the
   // steps since and its unconfirmed typing; someone at a revision not reached yet is hidden.
   const myId = me.id || null;
@@ -639,7 +639,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   // ---------------------------------------------------------------- files and tabs
   let editorReady = null;
   /**
-   * The one editor of this view: files opened while Monaco loads wait for the same one (#394). A
+   * The one editor of this view: files opened while Monaco loads wait for the same one. A
    * creation that failed (Monaco not loaded, or the editor threw) is tried again by the next file.
    */
   function ensureEditor() {
@@ -662,7 +662,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     defineEditorTheme(monaco); // the host is in place now: take its theme
     editor = monaco.editor.create(host, {
       // No model until a file's is set: Monaco's own empty one took typing that the file's then
-      // replaced, and its inline suggestions threw on the one it had disposed (#1087).
+      // replaced, and its inline suggestions threw on the one it had disposed.
       model: null,
       theme: 'yulius',
       automaticLayout: true,
@@ -685,7 +685,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { if (active) save(active); });
       editor.onDidChangeCursorPosition(() => renderStatus());
       editor.onDidChangeCursorSelection(() => { if (active && active.presence) active.presence.soon(); });
-      // Leaving the text saves it (EDT-019).
+      // Leaving the text saves it.
       editor.onDidBlurEditorText(() => { if (active && active.live) active.live.flush(); });
     } catch (error) {
       // Half set up: gone, so the next file's try makes the one editor of this host again.
@@ -699,7 +699,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   // Files being opened, by folder and path: a second open of one (a double-click on its row) waits
-  // for the first, so a file never gets two tabs (#534). A failed open is gone from here, so the next
+  // for the first, so a file never gets two tabs. A failed open is gone from here, so the next
   // one tries again.
   const opening = new Map();
   function openFile(path) {
@@ -716,7 +716,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   /** Saved, or its typing not confirmed or written yet, or a conflict waiting for a choice. */
   const dirtyOf = (tab) => !tab.live.saved || tab.live.state.diskSha != null;
 
-  /** `tab`'s shared text (SPEC-411): steps of teammates and of the disk come in, typing goes out. */
+  /** `tab`'s shared text: steps of teammates and of the disk come in, typing goes out. */
   function withLive(tab) {
     tab.live = createLiveDoc({
       api,
@@ -803,7 +803,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     const expected = model.getValueLength() + targetLength(op) - baseLength(op);
     tab.ignoreChange = true;
     try {
-      // Its own undo step, as a reload from disk is (SPEC-181).
+      // Its own undo step, as a reload from disk is.
       model.pushStackElement();
       model.pushEditOperations(null, edits, () => null);
       model.pushStackElement();
@@ -816,8 +816,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   /**
-   * Opens `path` of folder `root` with the cursor at `line`/`col` (a terminal's file link, UI-018,
-   * F 2026-10-10). Another folder is opened first; a conflict waiting for a choice is asked about,
+   * Opens `path` of folder `root` with the cursor at `line`/`col` (a terminal's file link). Another folder is opened first; a conflict waiting for a choice is asked about,
    * as when the folder is switched by hand.
    */
   async function openAt({ root: wanted = 'sandbox', path, line = null, col = null }) {
@@ -841,7 +840,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     editor.focus();
   }
 
-  /** `focus: false` keeps keyboard focus where it is (closing a tab from the strip, #80). */
+  /** `focus: false` keeps keyboard focus where it is (closing a tab from the strip). */
   function activate(tab, { focus = true } = {}) {
     // Suspended: it shows when the sandbox is back (resume), with the cursor it had.
     if (suspended) { active = tab; renderTabs(); return; }
@@ -861,8 +860,8 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   /**
-   * Looks at `tab`'s file on disk (SPEC-181 EDT-015) and has the server take a newer version
-   * (SPEC-411 EDT-020): saved text becomes the disk's for everyone, unsaved text is kept as a
+   * Looks at `tab`'s file on disk and has the server take a newer version:
+   * saved text becomes the disk's for everyone, unsaved text is kept as a
    * conflict. The newest look wins.
    */
   async function refreshFromDisk(tab) {
@@ -935,7 +934,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     if (active && active.model && !active.looking) refreshFromDisk(active);
   }, LOOK_MS);
 
-  /** Saves every open file now (EDT-019); `keepalive` as the page goes, closed ones still saving too. */
+  /** Saves every open file now; `keepalive` as the page goes, closed ones still saving too. */
   function flushAll({ keepalive = false } = {}) {
     for (const tab of keepalive ? [...tabs, ...closing] : tabs) tab.live.flush({ keepalive });
   }
@@ -952,7 +951,7 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   /**
    * `fromKeyboard`: closed with Delete/Backspace on the strip — focus stays on the tabs instead
-   * of moving into the next file, where the next press would delete text (#80).
+   * of moving into the next file, where the next press would delete text.
    */
   async function closeTab(tab, force = false, { fromKeyboard = false } = {}) {
     if (!force) tab.live.flush();
@@ -988,7 +987,7 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   /** Ctrl+S / ⌘S: saves now; a file that changed on disk asks which version stays. */
   async function save(tab) {
-    // Another person's worktree (SPEC-340 EWT-003): nothing is sent for the server to refuse.
+    // Another person's worktree: nothing is sent for the server to refuse.
     if (!writable()) {
       if (dirtyOf(tab)) toast(`${readOnlyText()}: the text of ${tab.path} is not saved here.`, { kind: 'info' });
       return;
@@ -997,7 +996,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     await act(null, () => tab.live.flush(), { ok: () => tab.live.saved && `Saved ${tab.path}`, fail: `Couldn’t save ${tab.path}` });
   }
 
-  /** The choice for a file that changed on disk under unsaved text (EDT-020). */
+  /** The choice for a file that changed on disk under unsaved text. */
   async function resolveConflict(tab) {
     const deleted = tab.live.state.diskSha === '';
     const choice = await openModal({
@@ -1030,7 +1029,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     return [...tabbar.querySelectorAll('[role="tab"]')];
   }
 
-  /** Moves `tab` one place left (-1) or right (1) (EDT-011); the keyboard goes with it. */
+  /** Moves `tab` one place left (-1) or right (1); the keyboard goes with it. */
   function moveTab(tab, step) {
     const order = movedBy(tabs.map((t) => t.path), tab.path, step);
     if (order) reorderTabs(order);
@@ -1048,7 +1047,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     const items = tabs.map((tab, index) => {
       const name = tab.path.split('/').pop();
       const button = h('div', { class: ['ed-tab', tab === active && 'active'], role: 'tab', tabindex: tab === active ? '0' : '-1', dataset: { path: tab.path }, title: `${tab.path}\n${DRAG_TAB_HINT}`, 'aria-selected': String(tab === active), 'aria-keyshortcuts': 'Delete Backspace Alt+ArrowLeft Alt+ArrowRight' },
-        // The grip says the tab drags, as on every strip that does (SPEC-434 MTB-004).
+        // The grip says the tab drags, as on every strip that does.
         h('span', { class: 'tab-grip', 'aria-hidden': 'true' }, icon('grip', { size: 12 })),
         h('span', { class: 'ed-tab-name' }, name),
         dirtyOf(tab) ? h('span', { class: 'sr-only' }, ', modified') : null,
@@ -1080,16 +1079,16 @@ export function createEditorView(ctx, sandbox, getTask) {
     });
     if (items.length && !tabs.includes(active)) items[0].tabIndex = 0;
     setChildren(tabbar, items);
-    // Focus stays on the strip across re-renders; after a close it moves to the selected tab (#80).
+    // Focus stays on the strip across re-renders; after a close it moves to the selected tab.
     if (focused) (items.find((item) => item.dataset.path === focused) || items.find((item) => item.tabIndex === 0))?.focus();
   }
 
-  /** Why the folder is read-only, or null (SPEC-340 EWT-003). */
+  /** Why the folder is read-only, or null. */
   function readOnlyText() {
     const entry = rootEntry();
     return entry && !entry.writable ? `Read-only: Task #${entry.task_number} is another person’s` : null;
   }
-  /** The folder open now with its branch (SPEC-340 EWT-004). */
+  /** The folder open now with its branch. */
   function folderText() {
     const entry = rootEntry();
     const name = readOnlyText() || (root === 'sandbox' ? 'Sandbox repository' : entry ? `Task #${entry.task_number} worktree` : 'Task worktree');
@@ -1100,7 +1099,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     if (!active || !editor || !active.model) { setChildren(status, h('span', { class: 'muted' }, folderText())); return; }
     const position = editor.getPosition();
     const live = active.live;
-    // The server refused this person's edit of the file (SPEC-483 LVE-001): read-only until it
+    // The server refused this person's edit of the file: read-only until it
     // is opened again.
     const refused = live.readOnly ? 'Read-only: you can no longer change this folder' : null;
     const readOnly = readOnlyText() || refused;
@@ -1144,7 +1143,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     taskChanged() { folderOptions(); loadRoots(); },
     /** Open files with unsaved changes: the panel host never drops this view for its bound. */
     get unsaved() { return tabs.some(dirtyOf); },
-    // Another sandbox in front (SPEC-113 KST-006): the Monaco models go, so this sandbox's files feed
+    // Another sandbox in front: the Monaco models go, so this sandbox's files feed
     // no suggestions there; each open file keeps its text, unsaved mark and cursor for resume().
     suspend() {
       if (suspended) return;

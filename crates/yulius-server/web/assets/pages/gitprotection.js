@@ -1,5 +1,5 @@
-// The Git page's Production protection card (SPEC-423 PPR-005, ADR-0267): whether the production
-// branch must be protected from agents with a GitHub ruleset (ADR-0114). A sandbox admin switches
+// The Git page's Production protection card: whether the production
+// branch must be protected from agents with a GitHub ruleset. A sandbox admin switches
 // the requirement off when the GitHub plan has no rulesets (a private repository without GitHub
 // Pro, Team or Enterprise), accepting that agents could write the branch; onboarding then stops
 // asking for the ruleset. The switch is `profile.protect_production`, changed with the sandbox

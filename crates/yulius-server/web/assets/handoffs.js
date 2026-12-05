@@ -1,4 +1,4 @@
-// Tasks hand work to another sandbox (SPEC-512 part 5, #1106): on a task's page, where it was
+// Tasks hand work to another sandbox: on a task's page, where it was
 // handed off from and its own handoffs, the owner answering a stored request (ask mode) with
 // Approve or Decline; in Settings, the instance's switch (instance administrators).
 
@@ -106,7 +106,7 @@ export function handoffSettingCard(ctx) {
   return card;
 }
 
-/** A sandbox's opt-out (HOF-002): its writers accept or refuse other sandboxes' handoffs. */
+/** A sandbox's opt-out: its writers accept or refuse other sandboxes' handoffs. */
 export function sandboxHandoffsCard(ctx, sandbox, canWrite) {
   const card = h('section', { class: 'settings-section', 'aria-labelledby': 'sandbox-handoffs-title' });
   const box = h('input', { type: 'checkbox', id: 'sandbox-handoffs', disabled: true });

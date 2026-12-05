@@ -1,7 +1,7 @@
-// Task actions (UI-013, §6.3) and shared dialogs: feedback, delivery status, deploy output,
-// sandbox create/import and removal. Delivery is shown, not driven: agents merge (GIT-002) and a
-// person releases on the CD page (ADR-0110), so no dialog here merges or releases. Tasks are
-// subscription-agnostic (F 2026-10-10): the pool picks and changes a task's Claude subscription by
+// Task actions and shared dialogs: feedback, delivery status, deploy output,
+// sandbox create/import and removal. Delivery is shown, not driven: agents merge and a
+// person releases on the CD page, so no dialog here merges or releases. Tasks are
+// subscription-agnostic: the pool picks and changes a task's Claude subscription by
 // itself, so no action chooses one.
 
 import { enc } from './api.js';
@@ -30,10 +30,10 @@ export function openTaskMenu(ctx, anchor, task) {
   const can = taskActions(task, access, pr, me, guest);
   const owner = otherOwner(task, me);
   const write = allows(access, 'write');
-  // Steering is the owner's (SPEC-490): the reason says how to get it. Stop, archive and delete
+  // Steering is the owner's: the reason says how to get it. Stop, archive and delete
   // are open to whoever may work here, so theirs is the task's state.
   // Control is taken, unless its owner chose to be asked first or the viewer is a playground's
-  // guest, who takes no one's task (SPEC-510 TKC-005, TKC-007).
+  // guest, who takes no one's task.
   const asksFirst = Boolean(task.owner_asks_first) || guest;
   const why = !write ? 'Requires write access' : owner ? `@${owner} owns this task: ${asksFirst ? 'request' : 'take'} control to do this` : 'Not available in this state';
   const whyTidy = !write ? 'Requires write access' : guest && owner ? `@${owner}'s task: a guest puts away only their own tasks` : 'Not available in this state';
@@ -53,8 +53,7 @@ export function openTaskMenu(ctx, anchor, task) {
     { label: 'See the original prompt', onSelect: () => openPromptDialog(ctx, task) },
     { label: 'Delivery…', onSelect: () => openDeliveryDialog(ctx, task) },
     { label: 'Feedback…', disabled: !can.feedback, onSelect: () => openFeedbackDialog(ctx, task) },
-    // Someone else's task: take control, or ask an owner who wants to be asked, from here too
-    // (SPEC-490 OWN-007, SPEC-510 TKC-005).
+    // Someone else's task: take control, or ask an owner who wants to be asked, from here too.
     !can.askControl ? null
       : task.control_from && task.control_from.login === me ? { label: 'Take back', title: 'It acts on GitHub as you again', onSelect: () => takeBackTask(ctx, task) }
       : !asksFirst ? { label: 'Take control', title: `It would act on GitHub as you; @${owner} is told and can take it back`, onSelect: () => takeControl(ctx, task) }
@@ -68,10 +67,10 @@ export function openTaskMenu(ctx, anchor, task) {
   ], { align: anchor instanceof Element ? 'end' : 'start' });
 }
 
-// ---------------------------------------------------------------- fork (SPEC-628)
+// ---------------------------------------------------------------- fork
 
 /**
- * Why a task cannot be forked from here, or null (FRK-009): forking needs work access to the
+ * Why a task cannot be forked from here, or null: forking needs work access to the
  * project, a task whose agent's CLI forks at launch and a conversation to continue. The server
  * checks the same and says so.
  */
@@ -83,7 +82,7 @@ export function forkWhy(task, write) {
 }
 
 /**
- * Fork… (SPEC-628 FRK-009): what the new task should do differently, and optionally its model and
+ * Fork…: what the new task should do differently, and optionally its model and
  * subscription (the defaults otherwise, as for a new task). It opens the new task.
  */
 export async function openForkDialog(ctx, task) {
@@ -147,7 +146,7 @@ async function taskPost(ctx, task, verb, request, okMessage) {
 }
 
 /**
- * When a task starts (SPEC-105): a date and time in the person's time zone, at most 366 days
+ * When a task starts: a date and time in the person's time zone, at most 366 days
  * ahead. `value` is the time picked before (ISO) or null; `onUse(iso)` gets the new time and may
  * throw to keep the dialog open with the reason. With `onClear`, a "When I decide" button clears
  * the time instead.
@@ -181,7 +180,7 @@ export function openScheduleDialog({ value, onUse, onClear }) {
   });
 }
 
-/** Sets or clears when a prepared task starts by itself (SPEC-105); null: when I decide. */
+/** Sets or clears when a prepared task starts by itself; null: when I decide. */
 export function scheduleTask(ctx, task, at) {
   return ctx.api.put(`/api/tasks/${enc(task.id)}/schedule`, { start_at: at }).then((updated) => {
     if (updated && updated.id) ctx.store.upsertTask(updated);
@@ -199,23 +198,23 @@ export function rescheduleTask(ctx, task) {
   });
 }
 
-/** A task waiting in a chain starts now, whatever its predecessor does (TSK-012). */
+/** A task waiting in a chain starts now, whatever its predecessor does. */
 export function startNow(ctx, task) {
   return taskPost(ctx, task, 'start', () => ctx.api.post(`/api/tasks/${enc(task.id)}/start-now`), `Starting #${task.number}…`);
 }
 
-/** Pause a running task where it is, until a person resumes it (SPEC-191 PER-001). */
+/** Pause a running task where it is, until a person resumes it. */
 export function pauseTask(ctx, task) {
   return taskPost(ctx, task, 'pause', () => ctx.api.post(`/api/tasks/${enc(task.id)}/pause`), `Paused #${task.number}`);
 }
 
-/** Resume a task a person paused (SPEC-191 PER-002). */
+/** Resume a task a person paused. */
 export function resumeTask(ctx, task) {
   return taskPost(ctx, task, 'resume', () => ctx.api.post(`/api/tasks/${enc(task.id)}/resume`), `Resumed #${task.number}`);
 }
 
 /**
- * Whose task a confirmation is about (SPEC-490 OWN-006): "task #3" for one's own, "@anna-q's task
+ * Whose task a confirmation is about: "task #3" for one's own, "@anna-q's task
  * #3" for someone else's, and who can continue it afterwards.
  */
 function whose(ctx, task) {
@@ -255,7 +254,7 @@ export async function stopTask(ctx, task) {
   if (ok) await taskPost(ctx, task, 'stop', () => ctx.api.post(`/api/tasks/${enc(task.id)}/stop`), `Stopping #${task.number}…`);
 }
 
-/** Resume a closed/stopped task on the same session lineage (TSK-007). */
+/** Resume a closed/stopped task on the same session lineage. */
 export function continueTask(ctx, task, prompt = null) {
   const payload = prompt ? { prompt } : {};
   const label = task.status === 'parked' ? `Resuming #${task.number}…` : `Continuing #${task.number}…`;
@@ -263,12 +262,12 @@ export function continueTask(ctx, task, prompt = null) {
 }
 
 /**
- * Why a subscription cannot take a task a person moves (SPEC-447 MOV-002), or null. What binds
+ * Why a subscription cannot take a task a person moves, or null. What binds
  * the model the task would run decides, as on the server: a limit Claude reported for the whole
  * subscription (`usage.limit_reached`) and the 5-hour, weekly and the model's own window. That
  * model is the task's own, or with `accounts` (the pool) its fallback while none of them can run
- * its own (SPEC-482). A subscription also reads "limited" while only the default model's own
- * window is used up, and a task of another model still runs on it (SPEC-464). A task whose model
+ * its own. A subscription also reads "limited" while only the default model's own
+ * window is used up, and a task of another model still runs on it. A task whose model
  * is not known is not let through on that.
  */
 export function cannotTake(account, task, accounts = null) {
@@ -279,7 +278,7 @@ export function cannotTake(account, task, accounts = null) {
   const own = known ? modelWindow(usage, model) : null;
   if (limitInEffect(usage) || [usage.primary, usage.secondary, own].some((w) => usedUp(w))) return 'At its usage limit';
   // Limited now with nothing that binds this task: the default model's own window is the one
-  // used up. What the windows say now decides, not the status stored at the last reading (SPEC-473).
+  // used up. What the windows say now decides, not the status stored at the last reading.
   return limitsNow(account).limited && !known ? 'At its usage limit' : null;
 }
 
@@ -293,8 +292,8 @@ function useLine(account) {
 }
 
 /**
- * "Run on…" (SPEC-447 MOV-001): every subscription of the task's provider (Claude, Codex or
- * Antigravity: a task never changes harness, SPEC-503 CDX-013, SPEC-505) with its use, the task's own marked
+ * "Run on…": every subscription of the task's provider (Claude, Codex or
+ * Antigravity: a task never changes harness) with its use, the task's own marked
  * and one that cannot take it disabled with why. A running or waiting task moves to the choice in
  * its session; an ended one continues there.
  */
@@ -306,7 +305,7 @@ export async function openSubscriptionMenu(ctx, anchor, task) {
   try {
     // Which subscriptions can take the task depends on its model, which only its details carry.
     // A caller that does not have them yet (the task view draws the chip before it read them) is
-    // not judged as a task of no known model: the menu reads the model itself (SPEC-464). When
+    // not judged as a task of no known model: the menu reads the model itself. When
     // that read fails the menu still opens, with the model not known.
     const [status, detail] = await Promise.all([
       ctx.api.get('/api/status'),
@@ -325,7 +324,7 @@ export async function openSubscriptionMenu(ctx, anchor, task) {
     ...accounts.map((account) => {
       const current = task.account_id ? account.id === task.account_id : account.label === task.account_label;
       const why = cannotTake(account, judged, accounts);
-      // A running task is on it already; a waiting one may start on it all the same (MOV-002).
+      // A running task is on it already; a waiting one may start on it all the same.
       const here = current && task.status === 'running';
       return {
         label: account.label,
@@ -340,8 +339,8 @@ export async function openSubscriptionMenu(ctx, anchor, task) {
   ]);
 }
 
-/** Take control of someone else's task without asking, after a confirmation naming its owner
- * (SPEC-510 TKC-001): it acts on GitHub as you from then on; its owner is told and can take it back. */
+/** Take control of someone else's task without asking, after a confirmation naming its owner:
+ * it acts on GitHub as you from then on; its owner is told and can take it back. */
 export async function takeControl(ctx, task) {
   const owner = otherOwner(task, ctx.store.state.me?.user?.login);
   const ok = await confirmDialog({
@@ -360,22 +359,22 @@ export async function takeControl(ctx, task) {
 }
 
 /**
- * Answer what someone else's task's agent asked a person (`needs_you`, SPEC-516): one labelled
+ * Answer what someone else's task's agent asked a person (`needs_you`): one labelled
  * answer typed into its session; the task stays its owner's. The updated task, or null when refused
  * (the reason is shown).
  */
 export function answerNeedsYou(ctx, task, text, askedAtMs = null) {
-  // Which request it answers (SPEC-512 ANS-004): the one its person opened Reply on; one
+  // Which request it answers: the one its person opened Reply on; one
   // replaced meanwhile is not answered by it.
   return taskPost(ctx, task, 'answer', () => ctx.api.post(`/api/tasks/${enc(task.id)}/needs-you/answer`, { text, asked_at_ms: Number.isFinite(askedAtMs) ? askedAtMs : null }), `Answered #${task.number}`);
 }
 
-/** The owner withdraws `login` from the people the task's request names (SPEC-512 ANS-005). */
+/** The owner withdraws `login` from the people the task's request names. */
 export function withdrawNeedsYou(ctx, task, login) {
   return taskPost(ctx, task, 'withdraw', () => ctx.api.post(`/api/tasks/${enc(task.id)}/needs-you/withdraw`, { login }), `@${login} no longer answers #${task.number}`);
 }
 
-/** Ask the task's owner for control: the task would act on GitHub as you (SPEC-070). */
+/** Ask the task's owner for control: the task would act on GitHub as you. */
 export function requestControl(ctx, task) {
   return taskPost(ctx, task, 'ask for control of', () => ctx.api.post(`/api/tasks/${enc(task.id)}/control-request`), `Asked for control of #${task.number}`);
 }
@@ -387,7 +386,7 @@ export function dropControlRequest(ctx, task) {
     mine ? `Withdrew your request for control of #${task.number}` : `Declined the request for control of #${task.number}`);
 }
 
-/** Take back a task you handed over on request (SPEC-490 OWN-009): it acts on GitHub as you again. */
+/** Take back a task you handed over on request: it acts on GitHub as you again. */
 export function takeBackTask(ctx, task) {
   return taskPost(ctx, task, 'take back', () => ctx.api.post(`/api/tasks/${enc(task.id)}/control/take-back`), `#${task.number} is yours again`);
 }
@@ -399,12 +398,12 @@ export function handOverTask(ctx, task) {
 }
 
 // The server closes a finished task's session before deleting it and may wait for the close's
-// escalation (25 s at most, SPEC-039): the request outlasts it.
+// escalation (25 s at most): the request outlasts it.
 const DELETE_TIMEOUT_MS = 40000;
 
 /**
- * Permanent deletion (TSK-009): an explicit confirmation; cannot be undone. A Done task's idle
- * session is closed first (SPEC-039).
+ * Permanent deletion: an explicit confirmation; cannot be undone. A Done task's idle
+ * session is closed first.
  */
 export async function deleteTask(ctx, task) {
   const closing = isLive(task.status) ? ' Its finished session is closed first.' : '';
@@ -415,7 +414,7 @@ export async function deleteTask(ctx, task) {
     danger: true,
   });
   // One request per task: closing a Done task takes a few seconds, and a second confirmation
-  // meanwhile would end in "not found" (SPEC-065 END-007).
+  // meanwhile would end in "not found".
   const key = `${task.id}:delete`;
   if (!ok || inFlight.has(key)) return;
   inFlight.add(key);
@@ -438,7 +437,7 @@ export async function deleteTask(ctx, task) {
   }
 }
 
-/** Archive is a one-click action with Undo (UI-006). */
+/** Archive is a one-click action with Undo. */
 export async function archiveTask(ctx, task) {
   const updated = await taskPost(ctx, task, 'archive', () => ctx.api.post(`/api/tasks/${enc(task.id)}/archive`));
   if (updated && updated.archived !== false) {
@@ -458,7 +457,7 @@ export async function restoreTask(ctx, task) {
   return updated;
 }
 
-// "Archive all" sends at most this many archive requests at a time (SPEC-062 QAR-002).
+// "Archive all" sends at most this many archive requests at a time.
 const BULK_CONCURRENCY = 4;
 
 /** Runs `run` on every item, at most BULK_CONCURRENCY at a time; resolves to the items that failed with their errors. */
@@ -479,7 +478,7 @@ async function eachBounded(items, run) {
 }
 
 /**
- * Archive several tasks in one go (SPEC-062 QAR-002, QAR-003): each through the per-task archive,
+ * Archive several tasks in one go: each through the per-task archive,
  * so the server checks each one; rows leave as they succeed; one toast with one Undo for them all,
  * and one error toast for those that failed.
  */
@@ -528,7 +527,7 @@ const counted = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 // ---------------------------------------------------------------- feedback
 
-/** Was the task done correctly? (ANL-002) */
+/** Was the task done correctly? */
 export function openFeedbackDialog(ctx, task) {
   const verdicts = [['correct', 'Done correctly'], ['incorrect', 'Not correct']].map(([value, label]) => ({ value, label, input: h('input', { type: 'radio', name: 'verdict', value }) }));
   const comment = h('textarea', { class: 'textarea', rows: 4, placeholder: 'What went well or wrong? (optional)', maxlength: 4000 });
@@ -581,9 +580,9 @@ export function prLine(pr) {
 }
 
 /**
- * The task view's delivery line (UX2-18): the pull request with its checks, opening the delivery
- * details. Status only: the agent opens and merges it, and a person releases it (GIT-002,
- * ADR-0110). `reload` reads the delivery again after the details close.
+ * The task view's delivery line: the pull request with its checks, opening the delivery
+ * details. Status only: the agent opens and merges it, and a person releases it.
+ * `reload` reads the delivery again after the details close.
  */
 export function deliveryStrip(ctx, task, delivery, { reload = () => {} } = {}) {
   if (!delivery) return [];
@@ -597,7 +596,7 @@ const CHECKS_ACCESS_KEY = 'yulius.checks-access.dismissed';
 
 /**
  * The GitHub check results the App can't read for a repository and the permission it needs
- * (`checks_access`, #111): one quiet line for instance administrators, who can change the App,
+ * (`checks_access`): one quiet line for instance administrators, who can change the App,
  * with a link to its permission page. Dismissed, it stays hidden for this browser session.
  * Everyone else sees "checks unknown" on a pull request only when nothing could be read.
  */
@@ -635,11 +634,11 @@ export function actionLabel(action) {
 }
 
 /**
- * Delivery details of one task (DLV, GIT-002): stage, pull request and checks, spec, what comes
+ * Delivery details of one task: stage, pull request and checks, spec, what comes
  * next and what blocks it. Read-only: the agent delivers the task through its workflow.
  */
 export function openDeliveryDialog(ctx, task) {
-  // While it loads (SPEC-120, #449): the stage track over the Pull request, Task spec and Next cards.
+  // While it loads: the stage track over the Pull request, Task spec and Next cards.
   const loading = () => h('div', { class: 'stack' },
     h('div', { class: 'stage-track' }, STAGES.map(([, label]) => h('span', { class: 'stage' }, bar(label.length > 8 ? 'md' : 'sm')))),
     [0, 1, 2].map(() => h('div', { class: 'card card-pad stack-sm' }, h('div', { class: 'row' }, bar('lg')), bar(60))));
@@ -671,7 +670,7 @@ export function openDeliveryDialog(ctx, task) {
         h('div', { class: 'row' }, h('strong', null, 'Task spec'), d.spec_valid ? badge('valid', 'ok') : badge('needs work', 'danger')),
         d.spec_path ? h('div', { class: 'muted small' }, h('code', null, d.spec_path)) : h('div', { class: 'muted small' }, 'No spec registered for this task yet.'),
         d.spec_valid ? null : h('ul', { class: 'small list-plain' }, (d.spec_problems || []).map((p) => h('li', null, p))),
-        // Steps still ahead are the rest of the task, not a fault of this delivery (SPEC-484).
+        // Steps still ahead are the rest of the task, not a fault of this delivery.
         d.steps_open ? h('div', { class: 'muted small' }, `${d.steps_open} step${d.steps_open === 1 ? '' : 's'} of the plan still ahead.`) : null),
       h('div', { class: 'card card-pad stack-sm' },
         h('div', { class: 'row' }, h('strong', null, 'Next')),
@@ -688,9 +687,9 @@ export function openDeliveryDialog(ctx, task) {
 }
 
 /**
- * The prompt a task started with (SPEC-043): its text formatted as written, each file attached
- * inside the text shown where it sits (SPEC-124), every file listed once below it. In the text an
- * image is a one-line `Image N` placeholder, as in the composer (SPEC-180, SPEC-150); in the list a
+ * The prompt a task started with: its text formatted as written, each file attached
+ * inside the text shown where it sits, every file listed once below it. In the text an
+ * image is a one-line `Image N` placeholder, as in the composer; in the list a
  * thumbnail with its number. Both open it full size; another file downloads; a file that is gone
  * (drafts are removed after a week) is named. Read when the dialog opens.
  */
@@ -721,11 +720,11 @@ export function openPromptDialog(ctx, task) {
     },
   };
   const fileUrl = (index) => `/api/tasks/${enc(task.id)}/prompt/attachments/${index}`;
-  // An image can be as large as an upload (1 GiB by default, SPEC-325): longer than a JSON read.
+  // An image can be as large as an upload (1 GiB by default): longer than a JSON read.
   const FILE_TIMEOUT_MS = 120000;
   // Each file is read once, for its thumbnail or its first opening, whichever comes first; a
   // failed read is tried again at the next opening. A read ends once the picture is decoded, so a
-  // file the browser cannot draw fails as a read does, never shown as a broken image (SPEC-420).
+  // file the browser cannot draw fails as a read does, never shown as a broken image.
   const reads = new Map(); // index → Promise of an object URL
   const read = (index) => {
     if (!reads.has(index)) {
@@ -757,8 +756,8 @@ export function openPromptDialog(ctx, task) {
     }
     return reads.get(index);
   };
-  // An image's number among the prompt's images in order, gone ones too, as the queue card counts
-  // (SPEC-168); one number per name (SPEC-180).
+  // An image's number among the prompt's images in order, gone ones too, as the queue card counts;
+  // one number per name.
   let numbers = new Map();
   // A file named twice is one file: each mention reads and opens the one the list shows.
   let same = (index) => index;
@@ -787,8 +786,8 @@ export function openPromptDialog(ctx, task) {
     return opening.get(index);
   };
   /**
-   * An image inside the text: a placeholder one line high that opens it (SPEC-180). While its
-   * image is read the icon turns as a ring (SPEC-420).
+   * An image inside the text: a placeholder one line high that opens it. While its
+   * image is read the icon turns as a ring.
    */
   const imagePlaceholder = (file, index) => {
     const n = numbers.get(file.name);
@@ -818,7 +817,7 @@ export function openPromptDialog(ctx, task) {
       return h(tag, { class: ['prompt-file gone', inline && 'inline'] }, icon('file', { size: 16 }), h('span', { class: 'prompt-file-name' }, file.name), h('span', { class: 'muted xs' }, 'No longer on the server'));
     }
     if (!file.image) {
-      // A screen recording of up to 1 GiB (SPEC-325): the browser downloads it from its link.
+      // A screen recording of up to 1 GiB: the browser downloads it from its link.
       const download = async () => {
         try {
           await ctx.api.download(fileUrl(index), file.name, { signal: controller.signal });
@@ -834,7 +833,7 @@ export function openPromptDialog(ctx, task) {
     }
     const n = numbers.get(file.name);
     // Until its picture is decoded the tile shimmers with a turning ring and holds no `img`, which
-    // would paint the browser's broken-image icon and its alt text (SPEC-420).
+    // would paint the browser's broken-image icon and its alt text.
     const number = h('span', { class: 'composer-attachment-number', 'aria-hidden': 'true' }, String(n));
     const thumb = h('button', { type: 'button', class: 'prompt-thumb loading', 'aria-busy': 'true', 'aria-label': `Open Image ${n}, ${file.name}`, onClick: () => openImage(file, index) },
       h('span', { class: 'prompt-thumb-spinner', 'aria-hidden': 'true' }), number);
@@ -865,7 +864,7 @@ export function openPromptDialog(ctx, task) {
     const files = Array.isArray(prompt.attachments) ? prompt.attachments : [];
     numbers = new Map();
     for (const file of files) if (file.image && !numbers.has(file.name)) numbers.set(file.name, numbers.size + 1);
-    // The prompt in order (SPEC-124); a server without `parts` gives the text, then its files.
+    // The prompt in order; a server without `parts` gives the text, then its files.
     const parts = Array.isArray(prompt.parts) ? prompt.parts
       : [...(text ? [{ text }] : []), ...files.map((_, attachment) => ({ attachment }))];
     const asParts = parts.map((part) => (Number.isInteger(part.attachment) ? { file: part.attachment } : { text: String(part.text ?? '') }));
@@ -947,7 +946,7 @@ export function openRunViewer(ctx, sandbox, runId, envName) {
 const REPO_NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
 /**
- * "+" dialog: a playground from a folder or a template (no GitHub, SPEC-099), or the instance
+ * "+" dialog: a playground from a folder or a template (no GitHub), or the instance
  * owner's repositories on GitHub: import one or create one from a template.
  */
 export function openSandboxDialog(ctx, mode = 'import') {
@@ -979,7 +978,7 @@ export function openSandboxDialog(ctx, mode = 'import') {
   let templateValue = null;
   // Set once the dialog exists: a folder dropped in it becomes a playground and closes it.
   let closeDialog = () => {};
-  // SPEC-338 VOF-004: with an instance Vidoc key, a new project scans unless this is unchecked.
+  // With an instance Vidoc key, a new project scans unless this is unchecked.
   const vidocOffered = Boolean(me.instance && me.instance.vidoc);
   const scanBox = h('input', { type: 'checkbox', checked: true, 'aria-describedby': 'sb-vidoc-hint' });
   const vidocField = () => (vidocOffered
@@ -1030,7 +1029,7 @@ export function openSandboxDialog(ctx, mode = 'import') {
       try {
         repos = await ctx.api.get('/api/github/repositories');
       } catch (error) {
-        // 403: no GitHub-linked account (never for the superadmin, ACC-012); 409: no GitHub App.
+        // 403: no GitHub-linked account (never for the superadmin); 409: no GitHub App.
         // The server's message says which.
         setChildren(list, placeholder(error.message, 'error'));
         return;
@@ -1102,7 +1101,7 @@ export function openSandboxDialog(ctx, mode = 'import') {
     actions: [
       { label: 'Cancel', value: false },
       { label: 'Import', kind: 'primary', ref: (b) => { submitButton = b; }, run: async () => {
-        // SPEC-338 VOF-004: the choice travels with the request, so the server switches the
+        // The choice travels with the request, so the server switches the
         // project off before its onboarding starts.
         const vidoc = vidocOffered && !scanBox.checked ? { vidoc: false } : {};
         const payload = tabImport.checked
@@ -1115,7 +1114,7 @@ export function openSandboxDialog(ctx, mode = 'import') {
         const preparing = sandbox.onboarding === 'pending' || sandbox.onboarding === 'preparing';
         const verb = tabImport.checked ? 'Imported' : tabPlayground.checked ? 'Started the playground' : 'Created';
         toast(`${verb} ${sandbox.name}${preparing ? ' — it needs preparation before tasks can start' : ''}`, { kind: 'ok' });
-        // #1749 (ADR-0476): the server makes the creator of an organization's repository its admin
+        // The server makes the creator of an organization's repository its admin
         // on GitHub and says when it did not, so they learn why production is not theirs yet.
         const grant = adminGrantWarning(sandbox);
         if (grant) toast(grant, { kind: 'warn', timeout: 0 });
@@ -1129,7 +1128,7 @@ export function openSandboxDialog(ctx, mode = 'import') {
 
 /**
  * What a created project's answer says when its creator was not made its GitHub admin
- * (`admin_grant`, ADR-0476), or null.
+ * (`admin_grant`), or null.
  */
 function adminGrantWarning(sandbox) {
   if (!sandbox.admin_grant) return null;
@@ -1145,7 +1144,7 @@ function adminGrantWarning(sandbox) {
 }
 
 /**
- * Move a playground into an empty GitHub repository of the instance owner (SPEC-176): its branches
+ * Move a playground into an empty GitHub repository of the instance owner: its branches
  * and tags are pushed there, its access then follows GitHub, and its tasks stay. The server refuses
  * a repository that is not empty or a live task, and the dialog says why.
  */
@@ -1179,7 +1178,7 @@ export function openMoveToGitHubDialog(ctx, sandbox) {
 }
 
 /**
- * A playground's guests (SPEC-410 GST-007): its admin creates an expiring link (1, 7 or 30 days),
+ * A playground's guests: its admin creates an expiring link (1, 7 or 30 days),
  * copies it once, and sees and revokes the live links with the guests each let in. A guest types a
  * name and works on the playground's tasks without GitHub, and reaches nothing else.
  */
@@ -1260,10 +1259,10 @@ export function openGuestInvitesDialog(ctx, sandbox) {
 }
 
 /**
- * Remove a sandbox from Yulius; the GitHub repository is untouched (PRJ-009). The dialog asks, with
- * no default, what happens to its files on this server (SPEC-276 RDA-010): deleted permanently once
+ * Remove a sandbox from Yulius; the GitHub repository is untouched. The dialog asks, with
+ * no default, what happens to its files on this server: deleted permanently once
  * its processes have stopped, or kept until someone deletes them in Settings → Instance. A
- * playground's code lives only here, so deleting its files deletes its code (SPEC-171).
+ * playground's code lives only here, so deleting its files deletes its code.
  */
 export async function confirmRemoveSandbox(ctx, sandbox) {
   const choice = (value, label, help) => {
