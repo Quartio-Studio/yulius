@@ -101,7 +101,9 @@ test('act() disables its controls while a request runs and says how it ended', a
     const after = [a.disabled, b.disabled];
     const failed = await act(a, async () => { throw new Error('refused'); }, { ok: 'Never', fail: 'Couldn’t save' });
     const quiet = await act(null, async () => null, { ok: () => null });
-    return { done, during, after, failed, afterFail: a.disabled, quiet, toasts: texts() };
+    let alone = false;
+    const plain = await act(b, async () => { alone = b.disabled; }, { ok: 'Saved.' });
+    return { done, during, after, failed, afterFail: a.disabled, quiet, plain, alone, afterPlain: b.disabled, toasts: texts() };
   });
   expect(seen).toEqual({
     done: true,
@@ -110,6 +112,9 @@ test('act() disables its controls while a request runs and says how it ended', a
     failed: false,
     afterFail: false,
     quiet: true,
-    toasts: ['ok: Saved 3.', 'error: Couldn’t save: refused'],
+    plain: true,
+    alone: true,
+    afterPlain: false,
+    toasts: ['ok: Saved 3.', 'error: Couldn’t save: refused', 'ok: Saved.'],
   });
 });
