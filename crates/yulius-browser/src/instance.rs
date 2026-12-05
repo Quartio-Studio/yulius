@@ -34,7 +34,7 @@ use crate::process::{StopTimeouts, Supervised};
 use crate::snapshot;
 use crate::url_policy::{UrlDenyList, UrlRefused, normalize_url};
 use crate::video::{VideoSubscription, VideoUnavailable};
-use crate::wheel::{WheelDispatcher, WheelEvent};
+use crate::wheel::{WheelDispatcher, WheelEvent, mouse_event};
 
 mod input;
 mod policy_probe;
@@ -54,16 +54,6 @@ pub const VIEWPORT_MAX: u32 = 4096;
 const CONTROL_QUEUE: usize = 64;
 /// Browser events buffered per subscriber.
 const EVENT_QUEUE: usize = 64;
-/// Reads the user's selection in the shown tab (the focused text field's, or the page's).
-const SELECTION_EXPRESSION: &str = "(() => {
-  let doc = document;
-  let active = doc.activeElement;
-  try { while (active && active.tagName === 'IFRAME' && active.contentDocument) { doc = active.contentDocument; active = doc.activeElement; } } catch (_) {}
-  const field = active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|url|tel|email|number)$/i.test(active.type)));
-  if (field && typeof active.selectionStart === 'number') return active.value.slice(active.selectionStart, active.selectionEnd);
-  const selection = doc.getSelection ? doc.getSelection() : null;
-  return selection ? String(selection) : '';
-})()";
 
 const CENTER_FUNCTION: &str = "function (selector) {
   const element = this.querySelector(selector);
@@ -71,14 +61,6 @@ const CENTER_FUNCTION: &str = "function (selector) {
   element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const r = element.getBoundingClientRect();
   return { found: true, x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
-}";
-
-const FOCUS_FUNCTION: &str = "function (selector) {
-  const element = this.querySelector(selector);
-  if (!element) return { found: false };
-  element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-  element.focus();
-  return { found: true };
 }";
 
 const TEXT_FALLBACK_EXPRESSION: &str =
@@ -755,47 +737,42 @@ impl BrowserInstance {
         match event.method.as_str() {
             "Target.targetCreated" | "Target.targetInfoChanged" => {
                 let info = event.params.get("targetInfo");
-                if let Some((id, _, url)) = info.and_then(page_entry) {
-                    let opened_by_a_page = info
-                        .and_then(|info| info.get("openerId"))
-                        .and_then(Value::as_str)
-                        .is_some_and(|opener| !opener.is_empty());
-                    let mut state = lock(&self.state);
-                    // The policy probe's own tab, known by the id Chrome gave it (never by its
-                    // address, which a page can copy), is nobody's tab.
-                    if state.probe_tabs.contains(&id) {
-                        return;
-                    }
-                    let known = state.has(&id);
-                    // The probe's tab may be announced before Chrome answers with its id, under
-                    // whatever address: a new page no page opened waits for the id.
-                    if !known && state.probing && !opened_by_a_page {
-                        state.probe_held.push(event.clone());
-                        return;
-                    }
-                    // A page of Chrome's own never becomes a tab; a tab that went to one stays
-                    // a tab (Chrome still shows it).
-                    if !known && chromes_own(&url) {
-                        return;
-                    }
+                let Some((id, title, url)) = info.and_then(page_entry) else {
+                    return;
+                };
+                let opened_by_a_page = info
+                    .and_then(|info| info.get("openerId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|opener| !opener.is_empty());
+                let mut state = lock(&self.state);
+                // The policy probe's own tab, known by the id Chrome gave it (never by its
+                // address, which a page can copy), is nobody's tab.
+                if state.probe_tabs.contains(&id) {
+                    return;
                 }
-                if let Some((id, title, url)) = info.and_then(page_entry) {
-                    // A page a page opened (a link to a new tab, a popup) comes to the front on
-                    // the display: it is the shown tab now.
-                    let opened = event.method == "Target.targetCreated"
-                        && self.display.is_some()
-                        && info
-                            .and_then(|info| info.get("openerId"))
-                            .and_then(Value::as_str)
-                            .is_some_and(|opener| !opener.is_empty());
-                    let mut state = lock(&self.state);
-                    state.upsert(id.clone(), title, url);
-                    if opened {
-                        state.active = Some(id);
-                    }
-                    drop(state);
-                    self.publish();
+                let known = state.has(&id);
+                // The probe's tab may be announced before Chrome answers with its id, under
+                // whatever address: a new page no page opened waits for the id.
+                if !known && state.probing && !opened_by_a_page {
+                    state.probe_held.push(event.clone());
+                    return;
                 }
+                // A page of Chrome's own never becomes a tab; a tab that went to one stays
+                // a tab (Chrome still shows it).
+                if !known && chromes_own(&url) {
+                    return;
+                }
+                // A page a page opened (a link to a new tab, a popup) comes to the front on
+                // the display: it is the shown tab now.
+                let opened = event.method == "Target.targetCreated"
+                    && self.display.is_some()
+                    && opened_by_a_page;
+                state.upsert(id.clone(), title, url);
+                if opened {
+                    state.active = Some(id);
+                }
+                drop(state);
+                self.publish();
             }
             "Target.targetDestroyed" => {
                 let tab = event
@@ -1679,8 +1656,7 @@ impl BrowserInstance {
                 .call_session(
                     &session,
                     "Input.dispatchMouseEvent",
-                    json!({"type": kind, "x": x, "y": y, "button": button, "buttons": buttons,
-                           "clickCount": count, "modifiers": 0}),
+                    mouse_event(kind, x, y, button, buttons, count, 0),
                 )
                 .await?;
         }
