@@ -313,13 +313,16 @@ pub enum TagRead {
 /// Reads the annotated tag at `refname`, which must point at `commit`.
 ///
 /// # Errors
-/// When Git cannot be asked.
+/// When `refname` is not a full ref name (`refs/…`), or Git cannot be asked.
 pub fn signature_tag(
     make: MakeGit<'_>,
     refname: &str,
     commit: &str,
     timeout: Duration,
 ) -> Result<TagRead, String> {
+    if !refname.starts_with("refs/") {
+        return Err(format!("{refname} is not a full ref name (refs/…)"));
+    }
     let (code, _) = run(
         git(make, &["rev-parse", "--verify", "--quiet", refname]),
         MAX_SMALL_OUTPUT,
@@ -357,15 +360,11 @@ pub fn signature_tag(
     let Some((head, message)) = text.split_once("\n\n") else {
         return Ok(TagRead::Malformed("it has no message".into()));
     };
-    let mut object = None;
-    let mut kind = None;
-    for line in head.lines() {
-        if let Some(v) = line.strip_prefix("object ") {
-            object = Some(v);
-        } else if let Some(v) = line.strip_prefix("type ") {
-            kind = Some(v);
-        }
-    }
+    // A tag object's header starts with its object and that object's type, in this order (Git
+    // writes and checks it so); later lines name nothing.
+    let mut lines = head.lines();
+    let object = lines.next().and_then(|l| l.strip_prefix("object "));
+    let kind = lines.next().and_then(|l| l.strip_prefix("type "));
     if kind != Some("commit") || object != Some(commit) {
         return Ok(TagRead::Malformed("it is a tag of another object".into()));
     }

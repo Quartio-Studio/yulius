@@ -250,6 +250,50 @@ fn missing_lightweight_and_foreign_tags_are_told_apart() -> TestResult {
     Ok(())
 }
 
+/// Review round 1 of SPEC-700: a ref name is never read as one of Git's options.
+#[test]
+fn a_ref_name_must_be_a_full_ref() -> TestResult {
+    let repo = Repo::new()?;
+    let head = repo.head()?;
+    for bad in ["--all", "-q", "HEAD", "yulius-signature/x"] {
+        assert!(signature_tag(&repo.make(), bad, &head, T).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+/// Review round 1 of SPEC-700: only the tag's own header (its first two lines) names its object;
+/// a later `object` line written into a hand-made tag object does not.
+#[test]
+fn a_later_object_line_does_not_name_the_tag_s_object() -> TestResult {
+    let repo = Repo::new()?;
+    let first = repo.head()?;
+    let second = repo.commit_file("NEW", "x")?;
+    let raw = format!(
+        "object {first}\ntype commit\ntag {}\ntagger t <t@example.com> 1 +0000\nobject {second}\ntype commit\n\nmessage\n",
+        crate::tag_name(&second)
+    );
+    let file = repo.path.join(".git/raw-tag");
+    std::fs::write(&file, raw)?;
+    let id = git_in(
+        &repo.path,
+        &[
+            "hash-object",
+            "-t",
+            "tag",
+            "-w",
+            "--literally",
+            &file.to_string_lossy(),
+        ],
+    )?;
+    let refname = format!("refs/tags/{}", crate::tag_name(&second));
+    git_in(&repo.path, &["update-ref", &refname, &id])?;
+    assert!(matches!(
+        signature_tag(&repo.make(), &refname, &second, T)?,
+        TagRead::Malformed(_)
+    ));
+    Ok(())
+}
+
 #[test]
 fn a_tag_without_the_ml_dsa_half_is_unsigned_and_a_forged_one_invalid() -> TestResult {
     let repo = Repo::new()?;
