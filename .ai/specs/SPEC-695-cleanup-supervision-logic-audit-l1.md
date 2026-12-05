@@ -41,7 +41,7 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR2: one settle dispatch and one unheld-run end for both run-end recorders (F2)
 - [x] PR2: start/resume/switch set-up duplicates folded (F9)
 - [ ] PR2: touched test binaries green and independent review approved
-- [ ] PR3: task creation pass-throughs and prompt check folded (F10)
+- [x] PR3: task creation pass-throughs and prompt check folded (F10)
 - [ ] PR3: independent review approved
 - [ ] PR4: needs-you notice built by one helper, unreachable wait reasons cut (F11)
 - [ ] PR4: independent review approved
@@ -99,3 +99,6 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   `task_done::a_run_that_exits_as_its_switch_gives_it_up_rests_the_task` fails.
 - PR2 after the change: the same 21 tests pass unchanged; clippy clean; `nextest -p yulius-app
   --lib` 782 passed; `nextest -p yulius --test main` 2930 passed, 26 skipped.
+- PR2 (#1899) merged into dev at b84c74be7 (merge train #1900, #1899; own CI run at a55b3a3 passed).
+- PR3: clippy clean; `nextest -p yulius-app --lib` 782 passed; `nextest -p yulius --test main` 2930
+  passed, 26 skipped.
