@@ -77,10 +77,10 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] Gap 7 documented in cryptography, operations and changes
 - [x] Independent review of the sshd kex check answered
 - [ ] Staging doctor shows the sshd kex line
-- [ ] bootstrap.py installs a pinned rustup-init checked by SHA-256
-- [ ] Toolchain archive pin of the update build decided and recorded
-- [ ] Gap 2 documented in cryptography and changes
-- [ ] Independent review of the rustup pin answered
+- [x] bootstrap.py installs a pinned rustup-init checked by SHA-256
+- [x] Toolchain archive pin of the update build decided and recorded
+- [x] Gap 2 documented in cryptography and changes
+- [x] Independent review of the rustup pin answered
 - [ ] Antigravity CLI installed and its TLS group probed
 - [ ] Gap 9 recorded in cryptography
 - [ ] Independent review of the Antigravity record answered
@@ -105,8 +105,9 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   a classical-only and a hybrid `KexAlgorithms` and connects with the CD's own `ssh_vm`.
 - `doctor/ssh_kex.rs` unit tests: KEXINIT parsing (valid, truncated, oversized, not KEXINIT),
   verdicts, and a loopback fake server; one opt-in test against a real `sshd`.
-- `scripts/test_bootstrap.py`: a local HTTP server stands in for the archive; the right digest
-  installs, a wrong one does not; target mapping.
+- `scripts/test_rustup_install.py`: a local HTTP server stands in for the archive; the right
+  digest installs, a wrong one does not; target mapping and host detection (Rosetta); and
+  `scripts/bootstrap.py --install-rustup` itself, run without rustup on a patched glibc host.
 - Each touched test binary run in full; Yulius CI on each head.
 
 ## Decisions
@@ -121,6 +122,15 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   names; a non-default port is out of scope and reported as nothing answering.
 - **Pin the rustup-init binary per target**, not `sh.rustup.rs`: that script fetches the latest
   binary itself, so pinning it pins nothing.
+
+## Not done
+
+- **RUP-002, the update build's toolchain archives pinned by SHA-256.** rustup verifies each
+  archive against the channel manifest's SHA-256; only the manifest rests on TLS. rustup cannot
+  pin a manifest digest, so a pin needs the update helper to download, check and serve the
+  manifest itself (`RUSTUP_DIST_SERVER`): a change to the update path (ADR-0485 item 4, the most
+  guarded) in files task #685 holds, where a wrong or stale pin would stop every later update.
+  Under brief rule 6 the step stops here; cryptography.md gap 2 says when to revisit.
 
 ## Evidence
 
@@ -138,4 +148,13 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   at 8c429ec, which contains a9baa66c1. Every connection logged `client key ED25519` and
   `key exchange: mlkem768x25519-sha256 first, then the local ssh's defaults, none removed`.
 - Review: yulius-reviewer approved 198a1fe00 (3 minor, 3 nit, fixed in c5affbed1).
+
+### PR 3, gap 2 (PR #1904)
+
+- `python3 -m unittest scripts.test_rustup_install scripts.test_bootstrap`: 15 tests OK, the
+  review's surviving mutation (`libc_ver()[1]`) now fails 2 of them; 294 script tests OK.
+- Clean home (`HOME`, `CARGO_HOME`, `RUSTUP_HOME` in /tmp): the pinned
+  `x86_64-unknown-linux-gnu` rustup-init 1.29.3 downloaded, checked and run;
+  `rustup 1.29.3 (edbc831ce 2026-11-02)`, no toolchain, no profile edits.
+- The reviewer hashed all six pinned installers: each equals upstream's `.sha256` and the pin.
 

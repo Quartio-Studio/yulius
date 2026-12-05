@@ -13,6 +13,19 @@ version = "0.17.0"
 x86_64-linux = "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026"
 aarch64-linux = "9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8"
 
+# rustup's installer, run by scripts/bootstrap.py --install-rustup (and unattended runs) instead of
+# https://sh.rustup.rs (SPEC-701): rustup-init from static.rust-lang.org/rustup/archive/<version>/<target>/,
+# checked against these SHA-256 (from its .sha256 files, 2026-12-05) before it runs. deploy/build/Dockerfile
+# pins the same x86_64 Linux one. To move: the new version's six .sha256 files, here and there, in one change.
+[rustup]
+version = "1.29.3"
+x86_64-unknown-linux-gnu = "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"
+aarch64-unknown-linux-gnu = "9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282"
+x86_64-unknown-linux-musl = "1552169aba2836777136ccff7a381e95c17233b5d8250cd5e10ae3cb971bfcfc"
+aarch64-unknown-linux-musl = "956deacdc27ab82ae7ac821d5d3e9e95e4795d476d17efe99743bb8531ca1031"
+x86_64-apple-darwin = "bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429"
+aarch64-apple-darwin = "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f"
+
 # Optional local compiler cache. SHA-256 of the upstream Linux release archives.
 [mbx]
 version = "1.30.0"

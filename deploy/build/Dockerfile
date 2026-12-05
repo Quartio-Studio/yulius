@@ -9,7 +9,8 @@ FROM ubuntu:24.04@sha256:9c7f200c07e3d4a03e7249d2c16bf66a51120fb876aa2242cf31451
 RUN apt-get update -q && apt-get install -y -q --no-install-recommends \
       build-essential ca-certificates curl git pkg-config \
     && rm -rf /var/lib/apt/lists/*
-# rustup-init pinned by its digest (static.rust-lang.org/rustup/archive/1.29.3).
+# rustup-init pinned by its digest (static.rust-lang.org/rustup/archive/1.29.3); the same pin as
+# .config/tools.toml [rustup] x86_64-unknown-linux-gnu (scripts/test_rustup_install.py keeps them equal).
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 ARG RUST_TOOLCHAIN

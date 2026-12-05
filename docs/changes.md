@@ -6,6 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-12-05
 
+- `python3 scripts/bootstrap.py --install-rustup` (and unattended runs: CI) installs rustup 1.29.3 from rustup's versioned archive, checked against a SHA-256 pinned per platform in `.config/tools.toml`, instead of running the latest installer from sh.rustup.rs. A mismatching download installs nothing and prints both digests; a platform without a pin is told to install rustup itself.
 - `yulius doctor` says whether the host's sshd offers hybrid post-quantum key exchange: `ok  sshd key exchange  sshd offers mlkem768x25519-sha256, … (hybrid post-quantum) and 9 others (for older clients)`, a warning when it offers none of them (with the OpenSSH versions that add them), and a note when nothing listens on 127.0.0.1:22. It reads only what sshd sends before any sign-in and never fails the doctor; sshd logs each run as a connection closed before authentication.
 - Yulius's own staging CD asks its SSH connection for the hybrid post-quantum key exchange first (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`), only those the local OpenSSH knows, with every classical one kept after them, so a staging VM whose sshd is classical-only still accepts it. Each CD run's log says which key exchange it offered first and the type of `STAGING_VM_SSH_KEY` (Ed25519).
 
