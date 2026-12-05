@@ -725,7 +725,9 @@ impl BrowserInstance {
     }
 
     /// Types `params`. With a `rule` (the page rule and whether the text is remembered as a
-    /// typed secret), only where the rule allows.
+    /// typed secret), only where the rule allows: the page is checked before the keys
+    /// ([`Self::secret_preflight`]), the secret recorded, the text typed, and where it went
+    /// checked after ([`Self::secret_postflight`]).
     pub(super) async fn type_text(
         &self,
         params: &TypeParams,
@@ -736,19 +738,8 @@ impl BrowserInstance {
         let session = self.session(&params.tab_id).await?;
         // A typed Enter on a focused file input opens the chooser too.
         self.agent_input().await;
-        let focus = || async {
-            if let Some(selector) = &params.selector {
-                let value = self
-                    .call_on_document(&session, FOCUS_FUNCTION, selector)
-                    .await?;
-                if value.get("found").and_then(Value::as_bool) != Some(true) {
-                    return Err(BrowserError::ElementNotFound);
-                }
-            }
-            Ok(())
-        };
         let Some((allowed, remember)) = rule else {
-            focus().await?;
+            self.focus_field(&session, params).await?;
             // Screenshots hold the same lock from their look at the page to the capture.
             let _input = self.input_lock.lock().await;
             let watched = self.watched_values(&session).await;
@@ -767,11 +758,57 @@ impl BrowserInstance {
                     .into(),
             ));
         }
-        let unknown = || UNKNOWN_SITE.to_owned();
         // A secret's field is focused with the lock held too: nothing of Yulius's moves the
         // focus between that and the keys.
         let _input = self.input_lock.lock().await;
-        let Some(before) = self.document(&session).await else {
+        let (before, watched) = self
+            .secret_preflight(&session, params, allowed, remember)
+            .await?;
+        if remember {
+            let mut typed = self.secrets.lock();
+            if !typed.room_for(&params.text) {
+                return Err(BrowserError::InvalidInput(format!(
+                    "this browser holds {TYPED_SECRETS_MAX} secrets typed already; it forgets them when Yulius restarts"
+                )));
+            }
+            typed.record(Some(&before), &params.text);
+        }
+        let typed = self.type_lines(&session, params, watched.as_ref()).await;
+        let astray = self
+            .secret_postflight(&session, params, allowed, remember, &before)
+            .await;
+        // Where it went is said whatever else the typing ran into.
+        match astray {
+            Some(astray) => Err(astray),
+            None => typed,
+        }
+    }
+
+    /// Focuses the element `params.selector` names, if it names one.
+    async fn focus_field(&self, session: &str, params: &TypeParams) -> Result<(), BrowserError> {
+        if let Some(selector) = &params.selector {
+            let value = self
+                .call_on_document(session, FOCUS_FUNCTION, selector)
+                .await?;
+            if value.get("found").and_then(Value::as_bool) != Some(true) {
+                return Err(BrowserError::ElementNotFound);
+            }
+        }
+        Ok(())
+    }
+
+    /// Before a secret's keys, with the input lock held: the tab's page and every frame or
+    /// navigation the keys could reach must be allowed, and its field is focused. Returns the
+    /// page typed into and, for a secret not remembered, the typed secrets it may edit.
+    async fn secret_preflight(
+        &self,
+        session: &str,
+        params: &TypeParams,
+        allowed: &PageRule<'_>,
+        remember: bool,
+    ) -> Result<(Document, Option<(Document, Vec<Zeroizing<String>>)>), BrowserError> {
+        let unknown = || UNKNOWN_SITE.to_owned();
+        let Some(before) = self.document(session).await else {
             return Err(BrowserError::InvalidInput(
                 "the tab's page cannot be identified, so the secret was not typed; try again"
                     .into(),
@@ -783,10 +820,10 @@ impl BrowserInstance {
         if !allowed(&before.address) {
             return Err(BrowserError::SecretPageRefused(shown_as(&before)));
         }
-        if let Err(missing) = focus().await {
+        if let Err(missing) = self.focus_field(session, params).await {
             // A navigation that arrived meanwhile took the field away with its page: said as
             // the page it went to, not as a missing field (#1604). Nothing was typed either way.
-            if let Some(now) = self.document(&session).await
+            if let Some(now) = self.document(session).await
                 && (now.loader != before.loader || now.frame != before.frame)
             {
                 return Err(if allowed(&now.address) {
@@ -802,7 +839,7 @@ impl BrowserInstance {
         }
         // The keys go to the element with the focus, which need not be in this page: where
         // the focus is, is read after the field was focused (SPEC-483 E8).
-        let Some(look) = self.read_page(&session, &before.frame).await else {
+        let Some(look) = self.read_page(session, &before.frame).await else {
             return Err(BrowserError::InvalidInput(
                 "the tab's page cannot be read right now, so the secret was not typed; try again"
                     .into(),
@@ -810,7 +847,7 @@ impl BrowserInstance {
         };
         // The document once more: its frames as they are now, and whether it still is the one
         // that was asked (a navigation may have arrived while the field was focused).
-        let Some(mut framing) = self.document(&session).await else {
+        let Some(mut framing) = self.document(session).await else {
             return Err(BrowserError::InvalidInput(
                 "the tab's frames cannot be identified, so the secret was not typed; try again"
                     .into(),
@@ -850,14 +887,14 @@ impl BrowserInstance {
         let watched = if remember {
             None
         } else {
-            self.watched_values(&session).await
+            self.watched_values(session).await
         };
         // A navigation under way would put its page under the keys: where the page's frames
         // are going is asked too, last, as the announcement can come at any time (SPEC-483
         // E9). One Chrome never finished is forgotten after a while.
         let going = lock(&self.state)
             .leaving
-            .going(&session, &framing.frames, Instant::now());
+            .going(session, &framing.frames, Instant::now());
         match going {
             Going::Unknown => {
                 return Err(BrowserError::InvalidInput(
@@ -873,19 +910,24 @@ impl BrowserInstance {
                 }
             }
         }
-        if remember {
-            let mut typed = self.secrets.lock();
-            if !typed.room_for(&params.text) {
-                return Err(BrowserError::InvalidInput(format!(
-                    "this browser holds {TYPED_SECRETS_MAX} secrets typed already; it forgets them when Yulius restarts"
-                )));
-            }
-            typed.record(Some(&before), &params.text);
-        }
-        let typed = self.type_lines(&session, params, watched.as_ref()).await;
-        let mut after = self.document(&session).await;
+        Ok((before, watched))
+    }
+
+    /// After a secret's keys: where the text went when it is not where it was allowed to go
+    /// (a page navigated to, or a frame that took the focus), and, for a remembered secret,
+    /// the sites it is now exposed on.
+    async fn secret_postflight(
+        &self,
+        session: &str,
+        params: &TypeParams,
+        allowed: &PageRule<'_>,
+        remember: bool,
+        before: &Document,
+    ) -> Option<BrowserError> {
+        let unknown = || UNKNOWN_SITE.to_owned();
+        let mut after = self.document(session).await;
         let page = match &after {
-            Some(document) => self.read_page(&session, &document.frame).await,
+            Some(document) => self.read_page(session, &document.frame).await,
             None => None,
         };
         // The focus is not in a field of the page now (a frame took it, or it left the field):
@@ -949,11 +991,7 @@ impl BrowserInstance {
                 }
             }
         }
-        // Where it went is said whatever else the typing ran into.
-        match astray {
-            Some(astray) => Err(astray),
-            None => typed,
-        }
+        astray
     }
 
     /// Before other typing (`browser_type`, a user name): the secrets typed into this document
