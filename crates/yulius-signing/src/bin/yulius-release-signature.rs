@@ -62,7 +62,7 @@ enum Cmd {
         /// The full commit id.
         #[arg(long)]
         commit: String,
-        /// The tag ref (default refs/tags/yulius-signature/<commit>).
+        /// The tag ref (default `refs/tags/yulius-signature/<commit>`).
         #[arg(long = "ref")]
         refname: Option<String>,
         /// Trust these public keys instead of the pinned ones.
