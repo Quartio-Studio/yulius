@@ -741,7 +741,8 @@ test('a needs_you request reads What happened, Problem and To do', async ({ app,
   ]);
   await expect(browser.locator('.attention-bar .needs-you-parts code')).toHaveText('DEV_SSH_KEY');
   await expect(bar.getByRole('link', 'Open')).toBeVisible();
-  await expect(browser.locator('.task-row', { hasText: 'Needs you' }).first()).toBeVisible();
+  // The task's row moves to the sidebar's Needs you group: the row itself carries no such text.
+  await expect(browser.locator('.task-group.group-needs .task-row:has(a[href$="/t/12"])')).toBeVisible();
   // The sidebar's label is plain text: no backticks around the code.
   expect(await browser.evaluate(() => [...document.querySelectorAll('.task-row a[title]')]
     .some((a) => a.getAttribute('title')?.includes('Needs you: Add DEV_SSH_KEY on the Secrets page: No DEV_SSH_KEY secret exists')))).toBe(true);
