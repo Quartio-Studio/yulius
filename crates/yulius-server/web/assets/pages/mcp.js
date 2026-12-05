@@ -4,7 +4,7 @@
 // the UI shows key names only and never reads values back.
 
 import { enc } from '../api.js';
-import { h, icon, badge, iconBadge, itemCard, toast, confirmDialog, errorToast, toggle, setChildren, iconButton, emptyState, filterTabs } from '../dom.js';
+import { h, icon, badge, iconBadge, itemCard, confirmDialog, toggle, setChildren, iconButton, emptyState, filterTabs, act } from '../dom.js';
 import { navigate, replaceQuietly } from '../router.js';
 import { allows } from '../status.js';
 import { pageFrame, loader, createButton } from './common.js';
@@ -63,16 +63,13 @@ export function mountMcpPage(ctx, sandbox, route) {
       const testButton = h('button', { type: 'button', class: 'btn btn-sm', disabled: !canTest(server), title: canTest(server) ? 'Connect and list tools (HTTP ≤ 5 s, stdio ≤ 10 s)' : refused(server) ? 'From the repository’s .mcp.json: tested once a person has checked and changed its command' : server.scope === 'instance' && !instanceAdmin ? 'Servers for every sandbox are tested by instance administrators' : server.transport === 'stdio' && contained ? 'With isolation on, local-command tests need an instance administrator' : 'Requires write access', onClick: async () => {
         if (testButton.classList.contains('busy')) return; // one test at a time
         testButton.classList.add('busy');
-        try {
+        await act(null, async () => {
           const result = await ctx.api.post(`/api/mcp/${enc(server.id)}/test`);
           setChildren(testResult, result.ok
             ? h('span', { class: 'row-wrap' }, badge('ok', 'ok'), h('span', { class: 'muted' }, `${(result.tools || []).length} tools: ${(result.tools || []).slice(0, 12).join(', ')}${(result.tools || []).length > 12 ? '…' : ''}`))
             : h('span', { class: 'row-wrap' }, badge('failed', 'danger'), h('span', { class: 'field-error' }, result.error || 'unknown error')));
-        } catch (error) {
-          errorToast(error, 'Test failed');
-        } finally {
-          testButton.classList.remove('busy');
-        }
+        }, { fail: 'Test failed' });
+        testButton.classList.remove('busy');
       } }, 'Test');
       const secrets = [...(server.env_keys || []).map((k) => `env ${k}`), ...(server.header_keys || []).map((k) => `header ${k}`)];
       return itemCard({
@@ -88,14 +85,12 @@ export function mountMcpPage(ctx, sandbox, route) {
         extra: [secrets.length ? h('div', { class: 'chips' }, secrets.map((k) => iconBadge('lock', `${k} ••••`, '', 'Secret value is stored encrypted and never shown'))) : null, testResult],
         controls: [
           toggle({ checked: server.enabled, disabled: !manage, label: `${server.name} attached`, onChange: async (checked, input) => {
-            try {
+            const changed = await act(null, async () => {
               await ctx.api.put(`/api/mcp/${enc(server.id)}`, { ...baseBody(server), enabled: checked });
               server.enabled = checked;
               input.closest('.item-card').classList.toggle('off', !checked);
-            } catch (error) {
-              input.checked = !checked;
-              errorToast(error, 'Couldn’t update the server');
-            }
+            }, { fail: 'Couldn’t update the server' });
+            if (!changed) input.checked = !checked;
           } }),
           testButton,
           iconButton('trash', `Delete ${server.name}`, () => remove(server), { class: 'btn-quiet-danger', disabled: !manage, title: manage ? `Delete ${server.name}` : 'Servers for every sandbox are managed by instance administrators' }),
@@ -121,13 +116,7 @@ export function mountMcpPage(ctx, sandbox, route) {
 
   async function remove(server) {
     if (!(await confirmDialog({ title: `Delete MCP server “${server.name}”?`, message: 'New sessions no longer get this server; its stored secrets are deleted.', confirmLabel: 'Delete', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/mcp/${enc(server.id)}`);
-      toast(`MCP server ${server.name} deleted.`, { kind: 'ok' });
-      reload();
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete the server');
-    }
+    if (await act(null, () => ctx.api.del(`/api/mcp/${enc(server.id)}`), { ok: `MCP server ${server.name} deleted.`, fail: 'Couldn’t delete the server' })) reload();
   }
 
   return { el: frame.el, key: `mcp:${sandbox.id}:${route.query.get('scope') || ''}` };
