@@ -4,7 +4,7 @@
 // in them instead of their base's, the last update's re-check, and the smoke test run from here
 // with each check as it ends.
 
-import { h, icon, setChildren, errorToast, badge, skeleton } from './dom.js';
+import { h, icon, setChildren, errorToast, badge, skeleton, act } from './dom.js';
 import { relLong, dateTime, shortSha } from './format.js';
 
 const API = '/api/admin/sandbox-docker';
@@ -147,12 +147,7 @@ export function sandboxDockerCard(ctx) {
 
   async function runSmoke() {
     smokeButton.disabled = true;
-    try {
-      render(await ctx.api.post(`${API}/smoke`, {}));
-    } catch (error) {
-      smokeButton.disabled = false;
-      errorToast(error, 'Couldn’t start the smoke check');
-    }
+    if (!(await act(null, async () => render(await ctx.api.post(`${API}/smoke`, {})), { fail: 'Couldn’t start the smoke check' }))) smokeButton.disabled = false;
   }
 
   refresh();

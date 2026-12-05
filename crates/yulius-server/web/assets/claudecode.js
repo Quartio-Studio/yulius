@@ -4,7 +4,7 @@
 // release channel, changed here without editing the unit; and the tasks whose running session
 // still runs an older Claude Code, which move when their turn ends.
 
-import { h, icon, setChildren, toast, errorToast, badge, skeleton } from './dom.js';
+import { h, icon, setChildren, errorToast, badge, skeleton, act } from './dom.js';
 import { relLong } from './format.js';
 import { modelLabel } from './models.js';
 import { BRAND } from './brand.js';
@@ -193,15 +193,11 @@ export function claudeCodeCard(ctx) {
   async function checkNow() {
     asking = true;
     checkButton.disabled = true;
-    try {
-      const view = await change(() => ctx.api.post(`${API}/check`, {}));
-      asking = false;
-      render(view);
-    } catch (error) {
-      asking = false;
-      errorToast(error, 'Couldn’t check for a Claude Code release');
-      refresh();
-    }
+    let view = null;
+    const checked = await act(null, async () => { view = await change(() => ctx.api.post(`${API}/check`, {})); }, { fail: 'Couldn’t check for a Claude Code release' });
+    asking = false;
+    if (checked) render(view);
+    else refresh();
   }
 
   /**
@@ -211,18 +207,16 @@ export function claudeCodeCard(ctx) {
   async function setChannel(id, select) {
     saving = true;
     for (const control of select.closest('.claude-channel').querySelectorAll('select, button')) control.disabled = true;
-    try {
-      const view = await change(() => ctx.api.put(`${API}/channel`, { channel: id }));
-      saving = false;
-      toast(view.channel === 'off' ? 'Claude Code updates are off: sandboxes run the host’s install from their next start.'
-        : `Claude Code follows ${channelName(view.channel)} now. Checking for a release…`, { kind: 'ok' });
-      render(view);
-    } catch (error) {
-      saving = false;
-      errorToast(error, 'Couldn’t change the channel');
-      // The select shows the refused choice: the card is drawn again from what the server says.
-      refresh();
-    }
+    let view = null;
+    const changed = await act(null, async () => { view = await change(() => ctx.api.put(`${API}/channel`, { channel: id })); }, {
+      ok: () => (view.channel === 'off' ? 'Claude Code updates are off: sandboxes run the host’s install from their next start.'
+        : `Claude Code follows ${channelName(view.channel)} now. Checking for a release…`),
+      fail: 'Couldn’t change the channel',
+    });
+    saving = false;
+    if (changed) render(view);
+    // The select shows the refused choice: the card is drawn again from what the server says.
+    else refresh();
   }
 
   refresh();
