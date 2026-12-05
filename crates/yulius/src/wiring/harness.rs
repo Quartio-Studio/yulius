@@ -596,7 +596,7 @@ impl HarnessPort for HarnessAdapter {
                 recount::count_run(&path, since, until).map_err(io)?
             }
             Harness::Codex => {
-                let sessions = codex_sessions_of(sandbox_home);
+                let sessions = paths::codex_sessions_of(sandbox_home);
                 match paths::find_codex_rollout(&sessions, session_id).map_err(io)? {
                     Some(path) => recount::count_codex_run(&path, since, until).map_err(io)?,
                     None => None,
@@ -604,7 +604,7 @@ impl HarnessPort for HarnessAdapter {
             }
             Harness::Antigravity => {
                 let path = paths::antigravity_transcript_path(
-                    &antigravity_brain_of(sandbox_home),
+                    &paths::antigravity_brain_of(sandbox_home),
                     session_id,
                 );
                 recount::count_antigravity_run(&path, since, until).map_err(io)?
@@ -664,28 +664,6 @@ fn skill_dirs(skills: &[(String, PathBuf)]) -> Vec<skills::SkillDir> {
             path: path.clone(),
         })
         .collect()
-}
-
-/// The sandbox's shared Codex sessions directory, `<sandbox>/codex/sessions`, from its home
-/// `<sandbox>/home` (SPEC-503 CDX-003).
-#[must_use]
-pub fn codex_sessions_of(sandbox_home: &Path) -> PathBuf {
-    sandbox_home
-        .parent()
-        .unwrap_or(sandbox_home)
-        .join("codex")
-        .join("sessions")
-}
-
-/// The sandbox's Antigravity conversations from its home: `<sandbox>/antigravity/shared/brain`,
-/// shared by its Antigravity homes (SPEC-505 AGY-003).
-pub fn antigravity_brain_of(sandbox_home: &Path) -> PathBuf {
-    sandbox_home
-        .parent()
-        .unwrap_or(sandbox_home)
-        .join("antigravity")
-        .join("shared")
-        .join("brain")
 }
 
 /// A run's figures as the transcript's lines give them (SPEC-087).
@@ -2249,7 +2227,7 @@ mod tests {
         const OTHER: &str = "01a1f700-0000-7000-8000-000000000003";
         let dir = tempfile::tempdir()?;
         let home = dir.path().join("home");
-        let day = codex_sessions_of(&home).join("2026/11/21");
+        let day = paths::codex_sessions_of(&home).join("2026/11/21");
         let rollout = |time: &str, thread: &str| day.join(format!("rollout-{time}-{thread}.jsonl"));
         let root = rollout("2026-11-21T09-00-00", ROOT);
         let adapter = HarnessAdapter::new(PathBuf::from("/bin/yulius"), "http://127.0.0.1:1");
@@ -2360,7 +2338,7 @@ mod tests {
         const CHILD: &str = "01a1f900-0000-7000-8000-000000000001";
         let dir = tempfile::tempdir()?;
         let home = dir.path().join("home");
-        let day = codex_sessions_of(&home).join("2026/11/21");
+        let day = paths::codex_sessions_of(&home).join("2026/11/21");
         let root = day.join(format!("rollout-2026-11-21T09-00-00-{ROOT}.jsonl"));
         let child = day.join(format!("rollout-2026-11-21T09-01-00-{CHILD}.jsonl"));
         append(
