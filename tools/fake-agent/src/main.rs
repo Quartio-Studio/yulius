@@ -404,7 +404,7 @@ struct Options {
     ignore_term: bool,
     #[arg(long, allow_hyphen_values = true)]
     session_id: Option<String>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     transcript: Option<PathBuf>,
     #[arg(long)]
     limit_after: Option<u64>,
@@ -412,7 +412,7 @@ struct Options {
     report_env: Vec<String>,
     #[arg(long)]
     tui: bool,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     hooks: Option<PathBuf>,
     #[arg(long, value_parser = at_most::<MAX_SLEEP_SECONDS>)]
     goal_background: Option<u64>,
@@ -440,13 +440,13 @@ struct Options {
     goal_check_errors: bool,
     #[arg(long)]
     goal_cleared_on_retry: bool,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     paused_wake_file: Option<PathBuf>,
     #[arg(long, conflicts_with = "paused_wake_hidden")]
     paused_wake_dies: bool,
     #[arg(long)]
     paused_wake_hidden: bool,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pause_hold_file: Option<PathBuf>,
     #[arg(long)]
     no_response_line: bool,
@@ -470,25 +470,25 @@ struct Options {
     drop_lines: u32,
     #[arg(long)]
     interrupts: bool,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     rate_limits_file: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     cli_version_file: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     exit_at_start_file: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     stuck_at_start_file: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     turn_hold_file: Option<PathBuf>,
     #[arg(long)]
     queue_prompts: bool,
     #[arg(long)]
     stop_tool: bool,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     queue_record_file: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     queue_handover_file: Option<PathBuf>,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     queue_turn_file: Option<PathBuf>,
     #[arg(long)]
     resume: bool,
@@ -496,7 +496,7 @@ struct Options {
     forget_goal: bool,
     #[arg(long)]
     resume_record: bool,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     fork_from: Option<PathBuf>,
     #[arg(long)]
     context_full_after: Option<u64>,
@@ -3490,5 +3490,27 @@ mod tests {
             parse(&["--goal-background", "3", "--goal-delay-ms", "999999"])
                 .is_ok_and(|o| o.goal_background == Some(3) && o.goal_delay_ms == MAX_GOAL_DELAY_MS)
         );
+        // A repeated flag keeps its last value; `--report-env` collects.
+        assert!(parse(&["--tui", "--tui"]).is_ok_and(|o| o.tui));
+        assert!(
+            parse(&["--mode", "flood", "--mode", "sleep"]).is_ok_and(|o| o.mode == Mode::Sleep)
+        );
+        assert!(
+            parse(&["--report-env", "A", "--report-env", "B"])
+                .is_ok_and(|o| o.report_env == ["A", "B"])
+        );
+        // Negative numbers and hyphen-leading texts and paths are values.
+        assert!(parse(&["--code", "-1"]).is_ok_and(|o| o.code == -1));
+        assert!(
+            parse(&["--prompt", "--tui"])
+                .is_ok_and(|o| o.prompt.as_deref() == Some("--tui") && !o.tui)
+        );
+        assert!(
+            parse(&["--transcript", "-x"])
+                .is_ok_and(|o| o.transcript.as_deref() == Some(Path::new("-x")))
+        );
+        assert!(parse(&["--help"]).is_err());
+        assert!(parse(&["--credits-reset-s", "-5"]).is_ok_and(|o| o.credits_reset_s == Some(1)));
+        assert!(parse(&["--bytes", "1073741825"]).is_err());
     }
 }
