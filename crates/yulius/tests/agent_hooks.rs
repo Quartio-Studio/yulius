@@ -7393,7 +7393,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     .await??;
     assert_eq!(listing["tasks"].as_array().ok_or("tasks")?.len(), 1);
     assert_eq!(listing["tasks"][0]["task_id"], slow_id.as_str());
-    // The healthy PR's batch used no read time, so the held PR's batch had all of it.
+    // The healthy PR's batch used none of the timer's budget, so the held PR's batch had all of it.
     assert_eq!(reads.elapsed(), std::time::Duration::from_secs(12));
     // Ten newer local decisions qualify before the held PR is reached. The preceding lookups
     // consumed their held reads' signals, so a needless read below is caught.
