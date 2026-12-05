@@ -11,7 +11,6 @@
 //!   Other keys are mapped by their physical `code`, which no layout changes. Characters a US
 //!   layout cannot type (`ą`, `é`, emoji) are not keys: they are inserted as text.
 
-/// The virtual key code for a DOM `key`/`code` pair, when known.
 /// `Input.dispatchKeyEvent` parameters: the DOM `key` and `code`, the `text` the key types (also
 /// as its unmodified text) and the virtual key code Chromium needs for keys without text.
 pub(crate) fn key_event(
@@ -39,6 +38,7 @@ pub(crate) fn key_event(
     params
 }
 
+/// The virtual key code for a DOM `key`/`code` pair, when known.
 pub(crate) fn virtual_key_code(key: Option<&str>, code: Option<&str>) -> Option<u32> {
     key.and_then(from_key).or_else(|| code.and_then(from_code))
 }
