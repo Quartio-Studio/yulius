@@ -1,6 +1,18 @@
-//! Viewer and agent input: mouse, keys, pastes and typed text, on the display or through CDP.
+//! Viewer and agent input: mouse, keys, pastes and typed text, on the display or through CDP,
+//! and the copy of a page selection back to the viewer.
 
 use super::*;
+
+/// Reads the user's selection in the shown tab (the focused text field's, or the page's).
+const SELECTION_EXPRESSION: &str = "(() => {
+  let doc = document;
+  let active = doc.activeElement;
+  try { while (active && active.tagName === 'IFRAME' && active.contentDocument) { doc = active.contentDocument; active = doc.activeElement; } } catch (_) {}
+  const field = active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|url|tel|email|number)$/i.test(active.type)));
+  if (field && typeof active.selectionStart === 'number') return active.value.slice(active.selectionStart, active.selectionEnd);
+  const selection = doc.getSelection ? doc.getSelection() : null;
+  return selection ? String(selection) : '';
+})()";
 
 /// How a started paste ends ([`BrowserInstance::start_paste`]): `Ok` once the page took it.
 pub type PasteDelivery =
@@ -214,15 +226,15 @@ impl BrowserInstance {
         }
         let _input = self.input_lock.lock().await;
         let (kind, click_count, buttons) = lock(&self.state).pointer.apply(&input, Instant::now());
-        let params = json!({
-            "type": kind,
-            "x": input.x,
-            "y": input.y,
-            "button": input.button.as_cdp(),
-            "buttons": buttons,
-            "clickCount": click_count,
-            "modifiers": input.modifiers & 0x0F,
-        });
+        let params = mouse_event(
+            kind,
+            input.x,
+            input.y,
+            input.button.as_cdp(),
+            buttons,
+            click_count,
+            input.modifiers & 0x0F,
+        );
         self.cdp
             .call_session(&session, "Input.dispatchMouseEvent", params)
             .await?;
@@ -511,21 +523,13 @@ impl BrowserInstance {
                 return Err(BrowserError::InvalidInput("a char event needs text".into()));
             }
         };
-        let mut params = json!({"type": kind, "modifiers": input.modifiers});
-        if let Some(key) = &input.key {
-            params["key"] = json!(key);
-        }
-        if let Some(code) = &input.code {
-            params["code"] = json!(code);
-        }
-        if let Some(text) = &text {
-            params["text"] = json!(text);
-            params["unmodifiedText"] = json!(text);
-        }
-        if let Some(code) = keys::virtual_key_code(input.key.as_deref(), input.code.as_deref()) {
-            params["windowsVirtualKeyCode"] = json!(code);
-            params["nativeVirtualKeyCode"] = json!(code);
-        }
+        let params = keys::key_event(
+            kind,
+            input.key.as_deref(),
+            input.code.as_deref(),
+            text.as_deref(),
+            input.modifiers,
+        );
         let session = self.session(tab).await?;
         let _input = self.input_lock.lock().await;
         self.cdp
@@ -604,19 +608,8 @@ impl BrowserInstance {
                     (typed, None, typed)
                 }
             };
-            for kind in ["keyDown", "keyUp"] {
-                let mut params = json!({"type": kind, "key": key, "modifiers": 0});
-                if let Some(code) = code {
-                    params["code"] = json!(code);
-                }
-                if kind == "keyDown" {
-                    params["text"] = json!(typed);
-                    params["unmodifiedText"] = json!(typed);
-                }
-                if let Some(virtual_key) = keys::virtual_key_code(Some(key), code) {
-                    params["windowsVirtualKeyCode"] = json!(virtual_key);
-                    params["nativeVirtualKeyCode"] = json!(virtual_key);
-                }
+            for (kind, text) in [("keyDown", Some(typed)), ("keyUp", None)] {
+                let params = keys::key_event(kind, Some(key), code, text, 0);
                 self.cdp
                     .call_session(session, "Input.dispatchKeyEvent", params)
                     .await?;
@@ -718,18 +711,7 @@ impl BrowserInstance {
     }
 
     async fn press_enter(&self, session: &str) -> Result<(), BrowserError> {
-        for kind in ["keyDown", "keyUp"] {
-            let mut params = json!({"type": kind, "key": "Enter", "code": "Enter",
-                "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13, "modifiers": 0});
-            if kind == "keyDown" {
-                params["text"] = json!("\r");
-                params["unmodifiedText"] = json!("\r");
-            }
-            self.cdp
-                .call_session(session, "Input.dispatchKeyEvent", params)
-                .await?;
-        }
-        Ok(())
+        self.type_keys(session, "\n").await.map(drop)
     }
 
     /// Types `params.text` line by line as real key presses ([`Self::type_keys`]: pages that
