@@ -717,7 +717,7 @@ async fn click_and_type_tools_pass_selectors_as_data() -> TestResult {
 }
 
 #[tokio::test]
-async fn snapshot_and_screenshot_tools_are_bounded() -> TestResult {
+async fn snapshots_are_bounded_and_screenshots_are_pngs() -> TestResult {
     let (fake, instance, tab) = setup().await?;
     let params = SnapshotParams {
         tab_id: tab.clone(),

@@ -26,7 +26,7 @@ const KEY_FIELD_MAX_BYTES: usize = 64;
 const KEY_TEXT_MAX_BYTES: usize = 32 * 1024;
 /// `char` text up to this many characters is typed as real key presses on a display (in order
 /// with other keys); longer composed text is inserted through CDP once the display settled. A
-/// paste takes its own path ([`BrowserInstance::dispatch_paste`]).
+/// paste takes its own path ([`BrowserInstance::start_paste`]).
 const TYPED_TEXT_MAX_CHARS: usize = 64;
 /// Presses closer than this in time and space count as a multi-click.
 const MULTI_CLICK_WINDOW: Duration = Duration::from_millis(500);
@@ -575,14 +575,6 @@ impl BrowserInstance {
                 Err(error) => Err(paste_failed(error)),
             }
         }))
-    }
-
-    /// [`Self::start_paste`] and its delivery.
-    ///
-    /// # Errors
-    /// As [`Self::start_paste`].
-    pub async fn dispatch_paste(&self, tab: &TabId, text: &str) -> Result<(), BrowserError> {
-        self.start_paste(tab, text).await?.await
     }
 
     /// Types `text` as real key presses through CDP, so pages that read key events (terminals)

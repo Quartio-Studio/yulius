@@ -135,7 +135,7 @@ pub struct DisplayConfig {
 
 impl DisplayConfig {
     /// Defaults: `Xvfb` and `ffmpeg` from `PATH`, displays from :100, at most 1920×1200 CSS
-    /// pixels, scale 1, up to 60 frames per second, keyframes on demand, 10 s startup.
+    /// pixels, scale 1, up to 60 frames per second, 10 s startup.
     #[must_use]
     pub fn new(runtime_root: PathBuf) -> Self {
         Self {

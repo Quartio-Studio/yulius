@@ -6,8 +6,7 @@
 //! VBV at the hub's [`Tier`] (`-maxrate`, a buffer of 100 ms at that rate), so a fast scroll
 //! never bursts beyond what the viewers' links carry and a keyframe is at most a tenth of a
 //! second of the cap (uncapped, 1138×766 keyframes were 140–370 KB). Keyframes come only when
-//! the encoder starts (the hub restarts it when a viewer needs one), unless a keyframe interval
-//! is configured.
+//! the encoder starts (the hub restarts it when a viewer needs one).
 //! The colour conversion goes through packed BGR first, which takes swscale's fast path (about
 //! half the CPU of a direct `bgr0` → `yuv420p` conversion, measured on the VM). Output is FLV on
 //! stdout, flushed per packet ([`crate::flv`]).
