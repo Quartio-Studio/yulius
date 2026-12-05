@@ -116,7 +116,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 | Use | Where | Algorithms | Controlled by |
 | --- | --- | --- | --- |
 | Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs`: `Ssh::args` and `Ssh::kex` (options), `Ssh::key` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the hybrids the old host's `ssh -Q kex` knows first, then everything its `ssh` offers anyway; a `KexAlgorithms` root's or the system's ssh configuration sets for the host is kept as it is (SPEC-692) | Yulius (key, options); host OpenSSH (kex) |
-| Staging CD (`scripts/cd`) | `scripts/cd/lib.sh:95`, `scripts/cd/known_hosts` | pinned **Ed25519** host key; client key `STAGING_VM_SSH_KEY` (an agent secret; type not recorded); kex: OpenSSH defaults | Yulius; host OpenSSH |
+| Staging CD (`scripts/cd`) | `scripts/cd/lib.sh` (`kex_list`, `ssh_vm`), `scripts/cd/known_hosts` | pinned **Ed25519** host key; client key `STAGING_VM_SSH_KEY`: **Ed25519** (an agent secret, `SHA256:rTV57147ZCrszF9UXKCRUxO5yX+5P+4ilBFpsE6w9FI`, read on 2026-12-05; each run logs its type); kex: `KexAlgorithms` names the hybrids the local `ssh -Q kex` knows first (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com`), then every default of the local `ssh`, none removed (SPEC-701) | Yulius; host OpenSSH |
 | Instance copy (`yulius instance export --move \| ssh root@new-vm yulius instance import`) | [operations, Copy or move the whole instance](operations.md#copy-or-move-the-whole-instance) | the operator's `ssh` and the new host's `sshd`; carries `master.key` | host operator; the guidance is ours |
 | Host setup and operators' own SSH to a host | outside Yulius (`yulius host setup` runs on the host itself) | the host's `sshd` | host operator |
 | Agents' SSH (CD runs, sandboxes) | a run's own `ssh` | the sandbox's OpenSSH (from the host's `/usr`) | project, host |
@@ -310,9 +310,9 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
    reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). Still open: whether the
    host's `sshd` offers a hybrid kex (its KEXINIT on port 22 names them in clear), and a move
    saying when its connection agreed on a classical kex. Read-only. Risk: none.
-8. **Staging CD SSH** (`scripts/cd/lib.sh:95`) relies on OpenSSH defaults. Name a hybrid-first
-   `KexAlgorithms` with the classical ones kept, and record `STAGING_VM_SSH_KEY`'s type. Risk: low
-   (staging only).
+8. ~~**Staging CD SSH.**~~ Done by task #686 (SPEC-701): `scripts/cd/lib.sh` names a hybrid-first
+   `KexAlgorithms` built from the local `ssh -Q kex`, every default kept after it; a test against a
+   real classical-only and a hybrid sshd proves both connect. `STAGING_VM_SSH_KEY` is Ed25519.
 9. **Antigravity's TLS** was not probed (not installed in the probe sandbox). Risk: none.
 
 ## Symmetric (out of scope)
