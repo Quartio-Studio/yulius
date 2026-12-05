@@ -32,5 +32,6 @@ pub mod step_back;
 pub mod subagents;
 pub mod tail;
 pub mod time;
+pub mod workflow_agents;
 
 mod json;
