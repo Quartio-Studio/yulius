@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Reads the user's selection in the shown tab (the focused text field's, or the page's).
+const SELECTION_EXPRESSION: &str = "(() => {
+  let doc = document;
+  let active = doc.activeElement;
+  try { while (active && active.tagName === 'IFRAME' && active.contentDocument) { doc = active.contentDocument; active = doc.activeElement; } } catch (_) {}
+  const field = active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|url|tel|email|number)$/i.test(active.type)));
+  if (field && typeof active.selectionStart === 'number') return active.value.slice(active.selectionStart, active.selectionEnd);
+  const selection = doc.getSelection ? doc.getSelection() : null;
+  return selection ? String(selection) : '';
+})()";
+
 /// How a started paste ends ([`BrowserInstance::start_paste`]): `Ok` once the page took it.
 pub type PasteDelivery =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), BrowserError>> + Send>>;

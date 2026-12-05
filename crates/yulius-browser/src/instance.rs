@@ -54,16 +54,6 @@ pub const VIEWPORT_MAX: u32 = 4096;
 const CONTROL_QUEUE: usize = 64;
 /// Browser events buffered per subscriber.
 const EVENT_QUEUE: usize = 64;
-/// Reads the user's selection in the shown tab (the focused text field's, or the page's).
-const SELECTION_EXPRESSION: &str = "(() => {
-  let doc = document;
-  let active = doc.activeElement;
-  try { while (active && active.tagName === 'IFRAME' && active.contentDocument) { doc = active.contentDocument; active = doc.activeElement; } } catch (_) {}
-  const field = active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && /^(text|search|url|tel|email|number)$/i.test(active.type)));
-  if (field && typeof active.selectionStart === 'number') return active.value.slice(active.selectionStart, active.selectionEnd);
-  const selection = doc.getSelection ? doc.getSelection() : null;
-  return selection ? String(selection) : '';
-})()";
 
 const CENTER_FUNCTION: &str = "function (selector) {
   const element = this.querySelector(selector);
@@ -71,14 +61,6 @@ const CENTER_FUNCTION: &str = "function (selector) {
   element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   const r = element.getBoundingClientRect();
   return { found: true, x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
-}";
-
-const FOCUS_FUNCTION: &str = "function (selector) {
-  const element = this.querySelector(selector);
-  if (!element) return { found: false };
-  element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-  element.focus();
-  return { found: true };
 }";
 
 const TEXT_FALLBACK_EXPRESSION: &str =

@@ -3,6 +3,14 @@
 
 use super::*;
 
+const FOCUS_FUNCTION: &str = "function (selector) {
+  const element = this.querySelector(selector);
+  if (!element) return { found: false };
+  element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  element.focus();
+  return { found: true };
+}";
+
 /// Distinct secrets a sandbox's browser remembers (SPEC-450); typing another one is refused.
 const TYPED_SECRETS_MAX: usize = 32;
 /// Lines of multi-line secrets remembered, each matched on its own.
