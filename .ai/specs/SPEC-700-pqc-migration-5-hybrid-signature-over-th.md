@@ -1,0 +1,193 @@
+---
+yulius-task: 9462c4fd-79cd-4d3f-a2bd-463d291925a9
+status: in-progress
+---
+
+# SPEC-700 PQC migration 5: hybrid signature over the commits an update installs
+
+## Goal
+
+Follow-up task 5 of the post-quantum migration the repository owner asked for on 2026-12-04 (task
+#685; the brief's continuity rules apply: nobody loses access to any instance). It closes
+[gap 1](../../docs/cryptography.md#gaps) of the inventory: an update is authenticated only by
+classical TLS to GitHub, so a forged commit on `main` or a broken TLS connection would install an
+attacker's code on every instance.
+
+After this change each `main` commit an instance may install carries a hybrid signature (Ed25519
+and ML-DSA-65, FIPS 204), made by production CD right after the promotion, and the update helper
+checks it with public keys pinned in the binary it runs. The check is additive: an unsigned or
+badly signed commit is still installed, with a warning in the update view and in `yulius doctor`.
+A switch that refuses it is built and left off; turning it on is the owner's later decision.
+
+## Context
+
+Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
+
+- **The update path** (SPEC-002 ADR-18, ADR-0013). The server writes `<data>/update/request.json`
+  (build, install or restart one commit); the root-owned unit `yulius-update.service` runs
+  `/usr/local/bin/yulius update-helper` (`crates/yulius/src/update_helper.rs`). A build fetches
+  `refs/heads/main` of the fixed repository over HTTPS with a short-lived read token, checks that
+  the commit is on `main` and not older than the last install, checks it out, `cargo build
+  --release --locked -p yulius`, and stages the binary. An install stops the service, backs up
+  the binary and database, installs, starts and waits for `/internal/version` to report the
+  commit, else restores both. Every step is in `<state>/status.json` (`HelperStatus`, no
+  `deny_unknown_fields`: an older reader ignores new fields). The request (`HelperRequest`) has
+  `deny_unknown_fields`, so it must not change.
+- **Whose keys check what.** The helper that builds release N+1 is release N's binary: a check
+  added now runs from the release after it. The release that brings it is installed by a helper
+  that knows nothing of signatures.
+- **The release** is a promotion of `dev` to `main` by a person's production deploy (`[cd.prod]
+  promote = true`, ADR-0110). Production CD (`crates/yulius-app/src/ci/cd.rs`) checks the
+  secrets its table names **before** it promotes ("a refusal never comes after a promotion"),
+  promotes, then runs the table's `deploy` and `verify` in the production holder with
+  `YULIUS_CD_SHA` = the new head of `main`. A run has no GitHub token, only the secrets its table
+  names that a person allowed for production (`allowed_for`: `cd_prod` or `auto_allow`; a secret
+  an agent creates has neither, ADR-0171). It reaches every Internet host, port 22 included.
+- **GitHub** (2026-12-05): rulesets `yulius-dev` and `yulius-main` on branches; no tag ruleset;
+  no tags exist.
+- **Crypto library.** `yulius-tls` (task #675, ADR-0486) builds rustls with `aws-lc-rs` 1.18.1
+  (Cargo.lock). aws-lc-rs 1.18.1 has ML-DSA-44/65/87 in its stable `signature` module
+  (`ML_DSA_65`, `ML_DSA_65_SIGNING`, `PqdsaKeyPair::from_seed`) and Ed25519
+  (`Ed25519KeyPair::from_seed_unchecked`). `ring` has no ML-DSA.
+- **The tree** at `dev`: 2 911 files, 69 MB; hashing every blob takes well under a second.
+- **Neighbours.** Task #682 owns `crates/yulius/tests/**`; tasks #680 and #683 refactor nearby
+  crates (supervision, harness seam); task #686 edits `scripts/cd/lib.sh` (staging SSH); task #681
+  edits the web UI's `mock.js`. This task adds its own files and touches none of theirs.
+
+## Requirements
+
+- **SIG-001 One place for release signatures.** A platform crate `yulius-signing` holds the
+  hybrid scheme (Ed25519 and ML-DSA-65 from aws-lc-rs, the version `yulius-tls` locks), the key
+  formats, the signed manifest, the content digest and the pinned public keys. Nothing else signs
+  or verifies a release.
+- **SIG-002 What is signed.** A manifest naming the repository, the commit, its tree and a SHA-256
+  digest of the tree's content read from Git objects (so the binding does not rest on SHA-1
+  alone), and the key id. Both halves sign the same bytes, which start with a domain-separation
+  line. A signature is valid only when **both** halves verify under one pinned key.
+- **SIG-003 How it travels.** An annotated tag `yulius-signature/<commit>` pointing at the commit,
+  whose message is the manifest and the two signatures. The helper fetches
+  `refs/tags/yulius-signature/*` in a fetch of its own; a failure there is "no signature", never a
+  failed build.
+- **SIG-004 The check.** Before compiling, the helper checks the commit's signature with the keys
+  pinned in its own binary and records a verdict: `verified`, `unsigned` (no tag, or one half
+  missing) or `invalid` (a half does not verify, the manifest names another commit, tree or
+  content, or an unknown key), with each half's state (`valid`, `missing`, `invalid`). The verdict
+  is in the build's and the install's status, kept with the staged build, and kept as the
+  installed release's record (`<state>/installed-signature.json`, readable by the service).
+- **SIG-005 Additive.** With the switch off (the default) every verdict lets the build go on; the
+  build's status says what was found.
+- **SIG-006 The switch.** `YULIUS_UPDATE_REQUIRE_SIGNATURE=1` in the root-owned unit (or the
+  binary's default, a constant set to off) makes any verdict but `verified` refuse the build
+  before compiling, with the reason; nothing is staged. Neither the service user nor a request can
+  change it.
+- **SIG-007 Seen by people.** The update view shows the verdict of a run's build (verified, or a
+  warning that says what is missing or wrong and that it is installed anyway or was refused).
+  `yulius doctor` reports the installed release's verdict: `ok` when verified, `warn` otherwise
+  (never `FAIL` while the switch is off), and whether the switch is on.
+- **SIG-008 The signer.** A small tool `yulius-release-signature` (a binary of `yulius-signing`)
+  makes a key pair (`keygen`: the private half into a 0600 file, never printed), signs a commit of
+  a Git repository with the key from `YULIUS_RELEASE_SIGNING_KEY` (`sign`), and verifies a commit's
+  tag with the pinned keys (`verify`).
+- **SIG-009 Production signs each release.** `[cd.prod]`'s `deploy` builds the signer, fetches
+  `main` over SSH with a deploy key, checks that `YULIUS_CD_SHA` is its head, signs it, pushes the
+  tag, and its `verify` fetches the tag back and verifies it with the pinned keys. Re-running the
+  deploy signs a promoted commit that has no valid signature yet and leaves a valid one alone.
+- **SIG-010 Keys.** The production key pair is generated in the sandbox without printing it: the
+  private half goes to the vault (`secret_create_from_file`), the public half is pinned in
+  `crates/yulius-signing/release-keys/`. Several pinned keys may be trusted at once (rotations
+  overlap, ADR-0485). No production secret is used by this task.
+- **SIG-011 Continuity.** Tests prove: an instance on the current release installs a release with
+  this change; it rolls back to the release before (a failed install restores it; the revert that
+  re-releases it installs); an instance that skipped releases still updates; a forged or missing
+  ML-DSA half is reported, and refused once the switch is on. The release builds for every target
+  the repository ships (Linux release in CD's Docker, `scripts/dev macos`).
+
+## Plan
+
+- [ ] `yulius-signing`: hybrid Ed25519 + ML-DSA-65 keys, manifest, content digest, sign and verify, with tests
+- [ ] `yulius-release-signature` tool: keygen, sign and verify a commit of a Git repository
+- [ ] Production release key generated in the sandbox, private half in the vault, public half pinned
+- [ ] Update helper fetches and checks the signature tag before compiling; verdict in the build, install and installed records
+- [ ] Switch `YULIUS_UPDATE_REQUIRE_SIGNATURE`, off: any verdict but verified refuses the build when on
+- [ ] Update view and `yulius doctor` show the verdict; unsigned warns
+- [ ] Continuity tests: install from the current release, rollback, skipped releases, forged or missing ML-DSA half
+- [ ] Cross-version proof with real binaries and the release builds (CD Docker, macOS)
+- [ ] ADR-0488, cryptography inventory, operations, architecture and changes for the check
+- [ ] Review of the check (PR 1) approved
+- [ ] Production CD signs the promoted commit: signer build, deploy key, pinned GitHub host keys, tag pushed and verified
+- [ ] `[cd.prod]` deploy, verify and secrets, with the script's tests and the owner's one request prepared
+- [ ] Review of the signing (PR 2) approved
+
+## Acceptance criteria
+
+- AC-1 (SIG-002, SIG-004): a commit whose tag carries both valid halves under a pinned key is
+  `verified`; the same tag with the ML-DSA line removed is `unsigned` with `ml_dsa_65: missing`;
+  with one byte of the ML-DSA signature changed it is `invalid` with `ml_dsa_65: invalid`; a tag
+  signed by an unpinned key, or whose manifest names another commit, tree or content digest, is
+  `invalid`.
+- AC-2 (SIG-005): with the switch off, each of those builds is staged and installed; the status
+  carries the verdict.
+- AC-3 (SIG-006): with the switch on, an `unsigned` or `invalid` commit is refused before cargo
+  runs (cargo's log stays empty, nothing staged) and the status says why; a `verified` one builds.
+- AC-4 (SIG-011): the current release's helper (no signature code) builds and installs a release
+  with this change, and the new server reads that helper's status; a failed install of the new
+  release restores the release before; the new helper installs an unsigned revert of the change;
+  a helper three releases behind installs the newest signed head.
+- AC-5 (SIG-007): the update view's run carries `signature`; the instance page shows a warning
+  for an unsigned or invalid build; `yulius doctor` prints `ok` for a verified installed release,
+  `warn` for an unsigned one or no record, never `FAIL`.
+- AC-6 (SIG-009): the signing script, against a local origin over a fake `ssh`, signs the head,
+  pushes `yulius-signature/<head>`, verifies it back; refuses when `YULIUS_CD_SHA` is not the head;
+  leaves a valid tag alone; replaces an invalid one.
+- AC-7 (SIG-010): no private key is in the repository, in a log or in the transcript; the
+  pinned public key's id matches the vault secret's (the tool prints only ids).
+
+## Test plan
+
+- `yulius-signing` unit tests: sign and verify round trip; each half missing, changed, from
+  another key; manifest fields changed; parse errors bounded; key id stable; the content digest
+  of a known tree (a fixed vector) and its change with one byte, a mode or a path.
+- Helper unit tests (`crates/yulius/src/update_helper/signature_tests.rs`, real Git repositories,
+  fake cargo and systemctl as the existing ones): AC-1 to AC-4 except the real-binary part.
+- Protocol compatibility: a status written by the new helper parses as the old `HelperStatus`
+  (a copy of its shape at `dev` d3a254fd8), and a request the new server writes parses under the
+  old strict schema.
+- Real binaries, once (Evidence): the helper built from `dev` before the change builds and
+  installs a commit with it (real `cargo build --release --locked -p yulius`), and the new helper
+  then checks a signed and an unsigned next commit.
+- Builds: `scripts/dev macos`; the CD Docker build of `yulius` and of the signer.
+- `scripts/test_release_signature.py` for the CD script (local origin, fake `ssh` and `docker`).
+- `yulius doctor` unit tests for the line; the instance page's e2e spec for the warning.
+
+## Decisions
+
+- **Where it is signed: production CD after the promotion** (ADR-0488). The promotion is the
+  release, a person starts it, and only production runs hold production-only secrets; agents can
+  reach dev runs and staging. Signing in the Yulius server's promotion code would put the key in
+  the process agents' requests reach and change every project's promotion.
+- **How it travels: one annotated tag per commit** (ADR-0488), not Git notes (one shared ref to
+  merge and push, no ruleset can protect it) nor release assets (a write token for the API, and
+  HTTP besides Git in the helper). A tag ruleset can later restrict `yulius-signature/*` to the
+  deploy key.
+- **Both halves from aws-lc-rs 1.18.1** (ADR-0488): the version `yulius-tls` already locks, so no
+  new C library or build step; ML-DSA in its stable API; FIPS 204 ML-DSA-65 (NIST level 3, the
+  brief's "highest level each place supports" weighed against a 3.3 KB signature; ML-DSA-87 is
+  one constant away). `ring` has no ML-DSA; RustCrypto's `ml-dsa` is pre-1.0 and unaudited.
+- **Keys as seeds.** The private key is one line (`yulius-release-signing-key-v1:<ed25519
+  seed>:<ml-dsa-65 seed>`, base64), so the vault stores it as a one-line value and a CD run gets
+  it in an environment variable.
+- **A content digest over Git objects**, not only the commit id: the commit id is SHA-1. The
+  digest covers each entry's mode, path and the SHA-256 of its content, in `git ls-tree -r`
+  order; the helper computes it from the objects it checks out.
+- **The switch is the root unit's** (`YULIUS_UPDATE_REQUIRE_SIGNATURE`) with a compiled-in
+  default of off: an instance can opt in early; a later pull request can turn the default on for
+  every instance. When it may be turned on: ADR-0488 and [operations](../../docs/operations.md).
+- **Before the build, not before the offer.** The server does not check signatures when it offers
+  an update: the content digest needs the fetched tree, which only the helper has. The update
+  view shows the verdict from the build on.
+- **Tests that the helper trusts other keys** set them through a field the command line cannot
+  reach (`#[arg(skip)]`); a release binary trusts only the pinned keys.
+- **Two pull requests.** PR 1 (the check, the tool, the pinned key) changes nothing for
+  production CD. PR 2 (`[cd.prod]` signs) names production secrets, so a promotion is refused
+  (before it promotes, with the reason) until a person allows them: the owner's one request is
+  raised when PR 2 merges.
