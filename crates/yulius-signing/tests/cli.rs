@@ -29,9 +29,9 @@ fn git_in(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error
 
 fn tool(args: &[&str], key: Option<&str>) -> Result<Output, Box<dyn std::error::Error>> {
     let mut command = Command::new(TOOL);
-    command.args(args).env_remove("YULIUS_RELEASE_SIGNING_KEY");
+    command.args(args).env_remove("RELEASE_SIGNING_KEY");
     if let Some(key) = key {
-        command.env("YULIUS_RELEASE_SIGNING_KEY", key);
+        command.env("RELEASE_SIGNING_KEY", key);
     }
     Ok(command.output()?)
 }

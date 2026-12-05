@@ -86,7 +86,7 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   (never `FAIL` while the switch is off), and whether the switch is on.
 - **SIG-008 The signer.** A small tool `yulius-release-signature` (a binary of `yulius-signing`)
   makes a key pair (`keygen`: the private half into a 0600 file, never printed), signs a commit of
-  a Git repository with the key from `YULIUS_RELEASE_SIGNING_KEY` (`sign`), and verifies a commit's
+  a Git repository with the key from `RELEASE_SIGNING_KEY` (`sign`), and verifies a commit's
   tag with the pinned keys (`verify`).
 - **SIG-009 Production signs each release.** `[cd.prod]`'s `deploy` builds the signer, fetches
   `main` over SSH with a deploy key, checks that `YULIUS_CD_SHA` is its head, signs it, pushes the

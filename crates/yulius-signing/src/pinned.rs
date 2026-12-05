@@ -7,7 +7,10 @@
 use crate::keys::PublicKey;
 
 /// `(id, text)` of each pinned key.
-const PINNED: &[(&str, &str)] = &[];
+const PINNED: &[(&str, &str)] = &[(
+    "009674df0f8bdbe5",
+    include_str!("../release-keys/009674df0f8bdbe5.pub"),
+)];
 
 /// The pinned keys. A key that does not parse is left out (the tests forbid one).
 #[must_use]
@@ -29,5 +32,6 @@ mod tests {
             assert_eq!(key.as_ref().map(PublicKey::id).ok(), Some(*id), "{id}");
         }
         assert_eq!(keys().len(), PINNED.len());
+        assert!(!keys().is_empty(), "a release trusts at least one key");
     }
 }

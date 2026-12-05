@@ -4,7 +4,7 @@
 //! - `keygen --secret-out <file> --public-out <file>`: a new hybrid key; the private half goes
 //!   to a new 0600 file and is never printed; prints the key id.
 //! - `sign --repo <dir> --commit <id>`: the tag message of the commit's signature, on standard
-//!   output; the key is read from `YULIUS_RELEASE_SIGNING_KEY`.
+//!   output; the key is read from `RELEASE_SIGNING_KEY`.
 //! - `verify --repo <dir> --commit <id> [--ref <ref>] [--public-key <file>]...`: checks the tag
 //!   (default `refs/tags/yulius-signature/<id>`) with the pinned keys (or the given ones); exit 0
 //!   only when verified.
@@ -20,7 +20,7 @@ use yulius_signing::check::State;
 use yulius_signing::keys::{PublicKey, SigningKey};
 
 /// The environment variable that holds the signing key.
-const KEY_ENV: &str = "YULIUS_RELEASE_SIGNING_KEY";
+const KEY_ENV: &str = "RELEASE_SIGNING_KEY";
 /// Longest reading of a repository.
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
@@ -45,7 +45,7 @@ enum Cmd {
         #[arg(long)]
         public_out: PathBuf,
     },
-    /// Print the signature tag message of a commit (key in YULIUS_RELEASE_SIGNING_KEY).
+    /// Print the signature tag message of a commit (key in RELEASE_SIGNING_KEY).
     Sign {
         /// The repository.
         #[arg(long)]
