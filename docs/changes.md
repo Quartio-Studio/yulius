@@ -6,6 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-12-05
 
+- Updates check a post-quantum hybrid signature (Ed25519 and ML-DSA-65) on each release before building it: production CD will sign every commit it promotes to `main` with a tag `yulius-signature/<commit>`, and the update helper checks it with keys built into the running Yulius. Settings, Instance shows the result on the update (a warning when a release is unsigned or its signature does not verify) and `yulius doctor` has a `release signature` line. Nothing is refused yet: an unsigned release still installs with the warning until the owner turns on `YULIUS_UPDATE_REQUIRE_SIGNATURE` in the update unit (operations guide, "Release signatures"). The first release with the check installs unchecked; checks apply from the next one. Until production CD signs (it waits for the owner to allow its two secrets), every update shows "not hybrid-signed".
 - Yulius's own staging CD asks its SSH connection for the hybrid post-quantum key exchange first (`mlkem768x25519-sha256`, then `sntrup761x25519-sha512`), only those the local OpenSSH knows, with every classical one kept after them, so a staging VM whose sshd is classical-only still accepts it. Each CD run's log says which key exchange it offered first and the type of `STAGING_VM_SSH_KEY` (Ed25519).
 
 ## 2026-12-04

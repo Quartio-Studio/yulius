@@ -1626,7 +1626,8 @@ hour after a rate limit). Superadmins get a banner, "Update available: …". Not
 a superadmin chooses **Update now** and confirms. Then:
 
 1. **Build** (tasks keep working): the root helper fetches `main`, checks the commit is on it and not
-   older than the last one installed, and runs `cargo build --release --locked -p yulius` with
+   older than the last one installed, checks its release signature
+   ([Release signatures](#release-signatures)), and runs `cargo build --release --locked -p yulius` with
    `YULIUS_BUILD_COMMIT`. Running deploys are waited for and new ones refused until the install
    ends; one past the longest a deploy can last (70 minutes by default) cancels the update.
 2. **Pause tasks**: agents are frozen with the cgroup v2 freezer (into
@@ -1705,6 +1706,8 @@ Environment=YULIUS_UPDATE_HEALTH=http://127.0.0.1:8081/internal/version
 Environment=YULIUS_UPDATE_BINARY=/usr/local/bin/yulius
 Environment=YULIUS_UPDATE_SERVICE=yulius.service
 Environment=YULIUS_UPDATE_STATE=/var/lib/yulius-update
+# Refuse a commit without a verified release signature (Release signatures, below): off.
+#Environment=YULIUS_UPDATE_REQUIRE_SIGNATURE=1
 Environment=HOME=/root
 Environment=PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 TimeoutStartSec=3h
@@ -1767,6 +1770,60 @@ and terminals keep running and are reattached (dead runs are marked stopped, nev
 queued tasks start when capacity allows.
 
 [details](archive/operations-until-2026-11-26.md#updates-from-main-the-update-helper)
+
+### Release signatures
+
+Production CD signs each commit it promotes to `main` with a hybrid key, Ed25519 and ML-DSA-65,
+and pushes the signature as the tag `yulius-signature/<commit>`
+([ADR-0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)).
+Before compiling, the update helper fetches the tags and checks the commit's with the public keys
+pinned in its own binary (`crates/yulius-signing/release-keys/`). The release that brings the
+check is installed without it; every later build is checked.
+
+| Verdict | Means | Switch off (default) | Switch on |
+| --- | --- | --- | --- |
+| `verified` | both halves verify under one pinned key, over this commit and its content | built | built |
+| `unsigned` | no tag, or a half missing (an Ed25519-only signature) | built, warning | refused |
+| `invalid` | a half does not verify, a key not pinned, other content, a malformed tag | built, warning | refused |
+| `unchecked` | the tags could not be fetched or read | built, warning | refused |
+
+The verdict shows on the update run in **Settings → Instance**, and `yulius doctor` prints a
+`release signature` line for the installed release (`ok` when verified, `warn` otherwise, never
+`FAIL`; `--update-state`, default `/var/lib/yulius-update`). The helper keeps it in
+`/var/lib/yulius-update/signature.json` (last build) and `installed-signature.json` (after a
+healthy install). By hand, with the tool built from the repository
+(`cargo build --release -p yulius-signing`):
+
+```sh
+git fetch origin '+refs/tags/yulius-signature/*:refs/tags/yulius-signature/*'
+target/release/yulius-release-signature verify --repo . --commit "$(git rev-parse origin/main)"
+# exit 0: verified; 1: not verified (the reason is printed); 2: could not check
+```
+
+**The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE=1`, in the root unit only (a request cannot set
+it), makes any verdict but `verified` refuse the build before cargo runs; nothing is staged and the
+running version stays. It is off by default (`yulius_signing::REQUIRE_BY_DEFAULT`). Turn it on for
+an instance only when all of these hold:
+
+1. production CD signs: the owner allowed `RELEASE_SIGNING_KEY` and the tag deploy key for
+   production deploys, and the deploy key may push to the repository;
+2. the last few promotions each have a verified tag (`verify` above on each, exit 0), and a failed
+   signing fails production CD's verify, so nobody promotes past an unsigned head unnoticed;
+3. the instance runs a release with the check, and its `yulius doctor` prints `ok  release
+   signature`;
+4. a person can reach the host if an update is refused (a refused build changes nothing, but no
+   newer release installs until a signed one is on `main`).
+
+To turn it on: `systemctl edit yulius-update.service`, add `Environment=YULIUS_UPDATE_REQUIRE_SIGNATURE=1`
+under `[Service]`, save. Turning it off again is removing that line. Making it the default for
+every instance is a later code change (`REQUIRE_BY_DEFAULT`) and the owner's decision.
+
+**Keys.** The private key is the production secret `RELEASE_SIGNING_KEY`, one line
+(`yulius-release-signing-key-v1:<Ed25519 seed>:<ML-DSA-65 seed>`), never in the repository. To
+rotate: `yulius-release-signature keygen --secret-out <file> --public-out <file>` (prints only the
+key id), add `<id>.pub` to `release-keys/` and `pinned.rs` beside the old key, ship that release,
+switch the secret once instances run it, and remove the old key only after every instance trusts
+the new one.
 
 ### The move helper (moves from Settings → Instance)
 

@@ -62,6 +62,8 @@ flowchart LR
   AG -->|"MCP (yulius mcp stdio bridge) + hooks"| INT
   AG -->|"HTTP(S) via the egress proxy: secrets for bound hosts"| INT
   APP <--> GH["GitHub App + REST"]
+  APP -->|"update request.json"| UH["yulius update-helper (root oneshot)"]
+  UH -->|"fetch main and its signature tag; Ed25519 + ML-DSA-65 checked with pinned keys"| GH
   GH -->|"signed PR opening"| API
   APP -->|"long poll getUpdates, sendMessage, getFile"| TG["Telegram Bot API"]
   AG <--> AN["Anthropic"]
@@ -102,7 +104,7 @@ them from each crate's `[package.metadata.yulius] layer`.
 | --- | --- |
 | domain | `yulius-domain` |
 | contracts | `yulius-contracts` |
-| platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)) |
+| platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)); `yulius-signing`: release signatures, Ed25519 and ML-DSA-65 over each `main` commit, the pinned keys and the `yulius-release-signature` tool ([decision 0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)) |
 | application | `yulius-app` |
 | adapter | `yulius-store`, `yulius-ptyhost`, `yulius-sandbox`, `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`, `yulius-import` |
 | interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` is left out, ADR-0206) |
@@ -497,7 +499,9 @@ of a lost or errored run.
 
 Yulius's own `[cd.dev]` deploys to a staging VM. Its production is a promotion of `dev` to `main`,
 which each instance installs through its update helper; an update freezes every task's cgroup,
-restarts the service and thaws them one by one.
+restarts the service and thaws them one by one. Before compiling, the helper checks the commit's
+hybrid signature tag `yulius-signature/<commit>` with the keys pinned in its own binary and keeps
+the verdict for the update view and `yulius doctor` (decision 0488).
 
 ### Across a restart
 
