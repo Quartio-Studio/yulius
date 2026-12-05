@@ -5,7 +5,7 @@
 // itself, so no action chooses one.
 
 import { enc } from './api.js';
-import { h, openModal, confirmDialog, openMenu, toast, errorToast, field, invalid, badge, setChildren, icon, iconButton, placeholder, bar, prChip, checksOf } from './dom.js';
+import { h, openModal, confirmDialog, openMenu, toast, errorToast, field, invalid, badge, setChildren, icon, iconButton, placeholder, bar, prChip, checksOf, act } from './dom.js';
 import { taskActions, taskInfo, allows, isLive, otherOwner } from './status.js';
 import { relLong, whenLabel, localInputValue, fromLocalInput, dateTime, shortSha } from './format.js';
 import { limitInEffect, limitsNow, modelWindow, needsSignIn, placingModel, usedUp } from './usage.js';
@@ -137,17 +137,13 @@ async function taskPost(ctx, task, verb, request, okMessage) {
   const key = `${task.id}:${verb}`;
   if (inFlight.has(key)) return null;
   inFlight.add(key);
-  try {
-    const updated = await request();
+  let updated = null;
+  const done = await act(null, async () => {
+    updated = await request();
     if (updated && updated.id) ctx.store.upsertTask(updated);
-    if (okMessage) toast(okMessage, { kind: 'ok' });
-    return updated;
-  } catch (error) {
-    errorToast(error, `Couldn’t ${verb} task #${task.number}`);
-    return null;
-  } finally {
-    inFlight.delete(key);
-  }
+  }, { ok: okMessage, fail: `Couldn’t ${verb} task #${task.number}` });
+  inFlight.delete(key);
+  return done ? updated : null;
 }
 
 /**
@@ -1222,14 +1218,12 @@ export function openGuestInvitesDialog(ctx, sandbox) {
       const revoke = h('button', { type: 'button', class: 'btn btn-danger btn-sm', 'aria-label': `Revoke the link ending ${dateTime(invite.expires_at)}` }, 'Revoke');
       revoke.addEventListener('click', async () => {
         revoke.disabled = true;
-        try {
-          await ctx.api.del(`${path}/${enc(invite.id)}`);
-          toast(names.length ? `Link revoked: ${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} signed out.` : 'Link revoked.', { kind: 'ok' });
-          await reload();
-        } catch (error) {
-          revoke.disabled = false;
-          errorToast(error, 'Couldn’t revoke the link');
-        }
+        const revoked = await act(null, () => ctx.api.del(`${path}/${enc(invite.id)}`), {
+          ok: names.length ? `Link revoked: ${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} signed out.` : 'Link revoked.',
+          fail: 'Couldn’t revoke the link',
+        });
+        if (revoked) await reload();
+        else revoke.disabled = false;
       });
       return h('li', { class: 'guest-invite' },
         h('div', { class: 'grow' },
@@ -1243,14 +1237,12 @@ export function openGuestInvitesDialog(ctx, sandbox) {
   };
   createButton.addEventListener('click', async () => {
     createButton.disabled = true;
-    try {
+    const created = await act(null, async () => {
       const made = await ctx.api.post(path, { days: Number(days.value) });
       showLink(made.url, made.invite);
       await reload();
-    } catch (error) {
-      createButton.disabled = false;
-      errorToast(error, 'Couldn’t create the link');
-    }
+    }, { fail: 'Couldn’t create the link' });
+    if (!created) createButton.disabled = false;
   });
   openModal({
     title: `Invite guests to ${sandbox.name}`,
