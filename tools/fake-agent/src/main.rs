@@ -328,6 +328,8 @@ const STUCK: &str = "/stuck ";
 /// notification of its own, a slash command, a `!` line).
 const ALONE: &str = "/alone ";
 
+mod antigravity;
+mod codex;
 mod workflow;
 
 /// What a waiting line says: itself, or the prompt a `/scheduled` line stands for, or the
@@ -801,136 +803,6 @@ impl Transcript {
             steps: 0,
             prompt_written: false,
         })
-    }
-
-    /// An Antigravity transcript at `path` (SPEC-505); a resumed conversation's steps go on from
-    /// the ones it has.
-    fn open_antigravity(path: PathBuf, session_id: &str) -> io::Result<Self> {
-        let mut transcript = Self::open(path, session_id)?;
-        transcript.antigravity = true;
-        transcript.steps =
-            std::fs::read_to_string(&transcript.path).map_or(0, |text| text.lines().count() as u64);
-        Ok(transcript)
-    }
-
-    /// One Antigravity step: its index, source, type and fields.
-    fn agy_step(&mut self, source: &str, kind: &str, fields: Value) -> io::Result<()> {
-        let mut step = json!({"step_index": self.steps, "source": source, "type": kind,
-            "status": "DONE", "created_at": rfc3339(now_ms())});
-        if let (Some(step), Some(fields)) = (step.as_object_mut(), fields.as_object()) {
-            step.extend(fields.clone());
-        }
-        self.steps += 1;
-        self.append(&[step])
-    }
-
-    /// The step of a typed prompt, written once per turn.
-    fn agy_prompt(&mut self, prompt: &str) -> io::Result<()> {
-        if self.prompt_written {
-            return Ok(());
-        }
-        self.prompt_written = true;
-        self.agy_step(
-            "USER_EXPLICIT",
-            "USER_INPUT",
-            json!({"content": format!("<USER_REQUEST>\n{prompt}\n</USER_REQUEST>")}),
-        )
-    }
-
-    /// The model's answer that ends an Antigravity turn, with its tokens.
-    fn agy_answer(&mut self, prompt: &str, answer: &str) -> io::Result<()> {
-        self.agy_prompt(prompt)?;
-        self.prompt_written = false;
-        self.agy_step(
-            "MODEL",
-            "PLANNER_RESPONSE",
-            json!({"model": "gemini-4-carbon-high", "input_tokens": 10 + prompt.len() as u64,
-                "cache_read_tokens": 0, "output_tokens": 4 + answer.len() as u64,
-                "content": answer}),
-        )
-    }
-
-    /// A Codex rollout at `path` (SPEC-503).
-    fn open_codex(path: PathBuf, session_id: &str) -> io::Result<Self> {
-        let mut transcript = Self::open(path, session_id)?;
-        transcript.codex = true;
-        Ok(transcript)
-    }
-
-    /// Appends Codex records, after the rollout's `session_meta` when it is new (Codex writes the
-    /// file at the session's first turn).
-    fn append_codex(&self, records: &[Value]) -> io::Result<()> {
-        let empty = std::fs::metadata(&self.path).map_or(true, |m| m.len() == 0);
-        if empty {
-            let now = rfc3339(now_ms());
-            self.append(&[
-                json!({"timestamp": now, "ordinal": 0, "type": "session_meta",
-                "payload": {"session_id": self.session_id, "id": self.session_id,
-                    "timestamp": now, "cwd": self.cwd, "originator": "fake-agent",
-                    "cli_version": "0.0.0-fake", "model_provider": "openai",
-                    "history_mode": "paginated"}}),
-            ])?;
-        }
-        self.append(records)
-    }
-
-    fn codex_event(timestamp: &str, payload: Value) -> Value {
-        json!({"timestamp": timestamp, "type": "event_msg", "payload": payload})
-    }
-
-    fn codex_message(timestamp: &str, role: &str, kind: &str, text: &str) -> Value {
-        json!({"timestamp": timestamp, "type": "response_item", "payload": {
-            "type": "message", "role": role, "content": [{"type": kind, "text": text}]}})
-    }
-
-    /// The start of a Codex turn: `task_started`, `turn_context` and the user's message.
-    fn codex_begin(&mut self, prompt: &str) -> io::Result<()> {
-        let timestamp = rfc3339(now_ms());
-        let turn = self.turns.to_string();
-        self.append_codex(&[
-            Self::codex_event(&timestamp, json!({"type": "task_started", "turn_id": turn})),
-            json!({"timestamp": timestamp, "type": "turn_context", "payload": {
-                "turn_id": turn, "cwd": self.cwd, "model": "fake-codex-model"}}),
-            Self::codex_message(&timestamp, "user", "input_text", prompt),
-        ])
-    }
-
-    /// The end of a Codex turn: the answer, its usage and rate limits, and `task_complete`.
-    fn codex_answer(&mut self, prompt: &str, answer: &str) -> io::Result<()> {
-        let timestamp = rfc3339(now_ms());
-        let (input, output) = (10 + prompt.len() as u64, 4 + answer.len() as u64);
-        self.total_tokens += input + output;
-        let used = (10.0 * self.turns as f64).min(99.0);
-        let usage = json!({"input_tokens": input, "cached_input_tokens": 0,
-            "cache_write_input_tokens": 0, "output_tokens": output,
-            "reasoning_output_tokens": 0, "total_tokens": input + output});
-        // Each response's usage is its own record, by an id no other response has, as Codex
-        // 0.169.0 writes it; `token_count` repeats the session's totals (SPEC-503 CDX-004).
-        let response = format!("resp_fake_{}_{}", now_ms(), self.turns);
-        self.append_codex(&[
-            Self::codex_message(&timestamp, "assistant", "output_text", answer),
-            json!({"timestamp": timestamp, "type": "token_usage_record", "payload": {
-                "turn_id": self.turns.to_string(), "response_id": response, "usage": usage}}),
-            Self::codex_event(
-                &timestamp,
-                json!({"type": "token_count",
-                "info": {"total_token_usage": {"total_tokens": self.total_tokens},
-                    "last_token_usage": usage, "model_context_window": 200_000},
-                "rate_limits": self.codex_rate_limits(used, None)}),
-            ),
-            Self::codex_event(
-                &timestamp,
-                json!({"type": "task_complete",
-                "turn_id": self.turns.to_string(), "last_agent_message": answer,
-                "duration_ms": 1}),
-            ),
-        ])
-    }
-
-    fn codex_rate_limits(&self, used: f64, reached: Option<&str>) -> Value {
-        json!({"limit_id": "codex", "primary": {"used_percent": used, "window_minutes": 300,
-            "resets_at": now_ms() / 1000 + 3600}, "secondary": null, "plan_type": "plus",
-            "rate_limit_reached_type": reached})
     }
 
     fn append(&self, records: &[Value]) -> io::Result<()> {
