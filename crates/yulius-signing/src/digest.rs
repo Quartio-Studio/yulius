@@ -12,7 +12,6 @@ const LABEL: &[u8] = b"yulius-tree-content-v1\n";
 /// Builds a content digest entry by entry.
 pub struct ContentDigest {
     tree: digest::Context,
-    entries: u64,
 }
 
 impl Default for ContentDigest {
@@ -27,7 +26,7 @@ impl ContentDigest {
     pub fn new() -> Self {
         let mut tree = digest::Context::new(&digest::SHA256);
         tree.update(LABEL);
-        Self { tree, entries: 0 }
+        Self { tree }
     }
 
     /// Adds one entry: its mode (`100644`), type (`blob`, `commit`), path (no NUL) and the SHA-256
@@ -40,13 +39,6 @@ impl ContentDigest {
         self.tree.update(path);
         self.tree.update(b"\0");
         self.tree.update(content_sha256);
-        self.entries += 1;
-    }
-
-    /// Entries added so far.
-    #[must_use]
-    pub fn entries(&self) -> u64 {
-        self.entries
     }
 
     /// The digest in lowercase hex (64 digits).

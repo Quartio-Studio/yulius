@@ -278,6 +278,25 @@ mod tests {
     }
 
     #[test]
+    fn states_and_halves_have_stable_names() {
+        let names: Vec<&str> = [
+            State::Verified,
+            State::Unsigned,
+            State::Invalid,
+            State::Unchecked,
+        ]
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+        assert_eq!(names, ["verified", "unsigned", "invalid", "unchecked"]);
+        let halves: Vec<&str> = [Half::Valid, Half::Missing, Half::Invalid]
+            .iter()
+            .map(|h| h.as_str())
+            .collect();
+        assert_eq!(halves, ["valid", "missing", "invalid"]);
+    }
+
+    #[test]
     fn both_halves_under_a_trusted_key_verify() -> TestResult {
         let f = Fixture::new()?;
         let v = f.check(&f.signed(f.manifest())?);

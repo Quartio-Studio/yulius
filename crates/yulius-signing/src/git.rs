@@ -5,6 +5,7 @@
 //! replacement refs, is bounded in time and output, and is killed past its deadline.
 
 use std::io::{BufReader, Read as _, Write as _};
+use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,27 @@ fn git(make: MakeGit<'_>, args: &[&str]) -> Command {
     command
 }
 
+/// Starts `command` in its own process group: past the deadline every process of it is killed,
+/// so none keeps the output pipe open.
+fn spawn(mut command: Command) -> Result<Child, String> {
+    command
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("cannot run git: {e}"))
+}
+
+/// Kills `child` and every process of its group, then reaps it.
+fn kill_group(child: &mut Child) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Waits for `child`, killing it once `deadline` passes; returns how it ended.
 fn watchdog(
     mut child: Child,
@@ -48,14 +70,12 @@ fn watchdog(
                 Ok(Some(status)) => return Ok(status),
                 Ok(None) => {}
                 Err(err) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_group(&mut child);
                     return Err(format!("git failed: {err}"));
                 }
             }
             if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 return Err("git did not finish in time".into());
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -64,14 +84,8 @@ fn watchdog(
 }
 
 /// Runs a command to its end: (exit code, at most `limit` bytes of output).
-fn run(
-    mut command: Command,
-    limit: u64,
-    timeout: Duration,
-) -> Result<(Option<i32>, Vec<u8>), String> {
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("cannot run git: {e}"))?;
+fn run(command: Command, limit: u64, timeout: Duration) -> Result<(Option<i32>, Vec<u8>), String> {
+    let mut child = spawn(command)?;
     let stdout = child.stdout.take();
     let waiter = watchdog(child, Instant::now() + timeout);
     let mut out = Vec::new();
@@ -208,9 +222,7 @@ fn blob_hashes(
 ) -> Result<Vec<[u8; 32]>, String> {
     let mut command = git(make, &["cat-file", "--batch"]);
     command.stdin(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("cannot run git: {e}"))?;
+    let mut child = spawn(command)?;
     let stdin = child.stdin.take();
     let stdout = child.stdout.take().ok_or("git cat-file has no output")?;
     let waiter = watchdog(child, deadline);

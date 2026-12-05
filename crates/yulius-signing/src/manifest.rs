@@ -222,6 +222,14 @@ mod tests {
     }
 
     #[test]
+    fn a_message_of_the_largest_size_is_read() -> Result<(), String> {
+        let good = release().to_message();
+        let padded = format!("{good}{}", "\n".repeat(MAX_MESSAGE_BYTES - good.len()));
+        assert_eq!(SignedRelease::parse(&padded)?, release());
+        Ok(())
+    }
+
+    #[test]
     fn malformed_messages_are_refused() {
         let good = release().to_message();
         let ml_line = good
@@ -232,6 +240,10 @@ mod tests {
         let cases = [
             good.replace("signature-v1", "signature-v2"),
             good.replace("repository ", "repo "),
+            good.replace("Quartio-Studio/yulius", "/yulius"),
+            good.replace("Quartio-Studio/yulius", "Quartio-Studio/"),
+            good.replace("Quartio-Studio/yulius", "Quartio Studio/yulius"),
+            good.replace("Quartio-Studio/yulius", "Quartio-Studio"),
             good.replace(&format!("commit {}", "a".repeat(40)), "commit abc"),
             good.replace(&"b".repeat(40), &"B".repeat(40)),
             good.replace(&"c".repeat(64), &"c".repeat(63)),
@@ -241,7 +253,7 @@ mod tests {
             format!("{good}free text\n"),
             good.replace("ed25519 ", "ed25519 !"),
             good.replace(&ml_line, "ml-dsa-65 AAAA"),
-            "x".repeat(MAX_MESSAGE_BYTES + 1),
+            format!("{good}{}", "\n".repeat(MAX_MESSAGE_BYTES + 1 - good.len())),
             String::new(),
         ];
         for bad in cases {

@@ -43,3 +43,20 @@ pub fn tag_name(commit: &str) -> String {
 pub fn is_commit(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_commit_id_is_40_lowercase_hex_digits() {
+        assert!(super::is_commit(&"0a".repeat(20)));
+        for bad in [
+            "0a".repeat(19),
+            "0A".repeat(20),
+            "g".repeat(40),
+            "0a".repeat(21),
+        ] {
+            assert!(!super::is_commit(&bad), "{bad}");
+        }
+        assert_eq!(super::tag_name("abc"), "yulius-signature/abc");
+    }
+}

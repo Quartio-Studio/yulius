@@ -342,6 +342,17 @@ mod tests {
     }
 
     #[test]
+    fn keys_show_only_their_id() -> TestResult {
+        let (key, line) = SigningKey::generate()?;
+        let id = key.public().id().to_owned();
+        assert_eq!(format!("{key:?}"), format!("SigningKey({id})"));
+        assert_eq!(format!("{:?}", key.public()), format!("PublicKey({id})"));
+        assert!(!format!("{key:?}").contains(line.as_str()));
+        assert_eq!(KeyError("why".into()).to_string(), "why");
+        Ok(())
+    }
+
+    #[test]
     fn malformed_keys_are_refused_without_their_content() {
         let seed = STANDARD.encode([1u8; 32]);
         for bad in [

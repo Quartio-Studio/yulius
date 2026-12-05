@@ -286,3 +286,93 @@ fn a_git_that_cannot_run_leaves_the_release_unchecked() {
     let v = check_release(&make, &"a".repeat(40), "refs/tags/x", &[], T);
     assert_eq!(v.state, State::Unchecked);
 }
+
+#[test]
+fn output_past_the_limit_is_refused_and_at_it_kept() -> TestResult {
+    let sh = |n: usize| {
+        let mut c = Command::new("sh");
+        c.args(["-c", &format!("head -c {n} /dev/zero")])
+            .stdout(std::process::Stdio::piped());
+        c
+    };
+    let (code, out) = run(sh(100), 100, T)?;
+    assert_eq!((code, out.len()), (Some(0), 100));
+    assert!(run(sh(101), 100, T).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_command_past_its_deadline_is_killed() {
+    let mut c = Command::new("sh");
+    c.args(["-c", "sleep 30"])
+        .stdout(std::process::Stdio::piped());
+    let started = std::time::Instant::now();
+    let ended = run(c, 100, Duration::from_millis(300));
+    assert!(ended.is_err());
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn listing_entries_are_read_strictly() {
+    let oid = "a".repeat(40);
+    let good = format!("100644 blob {oid}\tpath");
+    let entry = parse_entry(good.as_bytes());
+    assert_eq!(
+        entry.map(|e| (e.mode, e.kind, e.path)),
+        Some((b"100644".as_slice(), b"blob".as_slice(), b"path".as_slice()))
+    );
+    for bad in [
+        format!("100644 blob {oid}\t"),
+        format!("100644 blob {}\tpath", "a".repeat(39)),
+        format!("100644 blob {oid} extra\tpath"),
+        format!("100644 blob {oid} path"),
+        format!("100644 {oid}\tpath"),
+    ] {
+        assert!(parse_entry(bad.as_bytes()).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn cat_file_output_must_answer_each_object_in_order() {
+    let a = "a".repeat(40).into_bytes();
+    let b = "b".repeat(40).into_bytes();
+    let answer = |oid: &[u8], kind: &str, body: &[u8]| {
+        let mut out = oid.to_vec();
+        out.extend(format!(" {kind} {}\n", body.len()).bytes());
+        out.extend(body);
+        out.push(b'\n');
+        out
+    };
+    let both = [answer(&a, "blob", b"x"), answer(&b, "blob", b"yz")].concat();
+    let hashes = read_batch(both.as_slice(), &[a.clone(), b.clone()]);
+    assert_eq!(
+        hashes,
+        Ok(vec![content_sha256(b"x"), content_sha256(b"yz")])
+    );
+    for (bad, why) in [
+        (
+            [answer(&b, "blob", b"x"), answer(&a, "blob", b"yz")].concat(),
+            "order",
+        ),
+        (
+            [answer(&a, "tree", b"x"), answer(&b, "blob", b"yz")].concat(),
+            "type",
+        ),
+        (answer(&a, "blob", b"x"), "ends early"),
+        (
+            [answer(&a, "blob", b"x")[..44].to_vec()].concat(),
+            "short body",
+        ),
+        ([b"x\n".to_vec()].concat(), "garbage"),
+    ] {
+        assert!(
+            read_batch(bad.as_slice(), &[a.clone(), b.clone()]).is_err(),
+            "{why}"
+        );
+    }
+    let mut no_newline = answer(&a, "blob", b"x");
+    if let Some(last) = no_newline.last_mut() {
+        *last = b'!';
+    }
+    assert!(read_batch(no_newline.as_slice(), std::slice::from_ref(&a)).is_err());
+}

@@ -3654,6 +3654,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "hex",
+ "nix 0.31.3",
  "tempfile",
  "zeroize",
 ]
