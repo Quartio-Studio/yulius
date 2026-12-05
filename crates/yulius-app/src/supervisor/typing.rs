@@ -20,10 +20,9 @@ use crate::task_message::bracketed;
 /// File in a run directory holding the run's final screen (`<cols> <rows>\n` + redraw bytes).
 pub(crate) const FINAL_SCREEN_FILE: &str = "final-screen";
 
-/// File in a run directory while the run's first message, which Yulius types (SPEC-030), was not
-/// taken by the session yet (SPEC-068 OPN-001). Empty while Yulius types it; `entered` once its
-/// `UserPromptSubmit` reached Yulius (it may be held there). The session's first prompt let
-/// through, or any Stop, removes it.
+/// File in a run directory while the run's first message, which Yulius types, was not taken by the
+/// session yet. Empty while Yulius types it; `entered` once its `UserPromptSubmit` reached Yulius
+/// (it may be held there). The session's first prompt let through, or any Stop, removes it.
 pub(crate) const OPENING_PENDING_FILE: &str = "opening-pending";
 const OPENING_ENTERED: &[u8] = b"entered";
 
@@ -70,19 +69,18 @@ pub(crate) fn opening_sent(run_dir: &str) {
     }
 }
 
-/// File in a run directory while the run's launch `/goal` (SPEC-117) is not confirmed: written
-/// before the spawn, removed when the goal watch ends with an outcome (the goal recorded, or the
-/// task flagged). A restarted server watches the goal of a reattached run that still has it
-/// (SPEC-146 GWR-001, GWR-002).
+/// File in a run directory while the run's launch `/goal` is not confirmed: written before the
+/// spawn, removed when the goal watch ends with an outcome (the goal recorded, or the task
+/// flagged). A restarted server watches the goal of a reattached run that still has it.
 pub(super) const LAUNCH_GOAL_FILE: &str = "launch-goal-pending";
 
-/// File in a run directory while Yulius still has to type the run's `/goal`: a resumed goal
-/// session gets it typed once its opening turn ended (ONE-007). Written before the spawn, like
-/// its siblings, and removed when the typist ends with an outcome (the goal recorded, the task
-/// flagged, the prompt box left to a person). It holds [`TYPED_GOAL_OPENS`] when the session
-/// opens with a turn. The typist lives in the server's memory, so a restarted server has none:
-/// for a reattached run that still has the file it waits that turn out, watches whether Claude
-/// Code recorded a goal meanwhile, and flags the task when it did not (SPEC-483 RST-002).
+/// File in a run directory while Yulius still has to type the run's `/goal`: a resumed goal session
+/// gets it typed once its opening turn ended. Written before the spawn, like its siblings, and
+/// removed when the typist ends with an outcome (the goal recorded, the task flagged, the prompt
+/// box left to a person). It holds [`TYPED_GOAL_OPENS`] when the session opens with a turn. The
+/// typist lives in the server's memory, so a restarted server has none: for a reattached run that
+/// still has the file it waits that turn out, watches whether Claude Code recorded a goal
+/// meanwhile, and flags the task when it did not.
 pub(super) const TYPED_GOAL_FILE: &str = "typed-goal-pending";
 
 /// What [`TYPED_GOAL_FILE`] holds for a session that opens with a turn before its goal is typed.
@@ -146,10 +144,10 @@ pub(crate) fn native_goal_pending(run_dir: &Path) -> bool {
 const GOAL_LEFT_TO_DRAFT: &str = "Someone typed in the terminal before Yulius set the task's \
                                   goal, so their draft was left alone";
 
-/// File in a run directory whose run was started with its owner's personal MCP servers: the
-/// owner's id (SPEC-332 MSC-009). A live run keeps its MCP configuration, and which person's
-/// servers it holds decides who may message it and whether a hand-over restarts it; a restarted
-/// server reads it back for a reattached run (SPEC-483 RST-001).
+/// File in a run directory whose run was started with its owner's personal MCP servers: the owner's
+/// id. A live run keeps its MCP configuration, and which person's servers it holds decides who may
+/// message it and whether a hand-over restarts it; a restarted server reads it back for a
+/// reattached run.
 pub(super) const PERSONAL_MCP_FILE: &str = "personal-mcp-of";
 
 /// Digest of the sealed sign-in selected for a Claude run, kept for watcher reattachment.
@@ -174,7 +172,7 @@ pub(super) fn personal_mcp_marked(run_dir: &Path) -> Option<yulius_domain::ids::
 }
 
 /// File in a run directory once its Claude Code session started (its SessionStart hook reached
-/// Yulius): a restarted server knows the reattached run's prompt box reads input (SPEC-230).
+/// Yulius): a restarted server knows the reattached run's prompt box reads input.
 const SESSION_STARTED_FILE: &str = "session-started";
 
 /// Whether the session of the run in `run_dir` started.
@@ -189,10 +187,10 @@ pub(crate) fn mark_session_started(run_dir: &Path) {
     }
 }
 
-/// File in a run directory while a person's draft may sit in the run's prompt box (SPEC-480
-/// DRF-009): the time (ms) of the keystroke that began it. Written at a person's first keystroke
-/// after the box was last empty and removed when a prompt submitted from the box empties it, so
-/// a restarted server still knows of a draft typed before it.
+/// File in a run directory while a person's draft may sit in the run's prompt box: the time (ms) of
+/// the keystroke that began it. Written at a person's first keystroke after the box was last empty
+/// and removed when a prompt submitted from the box empties it, so a restarted server still knows
+/// of a draft typed before it.
 const PERSON_TYPED_FILE: &str = "person-typed";
 
 /// When the person's draft that may sit in the prompt box of the run in `run_dir` was begun
@@ -237,11 +235,11 @@ pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<(
     file.write_all(bytes)
 }
 
-/// Saves the run's current screen as its final screen: at its end, at every settled turn and
-/// after a reattach, so a run lost later (a reboot) still shows how its last turn ended (SPEC-229
-/// RBT-002). A hub without output (a runtime made before its run was reattached) keeps the saved
-/// screen. The file is replaced whole (a temporary file renamed over it): a reset or a concurrent
-/// save never leaves a torn one.
+/// Saves the run's current screen as its final screen: at its end, at every settled turn and after
+/// a reattach, so a run lost later (a reboot) still shows how its last turn ended. A hub without
+/// output (a runtime made before its run was reattached) keeps the saved screen. The file is
+/// replaced whole (a temporary file renamed over it): a reset or a concurrent save never leaves a
+/// torn one.
 pub(crate) fn save_screen(hub: &crate::hub::Hub, run_dir: &Path) {
     static SAVES: AtomicU64 = AtomicU64::new(0);
     if !hub.has_output() {
@@ -287,7 +285,7 @@ const GOAL_QUIET: Duration = Duration::from_millis(1500);
 /// default of [`crate::context::AppConfig::goal_ready_ms`].
 pub const GOAL_READY_TIMEOUT: Duration = Duration::from_secs(90);
 /// How long a person gets to answer Claude Code's folder-trust prompt, from when it shows; the
-/// default of [`crate::context::AppConfig::trust_answer_ms`] (SPEC-106 OTR-002).
+/// default of [`crate::context::AppConfig::trust_answer_ms`].
 pub const TRUST_ANSWER_TIMEOUT: Duration = Duration::from_secs(300);
 /// Upper bound for waiting until the turn on a goal session's first message ended; after it the
 /// goal is typed anyway (Claude Code queues it behind a running turn).
@@ -302,8 +300,8 @@ const GOAL_SUBMIT_WAITS: [Duration; 5] = [
     Duration::from_secs(20),
     Duration::from_secs(30),
 ];
-/// How long a goal given as the launch prompt may take to be recorded once the session reads
-/// input: as long as all the submit waits of a typed goal (SPEC-117 ONE-001).
+/// How long a goal given as the launch prompt may take to be recorded once the session reads input:
+/// as long as all the submit waits of a typed goal.
 pub(crate) fn launch_goal_bound_ms() -> u64 {
     let bound: Duration = GOAL_SUBMIT_WAITS.iter().sum();
     u64::try_from(bound.as_millis()).unwrap_or(75_000)
@@ -311,11 +309,11 @@ pub(crate) fn launch_goal_bound_ms() -> u64 {
 
 /// The attempt (index into [`GOAL_SUBMIT_WAITS`]) that types the whole line again.
 const GOAL_RETYPE_ATTEMPT: usize = 2;
-/// What Claude Code's folder-trust dialog shows: 2.1.x ("Quick safety check"), then older
-/// releases. Yulius trusts every worktree and its main repository (SPEC-106), so the dialog means
-/// Claude Code looks trust up somewhere new; a person answers it, never Yulius's typing. Looked
-/// for only before the session's SessionStart hook: Claude Code asks before it starts the
-/// session, and later the words can be anyone's output.
+/// What Claude Code's folder-trust dialog shows: 2.1.x ("Quick safety check"), then older releases.
+/// Yulius trusts every worktree and its main repository, so the dialog means Claude Code looks
+/// trust up somewhere new; a person answers it, never Yulius's typing. Looked for only before the
+/// session's SessionStart hook: Claude Code asks before it starts the session, and later the words
+/// can be anyone's output.
 const TRUST_PROMPT_TEXTS: [&str; 2] = [
     "Yes, I trust this folder",
     "Do you trust the files in this folder?",
@@ -350,9 +348,9 @@ const TRUST_UNANSWERED: &str =
     "Claude Code still asks whether to trust this folder, so Yulius typed nothing";
 const TRUST_ANSWER: &str = "Answer it in the terminal";
 
-/// What a task whose goal was never set says: the notice for its terminal, and the reason kept
-/// with its flag (SPEC-472). `why` is what went wrong; `first` is what its person does before a
-/// goal can be typed at all (answer the trust question), when there is such a thing.
+/// What a task whose goal was never set says: the notice for its terminal, and the reason kept with
+/// its flag. `why` is what went wrong; `first` is what its person does before a goal can be typed
+/// at all (answer the trust question), when there is such a thing.
 fn goal_missing(why: &str, first: Option<&str>) -> (String, AttentionRecord) {
     let notice = format!(
         "{why}{}. The task has no goal yet: type `/goal` and the request in the terminal, or stop \
@@ -378,21 +376,21 @@ pub(crate) fn trust_prompt_shown(screen: &str) -> bool {
 /// The Claude Code command that sets a session's goal, followed by its condition.
 pub(super) const GOAL_COMMAND: &str = "/goal ";
 
-/// A goal task's `/goal` conditions (SPEC-212).
+/// A goal task's `/goal` conditions.
 pub(super) struct TaskGoal {
-    /// The launch prompt's: the whole request, then the definition of done (WHL-001).
+    /// The launch prompt's: the whole request, then the definition of done.
     pub(super) launch: String,
-    /// The one typed into a resumed session: one short line (WHL-003).
+    /// The one typed into a resumed session: one short line.
     pub(super) typed: String,
 }
 
-/// Upper bound for waiting until the TUI took one paste of a typed first message (SPEC-030).
+/// Upper bound for waiting until the TUI took one paste of a typed first message.
 const PASTE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Quiet time after a paste changed the screen before the next one is written.
 const PASTE_QUIET: Duration = Duration::from_millis(500);
 
 /// Whether a launch's prompt sets the session goal itself: a fresh goal session's, or a held
-/// `/goal` continued in another session. No `/goal` is typed after it (SPEC-117 ONE-003).
+/// `/goal` continued in another session. No `/goal` is typed after it.
 pub(super) fn sets_goal(mode: &SessionMode) -> bool {
     matches!(
         mode,
@@ -402,11 +400,11 @@ pub(super) fn sets_goal(mode: &SessionMode) -> bool {
     )
 }
 
-/// The pastes that type a first message with attached images (SPEC-030), each a bracketed paste
-/// ([`bracketed`]) with what the screen shows once Claude Code took it: in the
-/// message's order (SPEC-124), each image's path (`[Image #N]`, at the cursor) and the text
-/// around it. Text that ends the message ends with a newline, so the cursor is never on a
-/// mention: Claude Code's file autocomplete would take the Enter (measured).
+/// The pastes that type a first message with attached images, each a bracketed paste
+/// ([`bracketed`]) with what the screen shows once Claude Code took it: in the message's order,
+/// each image's path (`[Image #N]`, at the cursor) and the text around it. Text that ends the
+/// message ends with a newline, so the cursor is never on a mention: Claude Code's file
+/// autocomplete would take the Enter (measured).
 fn opening_pastes(pastes: Vec<Paste>) -> Vec<(Vec<u8>, Option<String>)> {
     let last = pastes.len().saturating_sub(1);
     let mut images = 0;
@@ -426,8 +424,8 @@ fn opening_pastes(pastes: Vec<Paste>) -> Vec<(Vec<u8>, Option<String>)> {
 
 impl App {
     /// Writes the task's request file into the sandbox home (`.yulius/tasks/<number>.md`: the
-    /// request, its attached files and the definition of done, SPEC-011) and returns the task's
-    /// `/goal` conditions (SPEC-212).
+    /// request, its attached files and the definition of done) and returns the task's `/goal`
+    /// conditions.
     pub(super) async fn write_task_request(
         &self,
         sandbox: &SandboxRecord,
@@ -475,8 +473,8 @@ impl App {
         self.flag_task(task_id, reason).await;
     }
 
-    /// Claude Code still asks whether to trust the folder once the time to answer it is over
-    /// (SPEC-106 OTR-002): the task needs a person, told what happens `then`.
+    /// Claude Code still asks whether to trust the folder once the time to answer it is over: the
+    /// task needs a person, told what happens `then`.
     pub(super) async fn trust_unanswered(&self, task_id: &TaskId, then: &str) {
         self.runtime(task_id)
             .hub
@@ -514,15 +512,15 @@ impl App {
     }
 
     /// Marks the task as needing a person, for `reason`: what its terminal said to the viewers
-    /// there, kept for whoever opens the task later (SPEC-472).
+    /// there, kept for whoever opens the task later.
     pub(super) async fn flag_task(&self, task_id: &TaskId, reason: AttentionRecord) {
         if let Err(err) = self.flag_attention(task_id, reason).await {
             tracing::warn!(task = %task_id, error = %err, "could not flag the task");
         }
     }
 
-    /// Whether the task's latest run still has its typed first message pending: a prompt held
-    /// for capacity in that run is this first message (SPEC-068 OPN-003).
+    /// Whether the task's latest run still has its typed first message pending: a prompt held for
+    /// capacity in that run is this first message.
     pub(crate) async fn held_opening(&self, task_id: &TaskId) -> bool {
         self.deps
             .store
@@ -531,8 +529,8 @@ impl App {
             .is_ok_and(|attempts| attempts.last().is_some_and(|a| opening_pending(&a.run_dir)))
     }
 
-    /// A restart cut the typing of the run's first message (SPEC-068 OPN-002): the task needs a
-    /// person, said in its terminal.
+    /// A restart cut the typing of the run's first message: the task needs a person, said in its
+    /// terminal.
     pub(super) async fn opening_never_sent(&self, task_id: &TaskId) {
         let Ok(Some(task)) = self.deps.store.task(task_id).await else {
             return;
@@ -563,11 +561,10 @@ impl App {
     /// [`GOAL_OPENING_TIMEOUT`]). [`InputReady::Gone`] once the attempt is no longer live.
     ///
     /// Claude Code's folder-trust dialog (before the SessionStart hook) is never ready: Yulius
-    /// waits for a person to answer it, at most [`crate::context::AppConfig::trust_answer_ms`]
-    /// from when it showed ([`InputReady::TrustUnanswered`] when still shown then, so nothing is
-    /// typed into it). The keys that answered it are no draft: `typed_before` moves past them.
-    /// Once it is answered the wait starts over, as for a TUI that just started (SPEC-106
-    /// OTR-002).
+    /// waits for a person to answer it, at most [`crate::context::AppConfig::trust_answer_ms`] from
+    /// when it showed ([`InputReady::TrustUnanswered`] when still shown then, so nothing is typed
+    /// into it). The keys that answered it are no draft: `typed_before` moves past them. Once it is
+    /// answered the wait starts over, as for a TUI that just started.
     pub(super) async fn wait_input_ready(
         &self,
         task_id: &TaskId,
@@ -634,8 +631,8 @@ impl App {
             // Without hooks (an old CLI) the first output is the only sign of life.
             let hooked = runtime.session_started.load(Ordering::SeqCst)
                 || started.elapsed() >= ready_timeout / 2;
-            // A turn on the first message (the attached files) runs: quiet output is no sign
-            // its end came, its Stop hook is (SPEC-025).
+            // A turn on the first message (the attached files) runs: quiet output is no sign its
+            // end came, its Stop hook is.
             let opening = after_opening && runtime.opening_turn.load(Ordering::SeqCst);
             let ready = hooked && !opening && last > 0 && quiet_since.elapsed() >= GOAL_QUIET;
             let limit = if opening {
@@ -649,10 +646,9 @@ impl App {
         }
     }
 
-    /// Steps a session's transcript back over a usage limit on a blocking thread (SPEC-072
-    /// LRS-003; the file I/O is bounded by the transcript's size) and indexes it again only when
-    /// it was rewritten. A failure is logged and the resume goes on: Claude Code skips the error
-    /// row itself while it is recent (SPEC-034 LIM-002).
+    /// Steps a session's transcript back over a usage limit on a blocking thread (the file I/O is
+    /// bounded by the transcript's size) and indexes it again only when it was rewritten. A failure
+    /// is logged and the resume goes on: Claude Code skips the error row itself while it is recent.
     pub(super) async fn step_back_transcript(
         &self,
         sandbox: &SandboxId,
@@ -687,8 +683,7 @@ impl App {
     }
 
     /// Whether a person's keys are kept from the task's session now: Yulius types its first
-    /// message, and Claude Code's folder-trust dialog, which only a person answers, is not
-    /// shown (SPEC-117 ONE-006).
+    /// message, and Claude Code's folder-trust dialog, which only a person answers, is not shown.
     pub(crate) fn keys_wait_for_opening(&self, task_id: &TaskId) -> bool {
         let runtime = self.runtime(task_id);
         runtime.typing_opening.load(Ordering::SeqCst)
@@ -703,13 +698,12 @@ impl App {
         )
     }
 
-    /// Types a session's first message that carries images (SPEC-030): in order, each image's
-    /// path as a bracketed paste of its own where it sits, the text around them as pastes of their
-    /// own (SPEC-124), then Enter. Each paste is taken
-    /// before the next is written (pastes written in one burst lose the image): the screen shows
-    /// its `[Image #N]`, or the output changed and settled. Typed once, never retried, so the
-    /// request is never sent twice. Typing stops once the attempt is no longer live: input goes
-    /// to the task's current run, which would then be another session.
+    /// Types a session's first message that carries images: in order, each image's path as a
+    /// bracketed paste of its own where it sits, the text around them as pastes of their own, then
+    /// Enter. Each paste is taken before the next is written (pastes written in one burst lose the
+    /// image): the screen shows its `[Image #N]`, or the output changed and settled. Typed once,
+    /// never retried, so the request is never sent twice. Typing stops once the attempt is no
+    /// longer live: input goes to the task's current run, which would then be another session.
     pub(super) async fn type_opening(
         &self,
         task_id: &TaskId,
@@ -760,17 +754,16 @@ impl App {
         }
     }
 
-    /// Watches a session that got its goal as its launch prompt (SPEC-117). A folder-trust dialog
-    /// shown before it reads input is said in the terminal, and one still unanswered after
-    /// [`crate::context::AppConfig::trust_answer_ms`] flags the task (ONE-005, SPEC-106 OTR-002);
-    /// Claude Code runs the goal once it is answered. Once it reads input, Claude Code has to
-    /// record the goal within [`crate::context::AppConfig::launch_goal_ms`] (time while a hold for
-    /// capacity or an update keeps the prompt does not count), else the task is flagged as for a
-    /// typed goal never taken (TSK-010). A watch that ends with an outcome clears the run's
-    /// [`LAUNCH_GOAL_FILE`]; a restart watches a goal whose marker is left (SPEC-146 GWR-002).
-    /// A restarted server watches a goal that was still to be typed ([`PendingGoal::Typed`])
-    /// the same way: nothing types it any more, so only a goal Claude Code recorded before the
-    /// restart ends the watch without a flag (SPEC-483 RST-002).
+    /// Watches a session that got its goal as its launch prompt. A folder-trust dialog shown before
+    /// it reads input is said in the terminal, and one still unanswered after
+    /// [`crate::context::AppConfig::trust_answer_ms`] flags the task; Claude Code runs the goal
+    /// once it is answered. Once it reads input, Claude Code has to record the goal within
+    /// [`crate::context::AppConfig::launch_goal_ms`] (time while a hold for capacity or an update
+    /// keeps the prompt does not count), else the task is flagged as for a typed goal never taken.
+    /// A watch that ends with an outcome clears the run's [`LAUNCH_GOAL_FILE`]; a restart watches a
+    /// goal whose marker is left. A restarted server watches a goal that was still to be typed
+    /// ([`PendingGoal::Typed`]) the same way: nothing types it any more, so only a goal Claude Code
+    /// recorded before the restart ends the watch without a flag.
     pub(super) fn spawn_goal_watch(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -853,12 +846,11 @@ impl App {
 
     /// Types `/goal <condition>` into a resumed session once its TUI reads input: after Claude
     /// Code's SessionStart hook, the turn on its first message ended and quiet output
-    /// ([`Self::wait_input_ready`]). A fresh session gets its goal as its launch prompt instead
-    /// (SPEC-117). The submit is confirmed
-    /// by what Claude Code records about the goal and retried with growing waits; a goal never
-    /// taken flags the task. A person who typed into the session since `typed_before` (the
-    /// typing time when the run was attached) keeps their draft: no goal is typed and the task is
-    /// flagged (SPEC-068).
+    /// ([`Self::wait_input_ready`]). A fresh session gets its goal as its launch prompt instead.
+    /// The submit is confirmed by what Claude Code records about the goal and retried with growing
+    /// waits; a goal never taken flags the task. A person who typed into the session since
+    /// `typed_before` (the typing time when the run was attached) keeps their draft: no goal is
+    /// typed and the task is flagged.
     pub(super) fn spawn_goal(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -915,16 +907,15 @@ impl App {
         // The opening turn is over, or given up on: a later Stop is the goal's own.
         runtime.opening_turn.store(false, Ordering::SeqCst);
         runtime.goal_submitted.store(false, Ordering::SeqCst);
-        // A person typed before the goal: `/goal` would be appended to their draft and sent
-        // with it. The draft is theirs; the task waits for them instead (#252).
+        // A person typed before the goal: `/goal` would be appended to their draft and sent with
+        // it. The draft is theirs; the task waits for them instead.
         if runtime.typed_at_ms.load(Ordering::SeqCst) != typed_before {
             app.goal_not_taken(task_id, GOAL_LEFT_TO_DRAFT).await;
             return true;
         }
-        // One typist from the goal's line until Claude Code took it or the tries are over: a
-        // submit the TUI dropped leaves the line in the prompt box, where a message typed
-        // meanwhile would be sent with it by the next Enter, or erased by the retype (SPEC-483
-        // TYP-002).
+        // One typist from the goal's line until Claude Code took it or the tries are over: a submit
+        // the TUI dropped leaves the line in the prompt box, where a message typed meanwhile would
+        // be sent with it by the next Enter, or erased by the retype.
         let mut typing = None;
         for (attempt, wait) in GOAL_SUBMIT_WAITS.iter().enumerate() {
             // A person typing meanwhile owns the prompt box: nothing is cleared or retyped.
@@ -994,8 +985,8 @@ impl App {
         true
     }
 
-    /// Whether the launch goal's watch of `task` does not count now: a prompt held for capacity,
-    /// an update or a person's pause is not refused, it waits (SPEC-191 PER-005).
+    /// Whether the launch goal's watch of `task` does not count now: a prompt held for capacity, an
+    /// update or a person's pause is not refused, it waits.
     pub async fn launch_goal_held(&self, task: &TaskId) -> bool {
         self.held_for_update(task)
             || matches!(self.deps.store.open_pause(task).await, Ok(Some(_)))
@@ -1005,7 +996,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-106 OTR-002: the dialogs of Claude Code 2.1.292 (measured) and of older releases.
+    /// The dialogs of Claude Code 2.1.292 (measured) and of older releases.
     #[test]
     fn the_folder_trust_dialog_is_recognised() {
         let current = "Quick safety check: Is this a project you created or one you trust?\n\
@@ -1019,9 +1010,8 @@ mod tests {
         ));
     }
 
-    /// SPEC-472 ATN-004, ATN-006: a goal that was never set says in its terminal what it said
-    /// before, and its flag keeps what is wrong apart from what to do. Behind an unanswered
-    /// trust question the to-do starts there.
+    /// A goal that was never set says in its terminal what it said before, and its flag keeps what
+    /// is wrong apart from what to do. Behind an unanswered trust question the to-do starts there.
     #[test]
     fn a_goal_never_set_says_what_is_wrong_and_what_to_do() {
         let (notice, reason) =
@@ -1065,8 +1055,8 @@ mod tests {
         );
     }
 
-    /// SPEC-117 ONE-003: a launch prompt that is a `/goal` sets the goal; any other prompt, or
-    /// none, leaves it to be typed.
+    /// A launch prompt that is a `/goal` sets the goal; any other prompt, or none, leaves it to be
+    /// typed.
     #[test]
     fn only_a_goal_launch_prompt_sets_the_goal() {
         use super::{SessionMode, sets_goal};
@@ -1144,9 +1134,9 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-229 RBT-002 (review): a hub with no output yet (a runtime made fresh by a hook that
-    /// came before reattach) never replaces a saved screen with a blank one; one with output
-    /// replaces it whole, leaving no temporary file behind.
+    /// A hub with no output yet (a runtime made fresh by a hook that came before reattach) never
+    /// replaces a saved screen with a blank one; one with output replaces it whole, leaving no
+    /// temporary file behind.
     #[test]
     fn a_screen_is_saved_only_from_a_hub_with_output() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;

@@ -25,9 +25,9 @@ impl App {
         }
     }
 
-    /// The task whose parked run ended (SPEC-512 PRK-003): a running or switching one is
-    /// `parked` with its activity and audited `task.parked`; one a stop or a capacity pause took
-    /// meanwhile rests as that run's end leaves it.
+    /// The task whose parked run ended: a running or switching one is `parked` with its activity
+    /// and audited `task.parked`; one a stop or a capacity pause took meanwhile rests as that run's
+    /// end leaves it.
     pub(super) async fn settle_parked(
         &self,
         task_id: &TaskId,
@@ -49,9 +49,9 @@ impl App {
                 return;
             };
             crate::race::reached(crate::race::Point::EndDecided, Path::new(task_id.as_str()));
-            // A switch the park overtook gave up: the task parks from `Switching` too. A stop
-            // that landed meanwhile rests it stopped, and a capacity pause closed (SPEC-250
-            // STW-005: an ended run never leaves its task live).
+            // A switch the park overtook gave up: the task parks from `Switching` too. A stop that
+            // landed meanwhile rests it stopped, and a capacity pause closed (an ended run never
+            // leaves its task live).
             let parked = task.status.apply(TaskEvent::Parked).or_else(|_| {
                 task.status
                     .apply(TaskEvent::SwitchCompleted)
@@ -137,10 +137,10 @@ impl App {
         }
     }
 
-    /// Parks the idle session of a running task (SPEC-512 PRK-003) when
-    /// [`App::parkable_now`] still says so under the launch lock, so no start, turn or message
-    /// that came meanwhile is overtaken: its session ends as a close ends it, and the run's end
-    /// makes the task `parked`. `false` when it was not parked.
+    /// Parks the idle session of a running task when [`App::parkable_now`] still says so under the
+    /// launch lock, so no start, turn or message that came meanwhile is overtaken: its session ends
+    /// as a close ends it, and the run's end makes the task `parked`. `false` when it was not
+    /// parked.
     ///
     /// # Errors
     /// Store failures.
@@ -152,8 +152,8 @@ impl App {
         self.park_task_because(task_id, rule, None).await
     }
 
-    /// [`Self::park_task_now`]; the parked screen's notice says `because` instead of how long
-    /// the session was idle (a rebalance off a nearly used-up subscription, SPEC-629 RBL-006).
+    /// [`Self::park_task_now`]; the parked screen's notice says `because` instead of how long the
+    /// session was idle (a rebalance off a nearly used-up subscription).
     ///
     /// # Errors
     /// Store failures.
@@ -202,7 +202,7 @@ impl App {
         let Some(quiet_ms) = self.parkable_now(&task, rule).await else {
             return Ok(false);
         };
-        // A prompt waiting in Claude Code's queue would be lost with the session (SPEC-471).
+        // A prompt waiting in Claude Code's queue would be lost with the session.
         if self
             .existing_runtime(task_id)
             .is_none_or(|runtime| runtime.queue_may_hold())
@@ -277,8 +277,8 @@ impl App {
         Ok(true)
     }
 
-    /// Whether a park of the task's session is under way (SPEC-512 PRK-003): nothing is typed
-    /// into a session that is ending.
+    /// Whether a park of the task's session is under way: nothing is typed into a session that is
+    /// ending.
     pub(crate) fn parking(&self, task_id: &TaskId) -> bool {
         self.existing_runtime(task_id).is_some_and(|runtime| {
             runtime

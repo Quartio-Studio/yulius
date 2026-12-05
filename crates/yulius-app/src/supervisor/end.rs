@@ -52,7 +52,7 @@ fn after_cancel(task: &TaskRecord) -> Option<TaskStatus> {
         .ok()
 }
 
-/// Counts a run ending as being recorded until dropped (SPEC-065 END-003).
+/// Counts a run ending as being recorded until dropped.
 struct Finalizing<'a>(&'a tokio::sync::watch::Sender<u32>);
 
 impl<'a> Finalizing<'a> {
@@ -86,10 +86,9 @@ const KILLED_EXIT_CODES: [i32; 4] = [129, 130, 137, 143];
 /// SIGHUP, SIGINT, SIGKILL and SIGTERM.
 const KILL_SIGNALS: [i32; 4] = [1, 2, 9, 15];
 
-/// The limit a sandbox was at while a run lived, from its counters when the run started and
-/// when it ended (SPEC-268 PID-005): `pids` when forks were refused at a task limit (Claude Code
-/// aborts when it cannot start a thread or a process), else `memory` when the OOM killer ended a
-/// process.
+/// The limit a sandbox was at while a run lived, from its counters when the run started and when it
+/// ended: `pids` when forks were refused at a task limit (Claude Code aborts when it cannot start a
+/// thread or a process), else `memory` when the OOM killer ended a process.
 #[must_use]
 pub fn limit_cause(start: LimitCounters, end: LimitCounters) -> Option<&'static str> {
     if end.task_limit_hits > start.task_limit_hits {
@@ -121,8 +120,8 @@ pub fn exit_event(exit: &RunExit, session_end: Option<&str>) -> TaskEvent {
     }
 }
 
-/// The stored figures of a run's transcript snapshot: no turn and no active time are unknown,
-/// not zero (SPEC-087; the live saves and the recount of old runs, SPEC-091).
+/// The stored figures of a run's transcript snapshot: no turn and no active time are unknown, not
+/// zero (the live saves and the recount of old runs).
 pub(crate) fn metrics_of(snapshot: UsageSnapshot) -> MetricsRecord {
     MetricsRecord {
         model: snapshot.model,
@@ -203,11 +202,11 @@ impl App {
     }
 
     /// Ends a run that did not exit after its stop or close escalation, or whose host or agent
-    /// lives on after the connection to it was lost or the server restarted: the host and agent
-    /// are killed, and only once they are proven gone is the run recorded as lost (AGENTS.md: a
-    /// timeout is not proof a subprocess died). When they cannot be killed the run stays live,
-    /// which keeps the task from being deleted; the failure is logged, said in the task's terminal
-    /// and flags a running task for a person (SPEC-065 END-001). Stopping the task again retries.
+    /// lives on after the connection to it was lost or the server restarted: the host and agent are
+    /// killed, and only once they are proven gone is the run recorded as lost (AGENTS.md: a timeout
+    /// is not proof a subprocess died). When they cannot be killed the run stays live, which keeps
+    /// the task from being deleted; the failure is logged, said in the task's terminal and flags a
+    /// running task for a person. Stopping the task again retries.
     pub(super) async fn terminate_then_mark_lost(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -222,7 +221,7 @@ impl App {
             Ok(()) => self.mark_lost(task_id, &attempt.id, reason).await,
             Err(err) => {
                 // A park that cannot end its session gives up: the session goes on as it was and
-                // takes messages again (SPEC-512 PRK-003); its flag keeps it from parking again.
+                // takes messages again; its flag keeps it from parking again.
                 let runtime = self.runtime(task_id);
                 let park_given_up = runtime.intent.lock().is_ok_and(|mut intent| {
                     let parking = matches!(*intent, Some(EndIntent::Park));
@@ -245,7 +244,7 @@ impl App {
     }
 
     /// A run whose host could not be terminated stays live: logged, said in the task's terminal,
-    /// and a running task is flagged for a person with `action` (SPEC-065 END-001).
+    /// and a running task is flagged for a person with `action`.
     pub(super) async fn run_stays_live(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -278,9 +277,9 @@ impl App {
         // drops, also when this is cancelled or panics).
     }
 
-    /// Publish the attached attempt's final grid before its terminal state becomes visible.
-    /// Exit and loss can race. The second observer checks the durable outcome under the
-    /// same lock and leaves the first observer's file in place (SPEC-301 LRS-001).
+    /// Publish the attached attempt's final grid before its terminal state becomes visible. Exit
+    /// and loss can race. The second observer checks the durable outcome under the same lock and
+    /// leaves the first observer's file in place.
     async fn record_terminal_attempt(
         &self,
         runtime: Option<&TaskRuntime>,
@@ -345,7 +344,7 @@ impl App {
             Path::new(task_id.as_str()),
         );
         // A lost Codex run's processes are gone too: its refresh is kept and its file goes, as
-        // after a run that ended (SPEC-503 CDX-006).
+        // after a run that ended.
         self.codex_run_ended(task_id, attempt_id).await;
         self.antigravity_run_ended(attempt_id).await;
         let mut reason = reason;
@@ -353,14 +352,14 @@ impl App {
         if let Some(rt) = &runtime
             && let Ok(mut intent) = rt.intent.lock()
         {
-            // The loss of a run a switch gave up is that switch's, whoever saw it first: the
-            // run's reader sees its host go too (SPEC-483 SWT-002).
+            // The loss of a run a switch gave up is that switch's, whoever saw it first: the run's
+            // reader sees its host go too.
             if matches!(*intent, Some(EndIntent::SwitchTimeout)) {
                 reason = StopReason::SwitchTimeout;
             }
             let taken = rt.take_reader_request(attempt_id);
-            // A current intent takes precedence. Only a park changes the task outcome
-            // when the loss recorder consumes the current intent directly (SPEC-512).
+            // A current intent takes precedence. Only a park changes the task outcome when the loss
+            // recorder consumes the current intent directly.
             request = match *intent {
                 Some(EndIntent::Park) => Some(TakenRequest::Park),
                 None => taken,
@@ -419,8 +418,7 @@ impl App {
 
     /// Moves the task whose run ended to `next` of the status read (`None`: no change). A change
     /// that loses to a concurrent one (a stop landing meanwhile) is made again from the status read
-    /// anew, so an ended run never leaves its task live (SPEC-250 STW-005); the rounds are bounded
-    /// like a stop's.
+    /// anew, so an ended run never leaves its task live; the rounds are bounded like a stop's.
     async fn settle_ended(
         &self,
         task_id: &TaskId,
@@ -567,14 +565,14 @@ impl App {
         // This reader won and settles its request below.
         runtime.take_reader_request(attempt_id);
         runtime.clear_start_counters(attempt_id);
-        // A session restarted on a newer Claude Code that ended by itself before it started
-        // there: that version gets no other session (SPEC-461 CCM-013).
+        // A session restarted on a newer Claude Code that ended by itself before it started there:
+        // that version gets no other session.
         self.claude_code_run_ended(task_id, attempt_id, session_started, intent.is_none())
             .await;
         self.codex_run_ended(task_id, attempt_id).await;
         self.antigravity_run_ended(attempt_id).await;
         // The snapshot is the run's once its watcher read the run's transcript to its end;
-        // otherwise it is empty or partial, and the transcript is counted (SPEC-143 RDM-001).
+        // otherwise it is empty or partial, and the transcript is counted.
         let read = runtime
             .usage_read
             .lock()
@@ -597,13 +595,13 @@ impl App {
             }
             // The run ended while the switch that gave it up was ending it: the task rests as it
             // does when that switch records the loss itself, from `Switching` or, after a refused
-            // kill, from `Running` (SPEC-483 SWT-002).
+            // kill, from `Running`.
             Some(EndIntent::SwitchTimeout) => TaskEvent::Lost(StopReason::SwitchTimeout),
             _ => exit_event(&exit, session_end.as_deref()),
         };
-        // A run that ends by itself while a switch that has not claimed its end yet holds the
-        // task `Switching` ends the task as from `Running`: the switch finds it resting and gives
-        // way (SPEC-483 SWT-002). A lost switch's run never needs that: `Switching` takes `Lost`.
+        // A run that ends by itself while a switch that has not claimed its end yet holds the task
+        // `Switching` ends the task as from `Running`: the switch finds it resting and gives way. A
+        // lost switch's run never needs that: `Switching` takes `Lost`.
         self.settle_run_end(task_id, attempt_id, now, request, |task| {
             task.status
                 .apply(event)
@@ -640,7 +638,7 @@ impl App {
     /// Stores a run's metrics: while it goes (live, #31) and once more when it ends. The store
     /// upserts by attempt, so the last save wins and nothing is counted twice. Every figure comes
     /// from the run's transcript, which a restart reads again, so a save after a restart never
-    /// replaces them with less (SPEC-087 MET-002).
+    /// replaces them with less.
     pub(super) async fn save_metrics(
         &self,
         task_id: &TaskId,
@@ -673,7 +671,7 @@ impl App {
         )
     }
 
-    /// Reconciles recorded live runs after a server start (SPEC-002 §7.1). Never respawns.
+    /// Reconciles recorded live runs after a server start. Never respawns.
     ///
     /// # Errors
     /// Store failures.
@@ -682,16 +680,15 @@ impl App {
     }
 
     /// [`App::reconcile`], returning the tasks whose runs were lost, each with the status it had:
-    /// what the first start after a move brings back (SPEC-460 MIG-050).
+    /// what the first start after a move brings back.
     ///
     /// # Errors
     /// Store failures.
     pub(crate) async fn reconcile_lost(self: &Arc<Self>) -> AppResult<Vec<(TaskId, TaskStatus)>> {
         let store = &self.deps.store;
-        // What the server before this one left live. Only these can be without a run for its
-        // death: a task this server starts meanwhile (the queue does, as soon as a lost run frees
-        // a slot) is `Starting` with no run on record until its launch records one (SPEC-458
-        // RUN-001, #439).
+        // What the server before this one left live. Only these can be without a run for its death:
+        // a task this server starts meanwhile (the queue does, as soon as a lost run frees a slot)
+        // is `Starting` with no run on record until its launch records one.
         let left: HashSet<TaskId> = store
             .tasks_with_status(&LIVE_WITH_A_RUN)
             .await?
@@ -707,20 +704,20 @@ impl App {
                 .open(&attempt.host_token)
                 .ok()
                 .and_then(|b| b.try_into().ok());
-            // The run's transcript so far is history: its watcher catches up on it (TSK-014).
-            // Until it did, what waits in Claude Code's queue is not known (SPEC-471 CCQ-001).
+            // The run's transcript so far is history: its watcher catches up on it. Until it did,
+            // what waits in Claude Code's queue is not known.
             let runtime = self.runtime(&attempt.task_id);
             let recovery = runtime.reattach_move.clone().lock_owned().await;
             runtime.replay_transcript.store(true, Ordering::SeqCst);
             runtime.queue_unread.store(true, Ordering::SeqCst);
-            // Before the run is attached, so no message is typed meanwhile (SPEC-230): when it
-            // was spawned, and whether its session started (a SessionStart this server did not
-            // see left its marker).
+            // Before the run is attached, so no message is typed meanwhile: when it was spawned,
+            // and whether its session started (a SessionStart this server did not see left its
+            // marker).
             runtime
                 .spawned_ms
                 .store(attempt.started_at.0, Ordering::SeqCst);
-            // The opening turn of a session whose goal is still to be typed (SPEC-483 RST-002):
-            // its Stop ends it as it is, as before the restart, and the goal's watch waits for it.
+            // The opening turn of a session whose goal is still to be typed: its Stop ends it as it
+            // is, as before the restart, and the goal's watch waits for it.
             if typed_goal_awaits_opening(Path::new(&attempt.run_dir)) {
                 runtime.opening_turn.store(true, Ordering::SeqCst);
             }
@@ -728,10 +725,9 @@ impl App {
             if session_started_marked(Path::new(&attempt.run_dir)) {
                 runtime.session_started.store(true, Ordering::SeqCst);
             }
-            // A draft a person typed before this server started may still sit in the prompt
-            // box: its mark says since when (SPEC-480 DRF-009). A keystroke this server saw is
-            // newer and stays.
-            // Never later than now: a time ahead of the clock would never grow old.
+            // A draft a person typed before this server started may still sit in the prompt box:
+            // its mark says since when. A keystroke this server saw is newer and stays. Never later
+            // than now: a time ahead of the clock would never grow old.
             {
                 let mut mark = runtime.draft_mark.lock().await;
                 let drafted = person_typed_marked(Path::new(&attempt.run_dir)).min(self.now().0);
@@ -765,8 +761,8 @@ impl App {
             }
             if reattached {
                 tracing::info!(task = %attempt.task_id, "reattached live run");
-                // An idle run's screen is kept now, from the host's snapshot: its next settled
-                // turn may never come before a reboot (SPEC-229 RBT-002).
+                // An idle run's screen is kept now, from the host's snapshot: its next settled turn
+                // may never come before a reboot.
                 if let Ok(Some(task)) = store.task(&attempt.task_id).await
                     && task.status == TaskStatus::Running
                     && task.activity.is_some_and(Activity::is_idle)
@@ -789,27 +785,26 @@ impl App {
                         )
                         .await;
                 }
-                // The old server was typing the run's first message (or about to): how much of
-                // it reached the prompt box is unknown, so a person finishes it (SPEC-068
-                // OPN-002). A submitted one that a hold keeps goes on when the hold ends.
+                // The old server was typing the run's first message (or about to): how much of it
+                // reached the prompt box is unknown, so a person finishes it. A submitted one that
+                // a hold keeps goes on when the hold ends.
                 if opening_unsubmitted(&attempt.run_dir)
                     && matches!(store.open_pause(&attempt.task_id).await, Ok(None))
                 {
                     self.opening_never_sent(&attempt.task_id).await;
                 }
-                // A launch goal the old server was watching is watched again: the transcript
-                // replay says whether Claude Code recorded it meanwhile (SPEC-146 GWR-002). A goal
-                // the old server still had to type has no typist any more: whether Claude Code
-                // recorded it before the restart is watched, and a task left without a goal is
-                // flagged (SPEC-483 RST-002).
+                // A launch goal the old server was watching is watched again: the transcript replay
+                // says whether Claude Code recorded it meanwhile. A goal the old server still had
+                // to type has no typist any more: whether Claude Code recorded it before the
+                // restart is watched, and a task left without a goal is flagged.
                 let run_dir = Path::new(&attempt.run_dir);
                 for goal in [PendingGoal::Launch, PendingGoal::Typed] {
                     if goal.pending(run_dir) {
                         self.spawn_goal_watch(&attempt.task_id, &attempt.id, run_dir, goal);
                     }
                 }
-                // Whose personal MCP servers the run holds (SPEC-483 RST-001): never over what
-                // this server recorded itself.
+                // Whose personal MCP servers the run holds: never over what this server recorded
+                // itself.
                 let marked = personal_mcp_marked(run_dir);
                 if let Ok(mut held) = self.runtime(&attempt.task_id).personal_mcp_of.lock()
                     && held.is_none()
@@ -847,11 +842,11 @@ impl App {
                 lost.push((task.id, task.status));
             }
             // It ended while Yulius was down: no watcher of this process read it, so its figures
-            // are counted from its transcript (SPEC-143 RDM-001). A task the dead server left
-            // switching lost that switch with it, and the run found ended is most likely the one
-            // the switch had asked to end: the task is lost to the restart, as the sweep below
-            // rests one with no run, before the run's end is recorded (which ends a switching
-            // task as a session that left by itself, SPEC-483 SWT-002).
+            // are counted from its transcript. A task the dead server left switching lost that
+            // switch with it, and the run found ended is most likely the one the switch had asked
+            // to end: the task is lost to the restart, as the sweep below rests one with no run,
+            // before the run's end is recorded (which ends a switching task as a session that left
+            // by itself).
             if matches!(inspection, RunInspection::Exited(_))
                 && let Ok(Some(task)) = store.task(&attempt.task_id).await
                 && task.status == TaskStatus::Switching
@@ -889,8 +884,8 @@ impl App {
             }
         }
         self.drain_queue().await;
-        // A server that stopped between a Codex run's end and the removal of its `auth.json`
-        // left the file: no run of this server uses one yet (SPEC-503 CDX-006).
+        // A server that stopped between a Codex run's end and the removal of its `auth.json` left
+        // the file: no run of this server uses one yet.
         self.sweep_codex_homes().await;
         Ok(lost)
     }
@@ -898,7 +893,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-268 PID-005: refused forks win over OOM kills; counters that did not rise say nothing.
+    /// Refused forks win over OOM kills; counters that did not rise say nothing.
     #[test]
     fn a_rise_of_a_limit_counter_is_the_runs_cause() {
         use crate::ports::isolation::LimitCounters;
