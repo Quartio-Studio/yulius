@@ -100,11 +100,10 @@ pub fn limit_cause(start: LimitCounters, end: LimitCounters) -> Option<&'static 
     }
 }
 
-/// The task event of a run that ended without Yulius ending it (F 2026-10-10: the task follows
-/// its session). The person left the session — `/exit`, Ctrl+C twice, Ctrl+D or `/logout`, which
-/// Claude Code reports through its `SessionEnd` hook — or the process exited cleanly: `closed`.
-/// Ended by a signal from outside (`kill`, the OOM killer): `stopped(killed)`. Anything else:
-/// `stopped(crashed)`.
+/// The task event of a run that ended without Yulius ending it (the task follows its session). The
+/// person left the session — `/exit`, Ctrl+C twice, Ctrl+D or `/logout`, which Claude Code reports
+/// through its `SessionEnd` hook — or the process exited cleanly: `closed`. Ended by a signal from
+/// outside (`kill`, the OOM killer): `stopped(killed)`. Anything else: `stopped(crashed)`.
 #[must_use]
 pub fn exit_event(exit: &RunExit, session_end: Option<&str>) -> TaskEvent {
     use yulius_contracts::hooks::session_end::{LOGOUT, PROMPT_INPUT_EXIT};
@@ -121,7 +120,7 @@ pub fn exit_event(exit: &RunExit, session_end: Option<&str>) -> TaskEvent {
 }
 
 /// The stored figures of a run's transcript snapshot: no turn and no active time are unknown, not
-/// zero (the live saves and the recount of old runs).
+/// zero (for the live saves and the recount of old runs alike).
 pub(crate) fn metrics_of(snapshot: UsageSnapshot) -> MetricsRecord {
     MetricsRecord {
         model: snapshot.model,
@@ -635,10 +634,10 @@ impl App {
         self.drain_queue().await;
     }
 
-    /// Stores a run's metrics: while it goes (live, #31) and once more when it ends. The store
-    /// upserts by attempt, so the last save wins and nothing is counted twice. Every figure comes
-    /// from the run's transcript, which a restart reads again, so a save after a restart never
-    /// replaces them with less.
+    /// Stores a run's metrics: while it goes (live) and once more when it ends. The store upserts
+    /// by attempt, so the last save wins and nothing is counted twice. Every figure comes from the
+    /// run's transcript, which a restart reads again, so a save after a restart never replaces them
+    /// with less.
     pub(super) async fn save_metrics(
         &self,
         task_id: &TaskId,
@@ -909,9 +908,9 @@ mod tests {
         assert_eq!(super::limit_cause(at(3, 1), at(0, 0)), None);
     }
 
-    /// F 2026-10-10: every way a session ends maps to one task event. Leaving the session
-    /// (`SessionEnd` `prompt_input_exit`/`logout`) is a normal close whatever the exit code; a
-    /// signal from outside (or Claude Code's 128 + signal exit) is a kill; the rest is a crash.
+    /// Every way a session ends maps to one task event. Leaving the session (`SessionEnd`
+    /// `prompt_input_exit`/`logout`) is a normal close whatever the exit code; a signal from
+    /// outside (or Claude Code's 128 + signal exit) is a kill; the rest is a crash.
     #[test]
     fn session_ends_map_to_one_task_event() {
         use yulius_domain::task::TaskEvent;

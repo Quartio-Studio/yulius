@@ -1,5 +1,4 @@
-//! Task records, views, archive/restore, feedback (SPEC-001 §5.4, ANL-002,
-//! UI-006). Process lifecycle lives in the supervisor.
+//! Task records, views, archive/restore, feedback. Process lifecycle lives in the supervisor.
 
 use std::sync::Arc;
 
@@ -24,8 +23,8 @@ use crate::ports::store::TaskFieldUpdate;
 /// Maximum title length derived from a prompt.
 const TITLE_MAX: usize = 80;
 
-/// Derives a task title from its prompt: first non-empty line of its text (its attached files
-/// left out, SPEC-124), trimmed to 80 characters.
+/// Derives a task title from its prompt: first non-empty line of its text (its attached files left
+/// out), trimmed to 80 characters.
 #[must_use]
 pub fn title_from_prompt(prompt: &str) -> String {
     let text = yulius_domain::request::Request::parse(prompt).text;
@@ -41,11 +40,11 @@ pub fn title_from_prompt(prompt: &str) -> String {
     title
 }
 
-/// What an idle task's background work says about its working stretch (SPEC-087 TIM-002): the
-/// task reads Working while background work it left will wake it, so the stretch goes on
-/// (`Some(true)`); with none left it waits for a person or is done, so the stretch ends
-/// (`Some(false)`). Not known yet (its turn just ended, or Yulius restarted) decides nothing
-/// (`None`), and neither does a task that is not idle: its status and activity do (the store).
+/// What an idle task's background work says about its working stretch: the task reads Working while
+/// background work it left will wake it, so the stretch goes on (`Some(true)`); with none left it
+/// waits for a person or is done, so the stretch ends (`Some(false)`). Not known yet (its turn just
+/// ended, or Yulius restarted) decides nothing (`None`), and neither does a task that is not idle:
+/// its status and activity do (the store).
 #[must_use]
 pub fn idle_stretch(
     status: TaskStatus,
@@ -58,20 +57,20 @@ pub fn idle_stretch(
     background.map(|count| count > 0)
 }
 
-/// A working stretch that ended because its idle task had no background work left (SPEC-309):
-/// its start, and the task's state time when it ended.
+/// A working stretch that ended because its idle task had no background work left: its start, and
+/// the task's state time when it ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndedStretch {
     /// The start of the stretch.
     pub since: Timestamp,
-    /// The task's state time (TIM-001) when the stretch ended.
+    /// The task's state time when the stretch ended.
     pub state_at: Timestamp,
 }
 
 /// The start of the stretch a task continues when it goes on by itself (its own background work
-/// woke it, or its session went on without a prompt) from the state that began at `state_at`:
-/// the `ended` stretch's, when the task stayed in the state that stretch ended in (WSW-001).
-/// After any change of its status or activity in between it starts a new one (WSW-002).
+/// woke it, or its session went on without a prompt) from the state that began at `state_at`: the
+/// `ended` stretch's, when the task stayed in the state that stretch ended in. After any change of
+/// its status or activity in between it starts a new one.
 #[must_use]
 pub fn continued_stretch(ended: Option<EndedStretch>, state_at: Timestamp) -> Option<Timestamp> {
     ended.filter(|e| e.state_at == state_at).map(|e| e.since)
@@ -80,8 +79,8 @@ pub fn continued_stretch(ended: Option<EndedStretch>, state_at: Timestamp) -> Op
 impl crate::supervisor::TaskRuntime {
     /// The ended stretch this task continues from the state that began at `state_at`
     /// ([`continued_stretch`]). It stays remembered until its start is recorded
-    /// ([`Self::forget_ended_stretch`]): a write the task's change refused leaves it for the
-    /// turn the task goes on with (SPEC-315).
+    /// ([`Self::forget_ended_stretch`]): a write the task's change refused leaves it for the turn
+    /// the task goes on with.
     pub(crate) fn ended_stretch_from(&self, state_at: Timestamp) -> Option<EndedStretch> {
         let ended = *self.ended_stretch.lock().ok()?;
         ended.filter(|e| e.state_at == state_at)
@@ -139,15 +138,15 @@ fn step_view(s: &StepRecord) -> StepView {
     }
 }
 
-/// Step progress from a step list (effort-weighted, STP-006), without the plan's first size
+/// Step progress from a step list (effort-weighted), without the plan's first size
 /// (`App::step_progress` adds it for what people and agents read).
 #[must_use]
 pub fn progress(steps: &[StepRecord]) -> StepProgress {
     crate::discipline::progress_view(steps, None)
 }
 
-/// A tool that tidies a task for a person, as its audit names it (SPEC-490 OWN-005): the
-/// caller's actor and its audit detail.
+/// A tool that tidies a task for a person, as its audit names it: the caller's actor and its audit
+/// detail.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ToolAudit<'a> {
     /// Who the audit names, as the tool's other entries do.
@@ -156,8 +155,8 @@ pub(crate) struct ToolAudit<'a> {
     pub detail: &'a serde_json::Value,
 }
 
-/// Whether `user` owns `task`: the one comparison of a task's owner in the application
-/// (SPEC-490 OWN-001). What follows from it is [`yulius_domain::task_access::decide`]'s.
+/// Whether `user` owns `task`: the one comparison of a task's owner in the application. What
+/// follows from it is [`yulius_domain::task_access::decide`]'s.
 #[must_use]
 pub(crate) fn owns(task: &TaskRecord, user: &UserId) -> bool {
     task.owner == *user
@@ -194,7 +193,7 @@ impl App {
         sync_wait: bool,
     ) -> AppResult<TaskSummary> {
         let store = &self.deps.store;
-        // A removed subscription is no task's (SPEC-447): neither its name nor its id is shown.
+        // A removed subscription is no task's: neither its name nor its id is shown.
         let (account_id, account_label) = match store.live_attempt(&task.id).await? {
             Some(attempt) => match attempt.account_id {
                 Some(id) => match store.account(&id).await? {
@@ -211,12 +210,12 @@ impl App {
         let not_started =
             task.status == TaskStatus::Closed && !store.has_attempts(&task.id).await?;
         let awaits_start_onboarding = not_started && self.is_awaited_onboarding(task).await?;
-        // Whether the agent was drawn (SPEC-505 RND-001); a failed read says chosen.
+        // Whether the agent was drawn; a failed read says chosen.
         let drawn = store.harness_drawn(&task.id).await.unwrap_or_else(|err| {
             tracing::warn!(error = %err, task = %task.id, "harness draw not read");
             false
         });
-        // What keeps a queued task from starting, each with what it is doing (SPEC-689 QWT-002).
+        // What keeps a queued task from starting, each with what it is doing.
         let holders = if task.status == TaskStatus::Queued {
             match project {
                 Some((project, memo)) => self.supertask_holds_among(task, project, memo).await,
@@ -296,8 +295,8 @@ impl App {
             archived: task.archived_at.is_some(),
             account_label,
             account_id,
-            // The sign-in email is for administrators (UI-022), and summaries go to everyone who
-            // sees the task: only `task_detail` adds it, for an administrator (SPEC-244).
+            // The sign-in email is for administrators, and summaries go to everyone who sees the
+            // task: only `task_detail` adds it, for an administrator.
             account_email: None,
             mode: task.mode.as_str().to_owned(),
             resumes_at: self.capacity_returns_at(task).await.map(rfc3339),
@@ -339,8 +338,7 @@ impl App {
                 .staging_wait
                 .map(|state| state.task_wait_label().to_owned()),
             merge_armed: idle_running && self.merge_is_armed(&task.id),
-            // A parked task's facts are its idle run's (SPEC-512 PRK-004): the web reads it as
-            // that run.
+            // A parked task's facts are its idle run's: the web reads it as that run.
             goal_unfinished: idle_run && self.goal_unfinished_of(task).await,
             spec_unfinished: idle_run && self.spec_unfinished(&task.id).await,
             not_started,
@@ -389,10 +387,9 @@ impl App {
         }
     }
 
-    /// Ends an idle task's working stretch once no background work is left, or keeps it while
-    /// some is (SPEC-087 TIM-002). Every change of what the task shows is published, so this
-    /// follows what people see. The write applies only while the task is still in the state it
-    /// read (SPEC-315 FWS-001).
+    /// Ends an idle task's working stretch once no background work is left, or keeps it while some
+    /// is. Every change of what the task shows is published, so this follows what people see. The
+    /// write applies only while the task is still in the state it read.
     async fn follow_working_stretch(&self, task: &TaskRecord) {
         let background = self.background_shells_of(&task.id);
         let Some(working) = idle_stretch(task.status, task.activity, background) else {
@@ -457,8 +454,8 @@ impl App {
     /// The task goes on by itself, not at a person's prompt: Claude Code's own wake-up (its
     /// background work ended), or its session went on after a stop. Called before it is made
     /// Working, it continues the stretch its lack of background work ended, when nothing changed
-    /// since (SPEC-309 WSW-001), and returns that start for [`App::keep_working_stretch`]; the
-    /// store keeps it when the task turns Working.
+    /// since, and returns that start for [`App::keep_working_stretch`]; the store keeps it when the
+    /// task turns Working.
     pub(crate) async fn continue_working_stretch(&self, task_id: &TaskId) -> Option<Timestamp> {
         let times = self.deps.store.task_times(task_id).await.ok().flatten()?;
         if times.working_since.is_some() {
@@ -505,9 +502,9 @@ impl App {
     }
 
     /// The task `id` for a sandbox-level `action` by `ctx`'s person: viewing needs access to its
-    /// sandbox, and anything more is control, which only its owner has ([`TaskAction::of`],
-    /// SPEC-490 OWN-001): a path that changes a task is the owner's unless it asks
-    /// [`App::load_task_to`] for [`TaskAction::Tidy`] or [`TaskAction::Answer`].
+    /// sandbox, and anything more is control, which only its owner has ([`TaskAction::of`]): a path
+    /// that changes a task is the owner's unless it asks [`App::load_task_to`] for
+    /// [`TaskAction::Tidy`] or [`TaskAction::Answer`].
     ///
     /// # Errors
     /// As [`App::load_task_to`].
@@ -517,7 +514,7 @@ impl App {
         id: &str,
         action: Action,
     ) -> AppResult<TaskRecord> {
-        // A stronger action asked (`Configure`) keeps its own access check (review round 1).
+        // A stronger action asked (`Configure`) keeps its own access check.
         let (action, needs) = TaskAction::with_access(action);
         let id = TaskId::parse(id).map_err(|_| AppError::NotFound)?;
         let task = self.deps.store.task(&id).await?.ok_or(AppError::NotFound)?;
@@ -525,8 +522,8 @@ impl App {
         Ok(task)
     }
 
-    /// The task `id` for `ctx`'s person to view, tidy or control (SPEC-490 OWN-001, ADR-0331):
-    /// the one rule every way to a task asks ([`yulius_domain::task_access::decide`]).
+    /// The task `id` for `ctx`'s person to view, tidy or control (ADR-0331): the one rule every way
+    /// to a task asks ([`yulius_domain::task_access::decide`]).
     ///
     /// # Errors
     /// `NotFound` without access, `Forbidden` with insufficient access, and for control by
@@ -589,8 +586,8 @@ impl App {
         }
     }
 
-    /// Refuses `ctx`'s person unless they own `task` (SPEC-490 OWN-004): for a path that
-    /// checked their access to the project itself.
+    /// Refuses `ctx`'s person unless they own `task`: for a path that checked their access to the
+    /// project itself.
     ///
     /// # Errors
     /// `Forbidden`, naming the owner, the way to control and what is open to everyone.
@@ -605,12 +602,12 @@ impl App {
         Err(self.not_the_owner(task, self.is_guest(&ctx.user)).await)
     }
 
-    /// The refusal of control of `task` (SPEC-490 OWN-004): whose it is, why, how to ask, and
-    /// what anyone may still do.
+    /// The refusal of control of `task`: whose it is, why, how to ask, and what anyone may still
+    /// do.
     async fn not_the_owner(&self, task: &TaskRecord, guest: bool) -> AppError {
-        // How control is got (SPEC-510 TKC-006): taken, unless the owner chose to be asked or the
-        // person is a playground's guest, who takes nothing and puts away only their own tasks.
-        // A store failure says to ask, which works either way.
+        // How control is got: taken, unless the owner chose to be asked or the person is a
+        // playground's guest, who takes nothing and puts away only their own tasks. A store failure
+        // says to ask, which works either way.
         let how = if guest {
             "Ask them for control on the task's page."
         } else if self
@@ -631,10 +628,10 @@ impl App {
         ))
     }
 
-    /// Records a tidy of `task` (SPEC-490 OWN-005): by a tool always, under its actor; by a
-    /// person on a page only when the task is someone else's, under their login. Either names
-    /// the owner when the person is not the owner. An owner's own page action leaves none, as
-    /// before. A failed write is logged: the change happened.
+    /// Records a tidy of `task`: by a tool always, under its actor; by a person on a page only when
+    /// the task is someone else's, under their login. Either names the owner when the person is not
+    /// the owner. An owner's own page action leaves none, as before. A failed write is logged: the
+    /// change happened.
     pub(crate) async fn record_tidy(
         &self,
         ctx: &AuthContext,
@@ -685,8 +682,8 @@ impl App {
         Some((actor, detail))
     }
 
-    /// Says in `task`'s terminal who ended it, when that is not its owner (SPEC-490 OWN-005):
-    /// "Stopped by @login." (`what` is the verb's past).
+    /// Says in `task`'s terminal who ended it, when that is not its owner: "Stopped by @login."
+    /// (`what` is the verb's past).
     pub(crate) async fn say_ended_by_another(
         &self,
         ctx: &AuthContext,
@@ -718,7 +715,7 @@ impl App {
         self.require_for(ctx, &sid, Action::View).await?;
         let tasks = self.deps.store.tasks(&sid, archived).await?;
         // Unarchived, the list is the project the summaries need; archived ones wait for nothing.
-        // What the hold rule works out of it is kept for the whole list (SPEC-689).
+        // What the hold rule works out of it is kept for the whole list.
         let holds = crate::supertask::HoldMemo::default();
         let project = (!archived).then_some((tasks.as_slice(), &holds));
         let requests = tokio::sync::OnceCell::new();
@@ -756,8 +753,7 @@ impl App {
     }
 
     /// Render the plan from the parked eligibility check in both its progress and detail, and
-    /// reconcile `needs_you_notice` / `task_wait_messages` once `parked_needs_you` is settled
-    /// (SPEC-578).
+    /// reconcile `needs_you_notice` / `task_wait_messages` once `parked_needs_you` is settled.
     async fn display_summary(
         &self,
         task: &TaskRecord,
@@ -832,7 +828,7 @@ impl App {
         let (mut summary, steps) = self
             .display_summary(&task, None, parked, None, true)
             .await?;
-        // Subscription emails are for administrators (UI-022, SPEC-244 SUB-005).
+        // Subscription emails are for administrators.
         let admin = ctx.user.is_admin();
         if admin
             && let Some(attempt) = store.live_attempt(&task.id).await?
@@ -843,7 +839,7 @@ impl App {
         let mut attempts = Vec::new();
         let mut wall_ms: i64 = 0;
         let now = self.now();
-        // What each run ran on: the model that answered and its Claude Code (SPEC-461 CCM-011).
+        // What each run ran on: the model that answered and its Claude Code.
         let ran = store.task_run_facts(&task.id).await?;
         // The latest session that names its Claude Code, and whether it is the one that runs.
         let mut cli_version = None;
@@ -903,8 +899,7 @@ impl App {
                 .or_else(|| Some(DEFAULT_ANTIGRAVITY_EFFORT.to_owned())),
             Harness::ClaudeCode => claude_effort(&model, task.effort.as_deref()).map(str::to_owned),
         };
-        // The model its live run was launched with, when the pool placed it with the fallback
-        // (SPEC-482 FBK-009).
+        // The model its live run was launched with, when the pool placed it with the fallback.
         let launched = store
             .live_attempt(&task.id)
             .await?
@@ -916,8 +911,8 @@ impl App {
             .switches(&task.id)
             .await?
             .into_iter()
-            // A restart on a newer Claude Code keeps the subscription: its session's row says
-            // which Claude Code it runs (SPEC-461 CCM-013).
+            // A restart on a newer Claude Code keeps the subscription: its session's row says which
+            // Claude Code it runs.
             .filter(|s| s.reason != crate::claude_code::MOVE_REASON)
             .map(|s| SwitchView {
                 at: rfc3339(s.at),
@@ -963,7 +958,7 @@ impl App {
     }
 
     /// Whether `task` is the onboarding task its pending sandbox waits for: it starts with Start
-    /// onboarding (SPEC-153 OLC-006), so it is in line, not ended. The caller knows it never ran.
+    /// onboarding, so it is in line, not ended. The caller knows it never ran.
     pub(crate) async fn is_awaited_onboarding(&self, task: &TaskRecord) -> AppResult<bool> {
         if task.status != TaskStatus::Closed || task.origin != TaskOrigin::Onboarding {
             return Ok(false);
@@ -980,16 +975,15 @@ impl App {
             }))
     }
 
-    /// Archives a resting task (UI-006), or a finished one (TSK-014): Done (`task_is_done`: the
-    /// goal achieved, or the plan complete with its pull request merged or tested, and no
-    /// background shell) or shown under Done (`shows_done`: an agent that answered with nothing
-    /// open, SPEC-429), so nothing is left to wait for and it is closed as it is archived.
+    /// Archives a resting task, or a finished one: Done (`task_is_done`: the goal achieved, or the
+    /// plan complete with its pull request merged or tested, and no background shell) or shown
+    /// under Done (`shows_done`: an agent that answered with nothing open), so nothing is left to
+    /// wait for and it is closed as it is archived.
     ///
     /// # Errors
     /// `Conflict` for other live tasks; while a finished task's session is closing (it changed
     /// state meanwhile: "stop the task first"; still closing at the bound: "try again"; or its
-    /// session could not be ended); and for the onboarding task its sandbox still waits for
-    /// (SPEC-106 OTR-004).
+    /// session could not be ended); and for the onboarding task its sandbox still waits for.
     pub async fn archive_task(
         self: &Arc<Self>,
         ctx: &AuthContext,
@@ -1000,7 +994,7 @@ impl App {
     }
 
     /// [`App::archive_task`] for a person on a page, or for a `tool` acting for them, which its
-    /// audit then names (SPEC-490 OWN-005).
+    /// audit then names.
     ///
     /// # Errors
     /// As [`App::archive_task`].
@@ -1012,7 +1006,7 @@ impl App {
         tool: Option<ToolAudit<'_>>,
     ) -> AppResult<TaskSummary> {
         let task = self.load_task_to(ctx, id, TaskAction::Tidy).await?;
-        // Done, or answered (SPEC-429 ANS-007): what the sidebar shows under Done.
+        // Done, or answered: what the sidebar shows under Done.
         if archive && task.status == TaskStatus::Running {
             if !(self.task_is_done(&task).await || self.shows_done(&task).await) {
                 return Err(AppError::Conflict(
@@ -1051,7 +1045,7 @@ impl App {
         self.record_tidy(ctx, &task, action, tool).await;
         self.publish_task(&task.id).await;
         if archive {
-            // Its build output goes now, not in the next round (SPEC-276 RDA-008).
+            // Its build output goes now, not in the next round.
             let app = Arc::clone(self);
             let sandbox = task.sandbox_id.clone();
             tokio::spawn(async move {
@@ -1071,11 +1065,10 @@ impl App {
         self.task_summary(&task).await
     }
 
-    /// Deletes a task permanently (SPEC-001 TSK-009): write access, not live. Removes the
-    /// local worktree and branch (uncommitted work included), run directories, archived
-    /// transcripts and every record; remote branches and pull requests are untouched. Audited.
-    /// A finished task (`task_is_done` or `shows_done`, as for archiving) is closed first, and deleted once its
-    /// run has ended (SPEC-039).
+    /// Deletes a task permanently: write access, not live. Removes the local worktree and branch
+    /// (uncommitted work included), run directories, archived transcripts and every record; remote
+    /// branches and pull requests are untouched. Audited. A finished task (`task_is_done` or
+    /// `shows_done`, as for archiving) is closed first, and deleted once its run has ended.
     ///
     /// # Errors
     /// `NotFound`/`Forbidden` without access; `Conflict` while the task runs or starts, or
@@ -1086,8 +1079,8 @@ impl App {
     }
 
     /// [`App::delete_task`] audited as `actor`; a management tool passes its caller and the
-    /// caller's audit detail (SPEC-066 MGT-010). Answers what became of the task's attachments:
-    /// kept while another task's request names them, otherwise in the trash (SPEC-396).
+    /// caller's audit detail. Answers what became of the task's attachments: kept while another
+    /// task's request names them, otherwise in the trash.
     ///
     /// # Errors
     /// As [`App::delete_task`].
@@ -1118,8 +1111,8 @@ impl App {
                 "stop the task before deleting it".into(),
             ));
         }
-        // A parked (or resting) task being deleted may still hold a live browser tab handoff
-        // (SPEC-578): clear it before removing the row.
+        // A parked (or resting) task being deleted may still hold a live browser tab handoff: clear
+        // it before removing the row.
         self.clear_task_browser_actions(&task.sandbox_id, &task.id, None)
             .await;
         let attempts = self.deps.store.attempts(&task.id).await?;
@@ -1140,21 +1133,21 @@ impl App {
                 tracing::warn!(task = %task.id, error = %err, "could not discard the task worktree");
             }
         }
-        // Tasks waiting for this one need a person now (TSK-012).
+        // Tasks waiting for this one need a person now.
         self.block_successors_deleted(&task).await;
         let deleted_in = task.sandbox_id.clone();
         let fork_neighbours = self.fork_neighbours(&task.id).await;
         if !self.deps.store.delete_task(&task.id).await? {
             return Err(AppError::NotFound);
         }
-        // Its source and its forks no longer link to it (SPEC-628 FRK-008).
+        // Its source and its forks no longer link to it.
         for neighbour in &fork_neighbours {
             self.publish_task(neighbour).await;
         }
-        // A start rule naming the deleted task now sees it as ended (SPEC-017), and a deleted
-        // supertask no longer holds its project (SPEC-071).
+        // A start rule naming the deleted task now sees it as ended, and a deleted supertask no
+        // longer holds its project.
         self.advance_rule_chains(&deleted_in).await;
-        // A deleted onboarding task leaves its sandbox to start onboarding again (SPEC-106).
+        // A deleted onboarding task leaves its sandbox to start onboarding again.
         if task.origin == TaskOrigin::Onboarding
             && let Err(err) = self.refresh_onboarding(&deleted_in).await
         {
@@ -1179,7 +1172,7 @@ impl App {
         let attachments = self.settle_attachments(&task).await;
         self.forget_runtime(&task.id);
         // A tool's deletion, and anyone's of a task that is not theirs, names the task and its
-        // owner (SPEC-490 OWN-005); an owner's own keeps the task's name alone.
+        // owner; an owner's own keeps the task's name alone.
         let tool = caller_detail.map(|detail| ToolAudit { actor, detail });
         let detail = match self.tidy_audit(ctx, &task, tool).await {
             Some((_, detail)) => detail.to_string(),
@@ -1206,7 +1199,7 @@ impl App {
         Ok(attachments)
     }
 
-    /// Records the caller's feedback (ANL-002). Read access suffices.
+    /// Records the caller's feedback. Read access suffices.
     ///
     /// # Errors
     /// `Invalid` verdict.
@@ -1243,11 +1236,10 @@ impl App {
     }
 }
 
-/// The model a task set to `own` runs instead, when its live run was launched with its
-/// fallback (SPEC-482 FBK-009). A run launched with any other model than `own` is not on a
-/// fallback: a default task's run started on Fable before the default became Opus 5.5 keeps
-/// Fable until its next launch, and its details must not read "Opus 5.5 was used up"
-/// (SPEC-493, review of fix 1a).
+/// The model a task set to `own` runs instead, when its live run was launched with its fallback. A
+/// run launched with any other model than `own` is not on a fallback: a default task's run started
+/// on Fable before the default became Opus 5.5 keeps Fable until its next launch, and its details
+/// must not read "Opus 5.5 was used up".
 fn fell_back_to(own: &str, launched: Option<String>) -> Option<String> {
     launched
         .filter(|launched| yulius_domain::harness::fallback_model(own) == Some(launched.as_str()))
@@ -1257,8 +1249,8 @@ fn fell_back_to(own: &str, launched: Option<String>) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// SPEC-482 FBK-009, SPEC-493: a task's details name another model than its own only when
-    /// its run was launched with its fallback.
+    /// A task's details name another model than its own only when its run was launched with its
+    /// fallback.
     #[test]
     fn a_fallback_is_named_only_for_a_run_launched_with_it() {
         let (fable, opus) = ("claude-fable-5-2", "claude-opus-5-5");
@@ -1287,7 +1279,7 @@ mod tests {
         assert_eq!(title_from_prompt("   "), "Untitled task");
         let long = "x".repeat(100);
         assert_eq!(title_from_prompt(&long).chars().count(), TITLE_MAX + 1);
-        // SPEC-124 INL-008: a file in the text, or on a line of its own, is not part of a title.
+        // A file in the text, or on a line of its own, is not part of a title.
         assert_eq!(
             title_from_prompt("@/srv/a.png\nThis part @'/srv/b.png' looks wrong"),
             "This part looks wrong"
@@ -1310,9 +1302,9 @@ mod tests {
         assert_eq!(sum.models, vec!["m".to_owned()]);
     }
 
-    /// SPEC-087 TIM-002: background work left by an idle task keeps its working stretch (the task
-    /// reads Working); none left ends it; not known yet changes nothing; a task that is not idle
-    /// is decided by its status and activity alone.
+    /// Background work left by an idle task keeps its working stretch (the task reads Working);
+    /// none left ends it; not known yet changes nothing; a task that is not idle is decided by its
+    /// status and activity alone.
     #[test]
     fn background_work_decides_an_idle_task_s_working_stretch() {
         let running = TaskStatus::Running;
@@ -1339,9 +1331,9 @@ mod tests {
         );
     }
 
-    /// SPEC-315: the stretch an idle task with background work continues stays remembered until
-    /// its start is recorded; a write the task's change refused leaves it for the task's own
-    /// wake-up, and only the stretch that was used is forgotten.
+    /// The stretch an idle task with background work continues stays remembered until its start is
+    /// recorded; a write the task's change refused leaves it for the task's own wake-up, and only
+    /// the stretch that was used is forgotten.
     #[test]
     fn an_ended_stretch_is_forgotten_only_once_recorded() {
         let runtime = crate::supervisor::TaskRuntime::new();
@@ -1374,9 +1366,8 @@ mod tests {
         assert_eq!(remembered(&runtime), None, "recorded, so used up");
     }
 
-    /// SPEC-309 WSW-001/WSW-002: a task that goes on by itself from the idle state its stretch
-    /// ended in continues that stretch; after any change of state in between, or with none
-    /// remembered, it starts a new one.
+    /// A task that goes on by itself from the idle state its stretch ended in continues that
+    /// stretch; after any change of state in between, or with none remembered, it starts a new one.
     #[test]
     fn an_ended_stretch_continues_only_from_the_same_idle_state() {
         let ended = EndedStretch {

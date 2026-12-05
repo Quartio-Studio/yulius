@@ -1,17 +1,15 @@
-//! What a task asks of a person, read and answered for them (SPEC-487 slice 4, QST-001 to
-//! QST-005; wall 7): why a task waits for a person, and two decisions for the person: deciding
-//! a prompt Yulius held (the card on the task's page) and dismissing the task's request to its
-//! person (`needs_you`, its agent's or one Yulius opened for it), which no page did: it ended
-//! only with a message to the task or by its agent.
+//! What a task asks of a person, read and answered for them: why a task waits for a person, and two
+//! decisions for the person: deciding a prompt Yulius held (the card on the task's page) and
+//! dismissing the task's request to its person (`needs_you`, its agent's or one Yulius opened for
+//! it), which no page did: it ended only with a message to the task or by its agent.
 //!
 //! Contract:
-//! - what a task says about itself (`App::waits_why`) is what its page shows: the list's
-//!   group, the task's request (`needs_you`), the reason of its flag, a held prompt, a pause,
-//!   and what a queued task waits for (`queue_reason`, SPEC-512 PRK-007; with `held_by` for a
-//!   supertask's hold, SPEC-689 QWT-003).
-//!   It is read by everyone who reads the task list, a task's agent included (without a held
-//!   prompt's words); the texts are an agent's, Claude Code's or a person's own words, each
-//!   shown as one bounded line without what hides or reverses text;
+//! - what a task says about itself (`App::waits_why`) is what its page shows: the list's group, the
+//!   task's request (`needs_you`), the reason of its flag, a held prompt, a pause, and what a
+//!   queued task waits for (`queue_reason`; with `held_by` for a supertask's hold). It is read by
+//!   everyone who reads the task list, a task's agent included (without a held prompt's words); the
+//!   texts are an agent's, Claude Code's or a person's own words, each shown as one bounded line
+//!   without what hides or reverses text;
 //! - the decisions are the task owner's: a person's function with their [`AuthContext`],
 //!   write access checked at the call;
 //! - a request is ended only while it still asks what was read: one asked meanwhile stays.
@@ -98,7 +96,7 @@ fn state_notice(
 }
 
 impl App {
-    /// Redacts both sandbox vault secrets and generic credential shapes (SPEC-578).
+    /// Redacts both sandbox vault secrets and generic credential shapes.
     pub(crate) async fn redact_notice_text(
         &self,
         sandbox: &yulius_domain::ids::SandboxId,
@@ -126,9 +124,9 @@ impl App {
         (slug, link)
     }
 
-    /// Resolves the actionable Needs You notice for `task` under `facts` (SPEC-578): what
-    /// happened, what a person needs to do, and where to do it, redacted and single-line
-    /// bounded. Returns `None` whenever `facts.group() != TaskGroup::NeedsYou`.
+    /// Resolves the actionable Needs You notice for `task` under `facts`: what happened, what a
+    /// person needs to do, and where to do it, redacted and single-line bounded. Returns `None`
+    /// whenever `facts.group() != TaskGroup::NeedsYou`.
     ///
     /// Never includes a held prompt's typed excerpt so it is safe across all callers
     /// (including task agents).
@@ -141,8 +139,8 @@ impl App {
             .await
     }
 
-    /// Like [`Self::resolve_needs_you_notice`], with an optional verified pull request number
-    /// (e.g. from `parked_status`) used when `observed_pulls` and `delivery` lack it (SPEC-578).
+    /// Like [`Self::resolve_needs_you_notice`], with an optional verified pull request number (e.g.
+    /// from `parked_status`) used when `observed_pulls` and `delivery` lack it.
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn resolve_needs_you_notice_with_pr(
         &self,
@@ -524,9 +522,8 @@ impl App {
         })
     }
 
-    /// Persists the current wait episode in `task_wait_messages` (idempotent across repeated
-    /// polls) or marks prior open episodes resolved when the task is no longer in Needs You
-    /// (SPEC-578).
+    /// Persists the current wait episode in `task_wait_messages` (idempotent across repeated polls)
+    /// or marks prior open episodes resolved when the task is no longer in Needs You.
     pub(crate) async fn sync_wait_message(
         &self,
         task: &TaskRecord,
@@ -559,7 +556,7 @@ impl App {
         }
     }
 
-    /// Timestamped Needs You wait-episode history for `task` (SPEC-578), redacted and bounded.
+    /// Timestamped Needs You wait-episode history for `task`, redacted and bounded.
     pub(crate) async fn wait_history_view(&self, task: &TaskRecord) -> Vec<WaitHistoryEntry> {
         let Ok(rows) = self
             .deps
@@ -595,14 +592,13 @@ impl App {
         out
     }
 
-    /// Why `task` waits for a person, or is held, as its page shows it (QST-001): the fields a
-    /// task's brief adds, each only when there is one. `needs_you`: what its agent asked;
-    /// `attention`: the reason of its flag; `held_prompt`: a typed prompt Yulius held for a
-    /// decision; `pause`: who paused it; `needs_you_notice`: actionable explanation whenever the
-    /// task is in Needs You (SPEC-578). The held prompt's words (what a person typed, which
-    /// never reached the agent or a transcript) go to `person`'s own callers only, their
-    /// Superagent and their own agent: a task's agent learns that a prompt is held, and of
-    /// which kind.
+    /// Why `task` waits for a person, or is held, as its page shows it: the fields a task's brief
+    /// adds, each only when there is one. `needs_you`: what its agent asked; `attention`: the
+    /// reason of its flag; `held_prompt`: a typed prompt Yulius held for a decision; `pause`: who
+    /// paused it; `needs_you_notice`: actionable explanation whenever the task is in Needs You. The
+    /// held prompt's words (what a person typed, which never reached the agent or a transcript) go
+    /// to `person`'s own callers only, their Superagent and their own agent: a task's agent learns
+    /// that a prompt is held, and of which kind.
     pub(crate) async fn waits_why(
         &self,
         task: &TaskRecord,
@@ -666,8 +662,7 @@ impl App {
                 .await
                 .and_then(|pause| serde_json::to_value(pause).ok()),
         );
-        // What a queued task waits for (SPEC-512 PRK-007), a supertask's hold too, with the
-        // numbers that hold it (SPEC-689 QWT-003).
+        // What a queued task waits for, a supertask's hold too, with the numbers that hold it.
         if task.status == yulius_domain::task::TaskStatus::Queued {
             let holders = self.supertask_holds(task).await.unwrap_or_default();
             add(
@@ -690,8 +685,8 @@ impl App {
                 .and_then(|r| r.outcome_label())
                 .map(Value::String),
         );
-        // Its armed merge waits only for the repair of the red after-merge gate (SPEC-688
-        // GHW-004): the tasks Yulius attributes the failures to. Nobody is asked.
+        // Its armed merge waits only for the repair of the red after-merge gate: the tasks Yulius
+        // attributes the failures to. Nobody is asked.
         add(
             "gate_wait",
             self.pr_gate_hold(&task.id)
@@ -730,11 +725,11 @@ impl App {
         why
     }
 
-    /// Dismisses what `task` asks of its person (`needs_you`: its agent's request, or one
-    /// Yulius opened for it, such as no subscription left), for the task's owner (QST-005):
-    /// the request ends without a word to the agent, as when the person has done it elsewhere
-    /// or it no longer matters. Only the request that was read is ended: one the
-    /// agent made meanwhile stays. Answers what was asked. Audited under the person's name.
+    /// Dismisses what `task` asks of its person (`needs_you`: its agent's request, or one Yulius
+    /// opened for it, such as no subscription left), for the task's owner: the request ends without
+    /// a word to the agent, as when the person has done it elsewhere or it no longer matters. Only
+    /// the request that was read is ended: one the agent made meanwhile stays. Answers what was
+    /// asked. Audited under the person's name.
     ///
     /// # Errors
     /// `Forbidden` for anyone but the owner; `Conflict` when nothing is asked (a flag says
@@ -752,7 +747,7 @@ impl App {
         }
         let Some(request) = store.task_needs_you(&task.id).await? else {
             // Legacy browser handoff: tab still holds an in-memory action request even though
-            // `tasks.needs_you` was never persisted (SPEC-578).
+            // `tasks.needs_you` was never persisted.
             if let Some((_tab_id, reason)) = self
                 .browser_tab_request_for(&task.sandbox_id, &task.id)
                 .await
@@ -825,9 +820,9 @@ impl App {
         Ok(crate::attention::shown_line(&request.action, SHOWN_TEXT_CHARS).unwrap_or_default())
     }
 
-    /// Withdraws `login` from the people `id`'s open request names (SPEC-512 ANS-005), for the
-    /// task's owner: they no longer answer it, and the request is its owner's and the people
-    /// still named. Audited `task.needs_you.withdrawn`. Answers the request's view.
+    /// Withdraws `login` from the people `id`'s open request names, for the task's owner: they no
+    /// longer answer it, and the request is its owner's and the people still named. Audited
+    /// `task.needs_you.withdrawn`. Answers the request's view.
     ///
     /// # Errors
     /// `Forbidden` for anyone but the owner; `Conflict` with no request open or one that does
@@ -882,9 +877,8 @@ impl App {
         Ok(request.view())
     }
 
-    /// Decides the prompt Yulius held in `task` (TSK-013), for the task's owner, as its card
-    /// does (QST-005): `action` is one of [`HELD_PROMPT_ACTIONS`]. The page's function runs,
-    /// with its checks and its audit.
+    /// Decides the prompt Yulius held in `task`, for the task's owner, as its card does: `action`
+    /// is one of [`HELD_PROMPT_ACTIONS`]. The page's function runs, with its checks and its audit.
     ///
     /// # Errors
     /// `Invalid` for another action; `Forbidden` for anyone but the owner; `Conflict` when the

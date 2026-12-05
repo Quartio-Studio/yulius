@@ -46,10 +46,10 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR4: needs-you notice built by one helper, unreachable wait reasons cut (F11)
 - [x] PR4: independent review approved
 - [x] PR5: one bracketed-paste helper, one resume and one logged audit for delivery (F12)
-- [ ] PR5: independent review approved
+- [x] PR5: independent review approved
 - [x] PR6a: ID and review-history comments stripped in supervisor/** (F13)
 - [ ] PR6a: independent review approved
-- [ ] PR6b: ID and review-history comments stripped in supervisor.rs, hooks.rs and the other files (F13)
+- [x] PR6b: ID and review-history comments stripped in supervisor.rs, hooks.rs and the other files (F13)
 - [ ] PR6b: independent review approved
 - [ ] PR7: hook_stop generic part moved into one turn_boundary, or reported why not
 - [ ] PR7: independent review approved
@@ -91,9 +91,10 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   halves in `lifecycle.rs` (other error text) and `terminal.rs` stay.
 - F13 is two pull requests: stripping the IDs and rewrapping the paragraphs they sat in changes
   about 2,770 comment lines, above the charter's 1,500 per pull request. PR6a takes `supervisor/**`,
-  PR6b `supervisor.rs`, `hooks.rs` and the other files. Spec and requirement IDs, issue numbers
-  used as labels and review-round notes go; ADR references stay, as they name a kept decision
-  record rather than a task's history.
+  PR6b `supervisor.rs`, `hooks.rs` and the other files, and what PR6a's review found left in
+  `supervisor/**`. Spec and requirement IDs, issue numbers, dated feedback marks (`F 2026-10-10`),
+  a spec's own `ADR-NN` and review-round notes go; `docs/decisions` references (`ADR-0115`) stay,
+  as they name a kept decision record rather than a task's history.
 - Since `reconcile_lost` ends an unheld run through `end_unheld_run`, its terminate branch passes
   the `LostRunTermination` race point too; race points do nothing outside tests.
 
@@ -126,3 +127,7 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   `origin/dev` (it flags a changed string literal and a changed code line); clippy and `cargo doc`
   clean; `nextest -p yulius-app --lib` 783 passed; `nextest -p yulius --test main` 2930 passed, 26
   skipped.
+- PR6a (#1921) merged into dev at 06d415622 (merge train #1921).
+- PR6b: the same comment-only lexer check passes for all 12 files; no edited line over 100 columns;
+  clippy clean; `nextest -p yulius-app --lib` 783 passed; `nextest -p yulius --test main` 2930
+  passed, 26 skipped.
