@@ -288,12 +288,6 @@ impl BrowserInstance {
         });
     }
 
-    /// Wheel events summed into others because Chrome had not answered yet.
-    #[must_use]
-    pub fn wheel_coalesced(&self) -> u64 {
-        self.wheel.coalesced()
-    }
-
     /// Inserts text in the shown tab's focused field (IME, emoji, non-ASCII letters; a paste
     /// takes `start_paste`).
     async fn insert_text(&self, text: &str) -> Result<(), BrowserError> {
@@ -690,23 +684,19 @@ impl BrowserInstance {
                 };
                 self.dispatch_key(&tab_id, input).await.map(|()| None)
             }
-            ViewerClientMsg::Paste { tab_id, text } => {
-                self.dispatch_paste(&tab_id, &text).await.map(|()| None)
-            }
             ViewerClientMsg::Viewport { width, height } => {
                 self.set_viewport(width, height).await.map(|()| None)
             }
-            // Per-connection choices and answers, handled by the viewer connection.
+            // Per-connection choices and answers, and pastes and cleared actions, which the
+            // viewer connection handles itself.
             ViewerClientMsg::View { .. }
             | ViewerClientMsg::Copy { .. }
             | ViewerClientMsg::AcceptPageCopy { .. }
             | ViewerClientMsg::Watch { .. }
             | ViewerClientMsg::Ack { .. }
-            | ViewerClientMsg::Keyframe => Ok(None),
-            ViewerClientMsg::ClearAction { tab_id } => {
-                self.clear_action(&tab_id);
-                Ok(None)
-            }
+            | ViewerClientMsg::Keyframe
+            | ViewerClientMsg::Paste { .. }
+            | ViewerClientMsg::ClearAction { .. } => Ok(None),
         }
     }
 
