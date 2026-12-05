@@ -420,3 +420,123 @@ fn cat_file_output_must_answer_each_object_in_order() {
     }
     assert!(read_batch(no_newline.as_slice(), std::slice::from_ref(&a)).is_err());
 }
+
+/// An origin with a signed commit, and an empty checkout that fetches from it.
+fn origin_and_checkout() -> Result<(Repo, Repo, String, String), Box<dyn std::error::Error>> {
+    let origin = Repo::new()?;
+    let commit = origin.head()?;
+    let (key, _) = SigningKey::generate()?;
+    let release = sign_release(&origin.make(), &commit, &key, T)?;
+    let refname = origin.tag(&commit, &release.to_message())?;
+    let tag = git_in(&origin.path, &["rev-parse", &refname])?;
+    let checkout = Repo::new()?;
+    Ok((origin, checkout, commit, tag))
+}
+
+/// Review round 2 of SPEC-700: the listing names the tag object; other refs whose names end the
+/// same way are ignored.
+#[test]
+fn the_remote_s_listing_names_the_commit_s_tag_exactly() -> TestResult {
+    let (origin, checkout, commit, tag) = origin_and_checkout()?;
+    let remote = origin.path.to_string_lossy().into_owned();
+    git_in(
+        &origin.path,
+        &[
+            "branch",
+            &format!("x/refs/tags/{}", crate::tag_name(&commit)),
+            &commit,
+        ],
+    )?;
+    assert_eq!(
+        remote_tag(&checkout.make(), &remote, &commit, T)?,
+        RemoteTag::Tag(tag.clone())
+    );
+    // Another commit has no tag.
+    let other = origin.commit_file("OTHER", "y")?;
+    assert_eq!(
+        remote_tag(&checkout.make(), &remote, &other, T)?,
+        RemoteTag::Absent
+    );
+    // A lightweight tag, and a tag of another commit, are named, not fetched.
+    git_in(&origin.path, &["tag", &crate::tag_name(&other), &other])?;
+    assert!(matches!(
+        remote_tag(&checkout.make(), &remote, &other, T)?,
+        RemoteTag::NotOfCommit(why) if why.contains("not an annotated tag")
+    ));
+    git_in(
+        &origin.path,
+        &[
+            "update-ref",
+            &format!("refs/tags/{}", crate::tag_name(&other)),
+            &tag,
+        ],
+    )?;
+    assert!(matches!(
+        remote_tag(&checkout.make(), &remote, &other, T)?,
+        RemoteTag::NotOfCommit(why) if why.contains("another object")
+    ));
+    Ok(())
+}
+
+/// A stand-in for `git` that prints `script`'s output whatever it is asked.
+fn printing(script: &str) -> impl Fn() -> Command + '_ {
+    move || {
+        let mut c = Command::new("sh");
+        c.args(["-c", script, "sh"]);
+        c
+    }
+}
+
+#[test]
+fn the_listing_is_read_as_bytes_bounded_and_failures_are_errors() -> TestResult {
+    let commit = "c".repeat(40);
+    let tag = "a".repeat(40);
+    let name = format!("refs/tags/{}", crate::tag_name(&commit));
+    // Another ref's non-UTF-8 name does not hide the tag.
+    let script = format!(
+        "printf '%s\\tx/\\377/{name}\\n%s\\t{name}\\n%s\\t{name}^{{}}\\n' {tag} {tag} {commit}"
+    );
+    assert_eq!(
+        remote_tag(&printing(&script), "origin", &commit, T)?,
+        RemoteTag::Tag(tag.clone())
+    );
+    // A listing past its bound is an error, not "no tag".
+    let flood = format!("yes '{tag}\tx/{name}' | head -c 200000");
+    assert!(remote_tag(&printing(&flood), "origin", &commit, T).is_err());
+    // A malformed id is an error.
+    let bad = format!("printf 'zz\\t{name}\\n'");
+    assert!(remote_tag(&printing(&bad), "origin", &commit, T).is_err());
+    // A failed listing says git's last words, without control characters.
+    let failed = "printf 'fatal: \\033[31munable to access\\342\\200\\256x\\n' >&2; exit 128";
+    let err = remote_tag(&printing(failed), "origin", &commit, T)
+        .err()
+        .ok_or("no error")?;
+    assert!(err.contains("unable to access"), "{err}");
+    assert!(
+        !err.chars().any(|c| c.is_control() || c == '\u{202e}'),
+        "{err:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_tag_object_is_fetched_by_its_id_into_one_ref() -> TestResult {
+    let (origin, checkout, commit, tag) = origin_and_checkout()?;
+    let remote = origin.path.to_string_lossy().into_owned();
+    let local = format!("refs/yulius-signature/{commit}");
+    fetch_object(&checkout.make(), &remote, &tag, &local, T)?;
+    assert_eq!(git_in(&checkout.path, &["rev-parse", &local])?, tag);
+    delete_ref(&checkout.make(), &local, T)?;
+    assert!(
+        git_in(
+            &checkout.path,
+            &["rev-parse", "--verify", "--quiet", &local]
+        )
+        .is_err()
+    );
+    // Neither an option nor a name is taken as the object or the ref.
+    assert!(fetch_object(&checkout.make(), &remote, "--all", &local, T).is_err());
+    assert!(fetch_object(&checkout.make(), &remote, &tag, "--all", T).is_err());
+    assert!(delete_ref(&checkout.make(), "HEAD", T).is_err());
+    Ok(())
+}

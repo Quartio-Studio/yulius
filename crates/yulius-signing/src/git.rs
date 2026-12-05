@@ -299,6 +299,188 @@ fn read_batch(mut out: impl std::io::BufRead, oids: &[Vec<u8>]) -> Result<Vec<[u
     Ok(hashes)
 }
 
+/// Most bytes of a remote's listing of one tag (two lines, and any refs whose names end the same).
+const MAX_LISTING: u64 = 64 * 1024;
+
+/// Like [`run`], also keeping git's last line on standard error (bounded, cleaned) for a failure.
+fn run_reporting(
+    mut command: Command,
+    limit: u64,
+    timeout: Duration,
+) -> Result<(Option<i32>, Vec<u8>, String), String> {
+    command.stderr(Stdio::piped());
+    let mut child = spawn(command)?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(stderr) = stderr {
+            let _ = stderr.take(16 * 1024).read_to_end(&mut text);
+        }
+        text
+    });
+    let waiter = watchdog(child, Instant::now() + timeout);
+    let mut out = Vec::new();
+    if let Some(stdout) = stdout {
+        let read = stdout.take(limit + 1).read_to_end(&mut out);
+        if let Err(err) = read {
+            let _ = waiter.join();
+            return Err(format!("cannot read git's output: {err}"));
+        }
+    }
+    let status = waiter
+        .join()
+        .map_err(|_| "git's watchdog failed".to_owned())??;
+    let errors = errors.join().unwrap_or_default();
+    if u64::try_from(out.len()).unwrap_or(u64::MAX) > limit {
+        return Err("git's output is too large".into());
+    }
+    let last = String::from_utf8_lossy(&errors)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(clean)
+        .unwrap_or_default();
+    Ok((status.code(), out, last))
+}
+
+/// Text from git or a remote with control and bidirectional formatting characters replaced: it
+/// reaches a terminal through `yulius doctor`. At most 300 characters.
+fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let format = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+            if c.is_control() || format { ' ' } else { c }
+        })
+        .take(300)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn failed(what: &str, code: Option<i32>, last: &str) -> String {
+    let code = code.map_or_else(|| "a signal".to_owned(), |c| format!("exit {c}"));
+    if last.is_empty() {
+        format!("git {what} failed ({code})")
+    } else {
+        format!("git {what} failed ({code}): {last}")
+    }
+}
+
+/// What a remote holds at a commit's signature tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteTag {
+    /// No tag of that name.
+    Absent,
+    /// A tag of that name that is no annotated tag of the commit: why. Never fetched.
+    NotOfCommit(String),
+    /// The annotated tag of the commit: the tag object's id, to fetch by that id.
+    Tag(String),
+}
+
+/// Asks `remote` (`git ls-remote`) for the signature tag of `commit` and the object it peels to.
+/// The listing is read as bytes, bounded, and only the two exact names count; a ref whose name
+/// merely ends the same way is ignored.
+///
+/// # Errors
+/// When the remote cannot be asked, or its listing is too large or not a listing.
+pub fn remote_tag(
+    make: MakeGit<'_>,
+    remote: &str,
+    commit: &str,
+    timeout: Duration,
+) -> Result<RemoteTag, String> {
+    if !crate::is_commit(commit) {
+        return Err(format!("{} is not a commit id", clean(commit)));
+    }
+    let name = format!("refs/tags/{}", crate::tag_name(commit));
+    let peeled_name = format!("{name}^{{}}");
+    let (code, out, last) = run_reporting(
+        git(make, &["ls-remote", remote, &name, &peeled_name]),
+        MAX_LISTING,
+        timeout,
+    )?;
+    if code != Some(0) {
+        return Err(failed("ls-remote", code, &last));
+    }
+    let (mut direct, mut peeled) = (None, None);
+    for line in out.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        let Some(tab) = line.iter().position(|b| *b == b'\t') else {
+            return Err("the remote's listing is malformed".into());
+        };
+        let (id, rest) = (&line[..tab], &line[tab + 1..]);
+        let slot = if rest == name.as_bytes() {
+            &mut direct
+        } else if rest == peeled_name.as_bytes() {
+            &mut peeled
+        } else {
+            continue;
+        };
+        let id = std::str::from_utf8(id)
+            .ok()
+            .filter(|id| crate::is_commit(id))
+            .ok_or("the remote's listing is malformed")?;
+        *slot = Some(id.to_owned());
+    }
+    Ok(match (direct, peeled) {
+        (None, _) => RemoteTag::Absent,
+        (Some(_), None) => RemoteTag::NotOfCommit("it is not an annotated tag".into()),
+        (Some(_), Some(target)) if target != commit => {
+            RemoteTag::NotOfCommit(format!("it is a tag of another object, {}", &target[..12]))
+        }
+        (Some(tag), Some(_)) => RemoteTag::Tag(tag),
+    })
+}
+
+/// Fetches the object `object` (a full id, as a listing named it) from `remote` into `local_ref`
+/// alone: what the remote's refs point at by then does not matter.
+///
+/// # Errors
+/// When `object` is no full id or `local_ref` no full ref, or the fetch fails.
+pub fn fetch_object(
+    make: MakeGit<'_>,
+    remote: &str,
+    object: &str,
+    local_ref: &str,
+    timeout: Duration,
+) -> Result<(), String> {
+    if !crate::is_commit(object) || !local_ref.starts_with("refs/") {
+        return Err("not an object id and a full ref name".into());
+    }
+    let refspec = format!("+{object}:{local_ref}");
+    let (code, _, last) = run_reporting(
+        git(make, &["fetch", "--quiet", "--no-tags", remote, &refspec]),
+        MAX_SMALL_OUTPUT,
+        timeout,
+    )?;
+    if code == Some(0) {
+        Ok(())
+    } else {
+        Err(failed("fetch", code, &last))
+    }
+}
+
+/// Deletes `local_ref` (absent is fine).
+///
+/// # Errors
+/// When `local_ref` is no full ref name, or git fails.
+pub fn delete_ref(make: MakeGit<'_>, local_ref: &str, timeout: Duration) -> Result<(), String> {
+    if !local_ref.starts_with("refs/") {
+        return Err(format!("{} is not a full ref name", clean(local_ref)));
+    }
+    let (code, _, last) = run_reporting(
+        git(make, &["update-ref", "-d", local_ref]),
+        MAX_SMALL_OUTPUT,
+        timeout,
+    )?;
+    if code == Some(0) {
+        Ok(())
+    } else {
+        Err(failed("update-ref", code, &last))
+    }
+}
+
 /// What the signature ref holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagRead {

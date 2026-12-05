@@ -13,10 +13,11 @@ use yulius_contracts::update::{
 };
 use yulius_domain::update::short;
 use yulius_signing::check::{Half, State, Verdict};
+use yulius_signing::git::RemoteTag;
 
 use std::time::Duration;
 
-use super::{Helper, Output, last_line, now_ms, run_bounded};
+use super::{Helper, now_ms};
 use crate::wiring::update_files::{read_bounded, write_atomic};
 use yulius_contracts::update::HelperRequest;
 
@@ -76,13 +77,6 @@ pub(super) fn read_verdict(path: &Path, commit: &str) -> Option<ReleaseSignature
         .filter(|s| s.commit == commit)
 }
 
-/// Git's words with control characters replaced (they reach a terminal through `yulius doctor`).
-fn clean(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
-}
-
 /// What the remote holds at a commit's signature tag.
 pub(super) enum Remote {
     /// No tag: unsigned.
@@ -94,63 +88,32 @@ pub(super) enum Remote {
 }
 
 impl Helper {
-    /// Git in the checkout, bounded by [`SIGNATURE_TIMEOUT`].
-    fn signature_git(&self, args: &[&str], token: Option<&str>) -> Result<Output, String> {
-        let mut command = self.git_command(token);
-        command.args(args);
-        run_bounded(&mut command, SIGNATURE_TIMEOUT, "git")
-    }
-
-    /// Fetches the signature tag of `commit` alone, and only once the remote's own answer says it
-    /// is an annotated tag of that commit: nothing else under `yulius-signature/` reaches the
-    /// checkout, whatever anyone pushed there. An error is the verdict "unchecked", never a
-    /// failed build.
+    /// Asks the remote for the signature tag of `commit` and fetches that one tag object by the id
+    /// the remote named, only when it is an annotated tag of the commit: no other object under
+    /// `yulius-signature/` reaches the root-owned checkout, and a tag replaced between the two
+    /// steps is not fetched instead. An error is the verdict "unchecked", never a failed build.
     pub(super) fn fetch_signature(
         &self,
         commit: &str,
         token: Option<&str>,
     ) -> Result<Remote, String> {
-        let remote = format!("refs/tags/{}", yulius_signing::tag_name(commit));
         let local = format!("{SIGNATURE_REFS}{commit}");
+        let plain = || self.git_command(None);
+        let authorized = || self.git_command(token);
         // Forget an earlier build's copy: a tag deleted since reads as unsigned.
-        let forgot = self.signature_git(&["update-ref", "-d", &local], None)?;
-        if !forgot.status.success() {
-            return Err(clean(&last_line(&forgot.stderr)));
-        }
-        // The peeled line (`^{}`) is listed only when it is asked for by name.
-        let peeled_name = format!("{remote}^{{}}");
-        let listed = self.signature_git(&["ls-remote", "origin", &remote, &peeled_name], token)?;
-        if !listed.status.success() {
-            return Err(clean(&last_line(&listed.stderr)));
-        }
-        let (mut direct, mut peeled) = (None, None);
-        for line in listed.stdout.lines() {
-            match line.split_once('\t') {
-                Some((id, name)) if name == remote => direct = Some(id.to_owned()),
-                Some((id, name)) if name == peeled_name => peeled = Some(id.to_owned()),
-                _ => {}
-            }
-        }
-        match (direct, peeled) {
-            (None, _) => Ok(Remote::Absent),
-            (Some(_), None) => Ok(Remote::Elsewhere(
-                "it is not an annotated tag of a commit".into(),
-            )),
-            (Some(_), Some(target)) if target != commit => Ok(Remote::Elsewhere(format!(
-                "it is a tag of another commit, {}",
-                short(&clean(&target))
-            ))),
-            (Some(_), Some(_)) => {
-                let refspec = format!("+{remote}:{local}");
-                let fetched = self.signature_git(
-                    &["fetch", "--quiet", "--no-tags", "origin", &refspec],
-                    token,
+        yulius_signing::git::delete_ref(&plain, &local, SIGNATURE_TIMEOUT)?;
+        match yulius_signing::git::remote_tag(&authorized, "origin", commit, SIGNATURE_TIMEOUT)? {
+            RemoteTag::Absent => Ok(Remote::Absent),
+            RemoteTag::NotOfCommit(why) => Ok(Remote::Elsewhere(why)),
+            RemoteTag::Tag(object) => {
+                yulius_signing::git::fetch_object(
+                    &authorized,
+                    "origin",
+                    &object,
+                    &local,
+                    SIGNATURE_TIMEOUT,
                 )?;
-                if fetched.status.success() {
-                    Ok(Remote::Fetched)
-                } else {
-                    Err(clean(&last_line(&fetched.stderr)))
-                }
+                Ok(Remote::Fetched)
             }
         }
     }

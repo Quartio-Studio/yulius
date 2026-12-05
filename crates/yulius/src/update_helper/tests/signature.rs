@@ -288,7 +288,7 @@ fn signatures_that_cannot_be_fetched_leave_the_commit_unchecked() -> TestResult 
     let git = env.bin("git");
     script(
         &git,
-        r#"case "$*" in *yulius-signature/*:*) echo "fatal: unable to access" >&2; exit 128 ;; esac
+        r#"case "$*" in *fetch*refs/yulius-signature/*) echo "fatal: unable to access" >&2; exit 128 ;; esac
 exec git "$@""#,
     )?;
     env.args.git = git;
@@ -601,7 +601,7 @@ fn a_tag_named_for_the_commit_but_of_another_is_invalid_unfetched() -> TestResul
     assert_eq!(built.state, HelperState::Done, "{built:?}");
     let verdict = env.verdict(SIGNATURE_FILE)?;
     assert_eq!(verdict.state, SignatureState::Invalid, "{verdict:?}");
-    assert!(verdict.reason.contains("another commit"), "{verdict:?}");
+    assert!(verdict.reason.contains("another object"), "{verdict:?}");
     assert!(!env.checkout_has(&tag_of_b), "the tag was fetched");
     Ok(())
 }
@@ -689,5 +689,103 @@ fn with_the_switch_on_an_unverified_staged_build_is_not_installed() -> TestResul
         !env.bin("systemctl.log").exists(),
         "the service was not stopped"
     );
+    Ok(())
+}
+
+/// Review round 2 of SPEC-700: the tag is fetched by the id the listing named, so one replaced
+/// on the remote between the listing and the fetch is never fetched in its place.
+#[test]
+fn a_tag_replaced_after_the_listing_is_not_fetched() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.c, &key)?;
+    let work = env.work()?;
+    let junk = work.join("junk.bin");
+    std::fs::write(
+        &junk,
+        "junk that must not reach the checkout\n".repeat(4096),
+    )?;
+    let blob = git_in(&work, &["hash-object", "-w", &junk.to_string_lossy()])?;
+    let tag = format!("refs/tags/yulius-signature/{}", env.c);
+    // A Git that, at the tag's fetch, first lets "someone" swap the remote's tag for a blob.
+    let git = env.bin("git");
+    script(
+        &git,
+        &format!(
+            r#"case "$*" in *fetch*refs/yulius-signature/*)
+  GIT_CONFIG_GLOBAL=/dev/null git -C '{work}' push --quiet --force '{repo}' '{blob}:{tag}' ;;
+esac
+exec git "$@""#,
+            work = work.display(),
+            repo = env.args.repo,
+        ),
+    )?;
+    env.args.git = git;
+    let built = env.build("sig-0026-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    let listed = git_in(&work, &["ls-remote", &env.args.repo, &tag])?;
+    assert!(listed.starts_with(&blob), "the swap did not happen: {listed}");
+    assert!(!env.checkout_has(&blob), "the swapped-in blob was fetched");
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    // The original tag is no longer at a tip: fetched (protocol v2) or refused (unchecked).
+    assert!(
+        matches!(
+            verdict.state,
+            SignatureState::Verified | SignatureState::Unchecked
+        ),
+        "{verdict:?}"
+    );
+    Ok(())
+}
+
+/// A lightweight tag named for the commit (here of a blob) is invalid and never fetched.
+#[test]
+fn a_lightweight_tag_named_for_the_commit_is_invalid_unfetched() -> TestResult {
+    let env = Env::new()?;
+    let work = env.work()?;
+    let junk = work.join("junk.bin");
+    std::fs::write(&junk, "a blob behind a lightweight tag\n".repeat(4096))?;
+    let blob = git_in(&work, &["hash-object", "-w", &junk.to_string_lossy()])?;
+    env.push_tag_ref(&[
+        "push",
+        "--quiet",
+        &env.args.repo,
+        &format!("{blob}:refs/tags/yulius-signature/{}", env.c),
+    ])?;
+    let built = env.build("sig-0027-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Invalid, "{verdict:?}");
+    assert!(
+        verdict.reason.contains("not an annotated tag"),
+        "{verdict:?}"
+    );
+    assert!(!env.checkout_has(&blob));
+    Ok(())
+}
+
+/// Only this request's verdict is staged with its build: an older verdict of the same commit is
+/// not.
+#[test]
+fn an_older_verdict_of_the_same_commit_is_not_staged() -> TestResult {
+    let env = Env::new()?;
+    let helper = Helper::new(env.args.clone());
+    let staged = env.args.state_dir.join("staged");
+    std::fs::create_dir_all(&staged)?;
+    let older = super::super::signature::report(
+        "sig-0001-build",
+        &env.c,
+        &yulius_signing::check::unchecked("old"),
+        false,
+    );
+    std::fs::write(
+        env.args.state_dir.join(SIGNATURE_FILE),
+        serde_json::to_vec(&older)?,
+    )?;
+    helper.stage_signature("sig-0002-build", &env.c, &staged);
+    assert!(!staged.join(SIGNATURE_FILE).exists());
+    helper.stage_signature("sig-0001-build", &env.c, &staged);
+    assert!(staged.join(SIGNATURE_FILE).exists());
     Ok(())
 }

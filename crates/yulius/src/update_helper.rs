@@ -710,7 +710,6 @@ impl Helper {
             &["fetch", "--quiet", "--no-tags", "origin", &refspec],
             request.token.as_deref(),
         )?;
-        let signatures = self.fetch_signature(commit, request.token.as_deref());
         self.step("verifying");
         if !self.has_commit(commit) {
             return Err(format!("{} was not found on {BRANCH}.", short(commit)));
@@ -730,7 +729,9 @@ impl Helper {
                 ));
             }
         }
-        self.check_signature(request, signatures)?;
+        // After the checks above: a commit that is not to be built has no tag fetched.
+        let signature = self.fetch_signature(commit, request.token.as_deref());
+        self.check_signature(request, signature)?;
         self.git_ok(
             &[
                 "-c",
