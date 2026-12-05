@@ -41,9 +41,9 @@ pub(super) fn read(state_dir: &Path) -> Record {
 
 fn switch(required: bool) -> &'static str {
     if required {
-        "the switch YULIUS_UPDATE_REQUIRE_SIGNATURE was on"
+        "The switch YULIUS_UPDATE_REQUIRE_SIGNATURE was on."
     } else {
-        "installed anyway: YULIUS_UPDATE_REQUIRE_SIGNATURE was off"
+        "Installed anyway: YULIUS_UPDATE_REQUIRE_SIGNATURE was off."
     }
 }
 
@@ -156,8 +156,8 @@ mod tests {
             assert_eq!(level, Level::Warn, "{state:?}");
             assert_eq!(
                 detail,
-                "Not hybrid-signed: the ML-DSA-65 half is missing. installed anyway: \
-                 YULIUS_UPDATE_REQUIRE_SIGNATURE was off"
+                "Not hybrid-signed: the ML-DSA-65 half is missing. Installed anyway: \
+                 YULIUS_UPDATE_REQUIRE_SIGNATURE was off."
             );
         }
     }
@@ -171,7 +171,7 @@ mod tests {
         signature.required = true;
         let (_, detail) = level_and_detail(line(Some(A), Record::Found(signature)));
         assert!(
-            detail.ends_with("YULIUS_UPDATE_REQUIRE_SIGNATURE was on"),
+            detail.ends_with("The switch YULIUS_UPDATE_REQUIRE_SIGNATURE was on."),
             "{detail}"
         );
     }

@@ -191,3 +191,12 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   production CD. PR 2 (`[cd.prod]` signs) names production secrets, so a promotion is refused
   (before it promotes, with the reason) until a person allows them: the owner's one request is
   raised when PR 2 merges.
+- **The verdict lives in files of its own**, not in `HelperStatus` or `HelperRequest`:
+  `signature.json` (last build, for the update view, matched by request id and commit),
+  `staged/signature.json` (beside the staged binary) and `installed-signature.json` (after a
+  healthy install, for `yulius doctor`). The release before parses requests strictly and reads
+  the status into its own struct, and `crates/yulius/tests/support/updates.rs` (task #682's)
+  builds `HelperStatus` literals, so neither type changes.
+- **The doctor names whose verdict it read.** A verdict of another commit than the running
+  binary's (installed by CD or by hand, or rolled back by a release without the check) warns as
+  such instead of being shown as this release's; no helper state directory, no line.
