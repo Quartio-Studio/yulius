@@ -182,7 +182,7 @@ impl App {
             .join("worktrees")
             .join(task.id.as_str());
         if worktree.join(".git").exists() {
-            // A worktree from before (an older identity, F 2026-10-11) commits as the owner now.
+            // A worktree from before (an older identity) commits as the owner now.
             if let Err(err) = self.set_task_identity(&worktree, task).await {
                 tracing::warn!(task = %task.id, error = %err, "refreshing the commit identity failed");
             }
@@ -247,7 +247,7 @@ impl App {
     }
 
     /// Commits in `task`'s worktree are its owner's: their name and the no-reply address GitHub
-    /// links to their account (F 2026-10-11, [`crate::projects::identity`]).
+    /// links to their account ([`crate::projects::identity`]).
     pub(crate) async fn set_task_identity(
         &self,
         worktree: &Path,
@@ -434,7 +434,7 @@ impl App {
         // done included, as its first message, and its turns end it as a prompt-mode task's do.
         // Antigravity has its own `/goal`, never given by Yulius: an Antigravity task gets its
         // request as its first message, as a Codex task does.
-        let first_message_only = matches!(harness, Harness::Codex | Harness::Antigravity);
+        let first_message_only = !harness.has_goal_mode();
         let goal_mode = task.follows_goal();
         // A prompt-mode first message with attached images is typed into the TUI, not given on the
         // command line: Claude Code attaches only a pasted image natively.
@@ -766,8 +766,8 @@ impl App {
         .await?;
         let (join, _lease) = self.isolation_join(&sandbox).await?.unzip();
         if join.is_some() {
-            // Root of its sandbox (ADR-22): Claude Code accepts --dangerously-skip-permissions as
-            // root only inside a declared sandbox; package tools live in sbin.
+            // Root of its sandbox: Claude Code accepts --dangerously-skip-permissions as root only
+            // inside a declared sandbox; package tools live in sbin.
             launch.env.retain(|(k, _)| k != "PATH");
             launch.env.extend([
                 ("IS_SANDBOX".into(), "1".into()),
@@ -832,22 +832,22 @@ impl App {
         {
             launch.env.push(var);
         }
-        // `gh` in the agent's shell acts as the task's owner, like its Git (F 2026-10-11).
+        // `gh` in the agent's shell acts as the task's owner, like its Git.
         self.add_agent_gh(&mut launch)?;
         let earlier = store.attempts(&task.id).await?;
         let seq = u32::try_from(earlier.len() + 1).unwrap_or(u32::MAX);
-        // Its own model, else its agent's default, which its launch plan passes too; only a Claude
-        // model falls back.
+        // Its own model, else its agent's default, which its launch plan passes too.
         let own = task.model.as_deref().unwrap_or(harness.default_model());
-        let model = match harness {
-            Harness::ClaudeCode => fallback.unwrap_or(own),
-            Harness::Codex | Harness::Antigravity => own,
+        let model = if harness.has_model_fallback() {
+            fallback.unwrap_or(own)
+        } else {
+            own
         };
         // Said once per change of the model: at the launch that falls back, and at the first one
-        // that runs the task's own model again. Only Claude models fall back.
+        // that runs the task's own model again.
         let before = earlier.last().and_then(|run| run.model.as_deref());
         if let Some(said) =
-            model_change_notice(own, before, model).filter(|_| harness == Harness::ClaudeCode)
+            model_change_notice(own, before, model).filter(|_| harness.has_model_fallback())
         {
             self.runtime(&task.id).hub.notice(said);
         }

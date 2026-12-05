@@ -281,9 +281,9 @@ impl App {
             })
             .await?;
         let runtime = self.runtime(task_id);
-        // The subscription changes under the hood (F 2026-10-10): viewers see that the session
-        // continues, not which accounts are involved (Task details lists the switches).
-        // The policy may pick the same subscription (a limit that reset): no "another" then.
+        // The subscription changes under the hood: viewers see that the session continues, not
+        // which accounts are involved (Task details lists the switches). The policy may pick the
+        // same subscription (a limit that reset): no "another" then.
         let elsewhere = account.is_some()
             && attempt.as_ref().map(|a| a.account_id.as_ref()) != Some(account.as_ref());
         let fresh = matches!(start, RunStart::Fresh { .. } | RunStart::GoalFresh { .. });
@@ -420,7 +420,7 @@ impl App {
             .filter(|activity| {
                 activity.is_idle()
                     && task.status == TaskStatus::Running
-                    && (task.mode == TaskMode::Prompt || task.harness == Harness::Codex)
+                    && (task.mode == TaskMode::Prompt || !task.harness.goal_restart_opens_with_turn())
                     && matches!(start, RunStart::Resume { prompt: None })
                     // A session told to resume its workflow opens with that turn.
                     && runtime.with_workflows(|workflows| workflows.runs().is_empty())
