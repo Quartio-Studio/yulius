@@ -15,6 +15,7 @@ use crate::context::App;
 use crate::error::{AppError, AppResult};
 use crate::model::{SandboxRecord, TaskMode, TaskRecord};
 use crate::ports::harness::SessionMode;
+use crate::task_message::bracketed;
 
 /// File in a run directory holding the run's final screen (`<cols> <rows>\n` + redraw bytes).
 pub(crate) const FINAL_SCREEN_FILE: &str = "final-screen";
@@ -402,12 +403,11 @@ pub(super) fn sets_goal(mode: &SessionMode) -> bool {
 }
 
 /// The pastes that type a first message with attached images (SPEC-030), each a bracketed paste
-/// (xterm `ESC [200~ … ESC [201~`) with what the screen shows once Claude Code took it: in the
+/// ([`bracketed`]) with what the screen shows once Claude Code took it: in the
 /// message's order (SPEC-124), each image's path (`[Image #N]`, at the cursor) and the text
 /// around it. Text that ends the message ends with a newline, so the cursor is never on a
 /// mention: Claude Code's file autocomplete would take the Enter (measured).
 fn opening_pastes(pastes: Vec<Paste>) -> Vec<(Vec<u8>, Option<String>)> {
-    let paste = |content: &str| format!("\x1b[200~{content}\x1b[201~").into_bytes();
     let last = pastes.len().saturating_sub(1);
     let mut images = 0;
     pastes
@@ -416,10 +416,10 @@ fn opening_pastes(pastes: Vec<Paste>) -> Vec<(Vec<u8>, Option<String>)> {
         .map(|(i, item)| match item {
             Paste::Image(path) => {
                 images += 1;
-                (paste(&path), Some(format!("[Image #{images}]")))
+                (bracketed(&path), Some(format!("[Image #{images}]")))
             }
-            Paste::Text(text) if i == last => (paste(&format!("{text}\n")), None),
-            Paste::Text(text) => (paste(&text), None),
+            Paste::Text(text) if i == last => (bracketed(&format!("{text}\n")), None),
+            Paste::Text(text) => (bracketed(&text), None),
         })
         .collect()
 }
