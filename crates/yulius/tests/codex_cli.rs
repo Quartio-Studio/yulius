@@ -560,6 +560,8 @@ async fn codex_runs_get_the_provided_cli_or_a_reason() -> TestResult {
         .await?
         .ok_or("provided")?;
     assert_eq!(provided.program, s.root.join("0.170.0-linux-x64/bin/codex"));
+    // Claude Code is on the run's `PATH`: a pinned Codex CLI is never its program.
+    assert_eq!(adapter.provide_cli(Harness::ClaudeCode, true).await?, None);
 
     let broken = setup(b"not a tarball".to_vec(), false).await?;
     let mut failing = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1")
