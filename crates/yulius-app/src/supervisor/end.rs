@@ -12,8 +12,8 @@ use yulius_domain::task::{Activity, AttemptState, StopReason, TaskEvent, TaskSta
 use yulius_domain::time::Timestamp;
 
 use super::typing::{
-    PendingGoal, opening_pending, opening_unsubmitted, person_typed_marked, personal_mcp_marked,
-    save_screen, session_started_marked, typed_goal_awaits_opening,
+    PendingGoal, opening_unsubmitted, person_typed_marked, personal_mcp_marked, save_screen,
+    session_started_marked, typed_goal_awaits_opening,
 };
 use super::{
     EndIntent, FlagPending, STOP_ROUNDS, SwitchEnd, TakenRequest, TaskRuntime, could_not_end,
@@ -22,7 +22,7 @@ use super::{
 use crate::attention::AttentionRecord;
 use crate::context::App;
 use crate::error::{AppError, AppResult};
-use crate::model::{AttemptRecord, MetricsRecord, TaskMode, TaskRecord};
+use crate::model::{AttemptRecord, MetricsRecord, TaskRecord};
 use crate::ports::harness::UsageSnapshot;
 use crate::ports::isolation::LimitCounters;
 use crate::ports::session::{RunExit, RunInspection};
@@ -767,25 +767,10 @@ impl App {
                 // The old server was typing the run's first message (or about to): how much of
                 // it reached the prompt box is unknown, so a person finishes it (SPEC-068
                 // OPN-002). A submitted one that a hold keeps goes on when the hold ends.
-                if opening_unsubmitted(&attempt.run_dir) {
-                    if matches!(store.open_pause(&attempt.task_id).await, Ok(None)) {
-                        self.opening_never_sent(&attempt.task_id).await;
-                    }
-                } else if opening_pending(&attempt.run_dir)
+                if opening_unsubmitted(&attempt.run_dir)
                     && matches!(store.open_pause(&attempt.task_id).await, Ok(None))
-                    && matches!(
-                        store.task(&attempt.task_id).await,
-                        Ok(Some(task)) if task.mode == TaskMode::Goal
-                    )
                 {
-                    // A goal run an older server started typed its first message before the goal,
-                    // which this version never types after it (ADR-0095): a person sets it. One
-                    // held for capacity starts afresh with its launch goal when capacity returns.
-                    self.goal_not_taken(
-                        &attempt.task_id,
-                        "Yulius restarted before it set this task's goal",
-                    )
-                    .await;
+                    self.opening_never_sent(&attempt.task_id).await;
                 }
                 // A launch goal the old server was watching is watched again: the transcript
                 // replay says whether Claude Code recorded it meanwhile (SPEC-146 GWR-002).
@@ -858,17 +843,14 @@ impl App {
                     // session that left by itself, SPEC-483 SWT-002).
                     if let Ok(Some(task)) = store.task(&attempt.task_id).await
                         && task.status == TaskStatus::Switching
-                    {
-                        let next = task
+                        && let Ok(next) = task
                             .status
                             .after_loss(task.activity, StopReason::ServerLost)
-                            .unwrap_or(TaskStatus::Stopped(StopReason::ServerLost));
-                        let rested = store
+                        && let Ok(true) = store
                             .transition_task(&task.id, Some(task.status), next, None, self.now())
-                            .await;
-                        if matches!(rested, Ok(true)) {
-                            lost.push((task.id, task.status));
-                        }
+                            .await
+                    {
+                        lost.push((task.id, task.status));
                     }
                     self.finalize_attempt(&attempt.task_id, &attempt.id, exit)
                         .await
@@ -909,17 +891,16 @@ impl App {
                 .launching
                 .lock()
                 .is_ok_and(|launching| launching.as_ref() == Some(&task.id));
-            if !launching && store.live_attempt(&task.id).await?.is_none() {
-                let next = task
+            if !launching
+                && store.live_attempt(&task.id).await?.is_none()
+                && let Ok(next) = task
                     .status
                     .after_loss(task.activity, StopReason::ServerLost)
-                    .unwrap_or(TaskStatus::Stopped(StopReason::ServerLost));
-                let rested = store
+                && let Ok(true) = store
                     .transition_task(&task.id, Some(task.status), next, None, self.now())
-                    .await;
-                if matches!(rested, Ok(true)) {
-                    lost.push((task.id, task.status));
-                }
+                    .await
+            {
+                lost.push((task.id, task.status));
             }
         }
         self.drain_queue().await;
