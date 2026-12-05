@@ -76,7 +76,7 @@ pub const TRAIN_STATUS_NOTE: &str =
     "not published: a merge train's commit exists only in Yulius's clone";
 /// Reads of a pull request while GitHub has not shown a pushed head yet, in one round.
 const HEAD_POLLS: u32 = 5;
-/// Between those reads.
+/// Between those reads, on the clock's timer.
 const HEAD_POLL_GAP: Duration = Duration::from_secs(1);
 /// How long a train that passed may wait for GitHub (or a member's own run) before it is
 /// dissolved and its members merge one by one.
@@ -1792,7 +1792,8 @@ impl App {
         };
         for attempt in 0..HEAD_POLLS {
             if attempt > 0 {
-                tokio::time::sleep(HEAD_POLL_GAP).await;
+                let clock = &self.deps.clock;
+                clock.sleep_until(clock.instant() + HEAD_POLL_GAP).await;
             }
             if let Ok(pull) = self
                 .deps

@@ -1252,9 +1252,7 @@ impl FollowupDiscovery {
     ) -> Option<T> {
         self.read.as_ref()?;
         // Reserve time for the local task and delivery recheck after an inconclusive list.
-        let remaining = self
-            .deadline
-            .saturating_duration_since(clock.read_instant());
+        let remaining = self.deadline.saturating_duration_since(clock.instant());
         crate::sandboxes::read_within(clock, self.deadline - remaining / 4, read)
             .await?
             .ok()

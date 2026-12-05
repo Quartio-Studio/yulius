@@ -41,9 +41,9 @@ provider of #675.
 - [x] F6: pull request reviewed in a fresh session
 - [x] F7a: instance.rs secret guard, policy probe and input moved verbatim into their own files
 - [ ] F7a: browser crate tests pass; pull request reviewed in a fresh session
-- [ ] F7b: type_text split into preflight, record, type and postflight
-- [ ] F7b: one key-event and one mouse-event builder
-- [ ] F7b: typed CDP events and replies instead of Value chains
+- [x] F7b: type_text split into preflight, record, type and postflight
+- [x] F7b: one key-event and one mouse-event builder
+- [x] F7b: a target event read once; CDP reads that feed security checks kept lenient
 - [ ] F7b: browser crate tests pass (paste handling of #623 kept); pull request reviewed
 - [ ] F10: fake-agent options parsed by one declaration
 - [ ] F10: one transcript writer per CLI and a command table for echo mode
@@ -77,3 +77,9 @@ except tests of deleted code.
 - A short spec rather than none: without a workflow, Yulius runs no CI for a code change without a
   spec; the charter's intent (no design document) is kept by keeping this one minimal.
 - No ADR: no build or run choice changes.
+- F7b types no CDP message with serde: the remaining `Value` reads feed the secret guard
+  (`Document`, `PageText`, frame targets, navigation announcements) or the URL deny list
+  (`Fetch.requestPaused`), and a serde struct rejects a whole message for one ill-typed field
+  where the `Value` reads skip only that field, which would change what those checks do with a
+  malformed message (charter rules 1 and 7). The rest are one-field replies. The double parse
+  of target events in `on_event` is removed instead.

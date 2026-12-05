@@ -63,14 +63,14 @@ pub trait Clock: Send + Sync {
         wall
     }
 
-    /// The monotonic instant the parked-PR reads measure their budget from (SPEC-687 PLD-001):
-    /// tokio's clock, unless a test holds the reads' time still.
-    fn read_instant(&self) -> tokio::time::Instant {
+    /// The monotonic instant of the timer that the parked-PR reads' budget and the merge train's
+    /// head polls wait on: tokio's clock, unless a test holds that timer still.
+    fn instant(&self) -> tokio::time::Instant {
         tokio::time::Instant::now()
     }
 
-    /// Ends once [`Clock::read_instant`] reaches `deadline`.
-    fn read_deadline(
+    /// Ends once [`Clock::instant`] reaches `deadline`.
+    fn sleep_until(
         &self,
         deadline: tokio::time::Instant,
     ) -> futures::future::BoxFuture<'static, ()> {
