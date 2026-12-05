@@ -1,9 +1,12 @@
-//! The parked reads' time standing still until a test passes a deadline (SPEC-687 PLD-002, #1591).
+//! The product's timer (`Clock::instant`, `Clock::sleep_until`) standing still until a test
+//! passes a deadline.
 //!
-//! A held read lasts until its batch's share of the budget passes. On the real clock a starved
-//! runtime then also cuts off the healthy reads of that batch. On this clock no read time passes
-//! until the test says so: [`HeldReadClock::pass_when_waiting`] waits until only the held reads'
-//! deadlines are pending, then moves the clock to the earliest of them.
+//! A held parked read lasts until its batch's share of the budget passes. On the real clock a
+//! starved runtime then also cuts off the healthy reads of that batch (#1591). On this timer no
+//! time passes until the test says so: [`HeldTimer::pass_when_waiting`] waits until only the held
+//! reads' deadlines are pending, then moves the timer to the earliest of them;
+//! [`HeldTimer::pass_every_wait`] moves it to each deadline as soon as it is waited on, so a wait
+//! (the merge train's gap between head polls) takes no real time.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,17 +19,17 @@ use yulius_domain::time::Timestamp;
 
 use super::TestClock;
 
-/// Read time that moves only when the test passes a deadline.
-pub struct HeldReadClock {
+/// Timer time that moves only when the test passes a deadline.
+pub struct HeldTimer {
     origin: Instant,
-    /// How far the read time moved from `origin`.
+    /// How far the timer moved from `origin`.
     moved: watch::Sender<Duration>,
     /// The deadlines waited on now, one entry per pending wait: a read whose follow-up lookup
     /// waits on a deadline of its own has two.
     pending: watch::Sender<Vec<Instant>>,
 }
 
-impl HeldReadClock {
+impl HeldTimer {
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
@@ -36,7 +39,7 @@ impl HeldReadClock {
         })
     }
 
-    /// How far the read time moved since the clock was made.
+    /// How far the timer moved since it was made.
     #[must_use]
     pub fn elapsed(&self) -> Duration {
         *self.moved.borrow()
@@ -46,7 +49,12 @@ impl HeldReadClock {
         self.origin + self.elapsed()
     }
 
-    /// Waits until exactly `waiting` deadlines are pending, then moves the read time to the
+    fn move_to(&self, at: Instant) {
+        let to = at.saturating_duration_since(self.origin);
+        self.moved.send_modify(|moved| *moved = (*moved).max(to));
+    }
+
+    /// Waits until exactly `waiting` deadlines are pending, then moves the timer to the
     /// earliest of them. The test decides when (every other read finished); the code under test
     /// decides where. It waits for ever when that count never comes: the caller bounds it.
     pub async fn pass_when_waiting(&self, waiting: usize) {
@@ -59,8 +67,26 @@ impl HeldReadClock {
             Err(_) => None,
         };
         if let Some(at) = earliest {
-            let to = at.saturating_duration_since(self.origin);
-            self.moved.send_modify(|moved| *moved = (*moved).max(to));
+            self.move_to(at);
+        }
+    }
+
+    /// Moves the timer to each deadline once it is waited on, the earliest first, for ever: the
+    /// caller spawns it and aborts it.
+    pub async fn pass_every_wait(&self) {
+        let mut pending = self.pending.subscribe();
+        loop {
+            let ahead = |deadlines: &Vec<Instant>| {
+                let now = self.now();
+                deadlines.iter().filter(|at| **at > now).min().copied()
+            };
+            let next = match pending.wait_for(|deadlines| ahead(deadlines).is_some()).await {
+                Ok(deadlines) => ahead(&deadlines),
+                Err(_) => return,
+            };
+            if let Some(at) = next {
+                self.move_to(at);
+            }
         }
     }
 
@@ -70,23 +96,23 @@ impl HeldReadClock {
                 return;
             }
             self.pending.send_modify(|deadlines| deadlines.push(at));
-            let _waiting = Waiting { clock: &self, at };
+            let _waiting = Waiting { timer: &self, at };
             let mut moved = self.moved.subscribe();
             let _ = moved.wait_for(|moved| self.origin + *moved >= at).await;
         })
     }
 }
 
-/// One read's entry in [`HeldReadClock::pending`], removed when the read stops waiting (its
-/// deadline passed, or it finished and dropped the wait).
+/// One wait's entry in [`HeldTimer::pending`], removed when it stops waiting (its deadline
+/// passed, or the waiter finished and dropped the wait).
 struct Waiting<'a> {
-    clock: &'a HeldReadClock,
+    timer: &'a HeldTimer,
     at: Instant,
 }
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
-        self.clock.pending.send_modify(|deadlines| {
+        self.timer.pending.send_modify(|deadlines| {
             if let Some(index) = deadlines.iter().position(|at| *at == self.at) {
                 deadlines.swap_remove(index);
             }
@@ -94,13 +120,13 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// The harness's wall clock with the parked reads on a [`HeldReadClock`].
-pub(super) struct WithHeldReads {
+/// The harness's wall clock with the product's timer on a [`HeldTimer`].
+pub(super) struct WithHeldTimer {
     pub(super) wall: Arc<TestClock>,
-    pub(super) reads: Arc<HeldReadClock>,
+    pub(super) timer: Arc<HeldTimer>,
 }
 
-impl Clock for WithHeldReads {
+impl Clock for WithHeldTimer {
     fn now(&self) -> Timestamp {
         self.wall.now()
     }
@@ -109,11 +135,11 @@ impl Clock for WithHeldReads {
         self.wall.of_wall(wall)
     }
 
-    fn read_instant(&self) -> Instant {
-        self.reads.now()
+    fn instant(&self) -> Instant {
+        self.timer.now()
     }
 
-    fn read_deadline(&self, deadline: Instant) -> BoxFuture<'static, ()> {
-        Arc::clone(&self.reads).deadline(deadline)
+    fn sleep_until(&self, deadline: Instant) -> BoxFuture<'static, ()> {
+        Arc::clone(&self.timer).deadline(deadline)
     }
 }
