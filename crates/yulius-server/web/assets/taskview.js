@@ -2,7 +2,7 @@
 // and the new-task composer shown when no task is selected (SPEC-001 §6.1, STP-003).
 
 import { enc } from './api.js';
-import { h, icon, iconButton, setChildren, toast, errorToast, skeleton, openMenu, statusMark, singleFlight, keepFocus, confirmDialog } from './dom.js';
+import { h, icon, iconButton, setChildren, toast, errorToast, skeleton, openMenu, statusMark, singleFlight, keepFocus, confirmDialog, act } from './dom.js';
 import { openRuleEditor, ruleText } from './ruleeditor.js';
 import { openStartMenu, renderStartChip, startKind, SUPERTASK_HELP, WHEN_I_DECIDE_HELP } from './startchoice.js';
 import { createTerminalView } from './terminal.js';
@@ -1323,20 +1323,19 @@ export function mountComposer(ctx, sandbox, draft) {
     onboardingStarts.add(sandbox.id);
     onboardingAnnounced.delete(sandbox.id);
     changed();
-    try {
+    await act(null, async () => {
       const updated = await ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/onboarding/approve`);
       await ctx.store.loadTasks(sandbox.id).catch(() => null);
       if (updated && updated.id) ctx.store.upsertSandbox(updated);
+    }, {
       // A page opening the task (this one, or the one mounted again since) says so itself;
       // otherwise (the task could not be read, or no page offered it) this does.
-      if (!onboardingAnnounced.has(sandbox.id)) toast('Onboarding started.', { kind: 'ok' });
-    } catch (error) {
-      errorToast(error, 'Couldn’t start onboarding');
-    } finally {
-      onboardingStarts.delete(sandbox.id);
-      onboardingAnnounced.delete(sandbox.id);
-      changed();
-    }
+      ok: () => !onboardingAnnounced.has(sandbox.id) && 'Onboarding started.',
+      fail: 'Couldn’t start onboarding',
+    });
+    onboardingStarts.delete(sandbox.id);
+    onboardingAnnounced.delete(sandbox.id);
+    changed();
     // Back as it was (a failure), or a task that could not be read: the keyboard goes back to the
     // gate, unless the person moved it elsewhere while the start ran.
     if (!destroyed && !opening && !away()) focusGate();
@@ -1409,13 +1408,8 @@ export function mountComposer(ctx, sandbox, draft) {
   async function busyRun(stage, work) {
     clearSplit();
     working(stage);
-    try {
-      await work();
-    } catch (error) {
-      errorToast(error, 'Couldn’t start the task');
-    } finally {
-      idle();
-    }
+    await act(null, work, { fail: 'Couldn’t start the task' });
+    idle();
   }
 
   /**
