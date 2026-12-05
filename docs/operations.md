@@ -1166,7 +1166,9 @@ Yulius's own repository deploys `dev` to a staging VM: `[cd.dev]` in its `yulius
 **A deploy** (`scripts/cd/deploy.sh dev`, run by Yulius CD) builds the commit in the sandbox's
 Docker (`scripts/cd/build.sh`, `deploy/build/Dockerfile`: Ubuntu 24.04, pinned toolchain,
 `YULIUS_BUILD_COMMIT`; kept in the CD cache), connects as `root@$STAGING_VM_HOST` with
-`STAGING_VM_SSH_KEY` and the host key in `scripts/cd/known_hosts`, uploads to
+`STAGING_VM_SSH_KEY` (Ed25519) and the host key in `scripts/cd/known_hosts`, offering the
+hybrid post-quantum key exchanges its `ssh -Q kex` knows first and every default after them (the
+log's `key exchange:` line; a classical-only sshd still agrees on `curve25519-sha256`), uploads to
 `/var/lib/yulius-releases/<commit>/yulius` (SHA-256 checked), migrates a copy of the live store
 (`yulius store-migrate`; lost rows other than a migration's own `DELETE FROM`,
 `scripts/cd/migration_deletes.py`, fail it with nothing changed), stops **only** `yulius.service`,

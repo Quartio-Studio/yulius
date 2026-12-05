@@ -115,7 +115,8 @@ pub fn parse_reply(output: &str) -> Option<Reply> {
 
 /// The hybrid post-quantum key exchanges a move's `ssh` offers first, most preferred first
 /// (SPEC-692): ML-KEM-768 with X25519 (OpenSSH 9.9), then Streamlined NTRU Prime with X25519
-/// under its standard name (9.9) and its first name (8.5).
+/// under its standard name (9.9) and its first name (8.5). `scripts/cd/lib.sh` (`kex_list`) names the
+/// same ones for the staging CD; `scripts/test_cd.py` keeps them equal.
 pub const PQ_KEX: [&str; 3] = [
     "mlkem768x25519-sha256",
     "sntrup761x25519-sha512",
