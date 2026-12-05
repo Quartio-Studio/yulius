@@ -83,7 +83,40 @@ ssh_start() {
   # agent forgets it after 2 hours, should a killed run leave the agent behind.
   printf '%s\n' "$key" | awk '{ gsub(/\\n/, "\n"); print }' | ssh-add -q -t 7200 - 2>/dev/null ||
     die "STAGING_VM_SSH_KEY is not a private key ssh-add loads"
-  say "$env_name is $host_alias ($user@<STAGING_VM_HOST>, port $port), its host key pinned"
+  # The key's type, read from the agent (SPEC-701 KEX-004): "ED25519", "ECDSA", "RSA".
+  key_type="$(ssh-add -l 2>/dev/null | awk 'NR == 1 { gsub(/[()]/, "", $NF); print $NF }')"
+  say "$env_name is $host_alias ($user@<STAGING_VM_HOST>, port $port), its host key pinned, client key ${key_type:-of unknown type}"
+  kex="$(kex_list)"
+  if [ -n "$kex" ]; then
+    say "key exchange: ${kex%%,*} first, then the local ssh's defaults, none removed"
+  else
+    say "key exchange: the local ssh's defaults (the CD names none: no hybrid known or no defaults read)"
+  fi
+}
+
+# kex_list: the KexAlgorithms the CD's ssh names (SPEC-701 KEX-001/002; docs/cryptography.md,
+# SSH): of the hybrid post-quantum ones, those the local ssh knows (ssh -Q kex), most preferred
+# first, then every algorithm it offers by default (ssh -G), in their order, none removed, so a
+# classical-only sshd still agrees on one. Empty when it knows no hybrid or its defaults cannot be
+# read: ssh then runs on its defaults, as before. Never a name the local ssh does not know, which
+# would stop it ("Bad SSH2 KexAlgorithms"): mlkem768x25519-sha256 and the unsuffixed sntrup761
+# name are OpenSSH 9.9's, the @openssh.com one 8.5's.
+# The names are PQ_KEX of crates/yulius/src/instance/migrate/remote.rs (scripts/test_cd.py keeps them equal).
+kex_list() {
+  known="$(ssh -Q kex 2>/dev/null)" || return 0
+  defaults="$(ssh -F /dev/null -G "$host_alias" </dev/null 2>/dev/null |
+    awk '$1 == "kexalgorithms" { print $2; exit }')" || return 0
+  [ -n "$defaults" ] || return 0
+  first=""
+  for name in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+    if printf '%s\n' "$known" | grep -qxF "$name"; then first="$first,$name"; fi
+  done
+  [ -n "$first" ] || return 0
+  printf '%s\n' "${first#,},$defaults" | awk -F, '{
+    out = ""
+    for (i = 1; i <= NF; i++) if ($i != "" && !seen[$i]++) out = out (out == "" ? "" : ",") $i
+    print out
+  }'
 }
 
 ssh_stop() {
@@ -92,10 +125,11 @@ ssh_stop() {
 }
 
 ssh_vm() {
+  set -- -p "$port" "$user@$host" "$@"
+  if [ -n "${kex:-}" ]; then set -- -o "KexAlgorithms=$kex" "$@"; fi
   ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts" \
     -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias="$host_alias" -o ConnectTimeout=20 \
-    -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o LogLevel=ERROR -p "$port" \
-    "$user@$host" "$@"
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o LogLevel=ERROR "$@"
 }
 
 # remote <command> [args]: scripts/cd/remote.sh run on the VM as root. Its arguments are
