@@ -12,6 +12,33 @@
 //!   layout cannot type (`ą`, `é`, emoji) are not keys: they are inserted as text.
 
 /// The virtual key code for a DOM `key`/`code` pair, when known.
+/// `Input.dispatchKeyEvent` parameters: the DOM `key` and `code`, the `text` the key types (also
+/// as its unmodified text) and the virtual key code Chromium needs for keys without text.
+pub(crate) fn key_event(
+    kind: &str,
+    key: Option<&str>,
+    code: Option<&str>,
+    text: Option<&str>,
+    modifiers: u8,
+) -> serde_json::Value {
+    let mut params = serde_json::json!({"type": kind, "modifiers": modifiers});
+    if let Some(key) = key {
+        params["key"] = key.into();
+    }
+    if let Some(code) = code {
+        params["code"] = code.into();
+    }
+    if let Some(text) = text {
+        params["text"] = text.into();
+        params["unmodifiedText"] = text.into();
+    }
+    if let Some(code) = virtual_key_code(key, code) {
+        params["windowsVirtualKeyCode"] = code.into();
+        params["nativeVirtualKeyCode"] = code.into();
+    }
+    params
+}
+
 pub(crate) fn virtual_key_code(key: Option<&str>, code: Option<&str>) -> Option<u32> {
     key.and_then(from_key).or_else(|| code.and_then(from_code))
 }

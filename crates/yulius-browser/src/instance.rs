@@ -34,7 +34,7 @@ use crate::process::{StopTimeouts, Supervised};
 use crate::snapshot;
 use crate::url_policy::{UrlDenyList, UrlRefused, normalize_url};
 use crate::video::{VideoSubscription, VideoUnavailable};
-use crate::wheel::{WheelDispatcher, WheelEvent};
+use crate::wheel::{WheelDispatcher, WheelEvent, mouse_event};
 
 mod input;
 mod policy_probe;
@@ -1661,8 +1661,7 @@ impl BrowserInstance {
                 .call_session(
                     &session,
                     "Input.dispatchMouseEvent",
-                    json!({"type": kind, "x": x, "y": y, "button": button, "buttons": buttons,
-                           "clickCount": count, "modifiers": 0}),
+                    mouse_event(kind, x, y, button, buttons, count, 0),
                 )
                 .await?;
         }
