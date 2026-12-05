@@ -153,10 +153,13 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 
 - `cargo test -p yulius --lib doctor::ssh_kex`: 10 tests OK (rerun 2026-12-05 at 9b7d183b3),
   among them a real OpenSSH 10.2p1 sshd on loopback told apart by the kex it offers (hybrid,
-  classical-only), fake peers that say nothing, hold the line, close with a refusal, flood or
-  trickle, and every malformed KEXINIT and kex name refused with why. Each mutation of the parser
-  bounds and of the verdict was caught before review; the check never fails, only warns.
-- Review: yulius-reviewer approved after its 2 minor findings and nits were fixed test-first.
+  classical-only, hybrid-only), fake peers that send a version line and then nothing, close
+  with a refusal, flood or trickle, and each malformed KEXINIT and kex name refused. The check
+  never fails, only warns.
+- Review: yulius-reviewer asked for changes at 2b0cb00a4 (2 major, 5 minor, 2 nit; 3 of its 3
+  mutations survived: bytes sent after the version line, the size bound, the overall
+  deadline), fixed in b642c7302 and 5823fb056. Round 2 approved 5823fb056 (7 of 8 mutations
+  caught; 2 minor, 4 nit), fixed in 1127a0d02, which pins the read cap.
 
 ### PR 3, gap 2 (PR #1904, merged as 56a5153b4)
 
@@ -167,7 +170,7 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   `rustup 1.29.3 (edbc831ce 2026-11-02)`, no toolchain, no profile edits.
 - The reviewer hashed all six pinned installers: each equals upstream's `.sha256` and the pin.
 
-### PR 4, gap 9
+### PR 4, gap 9 (PR #1908, merged as cb204b41b)
 
 - The pinned Antigravity CLI 1.5.12 (linux-x64 tarball, SHA-512 equal to the pin in
   `agent_cli.rs`) unpacked in `$HOME/.cache`. `openssl s_server -trace -groups
@@ -186,10 +189,11 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   generativelanguage.googleapis.com and cloudcode-pa.googleapis.com.
 - `docs/changes.md` gets no line: the probe changes nothing a user notices (its rule).
 
-### The whole delivery on staging (PR #1908, merged as cb204b41b)
+### The whole delivery on staging (cb204b41b)
 
 - Staging request `8327a4e9` for cb204b41b: full gate (CI run `7321b9f1`), then CD run
-  `2ad61113` deployed and verified. Its connection logged `client key ED25519` and
+  `2ad61113` deployed and verified; rollback drill `35723df3` (to b84c74b, then forward to
+  cb204b41b) passed. Its connection logged `client key ED25519` and
   `key exchange: mlkem768x25519-sha256 first`, and the contained doctor on the VM printed
   `ok    sshd key exchange      sshd offers mlkem768x25519-sha256, sntrup761x25519-sha512,
   sntrup761x25519-sha512@openssh.com (hybrid post-quantum) and 5 others (for older clients)`.
