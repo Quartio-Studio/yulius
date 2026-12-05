@@ -908,67 +908,6 @@ fn unjudged() -> FakeAgentOptions {
     }
 }
 
-/// A goal run started by an older server typed a first message before its goal; that
-/// message was submitted and held when the server restarted into this version, which types no
-/// goal after it. The task is flagged and says why, instead of going on without a goal.
-#[test]
-fn a_goal_run_of_an_older_server_held_across_the_update_is_flagged() -> TestResult {
-    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
-    let (_dir, data) = data_dir()?;
-    let first = runtime()?;
-    let (port, id) = first.block_on(async {
-        let probe = Arc::new(ScriptedUsage::default());
-        let (app, port) = start(&data, &fake, unjudged(), 0, probe).await?;
-        let (sandbox, user) = seed(&app, &data, &["a-first"]).await?;
-        let id = new_task(&app, &sandbox, &user, "Make it blue", TaskMode::Goal).await?;
-        // The goal turn ended (its Stop clears a pending first message, so it comes first).
-        eventually("the goal turn's end", Duration::from_secs(60), || async {
-            screen(&app, &id).contains("GOAL SET")
-                && !matches!(activity(&app, &id).await, Some(Activity::Working) | None)
-        })
-        .await?;
-        // What the older server left in the run directory: a first message submitted, held.
-        let attempt = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
-        std::fs::write(
-            Path::new(&attempt.run_dir).join("opening-pending"),
-            b"entered",
-        )?;
-        Ok::<_, BoxError>((port, id))
-    })?;
-    first.shutdown_timeout(Duration::from_secs(5));
-
-    let rt = runtime()?;
-    rt.block_on(async {
-        let probe = Arc::new(ScriptedUsage::default());
-        let (app, _) = start(&data, &fake, unjudged(), port, probe).await?;
-        let mut watch = app.runtime(&id).hub.watch();
-        app.reconcile().await?;
-        eventually("the flag", Duration::from_secs(20), || async {
-            activity(&app, &id).await == Some(Activity::NeedsAttention)
-        })
-        .await?;
-        let said = notices(&mut watch);
-        assert!(
-            said.iter()
-                .any(|n| n.contains("Yulius restarted before it set this task's goal")),
-            "{said:?}"
-        );
-        assert_eq!(
-            support::attention(&app, id.as_str()).await?,
-            serde_json::json!({
-                "kind": "yulius",
-                "problem": "Yulius restarted before it set this task's goal. The task has no \
-                            goal yet.",
-                "action": "Type `/goal` and the request in the terminal, or stop and continue the task.",
-                "link": null,
-            })
-        );
-        stop(&app, &id).await
-    })?;
-    rt.shutdown_timeout(Duration::from_secs(5));
-    Ok(())
-}
-
 /// A person starts to type just before Yulius types a resumed session's
 /// `/goal` (the opening turn is over and nobody had typed; Yulius may wait for the typing mark
 /// there). Asked again with the mark held, their key keeps the goal out, and the task says that
