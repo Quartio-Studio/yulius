@@ -101,11 +101,7 @@ pub(crate) fn harness_account_available(
     {
         return false;
     }
-    let default_model = match harness {
-        Harness::Codex => Some(yulius_domain::harness::DEFAULT_CODEX_MODEL),
-        Harness::Antigravity => Some(yulius_domain::harness::DEFAULT_ANTIGRAVITY_MODEL),
-        Harness::ClaudeCode => None,
-    };
+    let default_model = Some(harness.default_model());
     let family = crate::capacity::model_family(default_model);
     let fallback = crate::capacity::fallback_of(default_model)
         .map(|fb| crate::capacity::model_family(Some(fb)));

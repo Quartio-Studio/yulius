@@ -37,7 +37,7 @@ not change, and lists any conflict.
 - [x] PR 1a: launch tests, quick checks, review approved, merge armed
 - [x] PR 1b: SessionMode, SessionFork and PlannedFile in yulius-domain, used by harness and app; LaunchPlan stays two types (Not done)
 - [ ] PR 1b: field-by-field copies in wiring removed; tests, review approved, merge armed
-- [ ] PR 2a: one default model per harness and one transcript path
+- [x] PR 2a: one default model per harness and one transcript path
 - [ ] PR 2a: tests, quick checks, review approved, merge armed
 - [ ] PR 2b: one refreshed-credential port method and one write-back routine
 - [ ] PR 2b: tests, quick checks, review approved, merge armed
