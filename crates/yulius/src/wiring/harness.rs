@@ -443,8 +443,18 @@ impl HarnessPort for HarnessAdapter {
         login::antigravity_sign_in_credential(token_file)
     }
 
-    fn antigravity_refreshed_credential(&self, fresh: &[u8], stored: &[u8]) -> Option<Vec<u8>> {
-        login::antigravity_refreshed_credential(fresh, stored)
+    fn refreshed_credential(
+        &self,
+        harness: Harness,
+        fresh: &[u8],
+        held: &[u8],
+        now: Timestamp,
+    ) -> Option<Vec<u8>> {
+        match harness {
+            Harness::ClaudeCode => None,
+            Harness::Codex => login::codex_auth_replaces(fresh, held, now).then(|| fresh.to_vec()),
+            Harness::Antigravity => login::antigravity_refreshed_credential(fresh, held),
+        }
     }
 
     fn find_codex_rollout(
@@ -513,10 +523,6 @@ impl HarnessPort for HarnessAdapter {
 
     fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>> {
         login::valid_openai_api_key(api_key).then(|| login::codex_api_key_auth(api_key))
-    }
-
-    fn codex_auth_replaces(&self, fresh: &[u8], stored: &[u8], now: Timestamp) -> bool {
-        login::codex_auth_replaces(fresh, stored, now)
     }
 
     fn codex_login_config(&self) -> Vec<u8> {

@@ -471,6 +471,11 @@ fn shell_dir_root(data_dir: &Path) -> PathBuf {
     data_dir.join("shells")
 }
 
+/// A viewer's terminal size, kept within what a PTY is given: 10 to 1000 columns, 5 to 1000 rows.
+fn shell_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(10, 1000), rows.clamp(5, 1000))
+}
+
 pub(crate) fn hex_decode(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) {
         return None;
@@ -1403,7 +1408,7 @@ impl App {
     }
 
     async fn resize_shell(runtime: &ShellRuntime, cols: u16, rows: u16) -> AppResult<()> {
-        let (cols, rows) = (cols.clamp(10, 1000), rows.clamp(5, 500));
+        let (cols, rows) = shell_size(cols, rows);
         if runtime.hub.size() == (cols, rows) {
             return Ok(());
         }
@@ -1731,4 +1736,17 @@ fn named_folder(sandbox_dir: &Path, cwd: &Path) -> PathBuf {
         return resolved();
     }
     real.join(rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shell takes the same sizes as a task's terminal: up to 1000 rows, not 500.
+    #[test]
+    fn a_shell_takes_the_task_terminals_sizes() {
+        assert_eq!(shell_size(1, 1), (10, 5));
+        assert_eq!(shell_size(200, 800), (200, 800));
+        assert_eq!(shell_size(5000, 5000), (1000, 1000));
+    }
 }

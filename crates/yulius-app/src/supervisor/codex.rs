@@ -553,7 +553,7 @@ impl App {
     }
 
     /// Stores the `auth.json` in the Codex home of `account` below `root` when it replaces the
-    /// account's credential ([`HarnessPort::codex_auth_replaces`]). Says what the account holds
+    /// account's credential ([`HarnessPort::refreshed_credential`]). Says what the account holds
     /// afterwards (`holds`; `None` when its credential is gone: signed out, nothing is stored
     /// back) and, when another credential won (the account held another or none by the time of
     /// the write: a sign-in made meanwhile, a removal, another run's newer refresh), the file's bytes
@@ -585,10 +585,11 @@ impl App {
                 return holds(stored);
             }
         };
-        if !self
+        if self
             .deps
             .harness
-            .codex_auth_replaces(&fresh, &stored, self.now())
+            .refreshed_credential(Harness::Codex, &fresh, &stored, self.now())
+            .is_none()
         {
             return holds(stored);
         }
@@ -652,7 +653,8 @@ impl App {
                     if self
                         .deps
                         .harness
-                        .codex_auth_replaces(&fresh, &held, self.now()) =>
+                        .refreshed_credential(Harness::Codex, &fresh, &held, self.now())
+                        .is_some() =>
                 {
                     previous = again;
                 }

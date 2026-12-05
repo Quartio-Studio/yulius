@@ -36,10 +36,10 @@ not change, and lists any conflict.
 - [x] PR 1a: plan_cockpit built from plan_claude's helpers (credential, settings, model, environment)
 - [x] PR 1a: launch tests, quick checks, review approved, merge armed
 - [x] PR 1b: SessionMode, SessionFork and PlannedFile in yulius-domain, used by harness and app; LaunchPlan stays two types (Not done)
-- [ ] PR 1b: field-by-field copies in wiring removed; tests, review approved, merge armed
+- [x] PR 1b: field-by-field copies in wiring removed; tests, review approved, merge armed
 - [x] PR 2a: one default model per harness and one transcript path
-- [ ] PR 2a: tests, quick checks, review approved, merge armed
-- [ ] PR 2b: one refreshed-credential port method and one write-back routine
+- [x] PR 2a: tests, quick checks, review approved, merge armed
+- [x] PR 2b: one refreshed-credential port method; one write-back routine would change behaviour (Not done)
 - [ ] PR 2b: tests, quick checks, review approved, merge armed
 - [ ] PR 2c: HarnessPort methods take a harness instead of naming a CLI
 - [ ] PR 2c: tests, quick checks, review approved, merge armed
