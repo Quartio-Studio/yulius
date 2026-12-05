@@ -20,10 +20,7 @@ pub trait CliAdapter: Sync {
     /// What a line of a run's transcript says, with the CLI version it names, if any.
     fn observe(&self, line: &str) -> (Vec<Observed>, Option<String>);
     /// The model a line of the run's own thread asked for.
-    fn requested_model(&self, line: &str) -> Option<String> {
-        let _ = line;
-        None
-    }
+    fn requested_model(&self, line: &str) -> Option<String>;
     /// The usage of session `session_id` of the sandbox whose home is `sandbox_home`, between
     /// `since` and `until`; `None` when its transcript is gone.
     ///
@@ -40,19 +37,11 @@ pub trait CliAdapter: Sync {
     /// The command that signs an account in.
     fn login_argv(&self) -> Vec<String>;
     /// The credential of an account made of an API key, `None` for text that cannot be one.
-    fn api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
-        let _ = key;
-        None
-    }
+    fn api_key_credential(&self, key: &str) -> Option<Vec<u8>>;
     /// The credential to store after a run left `fresh` in place of `held`; `None` keeps `held`.
-    fn refreshed_credential(&self, fresh: &[u8], held: &[u8], now: Timestamp) -> Option<Vec<u8>> {
-        let _ = (fresh, held, now);
-        None
-    }
+    fn refreshed_credential(&self, fresh: &[u8], held: &[u8], now: Timestamp) -> Option<Vec<u8>>;
     /// Whether its subagents write rollouts of their own beside the run's.
-    fn has_child_rollouts(&self) -> bool {
-        false
-    }
+    fn has_child_rollouts(&self) -> bool;
 }
 
 /// The adapter of `harness`'s CLI.
@@ -96,6 +85,23 @@ impl CliAdapter for ClaudeCli {
     fn login_argv(&self) -> Vec<String> {
         login::claude_setup_token_argv()
     }
+
+    fn api_key_credential(&self, _key: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn refreshed_credential(
+        &self,
+        _fresh: &[u8],
+        _held: &[u8],
+        _now: Timestamp,
+    ) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn has_child_rollouts(&self) -> bool {
+        false
+    }
 }
 
 struct CodexCli;
@@ -108,6 +114,10 @@ impl CliAdapter for CodexCli {
     // A rollout's `session_meta` names its Codex CLI, which is not a Claude Code version.
     fn observe(&self, line: &str) -> (Vec<Observed>, Option<String>) {
         (codex::observe_line(line), None)
+    }
+
+    fn requested_model(&self, _line: &str) -> Option<String> {
+        None
     }
 
     fn recount(
@@ -153,6 +163,10 @@ impl CliAdapter for AntigravityCli {
         (antigravity::observe_line(line), None)
     }
 
+    fn requested_model(&self, _line: &str) -> Option<String> {
+        None
+    }
+
     fn recount(
         &self,
         sandbox_home: &Path,
@@ -179,6 +193,10 @@ impl CliAdapter for AntigravityCli {
     fn refreshed_credential(&self, fresh: &[u8], held: &[u8], _now: Timestamp) -> Option<Vec<u8>> {
         login::antigravity_refreshed_credential(fresh, held)
     }
+
+    fn has_child_rollouts(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -193,30 +211,32 @@ mod tests {
         assert_eq!(claude.login_argv(), login::claude_setup_token_argv());
         assert_eq!(codex.login_argv(), login::codex_device_login_argv());
         assert_eq!(agy.login_argv(), login::antigravity_sign_in_argv());
-        assert!(matches!(
+        assert_eq!(
             claude.credential("t"),
-            Credential::ClaudeOauthToken(_)
-        ));
-        assert!(matches!(
+            Credential::ClaudeOauthToken(Secret::new("t".to_owned()))
+        );
+        assert_eq!(
             codex.credential("{}"),
-            Credential::CodexAuthJson(_)
-        ));
-        assert!(matches!(agy.credential("{}"), Credential::Antigravity(_)));
+            Credential::CodexAuthJson(Secret::bytes(b"{}".to_vec()))
+        );
+        assert_eq!(
+            agy.credential("{}"),
+            Credential::Antigravity(Secret::bytes(b"{}".to_vec()))
+        );
         assert!(codex.has_child_rollouts());
         assert!(!claude.has_child_rollouts() && !agy.has_child_rollouts());
         let key = "sk-proj-0123456789abcdefghijklmnopqrstuvwxyz";
-        assert_eq!(
-            codex.api_key_credential(key),
-            login::valid_openai_api_key(key).then(|| login::codex_api_key_auth(key))
-        );
+        let auth = login::codex_api_key_auth(key);
+        assert_eq!(codex.api_key_credential(key), Some(auth));
+        assert_eq!(codex.api_key_credential("not a key"), None);
         assert_eq!(claude.api_key_credential(key), None);
         assert_eq!(claude.refreshed_credential(b"a", b"b", Timestamp(0)), None);
-        let model_line = r#"{"type":"assistant","message":{"model":"claude-opus-5-5"}}"#;
-        assert_eq!(codex.requested_model(model_line), None);
-        assert_eq!(agy.requested_model(model_line), None);
+        let request = r#"{"type":"api-request","params":{"model":"claude-opus-5-5"}}"#;
         assert_eq!(
-            claude.requested_model(model_line),
-            claude::requested_model(model_line)
+            claude.requested_model(request),
+            Some("claude-opus-5-5".to_owned())
         );
+        assert_eq!(codex.requested_model(request), None);
+        assert_eq!(agy.requested_model(request), None);
     }
 }

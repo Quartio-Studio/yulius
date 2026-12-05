@@ -1,5 +1,5 @@
 //! Claude Code workflow agents' own files: the meta file beside each agent's transcript and the
-//! transcript's name (SPEC-486 WFL-002, SPEC-493 REV-004).
+//! transcript's name.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

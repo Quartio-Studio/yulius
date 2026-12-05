@@ -914,15 +914,15 @@ impl TranscriptWatch for Watch {
             }
         }
         let mut heard = 0;
+        let adapter = cli::adapter(self.harness);
         for line in lines {
             if !self.since.keep(&line) {
                 continue;
             }
-            let cli = cli::adapter(self.harness);
-            if let Some(model) = cli.requested_model(&line) {
+            if let Some(model) = adapter.requested_model(&line) {
                 self.requested = Some(model);
             }
-            let (observed, version) = cli.observe(&line);
+            let (observed, version) = adapter.observe(&line);
             // Every record of the run's own thread names its Claude Code (SPEC-461 CCM-011).
             if let Some(version) = version {
                 self.acc.note_cli_version(&version);
