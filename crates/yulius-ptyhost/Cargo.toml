@@ -20,6 +20,7 @@ test-support = []
 
 [dependencies]
 tempfile.workspace = true
+hex.workspace = true
 # Explicit version: cargo-deny `wildcards = "deny"` rejects versionless path dependencies.
 yulius-contracts = { workspace = true }
 yulius-sandbox = { workspace = true }
@@ -28,6 +29,7 @@ portable-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 vt100.workspace = true

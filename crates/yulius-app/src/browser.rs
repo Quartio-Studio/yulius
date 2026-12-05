@@ -962,8 +962,8 @@ impl App {
 /// The browser hand-offs [`App::end_browser_handoffs`] ends.
 #[derive(Clone, Copy)]
 enum Handoffs<'a> {
-    /// Those on a tab that was closed or cleared; one `browser.action_cleared` names the task
-    /// (`known_task` when no stored hand-off names one).
+    /// Those on a tab that was closed or cleared; one `browser.action_cleared` names a task: the
+    /// one of an ended `needs_you`, else `known_task`, else the first ended legacy row's.
     OnTab {
         tab: &'a TabId,
         known_task: Option<&'a str>,

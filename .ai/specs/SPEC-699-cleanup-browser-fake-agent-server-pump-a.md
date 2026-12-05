@@ -40,15 +40,15 @@ provider of #675.
 - [x] F6: yulius-app unit tests and the browser integration tests pass
 - [x] F6: pull request reviewed in a fresh session
 - [x] F7a: instance.rs secret guard, policy probe and input moved verbatim into their own files
-- [ ] F7a: browser crate tests pass; pull request reviewed in a fresh session
+- [x] F7a: browser crate tests pass; pull request reviewed in a fresh session
 - [x] F7b: type_text split into preflight, record, type and postflight
 - [x] F7b: one key-event and one mouse-event builder
 - [x] F7b: a target event read once; CDP reads that feed security checks kept lenient
 - [x] F7b: browser crate tests pass (paste handling of #623 kept); pull request reviewed
 - [x] F10: fake-agent options parsed by one declaration
 - [x] F10: Codex and Antigravity transcript writers in their own files, one transcript kind
-- [ ] F10: fake-agent and its consumers' tests pass; pull request reviewed
-- [ ] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
+- [x] F10: fake-agent and its consumers' tests pass; pull request reviewed
+- [x] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
 - [ ] F11: tests pass; pull request reviewed
 - [ ] F12: ShellRuntime built by one constructor, Cockpit fields grouped
 - [ ] F12: tests pass; pull request reviewed
@@ -88,3 +88,8 @@ except tests of deleted code.
   file, which is outside this task's paths. Inside them the binary declares its options once
   (clap). Echo mode keeps its `match`: its arms are order-dependent guards (`state.limited`
   sits between commands) over the loop's local state, so a handler table would not be smaller.
+- F11 replaces the hand-rolled helpers only where the crate's manifest is in the task's paths
+  (ptyhost: `hex`, `subtle`). The app's `percent_encode` and `browser_tab_from_link` decoding stay:
+  `percent-encoding` would need `crates/yulius-app/Cargo.toml`. `shells.rs` `hex_decode` stays
+  too: it accepts a sign (`"+f"`) that `hex::decode` refuses, on a vault path. The shell row cap
+  of 500 becomes 1000, as the task terminal's: the audit names it a fix.

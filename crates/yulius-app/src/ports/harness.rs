@@ -654,12 +654,17 @@ pub trait HarnessPort: Send + Sync {
         let _ = (gemini_dir, brain, worktree, since);
         None
     }
-    /// The credential to keep after an Antigravity run of a Google sign-in left `fresh` as its
-    /// token file, `stored` being the account's (SPEC-505 AGY-008); `None` keeps the stored one.
-    fn antigravity_refreshed_credential(&self, fresh: &[u8], stored: &[u8]) -> Option<Vec<u8>> {
-        let _ = (fresh, stored);
-        None
-    }
+    /// The credential to store after a run of `harness` left `fresh` (its credential file,
+    /// written where the agent can write) in place of `held`: `None` keeps `held`. Codex takes a
+    /// genuine refresh of the same sign-in not dated after `now` as is (SPEC-503 CDX-006);
+    /// Antigravity takes a changed Google sign-in token file in a new envelope (SPEC-505 AGY-008).
+    fn refreshed_credential(
+        &self,
+        harness: Harness,
+        fresh: &[u8],
+        held: &[u8],
+        now: Timestamp,
+    ) -> Option<Vec<u8>>;
     /// The credential of an Antigravity account made of a Gemini API key, `None` for text that
     /// cannot be one (SPEC-505 AGY-008).
     fn antigravity_api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
@@ -699,10 +704,6 @@ pub trait HarnessPort: Send + Sync {
     fn codex_import_problem(&self, auth_json: &[u8]) -> Option<String>;
     /// The `auth.json` of an OpenAI API key, `None` when the key is not one.
     fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>>;
-    /// Whether the `auth.json` a Codex run left (`fresh`, written where the agent can write)
-    /// replaces the account's `stored` one: a genuine refresh of the same sign-in, not dated after
-    /// `now` (SPEC-503 CDX-006).
-    fn codex_auth_replaces(&self, fresh: &[u8], stored: &[u8], now: Timestamp) -> bool;
     /// The `config.toml` of a Codex home Yulius prepares for a sign-in: credentials in a file.
     fn codex_login_config(&self) -> Vec<u8>;
     /// Login command for a provider account.

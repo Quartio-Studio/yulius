@@ -33,6 +33,7 @@ use nix::sys::signal::Signal;
 use nix::sys::wait::{WaitStatus, waitpid};
 use nix::unistd::Pid;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use subtle::ConstantTimeEq;
 use yulius_contracts::ptyhost::{
     ClientFrame, Containment, EXIT_FILE, ExitFile, ExitReason, ExitRecord, FrameDecoder,
     HELLO_TIMEOUT_MS, HostFrame, LAUNCH_FILE, LaunchSpec, LaunchSpecError, MAX_ERROR_MESSAGE_BYTES,
@@ -896,7 +897,7 @@ fn reject_now(mut stream: UnixStream, code: u16, message: &str) {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.ct_eq(b).into()
 }
 
 /// Reads the first frame within the hello timeout and authenticates it.
