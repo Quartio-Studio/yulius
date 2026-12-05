@@ -40,7 +40,7 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR2: mark_lost/finalize_attempt divergences pinned by tests
 - [x] PR2: one settle dispatch and one unheld-run end for both run-end recorders (F2)
 - [x] PR2: start/resume/switch set-up duplicates folded (F9)
-- [ ] PR2: touched test binaries green and independent review approved
+- [x] PR2: touched test binaries green and independent review approved
 - [x] PR3: task creation pass-throughs and prompt check folded (F10)
 - [ ] PR3: independent review approved
 - [ ] PR4: needs-you notice built by one helper, unreachable wait reasons cut (F11)
