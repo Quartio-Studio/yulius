@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, firstShown, mock } from './support.ts';
+import { axeViolations, failOnPageErrors, firstShown, mock, dropFiles } from './support.ts';
 
 failOnPageErrors();
 
@@ -330,12 +330,7 @@ test('a Codex task’s terminal and details name Codex', async ({ app, browser, 
   await browser.evaluate(() => { location.hash = '#/s/studio/t/12'; });
   // The session is attached (and writable) once its screen shows.
   await expect(browser.locator('.taskview-term .xterm-rows')).toHaveText(/\S/);
-  await browser.evaluate(() => {
-    const target = document.querySelector('.taskview-term .term');
-    const data = new DataTransfer();
-    data.items.add(new File(['png'], 'shot.png', { type: 'image/png' }));
-    for (const type of ['dragenter', 'dragover']) target?.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
-  });
+  await dropFiles(browser, '.taskview-term .term', [['shot.png', 'png', 'image/png']], ['dragenter', 'dragover']);
   await expect(browser.locator('.taskview-term .drop-overlay')).toHaveText('Drop to send to Codex');
   await browser.evaluate(() => { location.hash = '#/s/studio/tasks/12'; });
   await expect(screen.getByRole('heading', { level: 2, name: 'Details' })).toBeVisible();
