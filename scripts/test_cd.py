@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -35,6 +36,44 @@ UNIT_ENV = (
     "PATH=/usr/local/bin:/usr/bin:/bin HOME=/var/lib/yulius"
 )
 TOOLS = ("ssh-agent", "ssh-add", "ssh-keygen", "python3", "sha256sum", "flock")
+HYBRID = ("mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com")
+# What `ssh -Q kex` lists and `ssh -F /dev/null -G` offers (SPEC-701): OpenSSH 10.2 (this sandbox's,
+# the staging VM's), 8.9 (Ubuntu 22.04, as SPEC-692 recorded it) and 8.2 (no hybrid it offers).
+KNOWN_10_2 = (
+    "diffie-hellman-group1-sha1 diffie-hellman-group14-sha1 diffie-hellman-group14-sha256 "
+    "diffie-hellman-group16-sha512 diffie-hellman-group18-sha512 diffie-hellman-group-exchange-sha1 "
+    "diffie-hellman-group-exchange-sha256 ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 "
+    "curve25519-sha256 curve25519-sha256@libssh.org sntrup761x25519-sha512 "
+    "sntrup761x25519-sha512@openssh.com mlkem768x25519-sha256"
+)
+DEFAULT_10_2 = (
+    "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,"
+    "curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,"
+    "diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,"
+    "diffie-hellman-group14-sha256"
+)
+KNOWN_8_9 = (
+    "diffie-hellman-group1-sha1 diffie-hellman-group14-sha1 diffie-hellman-group14-sha256 "
+    "diffie-hellman-group16-sha512 diffie-hellman-group18-sha512 diffie-hellman-group-exchange-sha1 "
+    "diffie-hellman-group-exchange-sha256 ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 "
+    "curve25519-sha256 curve25519-sha256@libssh.org sntrup761x25519-sha512@openssh.com"
+)
+DEFAULT_8_9 = (
+    "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,"
+    "ecdh-sha2-nistp521,sntrup761x25519-sha512@openssh.com,diffie-hellman-group-exchange-sha256,"
+    "diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"
+)
+KNOWN_8_2 = (
+    "diffie-hellman-group1-sha1 diffie-hellman-group14-sha1 diffie-hellman-group14-sha256 "
+    "diffie-hellman-group16-sha512 diffie-hellman-group18-sha512 diffie-hellman-group-exchange-sha1 "
+    "diffie-hellman-group-exchange-sha256 ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 "
+    "curve25519-sha256 curve25519-sha256@libssh.org sntrup4591761x25519-sha512@tinyssh.org"
+)
+DEFAULT_8_2 = (
+    "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,"
+    "ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,"
+    "diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"
+)
 
 
 def write_exe(path: Path, text: str) -> None:
@@ -74,6 +113,16 @@ class CdFilesTest(unittest.TestCase):
             lines,
             [["yulius-staging", "ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAAIFdVdbuV7//7CeSrfLXUR6NxGdnz1p3a0yvT33KyU6Fm"]],
         )
+
+    def test_the_cd_names_the_same_hybrid_kex_as_a_move(self) -> None:
+        # One list of SSH hybrids (ADR-0485 item 9): the CD's sh copy follows the Rust one.
+        rust = (REPO / "crates/yulius/src/instance/migrate/remote.rs").read_text()
+        block = re.search(r"pub const PQ_KEX: \[&str; \d+\] = \[(.*?)\];", rust, re.S)
+        self.assertIsNotNone(block)
+        self.assertEqual(tuple(re.findall(r'"([^"]+)"', block.group(1))), HYBRID)
+        loop = re.search(r"for name in ([^;]+); do", (CD / "lib.sh").read_text())
+        self.assertIsNotNone(loop)
+        self.assertEqual(tuple(loop.group(1).split()), HYBRID)
 
     def test_the_expected_schema_is_the_migrations_array(self) -> None:
         """verify.sh counts the migration files; the store's schema is the MIGRATIONS array."""
@@ -189,7 +238,17 @@ class CdScriptsTest(unittest.TestCase):
             self.bin / "ssh",
             f"""\
             #!/bin/sh
-            # Stub ssh: the options CD must pass, then the command run here on the fake root.
+            # Stub ssh: what the local OpenSSH knows and offers ($STUB_KEX_KNOWN, $STUB_KEX_DEFAULT:
+            # empty fails like a broken ssh), the options CD must pass, then the command run here
+            # on the fake root.
+            case "$1" in
+              -Q) [ "$2" = kex ] && [ -n "$STUB_KEX_KNOWN" ] || exit 255
+                  printf '%s\\n' $STUB_KEX_KNOWN; exit 0 ;;
+            esac
+            case " $* " in *" -G "*)
+              [ -n "$STUB_KEX_DEFAULT" ] || exit 255
+              printf 'user root\\nkexalgorithms %s\\nport 22\\n' "$STUB_KEX_DEFAULT"; exit 0 ;;
+            esac
             printf '%s\\n' "$*" >> {log}
             for want in BatchMode=yes StrictHostKeyChecking=yes HostKeyAlias=yulius-staging GlobalKnownHostsFile=/dev/null; do
               case " $* " in *" -o $want "*) ;; *) echo "stub ssh: missing -o $want" >&2; exit 255 ;; esac
@@ -198,7 +257,15 @@ class CdScriptsTest(unittest.TestCase):
             ssh-add -l >/dev/null 2>&1 || {{ echo "stub ssh: no key in the agent" >&2; exit 255; }}
             while [ $# -gt 0 ]; do
               case "$1" in
-                -o|-p|-F) shift 2 ;;
+                -o)
+                  # As a real ssh: a name it does not know stops it.
+                  case "$2" in KexAlgorithms=*)
+                    for k in $(printf '%s' "${{2#KexAlgorithms=}}" | tr , ' '); do
+                      case " $(echo $STUB_KEX_KNOWN) " in *" $k "*) ;; *) echo "Bad SSH2 KexAlgorithms '$k'" >&2; exit 255 ;; esac
+                    done ;;
+                  esac
+                  shift 2 ;;
+                -p|-F) shift 2 ;;
                 *@*) dest="$1"; shift; break ;;
                 *) echo "stub ssh: unexpected $1" >&2; exit 255 ;;
               esac
@@ -427,6 +494,8 @@ class CdScriptsTest(unittest.TestCase):
             "STAGING_VM_SSH_KEY": self.key,
             "YULIUS_CD_CACHE": str(self.cache),
             "YULIUS_CD_ENV": "dev",
+            "STUB_KEX_KNOWN": KNOWN_10_2,
+            "STUB_KEX_DEFAULT": DEFAULT_10_2,
         }
         env.update(extra)
         return env
@@ -528,6 +597,74 @@ class CdScriptsTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         last = (self.tmp / "ssh.log").read_text().splitlines()[-1]
         self.assertIn("-p 2222 deploy@vm.example sudo -n sh -s -- verify", last)
+
+    # --- the key exchange (SPEC-701) --------------------------------------------------------
+
+    def connections(self) -> list[str]:
+        return (self.tmp / "ssh.log").read_text().splitlines()
+
+    def kex_of(self, line: str) -> str | None:
+        words = line.split()
+        for i, word in enumerate(words[:-1]):
+            if word == "-o" and words[i + 1].startswith("KexAlgorithms="):
+                return words[i + 1].removeprefix("KexAlgorithms=")
+        return None
+
+    def assert_every_connection_offers(self, want: str | None) -> None:
+        lines = self.connections()
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertEqual(self.kex_of(line), want, line)
+
+    def test_the_hybrid_kex_goes_first_and_every_default_stays(self) -> None:
+        # OpenSSH 10.2 already offers them first: named all the same, in that order (KEX-001).
+        self.release(NEW, schema=5)
+        out = self.deploy(NEW)
+        self.assert_every_connection_offers(DEFAULT_10_2)
+        self.assertIn("key exchange: mlkem768x25519-sha256 first", out)
+
+    def test_defaults_that_put_the_hybrids_later_are_reordered_none_removed(self) -> None:
+        later = "curve25519-sha256,sntrup761x25519-sha512,ecdh-sha2-nistp384,mlkem768x25519-sha256"
+        self.release(NEW, schema=5)
+        self.deploy(NEW, STUB_KEX_DEFAULT=later)
+        self.assert_every_connection_offers(
+            "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,"
+            "curve25519-sha256,ecdh-sha2-nistp384"
+        )
+
+    def test_an_8_9_client_names_only_the_hybrid_it_knows(self) -> None:
+        # Ubuntu 22.04's OpenSSH knows sntrup761 under its first name only; mlkem would stop it.
+        self.release(NEW, schema=5)
+        out = self.deploy(NEW, STUB_KEX_KNOWN=KNOWN_8_9, STUB_KEX_DEFAULT=DEFAULT_8_9)
+        rest = DEFAULT_8_9.replace("sntrup761x25519-sha512@openssh.com,", "")
+        self.assert_every_connection_offers("sntrup761x25519-sha512@openssh.com," + rest)
+        self.assertIn("key exchange: sntrup761x25519-sha512@openssh.com first", out)
+
+    def test_a_client_without_a_hybrid_or_its_defaults_keeps_its_own_kex(self) -> None:
+        # KEX-002: nothing to put first, or nothing read to keep: no option, today's behaviour.
+        self.release(NEW, schema=5)
+        out = self.deploy(NEW, STUB_KEX_KNOWN=KNOWN_8_2, STUB_KEX_DEFAULT=DEFAULT_8_2)
+        self.assert_every_connection_offers(None)
+        self.assertIn("key exchange: the local ssh's defaults", out)
+        (self.tmp / "ssh.log").unlink()
+        self.verified(NEW)
+        for broken in ({"STUB_KEX_DEFAULT": ""}, {"STUB_KEX_KNOWN": ""}):
+            with self.subTest(broken=broken):
+                (self.tmp / "ssh.log").unlink(missing_ok=True)
+                out = self.verify(NEW, **broken)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.assert_every_connection_offers(None)
+
+    def test_the_log_names_the_client_keys_type(self) -> None:
+        # KEX-004: read from the agent, not assumed.
+        self.release(NEW, schema=5)
+        self.assertIn("client key ED25519", self.deploy(NEW))
+        ecdsa = self.tmp / "ecdsa"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ecdsa", "-b", "384", "-N", "", "-C", "t", "-f", str(ecdsa)],
+                       check=True)
+        out = self.verify(NEW, STAGING_VM_SSH_KEY=ecdsa.read_text())
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("client key ECDSA", out.stdout + out.stderr)
 
     # --- the build ----------------------------------------------------------------------
 

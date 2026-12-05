@@ -62,8 +62,9 @@ are dropped with one notice, except into the trust dialog. Resumed goal sessions
 - A goal task starts at once: no readiness wait, no typed message and no draft race at its start.
   The `opening-pending` marker and the restart handling of SPEC-068 now apply to prompt-mode tasks
   with images only. A goal run that an older server started, with its first message held across
-  the update that deploys this, gets no goal typed after the hold: it is flagged instead
-  ("Yulius restarted before it set this task's goal").
+  the update that deploys this, was flagged instead of getting a goal typed after the hold; that
+  transition handling was removed in the December 2026 cleanup (SPEC-695), and such a run is no
+  longer flagged.
 - Conditions may be up to 2000 characters, so a Claude Code with a lower cap would refuse a long
   one. The task is then flagged ("did not take the task's goal").
 - Prompt-mode keys typed before a first message with images is sent are lost and the person is
