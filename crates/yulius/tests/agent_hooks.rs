@@ -6248,8 +6248,8 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
     let reads = support::HeldTimer::new();
-    let f = fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone()))
-        .await?;
+    let f =
+        fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone())).await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -7252,8 +7252,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
     let reads = support::HeldTimer::new();
-    let f = fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone()))
-        .await?;
+    let f = fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone())).await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;

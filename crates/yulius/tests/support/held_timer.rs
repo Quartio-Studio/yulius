@@ -80,7 +80,10 @@ impl HeldTimer {
                 let now = self.now();
                 deadlines.iter().filter(|at| **at > now).min().copied()
             };
-            let next = match pending.wait_for(|deadlines| ahead(deadlines).is_some()).await {
+            let next = match pending
+                .wait_for(|deadlines| ahead(deadlines).is_some())
+                .await
+            {
                 Ok(deadlines) => ahead(&deadlines),
                 Err(_) => return,
             };

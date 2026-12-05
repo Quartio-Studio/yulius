@@ -1405,10 +1405,10 @@ pub async fn wait_stopped(app: &App, tasks: &[&yulius_domain::ids::TaskId]) -> T
 pub mod agents;
 /// The real ptyhost whose next attach a test can hold.
 pub mod gated;
-/// Process host and Git adapters whose every call fails.
-pub mod pending;
 /// The product's timer held still until a test passes a deadline.
 pub mod held_timer;
+/// Process host and Git adapters whose every call fails.
+pub mod pending;
 pub use held_timer::HeldTimer;
 /// Repository fixtures (real Git over local remotes) for project and import tests.
 pub mod repos;
