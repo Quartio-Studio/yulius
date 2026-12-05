@@ -44,7 +44,7 @@ pub(crate) fn fair_batches<T>(
     })
 }
 
-/// `future`'s output, or `None` once `clock`'s read time reaches `deadline` (SPEC-687 PLD-001).
+/// `future`'s output, or `None` once `clock`'s timer reaches `deadline`.
 /// As with `tokio::time::timeout_at`, a ready future wins over a deadline that passed meanwhile,
 /// and the deadline is seen even when the future spent the task's cooperative budget.
 pub(crate) async fn read_within<F: std::future::Future>(
@@ -52,7 +52,7 @@ pub(crate) async fn read_within<F: std::future::Future>(
     deadline: Instant,
     future: F,
 ) -> Option<F::Output> {
-    let passed = tokio::task::unconstrained(clock.read_deadline(deadline));
+    let passed = tokio::task::unconstrained(clock.sleep_until(deadline));
     tokio::select! {
         biased;
         output = future => Some(output),
@@ -508,9 +508,9 @@ impl App {
         parked_pr_deadline(self.read_now(), self.config.parked_pr_read_ms)
     }
 
-    /// The read time the parked reads measure their budget on (SPEC-687 PLD-001).
+    /// The timer instant the parked reads measure their budget on.
     pub(crate) fn read_now(&self) -> Instant {
-        self.deps.clock.read_instant()
+        self.deps.clock.instant()
     }
 
     /// Verify just the parked rows, before unrelated local work can spend their budget.
@@ -1217,7 +1217,7 @@ mod overview_tests {
         Ok(())
     }
 
-    /// A wall clock whose read time is tokio's (the production default, SPEC-687 PLD-001).
+    /// A wall clock whose timer is tokio's (the production default).
     struct ReadTime;
 
     impl crate::ports::Clock for ReadTime {
