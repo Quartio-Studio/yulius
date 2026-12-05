@@ -168,8 +168,23 @@ impl App {
         if attempt.state.is_terminal() {
             return;
         }
-        match self.deps.session_host.inspect(Path::new(&attempt.run_dir)) {
-            RunInspection::Exited(exit) => self.finalize_attempt(task_id, attempt_id, exit).await,
+        let inspection = self.deps.session_host.inspect(Path::new(&attempt.run_dir));
+        self.end_unheld_run(task_id, &attempt, inspection, StopReason::Lost)
+            .await;
+    }
+
+    /// Ends a run that no connection holds, as `inspection` found it: its exit is recorded, a host
+    /// or agent still alive is terminated first, and a run gone without an exit is lost for
+    /// `reason`.
+    async fn end_unheld_run(
+        self: &Arc<Self>,
+        task_id: &TaskId,
+        attempt: &AttemptRecord,
+        inspection: RunInspection,
+        reason: StopReason,
+    ) {
+        match inspection {
+            RunInspection::Exited(exit) => self.finalize_attempt(task_id, &attempt.id, exit).await,
             // The host or the agent may still run (an agent that outlived its killed host).
             RunInspection::Recorded {
                 host_alive,
@@ -180,10 +195,10 @@ impl App {
                     crate::race::Point::LostRunTermination,
                     Path::new(&attempt.run_dir),
                 );
-                self.terminate_then_mark_lost(task_id, &attempt, StopReason::Lost)
+                self.terminate_then_mark_lost(task_id, attempt, reason)
                     .await;
             }
-            _ => self.mark_lost(task_id, attempt_id, StopReason::Lost).await,
+            _ => self.mark_lost(task_id, &attempt.id, reason).await,
         }
     }
 
@@ -354,23 +369,10 @@ impl App {
             // No exit will consume it: the next run must not inherit it.
             replace_intent(&mut intent, None, SwitchEnd::Lost);
         }
-        match request {
-            Some(TakenRequest::Close) => {
-                self.settle_ended(task_id, attempt_id, now, after_close)
-                    .await
-            }
-            Some(TakenRequest::Cancel) => {
-                self.settle_ended(task_id, attempt_id, now, after_cancel)
-                    .await
-            }
-            Some(TakenRequest::Park) => self.settle_parked(task_id, attempt_id, now).await,
-            None => {
-                self.settle_ended(task_id, attempt_id, now, |task| {
-                    task.status.after_loss(task.activity, reason).ok()
-                })
-                .await;
-            }
-        }
+        self.settle_run_end(task_id, attempt_id, now, request, |task| {
+            task.status.after_loss(task.activity, reason).ok()
+        })
+        .await;
         self.end_pause(task_id, "ended").await;
         if let Some(rt) = &runtime {
             rt.verdict_stop_ms.clear();
@@ -389,6 +391,30 @@ impl App {
         self.publish_task(task_id).await;
         self.advance_chains(task_id).await;
         self.drain_queue().await;
+    }
+
+    /// Settles the task of a run whose end was recorded: as the close, stop or park that asked
+    /// for the end has it, else to `otherwise` of its status.
+    async fn settle_run_end(
+        &self,
+        task_id: &TaskId,
+        attempt_id: &AttemptId,
+        now: Timestamp,
+        request: Option<TakenRequest>,
+        otherwise: impl Fn(&TaskRecord) -> Option<TaskStatus>,
+    ) {
+        match request {
+            Some(TakenRequest::Close) => {
+                self.settle_ended(task_id, attempt_id, now, after_close)
+                    .await;
+            }
+            Some(TakenRequest::Cancel) => {
+                self.settle_ended(task_id, attempt_id, now, after_cancel)
+                    .await;
+            }
+            Some(TakenRequest::Park) => self.settle_parked(task_id, attempt_id, now).await,
+            None => self.settle_ended(task_id, attempt_id, now, otherwise).await,
+        }
     }
 
     /// Moves the task whose run ended to `next` of the status read (`None`: no change). A change
@@ -458,7 +484,7 @@ impl App {
                 return;
             }
         }
-        let intent = runtime.intent.lock().ok().and_then(|mut g| {
+        let (intent, request) = runtime.intent.lock().ok().map_or((None, None), |mut g| {
             let intent = g.take();
             let request = match &intent {
                 Some(EndIntent::Park) => Some(TakenRequest::Park),
@@ -471,7 +497,7 @@ impl App {
             {
                 *taken = Some((attempt_id.clone(), request));
             }
-            intent
+            (intent, request)
         });
         crate::race::reached(crate::race::Point::RunEndTaken, Path::new(task_id.as_str()));
         let session_end = runtime.session_end.lock().ok().and_then(|end| end.clone());
@@ -564,49 +590,31 @@ impl App {
                 *run = None;
             }
         }
-        match intent {
+        let event = match intent {
             Some(EndIntent::Switch(done)) => {
                 let _ = done.send(SwitchEnd::Ended);
                 return; // the switch controller launches the next run and drains the queue
             }
-            Some(EndIntent::SwitchTimeout) => {
-                // The run ended while the switch that gave it up was ending it: the task rests
-                // as it does when that switch records the loss itself, from `Switching` or, after
-                // a refused kill, from `Running` (SPEC-483 SWT-002).
-                self.settle_ended(task_id, attempt_id, now, |task| {
+            // The run ended while the switch that gave it up was ending it: the task rests as it
+            // does when that switch records the loss itself, from `Switching` or, after a refused
+            // kill, from `Running` (SPEC-483 SWT-002).
+            Some(EndIntent::SwitchTimeout) => TaskEvent::Lost(StopReason::SwitchTimeout),
+            _ => exit_event(&exit, session_end.as_deref()),
+        };
+        // A run that ends by itself while a switch that has not claimed its end yet holds the
+        // task `Switching` ends the task as from `Running`: the switch finds it resting and gives
+        // way (SPEC-483 SWT-002). A lost switch's run never needs that: `Switching` takes `Lost`.
+        self.settle_run_end(task_id, attempt_id, now, request, |task| {
+            task.status
+                .apply(event)
+                .or_else(|_| {
                     task.status
-                        .apply(TaskEvent::Lost(StopReason::SwitchTimeout))
-                        .ok()
+                        .apply(TaskEvent::SwitchCompleted)
+                        .and_then(|running| running.apply(event))
                 })
-                .await;
-            }
-            Some(EndIntent::Close) => {
-                self.settle_ended(task_id, attempt_id, now, after_close)
-                    .await
-            }
-            Some(EndIntent::Park) => self.settle_parked(task_id, attempt_id, now).await,
-            Some(EndIntent::Cancel) => {
-                self.settle_ended(task_id, attempt_id, now, after_cancel)
-                    .await
-            }
-            None => {
-                // A run that ends by itself while a switch that has not claimed its end yet
-                // holds the task `Switching` ends the task as from `Running`: the switch finds
-                // it resting and gives way (SPEC-483 SWT-002).
-                let event = exit_event(&exit, session_end.as_deref());
-                self.settle_ended(task_id, attempt_id, now, |task| {
-                    task.status
-                        .apply(event)
-                        .or_else(|_| {
-                            task.status
-                                .apply(TaskEvent::SwitchCompleted)
-                                .and_then(|running| running.apply(event))
-                        })
-                        .ok()
-                })
-                .await;
-            }
-        }
+                .ok()
+        })
+        .await;
         // A paused run that ended (the user left the session, or it was stopped) is no longer
         // paused.
         self.end_pause(task_id, "ended").await;
@@ -646,6 +654,23 @@ impl App {
             .store
             .put_metrics(attempt_id, task_id, &metrics, self.now())
             .await;
+    }
+
+    /// Rests a live task the dead server left as lost to the restart; whether this moved it.
+    async fn rest_as_server_lost(&self, task: &TaskRecord) -> bool {
+        let Ok(next) = task
+            .status
+            .after_loss(task.activity, StopReason::ServerLost)
+        else {
+            return false;
+        };
+        matches!(
+            self.deps
+                .store
+                .transition_task(&task.id, Some(task.status), next, None, self.now())
+                .await,
+            Ok(true)
+        )
     }
 
     /// Reconciles recorded live runs after a server start (SPEC-002 §7.1). Never respawns.
@@ -773,26 +798,15 @@ impl App {
                     self.opening_never_sent(&attempt.task_id).await;
                 }
                 // A launch goal the old server was watching is watched again: the transcript
-                // replay says whether Claude Code recorded it meanwhile (SPEC-146 GWR-002).
+                // replay says whether Claude Code recorded it meanwhile (SPEC-146 GWR-002). A goal
+                // the old server still had to type has no typist any more: whether Claude Code
+                // recorded it before the restart is watched, and a task left without a goal is
+                // flagged (SPEC-483 RST-002).
                 let run_dir = Path::new(&attempt.run_dir);
-                if PendingGoal::Launch.pending(run_dir) {
-                    self.spawn_goal_watch(
-                        &attempt.task_id,
-                        &attempt.id,
-                        run_dir,
-                        PendingGoal::Launch,
-                    );
-                }
-                // A goal the old server still had to type has no typist any more: whether
-                // Claude Code recorded it before the restart is watched, and a task left
-                // without a goal is flagged (SPEC-483 RST-002).
-                if PendingGoal::Typed.pending(run_dir) {
-                    self.spawn_goal_watch(
-                        &attempt.task_id,
-                        &attempt.id,
-                        run_dir,
-                        PendingGoal::Typed,
-                    );
+                for goal in [PendingGoal::Launch, PendingGoal::Typed] {
+                    if goal.pending(run_dir) {
+                        self.spawn_goal_watch(&attempt.task_id, &attempt.id, run_dir, goal);
+                    }
                 }
                 // Whose personal MCP servers the run holds (SPEC-483 RST-001): never over what
                 // this server recorded itself.
@@ -832,50 +846,26 @@ impl App {
             {
                 lost.push((task.id, task.status));
             }
-            match inspection {
-                // It ended while Yulius was down: no watcher of this process read it, so its
-                // figures are counted from its transcript (SPEC-143 RDM-001).
-                RunInspection::Exited(exit) => {
-                    // A task the dead server left switching lost that switch with it, and the
-                    // run found ended is most likely the one the switch had asked to end: the
-                    // task is lost to the restart, as the sweep below rests one with no run,
-                    // before the run's end is recorded (which ends a switching task as a
-                    // session that left by itself, SPEC-483 SWT-002).
-                    if let Ok(Some(task)) = store.task(&attempt.task_id).await
-                        && task.status == TaskStatus::Switching
-                        && let Ok(next) = task
-                            .status
-                            .after_loss(task.activity, StopReason::ServerLost)
-                        && let Ok(true) = store
-                            .transition_task(&task.id, Some(task.status), next, None, self.now())
-                            .await
-                    {
-                        lost.push((task.id, task.status));
-                    }
-                    self.finalize_attempt(&attempt.task_id, &attempt.id, exit)
-                        .await
-                }
-                RunInspection::Recorded {
-                    host_alive,
-                    child_alive,
-                    ..
-                } if host_alive || child_alive => {
-                    self.terminate_then_mark_lost(
-                        &attempt.task_id,
-                        &attempt,
-                        StopReason::ServerLost,
-                    )
-                    .await;
-                }
-                RunInspection::Recorded { .. } => {
-                    self.mark_lost(&attempt.task_id, &attempt.id, StopReason::ServerLost)
-                        .await;
-                }
-                RunInspection::Missing => {
-                    self.mark_lost(&attempt.task_id, &attempt.id, StopReason::ServerLost)
-                        .await
-                }
+            // It ended while Yulius was down: no watcher of this process read it, so its figures
+            // are counted from its transcript (SPEC-143 RDM-001). A task the dead server left
+            // switching lost that switch with it, and the run found ended is most likely the one
+            // the switch had asked to end: the task is lost to the restart, as the sweep below
+            // rests one with no run, before the run's end is recorded (which ends a switching
+            // task as a session that left by itself, SPEC-483 SWT-002).
+            if matches!(inspection, RunInspection::Exited(_))
+                && let Ok(Some(task)) = store.task(&attempt.task_id).await
+                && task.status == TaskStatus::Switching
+                && self.rest_as_server_lost(&task).await
+            {
+                lost.push((task.id, task.status));
             }
+            self.end_unheld_run(
+                &attempt.task_id,
+                &attempt,
+                inspection,
+                StopReason::ServerLost,
+            )
+            .await;
         }
         crate::race::reached(crate::race::Point::ReconcileSweep, &self.config.data_dir);
         // Tasks that claim to be starting/switching/stopping without a live attempt: those the
@@ -893,12 +883,7 @@ impl App {
                 .is_ok_and(|launching| launching.as_ref() == Some(&task.id));
             if !launching
                 && store.live_attempt(&task.id).await?.is_none()
-                && let Ok(next) = task
-                    .status
-                    .after_loss(task.activity, StopReason::ServerLost)
-                && let Ok(true) = store
-                    .transition_task(&task.id, Some(task.status), next, None, self.now())
-                    .await
+                && self.rest_as_server_lost(&task).await
             {
                 lost.push((task.id, task.status));
             }
