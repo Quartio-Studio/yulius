@@ -1,6 +1,6 @@
 ---
 yulius-task: 9a58f734-d9f3-40ca-8123-c488b4f781ff
-status: in-progress
+status: done
 ---
 
 # SPEC-699: Cleanup: browser, fake-agent, server pump (audit L5)
@@ -49,13 +49,13 @@ provider of #675.
 - [x] F10: Codex and Antigravity transcript writers in their own files, one transcript kind
 - [x] F10: fake-agent and its consumers' tests pass; pull request reviewed
 - [x] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
-- [ ] F11: tests pass; pull request reviewed
+- [x] F11: tests pass; pull request reviewed
 - [x] F12: ShellRuntime built by one constructor, Cockpit fields grouped
-- [ ] F12: tests pass; pull request reviewed
+- [x] F12: tests pass; pull request reviewed
 - [x] F13: test-only public API moved into tests in the browser and ptyhost crates
-- [ ] F13: tests pass; pull request reviewed
+- [x] F13: tests pass; pull request reviewed
 - [x] F14: pump split into a Viewer with one handler per source and a CopyOffer type
-- [ ] F14: server browser route tests pass; pull request reviewed
+- [x] F14: server browser route tests pass; pull request reviewed
 
 ## Acceptance criteria
 
@@ -112,3 +112,27 @@ except tests of deleted code.
   The notices map to viewer messages in a `match` (a `From<BrowserNotice>` would need
   `yulius-app` or `yulius-contracts`, outside the task's paths). The handlers take the viewer
   mutably across awaits: a shared borrow would ask the stream handles to be `Sync`.
+
+## Evidence
+
+Each pull request was reviewed in a fresh session and merged into `dev` on green Yulius CI.
+
+- F6, #1888: `yulius-app` unit tests and the `yulius` integration binary's `browser::`,
+  `superagent_browser::` and `cockpit::` tests pass.
+- F7a, #1893: a verbatim move (`git diff --color-moved` shows only moved lines); `yulius-browser`
+  tests pass.
+- F7b, #1897: 164 `yulius-browser` tests, 6 real-Chrome tests (`real_chromium`, Chrome
+  `--no-sandbox`) and 148 integration tests pass; the paste tests of #623 unchanged.
+- F10, #1902: `fake-agent` tests and the integration files that launch it pass.
+- F11, #1912: 82 `yulius-ptyhost` and 783 `yulius-app` unit tests pass; the shell size test failed
+  on the 500-row cap first.
+- F12, #1916: 783 `yulius-app` unit tests and 147 shell, Cockpit and Superagent integration tests
+  (adoption after a restart included) pass.
+- F13, #1920: 245 `yulius-browser` and `yulius-ptyhost` tests, 6 real-Chrome tests and 173
+  integration tests pass; `cargo check --workspace --all-targets --all-features` clean.
+- F14: 29 `yulius-server` tests, 97 browser and viewer integration tests, and the opt-in
+  `live_ui_browser::` tests with a real Chrome (4 headless, and the panel test with
+  `YULIUS_LIVE_DISPLAY=1` on Xvfb showing video) pass; `clippy -D warnings` clean.
+
+Not tested: the macOS paths (Yulius CI's `macos` job checks them build); the e2e suite runs on the
+merged revisions.
