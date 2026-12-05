@@ -80,7 +80,7 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] bootstrap.py installs a pinned rustup-init checked by SHA-256
 - [x] Toolchain archive pin of the update build decided and recorded
 - [x] Gap 2 documented in cryptography and changes
-- [ ] Independent review of the rustup pin answered
+- [x] Independent review of the rustup pin answered
 - [ ] Antigravity CLI installed and its TLS group probed
 - [ ] Gap 9 recorded in cryptography
 - [ ] Independent review of the Antigravity record answered
