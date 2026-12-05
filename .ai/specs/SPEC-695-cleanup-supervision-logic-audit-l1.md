@@ -44,8 +44,8 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR3: task creation pass-throughs and prompt check folded (F10)
 - [x] PR3: independent review approved
 - [x] PR4: needs-you notice built by one helper, unreachable wait reasons cut (F11)
-- [ ] PR4: independent review approved
-- [ ] PR5: one deliver-prompt path and one bracketed-paste helper (F12)
+- [x] PR4: independent review approved
+- [x] PR5: one deliver-prompt path and one bracketed-paste helper (F12)
 - [ ] PR5: independent review approved
 - [ ] PR6: ID and review-history comments stripped (F13)
 - [ ] PR6: independent review approved
@@ -81,6 +81,12 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   loss reason (`end_unheld_run`, also for `reconcile_lost`) and the rest after a restart
   (`rest_as_server_lost`). The settle divergences are pinned by existing tests, each checked by
   mutating it (see Evidence); the run-slot clear is not pinned and is issue #1901.
+- F12's `deliver_prompt(task, prompt)` is not built: a message types through `type_task_message`
+  (sender, draft) and an answer through `type_into_session`, a parked message also ends the open
+  request, and the two race points sit at different moments. What the two do alike is shared
+  instead: the resume-or-conflict (`resume_with`), the logged audit (`audit_sent`) and the paste
+  wrapper (`bracketed`, `unbracketed`). The wrappers in files outside the paths and the parked
+  halves in `lifecycle.rs` (other error text) and `terminal.rs` stay.
 - Since `reconcile_lost` ends an unheld run through `end_unheld_run`, its terminate branch passes
   the `LostRunTermination` race point too; race points do nothing outside tests.
 
@@ -104,4 +110,7 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   passed, 26 skipped.
 - PR3 (#1906) merged into dev at 36c492f29 (merge train #1907, #1906).
 - PR4: clippy clean; `nextest -p yulius-app --lib` 782 passed; `nextest -p yulius --test main` 2930
+  passed, 26 skipped.
+- PR4 (#1911) merged into dev at 30de3604a (merge train #1911).
+- PR5: clippy clean; `nextest -p yulius-app --lib` 782 passed; `nextest -p yulius --test main` 2930
   passed, 26 skipped.

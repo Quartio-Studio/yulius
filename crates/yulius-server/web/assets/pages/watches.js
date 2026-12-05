@@ -1,4 +1,4 @@
-// Watches page (SPEC-630 WCH-013): a project's bash scripts on a schedule, run by Yulius in the
+// Watches page: a project's bash scripts on a schedule, run by Yulius in the
 // sandbox without an agent. What a script prints becomes a notice for its owner, keyed
 // `watch:<name>`. Each watch shows its state, next and last run, last exit, failure and output,
 // with Run now, Pause/Resume, Edit and Remove for those who may.
