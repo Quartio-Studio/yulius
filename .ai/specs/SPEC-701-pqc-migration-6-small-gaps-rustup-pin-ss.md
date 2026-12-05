@@ -169,6 +169,10 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   X25519MLKEM768 and x25519. ServerHello: X25519MLKEM768 three times out of three. Against
   `-groups X25519:secp256r1` it got x25519. The CLI then stopped at "authentication required"
   (expected).
+- Rerun after review round 1 with Yulius's API-key settings (`"modelProvider": "gemini"` in
+  `.gemini/antigravity-cli/settings.json`): CONNECTs to play.googleapis.com (3) and
+  generativelanguage.googleapis.com (1, the model request); all 4 ServerHellos X25519MLKEM768.
+  The Google sign-in path was not observed from the CLI. Built with go1.28-20261102-RC01.
 - `curl --curves X25519MLKEM768` (hybrid only) completed TLS with play.googleapis.com,
   generativelanguage.googleapis.com and cloudcode-pa.googleapis.com.
 - `docs/changes.md` gets no line: the probe changes nothing a user notices (its rule).

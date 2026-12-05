@@ -40,7 +40,7 @@ handshakes probed in a Yulius sandbox on Ubuntu 26.04.1 (see [Re-checking](#re-c
 | GitHub over SSH | GitHub's servers | Yes: `mlkem768x25519-sha256` negotiated | — | not used by Yulius today |
 | Host Git (libcurl-GnuTLS) | GnuTLS 3.8.12 | **No**: offers no hybrid group (key shares P-256 and X25519) | as GitHub HTTPS | distribution |
 | Updates and installs | TLS plus SHA-256/SHA-512 pins; no signatures checked | partly | None (public data); integrity rests on TLS | Yulius (gap) |
-| Harness CLIs (Claude Code, Codex) | their own TLS | **Yes** (probed) | — | Anthropic, OpenAI |
+| Harness CLIs (Claude Code, Codex, Antigravity) | their own TLS | **Yes** (probed) | — | Anthropic, OpenAI, Google |
 | Sandbox browser (Chrome) | BoringSSL; CDP over a pipe | **Yes** (probed) | — | Google |
 | Docker engine (registry pulls) | Go `crypto/tls` | **Yes** (probed) | None (public images) | Docker |
 
@@ -263,7 +263,7 @@ the probe. Yulius sets no policy that disables it.
 | Claude Code | 2.1.336 | X25519MLKEM768, X25519 | api.anthropic.com, claude.ai and console.anthropic.com accept the hybrid group; anthropic.com and claude.ai bypass the egress proxy (`NO_PROXY`, `crates/yulius-app/src/vault/runtime.rs:47`) |
 | Codex | 0.160.1 (the host's; Yulius pins 0.170.0) | X25519MLKEM768, X25519 | api.openai.com and chatgpt.com accept it |
 | GitHub CLI (`gh`, in every sandbox) | 2.105.0 | X25519MLKEM768, X25519 | GitHub's HTTPS answers classically |
-| Antigravity | 1.5.12 (the pinned release; Go 1.26+ `crypto/tls`) | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521; key shares X25519MLKEM768 and X25519 | negotiated X25519MLKEM768 with a hybrid server and X25519 with a classical-only one; play.googleapis.com, generativelanguage.googleapis.com and cloudcode-pa.googleapis.com complete a hybrid-only handshake (probed 2026-12-05, SPEC-701) |
+| Antigravity | 1.5.12 (the pinned release; Go `crypto/tls`, built with go1.28-20261102-RC01) | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521; key shares X25519MLKEM768 and X25519 | negotiated X25519MLKEM768 with a hybrid server, also for a model request (generativelanguage.googleapis.com, Yulius's API-key settings), and X25519 with a classical-only one; the Google sign-in path was not observed from the CLI; play.googleapis.com, generativelanguage.googleapis.com and cloudcode-pa.googleapis.com complete a hybrid-only handshake (probed 2026-12-05, SPEC-701) |
 | Node.js / npm (agents' tools) | 24.21.0 | X25519MLKEM768, X25519 | OpenSSL 3.5 |
 | curl, OpenSSL tools | 8.18.0 / 3.5.5 | X25519MLKEM768, X25519 | |
 | cargo | 1.100.0 (and the pinned 1.99.0) | X25519MLKEM768, X25519 | |
@@ -356,6 +356,12 @@ openssl s_server -accept 20111 -cert c.pem -key k.pem -www -trace \
 curl -s --cacert c.pem https://localhost:20111/ >/dev/null   # or any client under test
 grep -A40 ServerHello server.log | grep -m1 NamedGroup       # X25519MLKEM768 = hybrid
 ```
+
+A client with fixed hosts (a harness CLI): give it `HTTPS_PROXY=http://127.0.0.1:20112` and a
+CONNECT proxy on 20112 that answers `200` to every `CONNECT` and joins the tunnel to the server
+above; its TLS then ends there, whatever host it named. Run it with a throwaway `HOME` and a
+dummy key, and set what reaches its model: for Antigravity `"modelProvider": "gemini"` in
+`$HOME/.gemini/antigravity-cli/settings.json` with `GEMINI_API_KEY`, as Yulius writes it.
 
 Whether a server accepts the hybrid group:
 `openssl s_client -connect HOST:443 -servername HOST -groups X25519MLKEM768 </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'`
