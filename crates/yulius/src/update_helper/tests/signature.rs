@@ -641,16 +641,20 @@ fn a_remote_that_cannot_list_the_tag_leaves_the_commit_unchecked() -> TestResult
     let git = env.bin("git");
     script(
         &git,
-        r#"case "$1 $2 $3 $4" in *ls-remote*) echo "fatal: unable to access" >&2; exit 128 ;; esac
+        r#"case "$1 $2 $3 $4" in *ls-remote*) printf '\033[31mfatal: unable to access\033[0m\n' >&2; exit 128 ;; esac
 exec git "$@""#,
     )?;
     env.args.git = git;
     let built = env.build("sig-0024-build", &env.c)?;
     assert_eq!(built.state, HelperState::Done, "{built:?}");
-    assert_eq!(
-        env.verdict(SIGNATURE_FILE)?.state,
-        SignatureState::Unchecked
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Unchecked);
+    // Git's words reach a terminal through `yulius doctor`: no control characters.
+    assert!(
+        verdict.reason.contains("fatal: unable to access"),
+        "{verdict:?}"
     );
+    assert!(!verdict.reason.chars().any(char::is_control), "{verdict:?}");
     Ok(())
 }
 
