@@ -274,6 +274,54 @@ export async function openSuperagent(browser: Browser, screen: Screen): Promise<
   await screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent').click();
 }
 
+/** Shows the tools rail and opens the Editor in it. */
+export async function openEditor(screen: Screen): Promise<void> {
+  await screen.getByRole('button', /^Show tools/).click();
+  await screen.getByRole('button', 'Editor').click();
+}
+
+/**
+ * Drops `files` (name, text, type) on the first element matching `selector` as a drag from the
+ * computer does: one drag event per entry of `steps`, all carrying the same DataTransfer.
+ */
+export async function dropFiles(browser: Browser, selector: string, files: [string, string, string][], steps = ['dragenter', 'dragover', 'drop']): Promise<void> {
+  await browser.evaluate(([css, list, kinds]) => {
+    const target = document.querySelector(css);
+    if (!target) throw new Error(`no ${css}`);
+    const data = new DataTransfer();
+    for (const [name, text, type] of list) data.items.add(new File([text], name, { type }));
+    for (const type of kinds) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
+  }, [selector, files, steps] as [string, [string, string, string][], string[]]);
+}
+
+type Bobbing = Window & { __bob: Window };
+
+/**
+ * Opens a second window signed in as bob on task #12 of studio (the mock servers relay to each
+ * other like the real one), as `__bob` of this page, and waits until its tools rail shows: shown
+ * already (the person's choice, kept in this browser) or shown by its toggle.
+ */
+export async function openBobWindow(browser: Browser): Promise<void> {
+  await browser.evaluate(() => { (window as unknown as Bobbing).__bob = window.open(`${location.origin}/?mock=1&as=bob#/s/studio/t/12`, 'bob', 'width=1280,height=900') as Window; });
+  await expect.poll(() => browser.evaluate(() => {
+    const buttons = [...(window as unknown as Bobbing).__bob.document.querySelectorAll('button')];
+    const show = buttons.find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Show tools'));
+    if (show) show.click();
+    return Boolean(show) || buttons.some((b) => (b.getAttribute('aria-label') ?? '').startsWith('Hide tools'));
+  })).toBe(true);
+}
+
+/** Clicks the first element matching `selector` (with `label`) in Bob's window, once it is there. */
+export async function bobClick(browser: Browser, selector: string, label = ''): Promise<void> {
+  await expect.poll(() => browser.evaluate(([css, text]) => {
+    const doc = (window as unknown as Bobbing).__bob.document;
+    const el = [...doc.querySelectorAll(css)].find((node) => !text || (node.textContent ?? '').trim() === text || (node.getAttribute('aria-label') ?? '').startsWith(text)) as HTMLElement | undefined;
+    if (!el) return false;
+    el.click();
+    return true;
+  }, [selector, label]), { message: `click ${selector} ${label}` }).toBe(true);
+}
+
 /**
  * Waits until the page's live updates (`/api/events`) are connected. Like the server, the mock
  * announces a change only to the pages connected then, and a page's first connection reads nothing

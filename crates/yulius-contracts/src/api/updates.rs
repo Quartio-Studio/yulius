@@ -146,6 +146,10 @@ pub struct UpdateRunView {
     /// HST-012); not `ok` is a regression, said with its reasons.
     #[serde(default)]
     pub docker: Option<crate::update::HostCheckReport>,
+    /// The helper's check of the target commit's release signature (SPEC-700), once its build
+    /// checked it: anything but `verified` is a warning (or the reason the build was refused).
+    #[serde(default)]
+    pub signature: Option<crate::update::ReleaseSignature>,
     /// Login of the superadmin who started it.
     pub requested_by: String,
     /// When it started (RFC 3339).

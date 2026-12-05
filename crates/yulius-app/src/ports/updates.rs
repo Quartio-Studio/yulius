@@ -93,6 +93,10 @@ pub trait UpdateHelper: Send + Sync {
     fn host_check(&self) -> Option<HostCheckReport> {
         None
     }
+    /// The verdict on the last build's release signature (SPEC-700), kept by the helper.
+    fn signature(&self) -> Option<yulius_contracts::update::ReleaseSignature> {
+        None
+    }
     /// Why stopping the server now would leave it down (SPEC-458 RST-003): its unit could not
     /// start again while its sessions run. `None` when a restart comes back. May block briefly.
     fn restart_blocker(&self) -> Option<String> {

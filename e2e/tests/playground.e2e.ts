@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, mock } from './support.ts';
+import { axeViolations, failOnPageErrors, mock, dropFiles } from './support.ts';
 
 failOnPageErrors();
 
@@ -20,17 +20,6 @@ type Mocked = Window & {
   };
 };
 
-/** Dispatches a drop of loose files (name, text) on the playground drop zone. */
-async function dropFiles(browser: Browser, files: [string, string][]): Promise<void> {
-  await browser.evaluate((list) => {
-    const zone = document.querySelector('.playground-drop');
-    if (!zone) throw new Error('no drop zone');
-    const data = new DataTransfer();
-    for (const [name, text] of list) data.items.add(new File([text], name, { type: 'text/plain' }));
-    for (const type of ['dragover', 'drop']) zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
-  }, files);
-}
-
 test('a fresh instance without GitHub offers a playground first', async ({ app, browser, screen }) => {
   await app.open(mock('/', '&sandboxes=0&github=0'));
 
@@ -48,7 +37,7 @@ test('a dropped folder becomes a playground and opens', async ({ app, browser, s
   await app.open(mock('/', '&sandboxes=0&github=0'));
   await expect(screen.getByRole('group', 'Project folder')).toBeVisible();
 
-  await dropFiles(browser, [['README.md', '# Lab\n'], ['app.py', "print('hi')\n"]]);
+  await dropFiles(browser, '.playground-drop', [['README.md', '# Lab\n', 'text/plain'], ['app.py', "print('hi')\n", 'text/plain']], ['dragover', 'drop']);
   await expect.poll(() => browser.evaluate(() => location.hash)).toBe('#/s/project');
   const uploads = await browser.evaluate(() => (window as unknown as Mocked).__yuliusMock.playgroundUploads);
   expect(uploads).toEqual([{ name: 'project', names: ['files/README.md', 'files/app.py'] }]);
