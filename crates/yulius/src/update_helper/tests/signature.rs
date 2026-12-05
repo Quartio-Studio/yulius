@@ -725,7 +725,10 @@ exec git "$@""#,
     let built = env.build("sig-0026-build", &env.c)?;
     assert_eq!(built.state, HelperState::Done, "{built:?}");
     let listed = git_in(&work, &["ls-remote", &env.args.repo, &tag])?;
-    assert!(listed.starts_with(&blob), "the swap did not happen: {listed}");
+    assert!(
+        listed.starts_with(&blob),
+        "the swap did not happen: {listed}"
+    );
     assert!(!env.checkout_has(&blob), "the swapped-in blob was fetched");
     let verdict = env.verdict(SIGNATURE_FILE)?;
     // The original tag is no longer at a tip: fetched (protocol v2) or refused (unchecked).
