@@ -408,13 +408,13 @@ impl App {
         // The Antigravity CLI Yulius provides, by its absolute path; under the launch lock only
         // what the install before it left.
         let antigravity_cli = match harness {
-            Harness::Antigravity => self.deps.harness.provide_antigravity(false).await?,
+            Harness::Antigravity => self.deps.harness.provide_cli(harness, false).await?,
             Harness::ClaudeCode | Harness::Codex => None,
         };
         // The Codex CLI Yulius provides, by its absolute path.
         let codex_cli = match harness {
             // Under the launch lock: only what the install before it left, never a download.
-            Harness::Codex => self.deps.harness.provide_codex(false).await?,
+            Harness::Codex => self.deps.harness.provide_cli(harness, false).await?,
             Harness::ClaudeCode | Harness::Antigravity => None,
         };
         let credential = match &codex_home {
