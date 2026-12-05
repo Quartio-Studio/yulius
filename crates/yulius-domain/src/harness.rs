@@ -252,24 +252,35 @@ impl Harness {
 
     /// Whether a goal task of this harness runs under the CLI's own goal evaluator, which Yulius
     /// launches and follows (Claude Code's `/goal`). Codex and Antigravity get the request as
-    /// their first message instead (SPEC-503, SPEC-505).
+    /// their first message instead.
     #[must_use]
-    pub fn follows_goal(self) -> bool {
-        self == Self::ClaudeCode
+    pub fn has_goal_mode(self) -> bool {
+        match self {
+            Self::ClaudeCode => true,
+            Self::Codex | Self::Antigravity => false,
+        }
     }
 
-    /// Whether a restarted goal session of this harness gets its goal typed again. Codex reopens
-    /// at its prompt in both task modes (SPEC-611 CQS-001).
+    /// Whether a restart of an idle goal session of this harness is taken as opening with a
+    /// turn, so it gets no idle rest. Claude Code's has its goal typed again; Antigravity's is
+    /// treated alike although nothing is typed into it. Codex reopens at its prompt in both task
+    /// modes.
     #[must_use]
-    pub fn retypes_goal_on_restart(self) -> bool {
-        self != Self::Codex
+    pub fn goal_restart_opens_with_turn(self) -> bool {
+        match self {
+            Self::ClaudeCode | Self::Antigravity => true,
+            Self::Codex => false,
+        }
     }
 
-    /// Whether a run of this harness falls back to another model when its own is unavailable
-    /// (SPEC-482); Codex and Antigravity run their own model or none.
+    /// Whether a run of this harness falls back to another model when its own is unavailable;
+    /// Codex and Antigravity run their own model or the harness default.
     #[must_use]
     pub fn has_model_fallback(self) -> bool {
-        self == Self::ClaudeCode
+        match self {
+            Self::ClaudeCode => true,
+            Self::Codex | Self::Antigravity => false,
+        }
     }
 
     /// Stable wire name (`claude`, `codex` or `antigravity`).
@@ -437,13 +448,13 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_code_follows_goals_and_falls_back_and_only_codex_reopens_at_its_prompt() {
+    fn only_claude_code_has_goal_mode_and_falls_back_and_only_codex_restarts_goals_idle() {
         for harness in Harness::ALL {
             let claude = harness == Harness::ClaudeCode;
-            assert_eq!(harness.follows_goal(), claude, "{harness:?}");
+            assert_eq!(harness.has_goal_mode(), claude, "{harness:?}");
             assert_eq!(harness.has_model_fallback(), claude, "{harness:?}");
             assert_eq!(
-                harness.retypes_goal_on_restart(),
+                harness.goal_restart_opens_with_turn(),
                 harness != Harness::Codex,
                 "{harness:?}"
             );

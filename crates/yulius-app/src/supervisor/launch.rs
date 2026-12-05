@@ -436,7 +436,7 @@ impl App {
         // message, and its turns end it as a prompt-mode task's do (SPEC-503).
         // Antigravity has its own `/goal`, never given by Yulius: an Antigravity task gets its
         // request as its first message, as a Codex task does (SPEC-505).
-        let first_message_only = !harness.follows_goal();
+        let first_message_only = !harness.has_goal_mode();
         let goal_mode = task.follows_goal();
         // A prompt-mode first message with attached images is typed into the TUI, not given on
         // the command line: Claude Code attaches only a pasted image natively (SPEC-030).
