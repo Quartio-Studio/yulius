@@ -1,4 +1,5 @@
-//! Viewer and agent input: mouse, keys, pastes and typed text, on the display or through CDP.
+//! Viewer and agent input: mouse, keys, pastes and typed text, on the display or through CDP,
+//! and the copy of a page selection back to the viewer.
 
 use super::*;
 
