@@ -7,7 +7,7 @@
 
 import { enc } from '../api.js';
 import { agentOfHarness } from '../agents.js';
-import { h, icon, setChildren, placeholder, bar, emptyState, filterTabs, badge, toast, errorToast, confirmDialog, openModal, loadError, coalesce } from '../dom.js';
+import { h, icon, setChildren, placeholder, bar, emptyState, filterTabs, badge, toast, errorToast, confirmDialog, openModal, loadError, coalesce, act } from '../dom.js';
 import { href, navigate, replaceQuietly, currentLocation, placeFor } from '../router.js';
 import { relLong, dateTime, bytes, plural } from '../format.js';
 import { pageFrame, notFound } from './common.js';
@@ -885,25 +885,19 @@ export function mountSessionView(ctx, sandbox, id, route) {
   }
 
   async function continueSession() {
-    try {
-      const task = await ctx.api.post(`/api/sessions/${enc(id)}/continue`);
+    let task = null;
+    const continued = await act(null, async () => {
+      task = await ctx.api.post(`/api/sessions/${enc(id)}/continue`);
       await ctx.store.loadTasks(sandbox.id).catch(() => null);
-      toast(`Continuing in task #${task.number}.`, { kind: 'ok' });
-      navigate(`/s/${encodeURIComponent(sandbox.slug)}/t/${task.number}`);
-    } catch (error) {
-      errorToast(error, 'Couldn’t continue the session');
-    }
+    }, { ok: () => `Continuing in task #${task.number}.`, fail: 'Couldn’t continue the session' });
+    if (continued) navigate(`/s/${encodeURIComponent(sandbox.slug)}/t/${task.number}`);
   }
 
   async function remove() {
     const ok = await confirmDialog({ title: `Delete “${session.title}”?`, message: `The uploaded transcript is removed from ${BRAND.name} for everyone; agents can no longer search it. The copy on the uploader’s computer stays.`, confirmLabel: 'Delete', danger: true });
     if (!ok) return;
-    try {
-      await ctx.api.del(`/api/sessions/${enc(id)}`);
-      toast('Session deleted.', { kind: 'ok' });
+    if (await act(null, () => ctx.api.del(`/api/sessions/${enc(id)}`), { ok: 'Session deleted.', fail: 'Couldn’t delete the session' })) {
       navigate(placeFor(back, 'page')); // the list's search stays (SPEC-113)
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete the session');
     }
   }
 

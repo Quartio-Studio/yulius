@@ -6,7 +6,7 @@
 // seconds (the event stream drops during the restart). The superadmin's Update button sits beside
 // the account button in the sidebar foot, whatever the pill shows (SPEC-133).
 
-import { h, icon, setChildren, toast, errorToast, confirmDialog } from './dom.js';
+import { h, icon, setChildren, confirmDialog, act } from './dom.js';
 import { readJson, writeJson } from './store.js';
 import { BRAND } from './brand.js';
 
@@ -51,13 +51,8 @@ export async function confirmAndStartUpdate(ctx, available) {
     confirmLabel: `Update to ${available.short}`,
   });
   if (!ok) return;
-  try {
-    await ctx.api.post('/api/admin/update', { commit: available.commit, confirm: true });
-    toast('Update started. Tasks keep working while it builds.', { kind: 'ok' });
-    await ctx.updates.refresh();
-  } catch (error) {
-    errorToast(error, 'Couldn’t start the update');
-  }
+  const started = await act(null, () => ctx.api.post('/api/admin/update', { commit: available.commit, confirm: true }), { ok: 'Update started. Tasks keep working while it builds.', fail: 'Couldn’t start the update' });
+  if (started) await ctx.updates.refresh();
 }
 
 /**
