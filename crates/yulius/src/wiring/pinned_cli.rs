@@ -13,7 +13,7 @@
 //! host.
 //!
 //! **Use.** Runs and sign-ins start the binary by its absolute path through
-//! `HarnessPort::provide_codex` and `provide_antigravity`; a contained run binds the release's
+//! `HarnessPort::provide_cli`; a contained run binds the release's
 //! directory read-only at the same path, so a sandbox without the CLI in its system layer still
 //! runs it. Installs are one at a time: callers wait for the one under way.
 
