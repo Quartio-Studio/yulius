@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -112,6 +113,16 @@ class CdFilesTest(unittest.TestCase):
             lines,
             [["yulius-staging", "ssh-ed25519", "AAAAC3NzaC1lZDI1NTE5AAAAIFdVdbuV7//7CeSrfLXUR6NxGdnz1p3a0yvT33KyU6Fm"]],
         )
+
+    def test_the_cd_names_the_same_hybrid_kex_as_a_move(self) -> None:
+        # One list of SSH hybrids (ADR-0485 item 9): the CD's sh copy follows the Rust one.
+        rust = (REPO / "crates/yulius/src/instance/migrate/remote.rs").read_text()
+        block = re.search(r"pub const PQ_KEX: \[&str; \d+\] = \[(.*?)\];", rust, re.S)
+        self.assertIsNotNone(block)
+        self.assertEqual(tuple(re.findall(r'"([^"]+)"', block.group(1))), HYBRID)
+        loop = re.search(r"for name in ([^;]+); do", (CD / "lib.sh").read_text())
+        self.assertIsNotNone(loop)
+        self.assertEqual(tuple(loop.group(1).split()), HYBRID)
 
     def test_the_expected_schema_is_the_migrations_array(self) -> None:
         """verify.sh counts the migration files; the store's schema is the MIGRATIONS array."""

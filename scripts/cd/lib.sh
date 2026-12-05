@@ -90,7 +90,7 @@ ssh_start() {
   if [ -n "$kex" ]; then
     say "key exchange: ${kex%%,*} first, then the local ssh's defaults, none removed"
   else
-    say "key exchange: the local ssh's defaults (it names no hybrid post-quantum kex)"
+    say "key exchange: the local ssh's defaults (the CD names none: no hybrid known or no defaults read)"
   fi
 }
 
@@ -101,6 +101,7 @@ ssh_start() {
 # read: ssh then runs on its defaults, as before. Never a name the local ssh does not know, which
 # would stop it ("Bad SSH2 KexAlgorithms"): mlkem768x25519-sha256 and the unsuffixed sntrup761
 # name are OpenSSH 9.9's, the @openssh.com one 8.5's.
+# The names are PQ_KEX of crates/yulius/src/instance/migrate/remote.rs (scripts/test_cd.py keeps them equal).
 kex_list() {
   known="$(ssh -Q kex 2>/dev/null)" || return 0
   defaults="$(ssh -F /dev/null -G "$host_alias" </dev/null 2>/dev/null |

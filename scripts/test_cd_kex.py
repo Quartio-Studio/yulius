@@ -10,6 +10,7 @@ must agree on the hybrid.
 from __future__ import annotations
 
 import os
+import random
 import re
 import shutil
 import socket
@@ -22,20 +23,24 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 CD = REPO / "scripts" / "cd"
 SSHD = shutil.which("sshd") or ("/usr/sbin/sshd" if Path("/usr/sbin/sshd").exists() else None)
-# Yulius's dev-server ports (AGENTS.md): one of them is free for the throwaway sshd.
-PORTS = range(20100, 20120)
 AGREED = re.compile(r"kex: algorithm: (\S+)")
+IN_USE = "Address already in use"
 
 
-def free_port() -> int:
-    for port in PORTS:
+def candidate_ports() -> list[int]:
+    """The sandbox's own dev-server block where Yulius names it, else ephemeral ports: sshd binds
+    the port itself, so a port another run takes in between is retried with the next one."""
+    base, count = os.environ.get("YULIUS_PORT_BASE"), os.environ.get("YULIUS_PORT_COUNT")
+    if base and count and base.isdigit() and count.isdigit():
+        ports = list(range(int(base), int(base) + int(count)))
+        random.shuffle(ports)
+        return ports
+    found = []
+    for _ in range(8):
         with socket.socket() as s:
-            try:
-                s.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            return port
-    raise unittest.SkipTest("no free port in 20100-20119")
+            s.bind(("127.0.0.1", 0))
+            found.append(s.getsockname()[1])
+    return found
 
 
 def known(tool: str) -> str:
@@ -52,9 +57,6 @@ class CdKexAgainstSshdTest(unittest.TestCase):
             if os.environ.get("YULIUS_CI"):
                 raise RuntimeError(f"scripts/test_cd_kex.py needs {', '.join(missing)}")
             raise unittest.SkipTest(f"needs {', '.join(missing)}")
-        if "mlkem768x25519-sha256" not in known("kex").split():
-            # The CI's and the staging VM's OpenSSH is 10.2: an older one here proves less.
-            raise unittest.SkipTest("the local OpenSSH predates mlkem768x25519-sha256 (9.9)")
 
     def setUp(self) -> None:
         # A short path: the CD's agent socket lives under /tmp anyway, sshd's files here.
@@ -79,7 +81,14 @@ class CdKexAgainstSshdTest(unittest.TestCase):
             Path("/run/sshd").mkdir(mode=0o755, parents=True, exist_ok=True)
 
     def sshd(self, kex: str) -> tuple[int, Path]:
-        port = free_port()
+        for port in candidate_ports():
+            started = self.start_sshd(kex, port)
+            if started is not None:
+                return port, started
+        self.fail("no free port for the throwaway sshd")
+
+    def start_sshd(self, kex: str, port: int) -> Path | None:
+        """sshd on `port` with `kex`, listening, and its log; None when the port was taken."""
         log = self.tmp / f"sshd-{port}.log"
         config = self.tmp / "sshd_config"
         config.write_text(
@@ -102,10 +111,13 @@ class CdKexAgainstSshdTest(unittest.TestCase):
         self.addCleanup(server.terminate)
         deadline = time.monotonic() + 10
         while "Server listening" not in log.read_text():
-            self.assertIsNone(server.poll(), log.read_text())
+            if server.poll() is not None:
+                if IN_USE in log.read_text():
+                    return None
+                self.fail(log.read_text())
             self.assertLess(time.monotonic(), deadline, "sshd did not listen within 10 s")
             time.sleep(0.05)
-        return port, log
+        return log
 
     def connect(self, port: int, log: Path) -> tuple[subprocess.CompletedProcess[str], str | None]:
         env = {
@@ -136,6 +148,9 @@ class CdKexAgainstSshdTest(unittest.TestCase):
 
     def test_a_hybrid_sshd_agrees_on_the_hybrid(self) -> None:
         # The staging VM's OpenSSH 10.2 offers ML-KEM; an OpenSSH 9.0-9.8 sshd only sntrup761.
+        if "mlkem768x25519-sha256" not in known("kex").split():
+            # The CI's and the staging VM's OpenSSH is 10.2: an older one here cannot show ML-KEM.
+            self.skipTest("the local OpenSSH predates mlkem768x25519-sha256 (9.9)")
         for kex, want in (
             ("mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256", "mlkem768x25519-sha256"),
             ("curve25519-sha256,sntrup761x25519-sha512@openssh.com", "sntrup761x25519-sha512@openssh.com"),
