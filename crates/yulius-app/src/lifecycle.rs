@@ -187,6 +187,17 @@ pub(crate) fn prepared_alone() -> AppError {
     )
 }
 
+/// A task's prompt without its surrounding whitespace, refused unless it is 1 byte to 64 KiB.
+fn trimmed_prompt(prompt: &str) -> AppResult<&str> {
+    let prompt = prompt.trim();
+    if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
+        return Err(AppError::Invalid(
+            "the prompt must be 1 byte to 64 KiB".into(),
+        ));
+    }
+    Ok(prompt)
+}
+
 impl App {
     /// Creates a task record (and optionally starts it). Enforces the onboarding gate (U-08).
     ///
@@ -207,30 +218,18 @@ impl App {
         req: NewTask,
         after: Option<&TaskRecord>,
     ) -> AppResult<TaskRecord> {
-        self.create_task_ruled(req, after, None).await
+        self.create_task_held(req, after, None, None).await
     }
 
     /// [`App::create_task_with`], or waiting for a start `rule` over other tasks of the sandbox
-    /// instead of one predecessor (SPEC-017): the task starts by itself once the rule is true.
+    /// instead of one predecessor (SPEC-017), or `prepared` (SPEC-105): `Some(None)` waits until
+    /// a person starts it, `Some(Some(time))` until that time. A prepared task has no predecessor
+    /// or rule.
     ///
     /// # Errors
-    /// As [`App::create_task_with`]; `Invalid` for a rule naming an unknown task, or a rule
-    /// together with `after`.
-    pub async fn create_task_ruled(
-        self: &Arc<Self>,
-        req: NewTask,
-        after: Option<&TaskRecord>,
-        rule: Option<&Rule>,
-    ) -> AppResult<TaskRecord> {
-        self.create_task_held(req, after, rule, None).await
-    }
-
-    /// [`App::create_task_ruled`], or `prepared` (SPEC-105): `Some(None)` waits until a person
-    /// starts it, `Some(Some(time))` until that time. A prepared task has no predecessor or rule.
-    ///
-    /// # Errors
-    /// As [`App::create_task_ruled`]; `Invalid` for a prepared task with a predecessor or rule,
-    /// `Capacity` beyond the sandbox's prepared tasks.
+    /// As [`App::create_task_with`]; `Invalid` for a rule naming an unknown task, a rule together
+    /// with `after`, or a prepared task with a predecessor or rule; `Capacity` beyond the
+    /// sandbox's prepared tasks.
     pub async fn create_task_held(
         self: &Arc<Self>,
         req: NewTask,
@@ -313,12 +312,7 @@ impl App {
             },
             None => None,
         };
-        let prompt = req.prompt.trim().to_owned();
-        if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
-            return Err(AppError::Invalid(
-                "the prompt must be 1 byte to 64 KiB".into(),
-            ));
-        }
+        let prompt = trimmed_prompt(&req.prompt)?.to_owned();
         let now = self.now();
         let title = req
             .title
@@ -555,12 +549,7 @@ impl App {
             self.ensure_chain_room(&sid).await?;
         }
         // Jev is asked only about a prompt the task accepts.
-        let prompt = req.prompt.trim();
-        if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
-            return Err(AppError::Invalid(
-                "the prompt must be 1 byte to 64 KiB".into(),
-            ));
-        }
+        let prompt = trimmed_prompt(&req.prompt)?;
         let (harness, drawn) = match explicit_harness {
             Some(harness) => (harness, false),
             None => (self.draw_harness().await?, true),

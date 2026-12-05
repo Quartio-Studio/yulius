@@ -76,14 +76,14 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] yulius doctor reports the host sshd's hybrid kex without failing
 - [x] Gap 7 documented in cryptography, operations and changes
 - [x] Independent review of the sshd kex check answered
-- [ ] Staging doctor shows the sshd kex line
 - [x] bootstrap.py installs a pinned rustup-init checked by SHA-256
 - [x] Toolchain archive pin of the update build decided and recorded
 - [x] Gap 2 documented in cryptography and changes
 - [x] Independent review of the rustup pin answered
-- [ ] Antigravity CLI installed and its TLS group probed
-- [ ] Gap 9 recorded in cryptography
-- [ ] Independent review of the Antigravity record answered
+- [x] Antigravity CLI installed and its TLS group probed
+- [x] Gap 9 recorded in cryptography
+- [x] Independent review of the Antigravity record answered
+- [ ] Staging doctor shows the sshd kex line
 
 ## Acceptance criteria
 
@@ -157,4 +157,23 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   `x86_64-unknown-linux-gnu` rustup-init 1.29.3 downloaded, checked and run;
   `rustup 1.29.3 (edbc831ce 2026-11-02)`, no toolchain, no profile edits.
 - The reviewer hashed all six pinned installers: each equals upstream's `.sha256` and the pin.
+
+### PR 4, gap 9
+
+- The pinned Antigravity CLI 1.5.12 (linux-x64 tarball, SHA-512 equal to the pin in
+  `agent_cli.rs`) unpacked in `$HOME/.cache`. `openssl s_server -trace -groups
+  X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1:secp384r1` on 20111, a CONNECT proxy on 20112
+  that hands every tunnel to it, then `HTTPS_PROXY=http://127.0.0.1:20112 antigravity -p hi` with a
+  dummy key: three CONNECTs to play.googleapis.com:443. The ClientHello offered X25519MLKEM768,
+  SecP256r1MLKEM768, SecP384r1MLKEM1024, x25519, P-256, P-384, P-521, with key shares
+  X25519MLKEM768 and x25519. ServerHello: X25519MLKEM768 three times out of three. Against
+  `-groups X25519:secp256r1` it got x25519. The CLI then stopped at "authentication required"
+  (expected).
+- Rerun after review round 1 with Yulius's API-key settings (`"modelProvider": "gemini"` in
+  `.gemini/antigravity-cli/settings.json`): CONNECTs to play.googleapis.com (3) and
+  generativelanguage.googleapis.com (1, the model request); all 4 ServerHellos X25519MLKEM768.
+  The Google sign-in path was not observed from the CLI. Built with go1.28-20261102-RC01.
+- `curl --curves X25519MLKEM768` (hybrid only) completed TLS with play.googleapis.com,
+  generativelanguage.googleapis.com and cloudcode-pa.googleapis.com.
+- `docs/changes.md` gets no line: the probe changes nothing a user notices (its rule).
 
