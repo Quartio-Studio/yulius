@@ -208,8 +208,7 @@ impl App {
             runtime.last_input_ms.store(now.0, Ordering::SeqCst);
         }
         // Yulius's own paste or Enter into a Codex screen it cannot read (unrendered after a
-        // reattach) repaints it first, as a typed message does; the screen guard then decides
-        // (#1702).
+        // reattach) repaints it first, as a typed message does; the screen guard then decides.
         if matches!(input, SessionInput::Paste(_) | SessionInput::Submit)
             && let Some(attempt) = runtime.screen_attempt()
             && runtime

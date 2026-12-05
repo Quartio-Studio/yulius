@@ -45,9 +45,9 @@ pub enum RunStart {
         /// Instruction issued by the goal's Stop gate.
         prompt: String,
     },
-    /// Resume the latest provider session past the usage limit that cut its turn (SPEC-034):
-    /// the transcript steps back over the limit and the agent redoes the lost turn by itself,
-    /// with nothing typed or sent.
+    /// Resume the latest provider session past the usage limit that cut its turn: the transcript
+    /// steps back over the limit and the agent redoes the lost turn by itself, with nothing typed
+    /// or sent.
     AfterLimit,
 }
 
@@ -83,8 +83,7 @@ impl RunStart {
         }
     }
 
-    /// This start for `account`, as the queue keeps it for a task whose start has to wait
-    /// (SPEC-483 QST-001).
+    /// This start for `account`, as the queue keeps it for a task whose start has to wait.
     pub(crate) fn kept(&self, account: Option<&AccountId>) -> QueuedStart {
         let kind = match self {
             Self::Fresh { .. } => QueuedStartKind::Fresh,
@@ -133,9 +132,8 @@ pub(crate) enum SwitchCondition<'a> {
     Any,
     Status(TaskStatus),
     Paused(&'a PauseRecord),
-    /// An idle session moved with nothing typed (a Codex move, SPEC-611; a rebalance move,
-    /// SPEC-629): claimed only while its activity, update time and live attempt are still the
-    /// ones read.
+    /// An idle session moved with nothing typed (a Codex move; a rebalance move): claimed only
+    /// while its activity, update time and live attempt are still the ones read.
     Idle {
         from: (Activity, Timestamp),
         attempt: AttemptId,
@@ -150,9 +148,8 @@ pub(super) enum PausedStart<'a> {
 }
 
 /// What an idle session is after a switch that types nothing into it (a person's move of an idle
-/// task, SPEC-447 MOV-002; a restart on a newer Claude Code, SPEC-461 CCM-013): its launch gives
-/// the task this back, so it never reads Working, which viewers would take for work and a
-/// person's notifications for news (SPEC-468 CCF-008).
+/// task; a restart on a newer Claude Code): its launch gives the task this back, so it never reads
+/// Working, which viewers would take for work and a person's notifications for news.
 ///
 /// No turn can begin in the new run before its launch gives the task this: nothing is typed
 /// into it, and nobody can type before it is attached, which comes after. A prompt sent right
@@ -161,12 +158,12 @@ pub(super) enum PausedStart<'a> {
 pub(super) struct IdleRest {
     /// What the task read: waiting, or done.
     pub(super) activity: Activity,
-    /// Whether Claude Code last recorded the session's goal as unfinished (SPEC-429): in the
-    /// same session, with nothing typed, that is still what its agent left.
+    /// Whether Claude Code last recorded the session's goal as unfinished: in the same session,
+    /// with nothing typed, that is still what its agent left.
     pub(super) goal_unfinished: bool,
 }
 
-/// Names the task being launched until dropped (SPEC-458 RUN-001).
+/// Names the task being launched until dropped.
 struct Launching<'a>(&'a Mutex<Option<TaskId>>);
 
 impl<'a> Launching<'a> {
@@ -363,13 +360,13 @@ impl App {
                 );
                 return Ok(true);
             }
-            // A pending supertask of the project, or the running work a supertask waits for,
-            // keeps a new run queued (SPEC-071); a live run is never held.
+            // A pending supertask of the project, or the running work a supertask waits for, keeps
+            // a new run queued; a live run is never held.
             let held = !task.status.is_live() && self.held_by_supertask(&task).await?;
             let (working, mut cleared) = self.working_capacity().await?;
             let live = u32::try_from(working.len()).unwrap_or(u32::MAX);
-            // While an update pauses the tasks, starts queue like at the session limit and run
-            // once it is over (SPEC-002 ADR-18).
+            // While an update pauses the tasks, starts queue like at the session limit and run once
+            // it is over.
             let full = held || live >= self.max_live_sessions() || self.update_holds_starts();
             if full {
                 cleared.clear();
@@ -388,11 +385,11 @@ impl App {
                     ));
                 }
                 if task.status != TaskStatus::Queued {
-                    // How it was to start waits with it, written with the status in one step:
-                    // the queue starts every task with a plain start, which this one replaces
-                    // (SPEC-483 QST-001). A subscription is kept when a person chose it (their
-                    // Continue of a resting task); the pool's own choice for a paused task is
-                    // made again at the launch, when it may be another.
+                    // How it was to start waits with it, written with the status in one step: the
+                    // queue starts every task with a plain start, which this one replaces. A
+                    // subscription is kept when a person chose it (their Continue of a resting
+                    // task); the pool's own choice for a paused task is made again at the launch,
+                    // when it may be another.
                     let chosen = account
                         .as_ref()
                         .filter(|_| task.status.is_resting() || moving_pause);
@@ -417,8 +414,8 @@ impl App {
                 }
                 return Ok(true);
             }
-            // A queued task starts as the start that had to wait was to be, whoever starts it
-            // now (SPEC-483 QST-001); one queued without a start takes the one given.
+            // A queued task starts as the start that had to wait was to be, whoever starts it now;
+            // one queued without a start takes the one given.
             let (start, account) = match task.status {
                 TaskStatus::Queued => match self.deps.store.queued_start(&task.id).await? {
                     Some(kept) => {
@@ -486,18 +483,18 @@ impl App {
                     .hub
                     .notice(format!("Could not start: {}", err.public_message()));
                 self.publish_task(task_id).await;
-                // A supertask that could not start no longer holds its project (SUP-005).
+                // A supertask that could not start no longer holds its project.
                 self.drain_queue().await;
             }
             result
         })
     }
 
-    /// The subscription a person chose for a start that waited in the queue, when the task's
-    /// turn comes (SPEC-483 QST-001): still theirs while it would take the task, as their
-    /// choice of it would be accepted now. One that would be refused (at its limit, needing a
-    /// sign-in, removed) is given up and the pool places the task, said in its terminal: a
-    /// refusal now would fail a task whose person is no longer looking.
+    /// The subscription a person chose for a start that waited in the queue, when the task's turn
+    /// comes: still theirs while it would take the task, as their choice of it would be accepted
+    /// now. One that would be refused (at its limit, needing a sign-in, removed) is given up and
+    /// the pool places the task, said in its terminal: a refusal now would fail a task whose person
+    /// is no longer looking.
     async fn kept_choice(
         &self,
         task: &TaskRecord,
@@ -535,7 +532,7 @@ impl App {
                 crate::race::Point::OwnerContinueAccepted,
                 Path::new(task.id.as_str()),
             );
-            // A resting owner's Continue clears only this task's browser actions (SPEC-494).
+            // A resting owner's Continue clears only this task's browser actions.
             self.clear_task_browser_actions(&task.sandbox_id, &task.id, None)
                 .await;
         }
@@ -543,9 +540,9 @@ impl App {
     }
 
     pub(super) async fn prepare_start_claim(&self, task_id: &TaskId) -> AppResult<()> {
-        // A waiting or resting task with no run left: an intent of a stop or close that ended
-        // no run is not for the run this launch starts (SPEC-140 STP-002). One whose run still
-        // ends keeps it for that run's end.
+        // A waiting or resting task with no run left: an intent of a stop or close that ended no
+        // run is not for the run this launch starts. One whose run still ends keeps it for that
+        // run's end.
         if self.deps.store.live_attempt(task_id).await?.is_none()
             && let Ok(mut intent) = self.runtime(task_id).intent.lock()
         {
@@ -575,11 +572,11 @@ impl App {
             || *runtime.finalizing.borrow() > 0
     }
 
-    /// Before a start (SPEC-458 RUN-002, #439): a resting task with a run still on record. A run
-    /// this server holds lives on, so the start is refused before anything changes: started all
-    /// the same it would be refused later, as "task already has a live run", and leave the task
-    /// `failed_precondition` with that run going on. A run no server holds is settled as after a
-    /// restart (ADR-0050): ended and counted, or killed and, once proven gone, recorded lost.
+    /// Before a start: a resting task with a run still on record. A run this server holds lives on,
+    /// so the start is refused before anything changes: started all the same it would be refused
+    /// later, as "task already has a live run", and leave the task `failed_precondition` with that
+    /// run going on. A run no server holds is settled as after a restart (ADR-0050): ended and
+    /// counted, or killed and, once proven gone, recorded lost.
     ///
     /// # Errors
     /// `Conflict` while the run lives on or cannot be ended.
@@ -649,10 +646,10 @@ impl App {
             .map_err(AppError::internal)
     }
 
-    /// Sessions that count against the session limit: live ones, except those of Done tasks.
-    /// A Done task keeps its idle session for follow-ups, but it no longer works, so it does not
-    /// keep queued tasks waiting (F 2026-10-12: "tasks put in Done doesn't unlock queue",
-    /// SPEC-050 SES-101). A follow-up prompt can take the instance over the limit for a while.
+    /// Sessions that count against the session limit: live ones, except those of Done tasks. A Done
+    /// task keeps its idle session for follow-ups, but it no longer works, so it does not keep
+    /// queued tasks waiting (F 2026-10-12: "tasks put in Done doesn't unlock queue"). A follow-up
+    /// prompt can take the instance over the limit for a while.
     ///
     /// # Errors
     /// Store failures.
@@ -660,8 +657,8 @@ impl App {
         Ok(u32::try_from(self.working_attempts().await?.len()).unwrap_or(u32::MAX))
     }
 
-    /// Live attempts except those of Done tasks: what holds a session slot (SES-101) and a
-    /// subscription (SPEC-057 SUB-001, SUB-002). A Done task typed into again counts again.
+    /// Live attempts except those of Done tasks: what holds a session slot and a subscription. A
+    /// Done task typed into again counts again.
     ///
     /// # Errors
     /// Store failures.
@@ -700,15 +697,15 @@ impl App {
         Ok((working, cleared))
     }
 
-    /// Starts queued tasks while capacity allows, supertasks first, then FIFO (SPEC-071 SUP-004);
-    /// none while an update pauses tasks. One pass runs at a time; a call during a pass makes it
-    /// go once more (ADR-0054), so a burst of run ends costs at most two passes.
+    /// Starts queued tasks while capacity allows, supertasks first, then FIFO; none while an update
+    /// pauses tasks. One pass runs at a time; a call during a pass makes it go once more
+    /// (ADR-0054), so a burst of run ends costs at most two passes.
     pub async fn drain_queue(self: &Arc<Self>) {
         if self.update_holds_starts() {
             return;
         }
         // When a start of the running pass has not returned for five minutes, the queued tasks'
-        // pages say so (SPEC-689 QWT-006). On its own task: a caller waits for no publish.
+        // pages say so. On its own task: a caller waits for no publish.
         if self.queue_starts.untold(self.now().0) {
             let app = self.clone();
             tokio::spawn(async move { app.tell_slow_starts().await });
@@ -731,9 +728,8 @@ impl App {
 
     /// One pass of the queue, awaited ([`App::drain_queue`] runs them one at a time in the
     /// background). Every queued task's supertask hold is refreshed first (its label follows, also
-    /// at the session limit, SUP-006); then the tasks no supertask holds are offered a slot one
-    /// after the other (launches are serialized anyway), so the first in that order takes a free
-    /// slot first.
+    /// at the session limit); then the tasks no supertask holds are offered a slot one after the
+    /// other (launches are serialized anyway), so the first in that order takes a free slot first.
     pub async fn drain_queue_now(self: &Arc<Self>) {
         if self.update_holds_starts() {
             return;
@@ -749,8 +745,8 @@ impl App {
         self.supertask_holds
             .keep(&queued.iter().map(|t| t.id.clone()).collect());
         let mut free = Vec::new();
-        // Each project is read once for the pass, not once per queued task (SPEC-483 slice 37).
-        // With what the hold rule worked out of it, the same for every task it holds (SPEC-689).
+        // Each project is read once for the pass, not once per queued task. With what the hold rule
+        // worked out of it, the same for every task it holds.
         let mut projects: std::collections::HashMap<
             SandboxId,
             (Vec<TaskRecord>, crate::supertask::HoldMemo),
@@ -774,7 +770,7 @@ impl App {
                 free.push(task);
             }
         }
-        // A capacity resume a supertask held waits for the resume loop (SPEC-071): wake it.
+        // A capacity resume a supertask held waits for the resume loop: wake it.
         if self.supertask_holds.take_capacity_held() {
             self.capacity_changed();
         }
@@ -795,8 +791,8 @@ impl App {
             } else {
                 RunStart::Fresh { prompt: None }
             };
-            // Noted while it runs: no queued task starts until it returns, and after five
-            // minutes they say that they wait for it (SPEC-689 QWT-006).
+            // Noted while it runs: no queued task starts until it returns, and after five minutes
+            // they say that they wait for it.
             self.queue_starts
                 .begin(&task.id, &task.sandbox_id, task.number, self.now().0);
             // Only while it is still queued, checked under the launch lock: a task stopped or
@@ -820,9 +816,9 @@ impl App {
         }
     }
 
-    /// Tells the queued tasks' pages when what they say of the queue's starts changed (SPEC-689
-    /// QWT-006): a start became slow, or none is slow any more. One telling at a time, decided
-    /// when its turn comes, so the pages end with what was decided last.
+    /// Tells the queued tasks' pages when what they say of the queue's starts changed: a start
+    /// became slow, or none is slow any more. One telling at a time, decided when its turn comes,
+    /// so the pages end with what was decided last.
     async fn tell_slow_starts(&self) {
         let _telling = self.queue_starts.telling().await;
         if self.queue_starts.tell(self.now().0) {
@@ -845,10 +841,10 @@ impl App {
         }
     }
 
-    /// Resumes a parked task in its own session (SPEC-512 PRK-005), with `prompt` as the turn it
-    /// opens with, or with nothing typed: a prompt-mode session that gets nothing reads as it
-    /// did, idle, from its launch on ([`IdleRest`]). At the session limit it waits in the queue
-    /// with its prompt. `false` when the task was no longer parked.
+    /// Resumes a parked task in its own session, with `prompt` as the turn it opens with, or with
+    /// nothing typed: a prompt-mode session that gets nothing reads as it did, idle, from its
+    /// launch on ([`IdleRest`]). At the session limit it waits in the queue with its prompt.
+    /// `false` when the task was no longer parked.
     ///
     /// # Errors
     /// As [`App::start_run`].
@@ -870,7 +866,7 @@ impl App {
                 activity,
                 goal_unfinished,
             });
-        // A pinned task resumes on its pin while the pin can take it (SPEC-629 RBL-005).
+        // A pinned task resumes on its pin while the pin can take it.
         let pinned = self.pinned_start(task).await;
         self.start_run_if(
             &task.id,
@@ -886,8 +882,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-483 QST-001: a start the queue keeps comes back as it was, with its prompt and the
-    /// subscription a person chose.
+    /// A start the queue keeps comes back as it was, with its prompt and the subscription a person
+    /// chose.
     #[test]
     fn a_kept_start_comes_back_as_it_was() -> Result<(), Box<dyn std::error::Error>> {
         use super::RunStart;

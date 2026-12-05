@@ -45,10 +45,12 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR3: independent review approved
 - [x] PR4: needs-you notice built by one helper, unreachable wait reasons cut (F11)
 - [x] PR4: independent review approved
-- [x] PR5: one deliver-prompt path and one bracketed-paste helper (F12)
+- [x] PR5: one bracketed-paste helper, one resume and one logged audit for delivery (F12)
 - [ ] PR5: independent review approved
-- [ ] PR6: ID and review-history comments stripped (F13)
-- [ ] PR6: independent review approved
+- [x] PR6a: ID and review-history comments stripped in supervisor/** (F13)
+- [ ] PR6a: independent review approved
+- [ ] PR6b: ID and review-history comments stripped in supervisor.rs, hooks.rs and the other files (F13)
+- [ ] PR6b: independent review approved
 - [ ] PR7: hook_stop generic part moved into one turn_boundary, or reported why not
 - [ ] PR7: independent review approved
 
@@ -87,6 +89,11 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   instead: the resume-or-conflict (`resume_with`), the logged audit (`audit_sent`) and the paste
   wrapper (`bracketed`, `unbracketed`). The wrappers in files outside the paths and the parked
   halves in `lifecycle.rs` (other error text) and `terminal.rs` stay.
+- F13 is two pull requests: stripping the IDs and rewrapping the paragraphs they sat in changes
+  about 2,770 comment lines, above the charter's 1,500 per pull request. PR6a takes `supervisor/**`,
+  PR6b `supervisor.rs`, `hooks.rs` and the other files. Spec and requirement IDs, issue numbers
+  used as labels and review-round notes go; ADR references stay, as they name a kept decision
+  record rather than a task's history.
 - Since `reconcile_lost` ends an unheld run through `end_unheld_run`, its terminate branch passes
   the `LostRunTermination` race point too; race points do nothing outside tests.
 
@@ -112,5 +119,10 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
 - PR4: clippy clean; `nextest -p yulius-app --lib` 782 passed; `nextest -p yulius --test main` 2930
   passed, 26 skipped.
 - PR4 (#1911) merged into dev at 30de3604a (merge train #1911).
-- PR5: clippy clean; `nextest -p yulius-app --lib` 782 passed; `nextest -p yulius --test main` 2930
-  passed, 26 skipped.
+- PR5: clippy clean; `nextest -p yulius-app --lib` 782 passed (783 at the reviewed head after a dev
+  merge, the reviewer's run); `nextest -p yulius --test main` 2930 passed, 26 skipped.
+- PR5 (#1915) merged into dev at eecb2b1e8 (merge train #1915, #1916).
+- PR6a: a lexer that drops comments and keeps literals exact finds every changed file identical to
+  `origin/dev` (it flags a changed string literal and a changed code line); clippy and `cargo doc`
+  clean; `nextest -p yulius-app --lib` 783 passed; `nextest -p yulius --test main` 2930 passed, 26
+  skipped.
