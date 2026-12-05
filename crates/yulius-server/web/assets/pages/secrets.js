@@ -1,9 +1,9 @@
-// Secrets page (SPEC-001 VLT-001..009, SPEC-002 ADR-20, SPEC-040, SPEC-245): keys and logins
+// Secrets page: keys and logins
 // agents use without seeing them, in three tabs by scope — Project (this project's), Global
 // (defined once by administrators, switched on per project) and Personal (yours alone, switched on
 // per project, only for tasks you start) — and Team secrets: a title, a value and notes shared by
-// people; and Variables (SPEC-275): a project's non-secret values, shown in plain and in every task
-// run's environment; and Commands (SPEC-626): CLIs that need a key file, run outside the agents'
+// people; and Variables: a project's non-secret values, shown in plain and in every task
+// run's environment; and Commands: CLIs that need a key file, run outside the agents'
 // sandbox, and their runs waiting for approval. Agents use their secrets through Yulius' proxy and browser filling and never see them. People read a value only after
 // entering their own two-factor code (set up once, mandatory; it unlocks the vault for 10
 // minutes), and every reveal is audited.
@@ -16,7 +16,7 @@ import { relLong } from '../format.js';
 import { pageFrame, loader, createButton } from './common.js';
 import { BRAND } from '../brand.js';
 
-/** The clipboard is cleared this long after a copy (VLT-002). */
+/** The clipboard is cleared this long after a copy. */
 const CLEAR_CLIPBOARD_MS = 30000;
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
@@ -129,7 +129,7 @@ function confirmIdentity(ctx, status, why) {
 
 /** The dots a masked value shows: a fixed run, so they do not tell the value's length. */
 const MASK = '••••••••••••';
-/** How long a copy button shows its check after a copy (SPEC-207). */
+/** How long a copy button shows its check after a copy. */
 const COPIED_MS = 2000;
 
 /** An icon tagged with its name, so a test can tell the copy and check icons apart. */
@@ -140,8 +140,8 @@ function namedIcon(name) {
 }
 
 /**
- * The copy icon button of a secret box (SPEC-207): always visible, it copies `text` like every
- * copy here (VLT-002), then shows a check and the tooltip "Copied" for a moment. Its name stays
+ * The copy icon button of a secret box: always visible, it copies `text` like every
+ * copy here, then shows a check and the tooltip "Copied" for a moment. Its name stays
  * `label`; the toast announces the copy.
  */
 export function copyButton(label, text, what) {
@@ -172,8 +172,8 @@ function readField(label, box) {
 }
 
 /**
- * A revealed value, masked until its eye button is pressed (SPEC-114), in one box with its copy
- * button (SPEC-207). While masked the value is not in the page at all, so a selection,
+ * A revealed value, masked until its eye button is pressed, in one box with its copy
+ * button. While masked the value is not in the page at all, so a selection,
  * find-in-page or an extension cannot read it; the copy works either way.
  */
 function maskedValue(value) {
@@ -206,7 +206,7 @@ function showRevealed(title, revealed) {
 // ---------------------------------------------------------------- scopes
 
 /**
- * Where a new secret applies (SPEC-216): this sandbox by default, or team-wide. Under More options,
+ * Where a new secret applies: this sandbox by default, or team-wide. Under More options,
  * closed: most secrets belong to one sandbox.
  */
 function scopeChoice() {
@@ -224,12 +224,12 @@ function scopeBadge(secret) {
 
 // ---------------------------------------------------------------- team secrets
 
-/** Each line break of a team secret's value, as its one-line field carries it (ADR-0214). */
+/** Each line break of a team secret's value, as its one-line field carries it. */
 const BREAK_MARKS = { '\n': '\uE00A', '\r': '\uE00D' };
 
 /**
  * Keeps the line breaks of a value pasted into a team secret's masked one-line field, which would
- * drop them (#592): each is carried as a private-use character, LF and CR apart so a CRLF paste is
+ * drop them: each is carried as a private-use character, LF and CR apart so a CRLF paste is
  * stored as pasted, and `withBreaks` puts them back on save. A paste without one is the browser's.
  */
 function pasteKeepsBreaks(input) {
@@ -290,7 +290,7 @@ function teamForm(secret, loadNotes, sandbox) {
 function mountTeam(ctx, sandbox, host, actions) {
   const list = h('div');
   const activity = h('div');
-  // A sandbox's team secrets are changed by the people who write to it (SPEC-216); others read them.
+  // A sandbox's team secrets are changed by the people who write to it; others read them.
   const write = !sandbox || allows(sandbox.access, 'write');
   const changeable = (secret) => secret.scope === 'instance' || write;
   setChildren(actions, createButton('Add team secret', () => edit(null), { disabled: !write, title: write ? null : 'Requires write access' }));
@@ -415,7 +415,7 @@ const ACTIONS = {
  * A pasted key block (PEM, OpenSSH: `-----BEGIN X-----` on its first line, `-----END Y-----`
  * on its last, Y being X or, for a key and its certificate in one file, another label) on one
  * line, its line breaks written as literal `\n`: an agent secret never spans
- * lines, and the vault reads that form back as the key file (SPEC-193 MLK-001). Spaces around
+ * lines, and the vault reads that form back as the key file. Spaces around
  * each line and blank lines around the key are dropped (a key file's final line break comes back
  * when it is copied). `null` for any other text: its `\n` would mean nothing to its readers.
  */
@@ -430,7 +430,7 @@ function escapedKey(text) {
 
 /**
  * Keeps the line breaks of a key pasted into a one-line `input` as `\n`: the browser would turn
- * them into spaces or drop them (#591). Any other text pastes as usual.
+ * them into spaces or drop them. Any other text pastes as usual.
  */
 function pasteKeysEscaped(input) {
   input.addEventListener('paste', (event) => {
@@ -453,11 +453,11 @@ function insertPasted(input, text) {
 }
 
 /**
- * The add dialog asks for a name, a value and a description (SPEC-121): agents find the hosts and
- * how to send it. By default agents set it up themselves (SPEC-216): they bind its hosts and
+ * The add dialog asks for a name, a value and a description: agents find the hosts and
+ * how to send it. By default agents set it up themselves: they bind its hosts and
  * production deploys get it; turned off, a person allows each. An instance administrator picks the
  * scope under More options. Editing keeps the hosts, and the request style of an older secret
- * that has one; a production secret's hosts can only be removed (SPEC-308).
+ * that has one; a production secret's hosts can only be removed.
  */
 function agentForm(ctx, secret, scope = 'sandbox') {
   const name = h('input', { class: 'input mono', 'aria-label': 'Name', value: secret ? secret.name : '', placeholder: 'VIDOC_API_KEY', autocomplete: 'off', autofocus: true });
@@ -479,15 +479,14 @@ function agentForm(ctx, secret, scope = 'sandbox') {
         h('span', { class: 'muted small' }, scope === 'personal' ? 'Agents in your tasks bind the hosts they work out, without asking you. Turn off to allow each yourself.' : 'Agents bind the hosts they work out and production deploys get it, without asking you. Turn off to allow each yourself.'))));
   }
   if (secret && secret.cd_prod) {
-    // Nor bound to a host: the server refuses any, and no production secret has one (SPEC-308,
-    // ADR-0324).
+    // Nor bound to a host: the server refuses any, and no production secret has one.
     parts.push(h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Hosts'),
       h('span', { class: 'field-hint' }, 'None. This is a production secret: agents never get it, so it is sent to no host. Add a separate secret for agents to send to a host.')));
   } else if (secret) {
     form.hosts = h('input', { class: 'input mono', 'aria-label': 'Hosts', value: secret.hosts.join(', '), placeholder: 'api.example.com', autocomplete: 'off' });
     parts.push(field('Hosts', form.hosts, 'The only destinations it is sent to or typed into, comma-separated (*.example.com for subdomains). Agents ask for them; empty sends it nowhere.'));
   }
-  // Method and path rules (SPEC-627), set after adding, as hosts are; a production secret goes
+  // Method and path rules, set after adding, as hosts are; a production secret goes
   // through no proxy.
   if (secret && !secret.cd_prod) {
     form.rules = h('textarea', { class: 'textarea mono', rows: 2, 'aria-label': 'Rules', placeholder: 'GET, HEAD /repos/*' });
@@ -520,7 +519,7 @@ function agentForm(ctx, secret, scope = 'sandbox') {
     if (form.auto && (!secret || form.auto.checked !== secret.auto_allow)) out.auto_allow = form.auto.checked;
     if (form.hosts) {
       // Hosts go only when changed, with those the dialog showed: an agent may have bound one
-      // since it opened, and the server refuses to drop it unseen (SPEC-216).
+      // since it opened, and the server refuses to drop it unseen.
       const hosts = form.hosts.value.split(/[\s,]+/).filter(Boolean);
       if (hosts.join(',') !== secret.hosts.join(',')) {
         out.hosts = hosts;
@@ -567,9 +566,8 @@ function hostText(name) {
 }
 
 /**
- * A production secret is exclusive (SPEC-134, ADR-0109): the server refuses it for production
- * while agents can use it, and refuses agents a production secret. The page offers neither
- * (SPEC-204).
+ * A production secret is exclusive: the server refuses it for production
+ * while agents can use it, and refuses agents a production secret. The page offers neither.
  */
 function agentsUse(secret) {
   return secret.hosts.length > 0 || secret.env_files === 'allowed';
@@ -583,7 +581,7 @@ function agentProductionOnly(secret) {
 }
 
 /**
- * The copy of a production secret an agent of this project asked for (SPEC-440): Allow copy adds
+ * The copy of a production secret an agent of this project asked for: Allow copy adds
  * a separate agent secret of its value, bound to the hosts shown, after the person's two-factor
  * code; the answer names what is shown, so a request changed meanwhile is refused. `changed`: the
  * copy asked for is not the one this page showed before (a live update): its Allow copy stays off
@@ -635,23 +633,23 @@ const ALLOW_SETTLE_MS = 1000;
 
 /**
  * Where a secret goes: its bound hosts, or that it goes nowhere yet; and what an agent asks for.
- * `changed`: the waiting hosts are not those this page showed before (a live update, SPEC-209).
+ * `changed`: the waiting hosts are not those this page showed before (a live update).
  */
 function agentHosts(ctx, secret, whileAnswering, changed) {
   const parts = [];
   if (secret.hosts.length) parts.push(h('div', { class: 'chips' }, secret.hosts.map((name) => iconBadge('globe', name, '', 'Bound host'))));
   else if (!secret.requested_hosts.length) parts.push(h('span', { class: 'muted small' }, secret.auto_allow && !(secret.rules || []).length ? 'Not sent anywhere yet: agents bind its hosts when they need them.' : 'Not sent anywhere yet: agents ask for its hosts and you allow them here.'));
-  // Its rules (SPEC-627), beside the hosts they apply to.
+  // Its rules, beside the hosts they apply to.
   if ((secret.rules || []).length) parts.push(h('div', { class: 'chips', role: 'group', 'aria-label': 'Rules' }, secret.rules.map((r) => iconBadge('shield', `${r.methods.join(', ')} ${r.path}`, '', 'Only requests matching a rule get it'))));
   if (secret.requested_hosts.length) {
     // The answer names the hosts shown here: the server refuses it if an agent asked for more
-    // meanwhile, so nothing is allowed unseen (SPEC-121).
+    // meanwhile, so nothing is allowed unseen.
     const shown = [...secret.requested_hosts];
     let settling = changed;
     const answer = (allow) => !settling && whileAnswering(async () => {
       buttons.forEach((b) => { b.disabled = true; });
       // Allowing sends the value somewhere new: for a secret allowed use by use the server asks
-      // for the two-factor code first (ADR-0317). `null`: the person closed the code dialog.
+      // for the two-factor code first. `null`: the person closed the code dialog.
       const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/request`, { allow, hosts: shown });
       await act(null, () => (allow ? withReauth(ctx, send) : send()), {
         ok: (saved) => saved && (allow ? `Allowed. Agents can use ${saved.name} on ${shown.join(', ')}.` : 'Dismissed.'),
@@ -664,7 +662,7 @@ function agentHosts(ctx, secret, whileAnswering, changed) {
       smallButton('Dismiss', `Dismiss the hosts asked for ${secret.name}`, () => answer(false)),
     ].filter(Boolean) : [];
     // Hosts that changed under the person's pointer or keyboard: a click or Enter meant for the
-    // earlier buttons must not allow hosts never seen (SPEC-121), so these stay off for a moment.
+    // earlier buttons must not allow hosts never seen, so these stay off for a moment.
     // aria-disabled, not disabled: they keep the keyboard focus, which would otherwise move on to
     // another grant of the card.
     if (changed && buttons.length) {
@@ -683,14 +681,14 @@ function agentHosts(ctx, secret, whileAnswering, changed) {
   return parts;
 }
 
-/** Whether agents may copy a secret into the project's git-ignored .env files (SPEC-129). */
+/** Whether agents may copy a secret into the project's git-ignored .env files. */
 function agentEnvFiles(ctx, secret, whileAnswering) {
   if (secret.env_files !== 'asked' && secret.env_files !== 'allowed') return [];
   const answer = (allow) => whileAnswering(async () => {
     buttons.forEach((b) => { b.disabled = true; });
     // The answer names what is shown here: the server refuses it if it changed meanwhile.
     const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/env`, { allow, env_files: secret.env_files, env_requested_by: secret.env_requested_by });
-    // Agents read what a `.env` file holds: as a host request's Allow (ADR-0317).
+    // Agents read what a `.env` file holds: as a host request's Allow.
     await act(null, () => (allow ? withReauth(ctx, send) : send()), {
       ok: (saved) => saved && (allow ? `Allowed. Agents can copy ${secret.name} into .env files.` : (secret.env_files === 'allowed' ? 'Revoked. Copies already written stay until someone removes them or rotates the value.' : 'Dismissed.')),
       fail: allow ? 'Couldn’t allow' : 'Couldn’t change it',
@@ -713,20 +711,20 @@ function agentEnvFiles(ctx, secret, whileAnswering) {
 }
 
 /**
- * Whether production CD runs get the secret (SPEC-134): an allowance of its own, apart from .env
+ * Whether production CD runs get the secret: an allowance of its own, apart from .env
  * copies (which any agent of the project could then use). Only people who manage it change it.
  */
 function agentCdProd(ctx, secret, whileAnswering) {
-  // A deploy belongs to no person: production never gets a personal secret (SPEC-245 RES-005).
+  // A deploy belongs to no person: production never gets a personal secret.
   if (secret.scope === 'personal') return [];
-  // Agents set it up: production gets it, nothing to allow here (SPEC-216 SSA-006).
+  // Agents set it up: production gets it, nothing to allow here.
   if (secret.auto_allow) {
     return [h('div', { class: 'row-wrap' },
       iconBadge('upload', 'Production', '', 'Production deploys get it'),
       h('span', { class: 'small' }, `Production deploys (CD) get it: agents set it up.${secret.can_manage ? ' To allow production yourself, turn that off in Edit.' : ''}`))];
   }
   if (!secret.cd_prod && !secret.can_manage) return [];
-  // Most secrets agents use are not for production: a note, not a warning (SPEC-204).
+  // Most secrets agents use are not for production: a note, not a warning.
   if (!secret.cd_prod && agentsUse(secret)) {
     return [h('div', { class: 'row-wrap' },
       iconBadge('upload', 'Not for production', '', 'Not for production deploys'),
@@ -735,7 +733,7 @@ function agentCdProd(ctx, secret, whileAnswering) {
   const answer = (allow) => whileAnswering(async () => {
     button.disabled = true;
     // Production deploys run the repository's command with the value: allowing it asks for
-    // the two-factor code (ADR-0317). `null`: the person closed the code dialog.
+    // the two-factor code. `null`: the person closed the code dialog.
     const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/cd-prod`, { allow });
     await act(null, () => (allow ? withReauth(ctx, send) : send()), {
       ok: (saved) => saved && (allow ? `Allowed. Production deploys get ${secret.name}.` : `Revoked. Production deploys no longer get ${secret.name}.`),
@@ -754,7 +752,7 @@ function agentCdProd(ctx, secret, whileAnswering) {
     button ? h('span', { class: 'row-wrap' }, button) : null)];
 }
 
-/** What each agent tab holds and says (SPEC-245). */
+/** What each agent tab holds and says. */
 const AGENT_TABS = {
   sandbox: {
     add: 'Add agent secret',
@@ -779,8 +777,8 @@ function canAdd(ctx, sandbox, scope) {
 }
 
 /**
- * The switch of a global or personal secret for this project (SPEC-245 MAN-004), and why a
- * secret switched on is not used: another scope's secret of its name wins (MAN-005).
+ * The switch of a global or personal secret for this project, and why a
+ * secret switched on is not used: another scope's secret of its name wins.
  */
 function agentSwitch(ctx, sandbox, secret, whileAnswering) {
   const parts = [];
@@ -834,7 +832,7 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
     return drawn && now !== '' && now !== before;
   }
 
-  // The copy each card last showed (SPEC-440), the same way.
+  // The copy each card last showed, the same way.
   const shownCopies = new Map();
   function changedCopy(secret) {
     const copy = secret.copy_request;
@@ -865,7 +863,7 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
       ].filter(Boolean),
       description: secret.description || h('span', { class: 'muted' }, 'No description'),
       extra: h('div', { class: 'stack-tight' },
-        // SPEC-193 MLK-003: saved before #591, a key whose line breaks became spaces; it is not
+        // Saved before #591, a key whose line breaks became spaces; it is not
         // rewritten, since the spaces cannot all be told from the key's own.
         secret.flattened ? h('span', { class: 'small' }, 'Its line breaks were lost when it was saved, so it no longer works as a key file. Edit it and paste the key again: they are kept now.') : null,
         secret.interpreter_name ? h('span', { class: 'small' }, `This name sets an interpreter setting in runs that receive its placeholder. Use Edit to rename it to APP_${secret.name} and update its references.`) : null,
@@ -901,7 +899,7 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
     }
   }
   // An agent asked for hosts or a .env copy, here or for every sandbox, or the stream reconnected
-  // and may have missed that: read the list again, keeping it shown meanwhile (SPEC-209).
+  // and may have missed that: read the list again, keeping it shown meanwhile.
   const follow = () => { if (!answering) reload({ quiet: true }); };
   const offs = [
     ctx.store.on('secrets', (event) => { if (!event.sandbox_id || event.sandbox_id === sandbox.id) follow(); }),
@@ -921,7 +919,7 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
         if (values.rules_error) return invalid(form.rules, values.rules_error);
         if (values.injection === 'basic' && !secret.has_username && !values.username) return invalid(form.username, 'Basic credentials need a user name.');
         // A new host of a secret allowed use by use, or letting agents set it up, needs the
-        // two-factor code (ADR-0317); closing its dialog keeps the form open.
+        // two-factor code; closing its dialog keeps the form open.
         if (secret) { if (!(await withReauth(ctx, () => ctx.api.patch(`/api/agent-secrets/${enc(secret.id)}`, values)))) return false; }
         else await ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/agent-secrets`, values);
         toast(secret ? 'Saved.' : `${scope === 'sandbox' ? 'Agent' : scope === 'instance' ? 'Global' : 'Personal'} secret added${scope === 'sandbox' ? '' : ` and switched on for ${sandbox.name}`}. New agent sessions get its placeholder.`, { kind: 'ok' });
@@ -939,7 +937,7 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
   return () => offs.forEach((off) => off());
 }
 
-/** Project variables (SPEC-275 VAR-009): non-secret values in plain, in every task run's environment. */
+/** Project variables: non-secret values in plain, in every task run's environment. */
 function mountVariables(ctx, sandbox, host, actions) {
   if (!sandbox) {
     setChildren(actions);
@@ -1015,7 +1013,7 @@ function mountVariables(ctx, sandbox, host, actions) {
 }
 
 /**
- * The Commands tab (SPEC-626): a project's brokered commands — CLIs that need an agent secret as a
+ * The Commands tab: a project's brokered commands — CLIs that need an agent secret as a
  * key file and run outside the agents' sandbox — and their runs. Administrators add, edit and
  * remove commands; people who manage the project's secrets approve or reject a run that waits.
  */
@@ -1246,7 +1244,7 @@ function shellWord(word) {
   return word !== '' && /^[A-Za-z0-9\-_./=:@,+%{}]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`;
 }
 
-/** The tabs of the Secrets page (SPEC-245 WUI-001): `section` in the address, `agents` being Project. */
+/** The tabs of the Secrets page: `section` in the address, `agents` being Project. */
 const SECTIONS = [
   { value: 'agents', label: 'Project', icon: 'folder', scope: 'sandbox' },
   { value: 'variables', label: 'Variables', icon: 'gear', variables: true },

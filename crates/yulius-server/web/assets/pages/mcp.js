@@ -1,6 +1,6 @@
-// MCP page (MCP-001..003): sandbox servers plus inherited instance servers, the team's and the
-// person's own (SPEC-332); test from the list.
-// Adding and editing happen on the server's page (mcpedit.js, UI-038). Secrets are write-only:
+// MCP page: sandbox servers plus inherited instance servers, the team's and the
+// person's own; test from the list.
+// Adding and editing happen on the server's page (mcpedit.js). Secrets are write-only:
 // the UI shows key names only and never reads values back.
 
 import { enc } from '../api.js';
@@ -28,9 +28,9 @@ export function mountMcpPage(ctx, sandbox, route) {
   const write = allows(sandbox.access, 'write');
   const instanceAdmin = ctx.isInstanceAdmin();
   const base = `/s/${encodeURIComponent(sandbox.slug)}/mcp`;
-  // Adding happens on its own page (UI-038); both Add buttons go there.
+  // Adding happens on its own page; both Add buttons go there.
   const add = () => navigate(`${base}/new`);
-  // The scope is kept in the address, so it comes back with the page (SPEC-113 KST-007).
+  // The scope is kept in the address, so it comes back with the page.
   const scopeFilter = filterTabs({ label: 'Scope', value: route.query.get('scope') || '', onChange: (scope) => { replaceQuietly(scope ? `${base}?scope=${encodeURIComponent(scope)}` : base); setChildren(host, render()); },
     options: [{ value: '', label: 'All' }, { value: 'sandbox', label: 'This sandbox', icon: 'folder' }, { value: 'instance', label: 'Every sandbox', icon: 'globe' }] });
   const frame = pageFrame({
@@ -47,7 +47,7 @@ export function mountMcpPage(ctx, sandbox, route) {
   // instance lets only instance administrators run them.
   const contained = Boolean(ctx.store.state.me && ctx.store.state.me.instance && ctx.store.state.me.instance.contained);
   // A local command from the repository's .mcp.json, which agents can write, is never tested on
-  // the host until a person changes it (SPEC-218, #654).
+  // the host until a person changes it.
   const imported = (server) => server.origin === 'mcp_json';
   const refused = (server) => imported(server) && server.transport === 'stdio';
   const canTest = (server) => canManage(server) && !refused(server) && (server.transport !== 'stdio' || !contained || instanceAdmin);

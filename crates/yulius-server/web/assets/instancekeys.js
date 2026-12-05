@@ -1,8 +1,8 @@
-// The instance's service keys, Jev (SPEC-001 ADM-001, ADM-002) and Vidoc (SPEC-195 VDK-003,
-// VDK-004): optional steps of the setup wizard and cards on the instance page where a superadmin
+// The instance's service keys, Jev and Vidoc:
+// optional steps of the setup wizard and cards on the instance page where a superadmin
 // sets, replaces, tests and removes them. A key goes to the server once and never comes back: the
 // API answers with its state only. The Vidoc card also switches Vidoc off or on for the whole
-// instance (SPEC-356 VIO-005) and each project's scans (SPEC-338 VOF-005).
+// instance and each project's scans.
 
 import { enc } from './api.js';
 import { h, icon, field, setChildren, confirmDialog, skeleton, toggle, act } from './dom.js';
@@ -56,7 +56,7 @@ function keyInput(service, id) {
 }
 
 /**
- * Turns `sandbox`'s Vidoc scans on or off (SPEC-338 VOF-001). Answers the updated sandbox, or null
+ * Turns `sandbox`'s Vidoc scans on or off. Answers the updated sandbox, or null
  * after saying why it failed; a switch `input` goes back then.
  */
 export async function setVidocScans(ctx, sandbox, on, { input = null } = {}) {
@@ -74,7 +74,7 @@ export async function setVidocScans(ctx, sandbox, on, { input = null } = {}) {
 }
 
 /**
- * The Vidoc card's instance switch (SPEC-356 VIO-005): off, no project scans, whatever its own
+ * The Vidoc card's instance switch: off, no project scans, whatever its own
  * switch; the key is kept. `onChange` gets the updated key state.
  */
 function vidocInstanceSwitch(ctx, state, onChange) {
@@ -103,8 +103,8 @@ function vidocInstanceSwitch(ctx, state, onChange) {
 }
 
 /**
- * The Vidoc card's projects, each with its switch (SPEC-338 VOF-005; exported for its in-page
- * test); playgrounds scan nothing. With `locked` (Vidoc off for the instance, SPEC-356) the
+ * The Vidoc card's projects, each with its switch (exported for its in-page
+ * test); playgrounds scan nothing. With `locked` (Vidoc off for the instance) the
  * switches show each project's own choice, disabled. It
  * follows the sandbox list: a project added or removed redraws it, and a switch changed elsewhere
  * (another tab, a live update) moves in place, so focus stays on the switch in hand.
@@ -229,14 +229,14 @@ export function keySettingsCard(ctx, service) {
       setChildren(body, h('div', { class: 'banner banner-danger', role: 'alert' }, icon('warn'), h('span', { class: 'banner-text' }, `Couldn’t load the ${s.name} key: ${error.message}`)));
       return;
     }
-    // Left while it loaded: nothing to draw, and nothing to keep current (SPEC-338, #937).
+    // Left while it loaded: nothing to draw, and nothing to keep current.
     if (!card.isConnected) return;
     render();
   }
 
   function statusText() {
     if (!state.configured) return s.off;
-    // Off for the instance (SPEC-356), the key stays but nothing uses it.
+    // Off for the instance, the key stays but nothing uses it.
     const lead = state.enabled === false ? 'Kept, not used while Vidoc is off' : 'In use';
     if (state.source === 'config') return `${lead}: the key from the server’s configuration (${s.configFile}).`;
     const when = state.set_at ? ` ${relLong(state.set_at)}` : '';
@@ -244,9 +244,9 @@ export function keySettingsCard(ctx, service) {
   }
 
   function render() {
-    // The Add sandbox dialog offers the switch while the instance has a key (SPEC-338 VOF-004).
+    // The Add sandbox dialog offers the switch while the instance has a key.
     const me = ctx.store.state.me;
-    // Not while Vidoc is off for the instance (SPEC-356 VIO-005).
+    // Not while Vidoc is off for the instance.
     if (service === 'vidoc' && me && me.instance) me.instance.vidoc = Boolean(state.configured) && state.enabled !== false;
     const inUse = state.configured && state.enabled !== false;
     const input = keyInput(service, `settings-${service}`);

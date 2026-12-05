@@ -1,8 +1,8 @@
-// Tasks hand work to another sandbox (SPEC-512 part 5, #1106): on a task's page, where it was
+// Tasks hand work to another sandbox: on a task's page, where it was
 // handed off from and its own handoffs, the owner answering a stored request (ask mode) with
 // Approve or Decline; in Settings, the instance's switch (instance administrators).
 
-import { h, icon, setChildren, toast, errorToast } from './dom.js';
+import { h, icon, setChildren, act } from './dom.js';
 import { href } from './router.js';
 
 const STATE_TEXT = { requested: 'Waits for its owner', creating: 'Being created', created: 'Created', declined: 'Declined', refused: 'Refused' };
@@ -27,14 +27,11 @@ export function handoffsPanel(ctx, task, isOwner) {
 
   async function answer(handoff, approve, buttons) {
     buttons.forEach((b) => { b.disabled = true; });
-    try {
+    const answered = await act(null, async () => {
       state = await ctx.api.post(`/api/tasks/${encodeURIComponent(task().id)}/handoffs/${encodeURIComponent(handoff.id)}`, { approve });
-      toast(approve ? `Handed off to ${handoff.target_sandbox}` : 'Handoff declined', { kind: 'ok' });
-      render();
-    } catch (error) {
-      buttons.forEach((b) => { b.disabled = false; });
-      errorToast(error, 'Couldn’t answer the handoff');
-    }
+    }, { ok: approve ? `Handed off to ${handoff.target_sandbox}` : 'Handoff declined', fail: 'Couldn’t answer the handoff' });
+    if (answered) render();
+    else buttons.forEach((b) => { b.disabled = false; });
   }
 
   // Only requests to answer float over the terminal (review round 2); where the task came from
@@ -95,13 +92,10 @@ export function handoffSettingCard(ctx) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       save.disabled = true;
-      try {
+      const saved = await act(null, async () => {
         render(await ctx.api.put('/api/admin/handoffs', { mode: mode.value, max_depth: Number(depth.value), per_day: Number(perDay.value) }));
-        toast(`Handoffs: ${mode.value}`, { kind: 'ok' });
-      } catch (error) {
-        errorToast(error);
-        save.disabled = false;
-      }
+      }, { ok: () => `Handoffs: ${mode.value}` });
+      if (!saved) save.disabled = false;
     });
     setChildren(body, form);
   }
@@ -112,7 +106,7 @@ export function handoffSettingCard(ctx) {
   return card;
 }
 
-/** A sandbox's opt-out (HOF-002): its writers accept or refuse other sandboxes' handoffs. */
+/** A sandbox's opt-out: its writers accept or refuse other sandboxes' handoffs. */
 export function sandboxHandoffsCard(ctx, sandbox, canWrite) {
   const card = h('section', { class: 'settings-section', 'aria-labelledby': 'sandbox-handoffs-title' });
   const box = h('input', { type: 'checkbox', id: 'sandbox-handoffs', disabled: true });
@@ -124,15 +118,12 @@ export function sandboxHandoffsCard(ctx, sandbox, canWrite) {
   box.addEventListener('change', async () => {
     const accept = box.checked;
     box.disabled = true;
-    try {
-      await ctx.api.put(`/api/sandboxes/${encodeURIComponent(sandbox.id)}/handoffs`, { accept });
-      toast(accept ? 'This sandbox accepts handoffs' : 'This sandbox refuses handoffs', { kind: 'ok' });
-    } catch (error) {
-      box.checked = !accept;
-      errorToast(error, 'Couldn’t save');
-    } finally {
-      box.disabled = !canWrite;
-    }
+    const saved = await act(null, () => ctx.api.put(`/api/sandboxes/${encodeURIComponent(sandbox.id)}/handoffs`, { accept }), {
+      ok: accept ? 'This sandbox accepts handoffs' : 'This sandbox refuses handoffs',
+      fail: 'Couldn’t save',
+    });
+    if (!saved) box.checked = !accept;
+    box.disabled = !canWrite;
   });
   ctx.api.get(`/api/sandboxes/${encodeURIComponent(sandbox.id)}/handoffs`).then((state) => {
     box.checked = Boolean(state.accept);

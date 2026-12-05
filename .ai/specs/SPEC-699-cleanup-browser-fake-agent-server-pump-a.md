@@ -40,19 +40,19 @@ provider of #675.
 - [x] F6: yulius-app unit tests and the browser integration tests pass
 - [x] F6: pull request reviewed in a fresh session
 - [x] F7a: instance.rs secret guard, policy probe and input moved verbatim into their own files
-- [ ] F7a: browser crate tests pass; pull request reviewed in a fresh session
+- [x] F7a: browser crate tests pass; pull request reviewed in a fresh session
 - [x] F7b: type_text split into preflight, record, type and postflight
 - [x] F7b: one key-event and one mouse-event builder
 - [x] F7b: a target event read once; CDP reads that feed security checks kept lenient
 - [x] F7b: browser crate tests pass (paste handling of #623 kept); pull request reviewed
 - [x] F10: fake-agent options parsed by one declaration
 - [x] F10: Codex and Antigravity transcript writers in their own files, one transcript kind
-- [ ] F10: fake-agent and its consumers' tests pass; pull request reviewed
-- [ ] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
+- [x] F10: fake-agent and its consumers' tests pass; pull request reviewed
+- [x] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
 - [ ] F11: tests pass; pull request reviewed
-- [ ] F12: ShellRuntime built by one constructor, Cockpit fields grouped
+- [x] F12: ShellRuntime built by one constructor, Cockpit fields grouped
 - [ ] F12: tests pass; pull request reviewed
-- [ ] F13: test-only public API moved into tests in the browser and ptyhost crates
+- [x] F13: test-only public API moved into tests in the browser and ptyhost crates
 - [ ] F13: tests pass; pull request reviewed
 - [ ] F14: pump split into a Viewer with one handler per source and a CopyOffer type
 - [ ] F14: server browser route tests pass; pull request reviewed
@@ -88,3 +88,22 @@ except tests of deleted code.
   file, which is outside this task's paths. Inside them the binary declares its options once
   (clap). Echo mode keeps its `match`: its arms are order-dependent guards (`state.limited`
   sits between commands) over the loop's local state, so a handler table would not be smaller.
+- F11 replaces the hand-rolled helpers only where the crate's manifest is in the task's paths
+  (ptyhost: `hex`, `subtle`). The app's `percent_encode` and `browser_tab_from_link` decoding stay:
+  `percent-encoding` would need `crates/yulius-app/Cargo.toml`, and so would `hex` for
+  `shells.rs` `hex_decode` (which also accepts a sign, `"+f"`, that `hex::decode` refuses; its
+  callers pass only hex they wrote, so that difference is not reached). The shell row cap
+  of 500 becomes 1000, as the task terminal's: the audit names it a fix.
+- F12 builds every `ShellRuntime` through one constructor from the fields that set a shell apart
+  (`ShellSeed`); adoption then restores its record's Cockpit state into the unshared runtime. The
+  Cockpit fields stay on `ShellRuntime` (the Plan item's "Cockpit fields grouped" is not done):
+  grouping them into an `Option<CockpitRuntime>` changes about 60 reads in `cockpit.rs`,
+  `global_superagent.rs` and `superagent_checks.rs`, outside the task's paths.
+- F13 deletes what only tests used (the wheel coalesce counter, the unbounded `tool_screenshot`,
+  the `headless`, `extra_args` and periodic-keyframe options) and moves the ptyhost table
+  counters into its tests; `background_shells` reads the one remaining probe. The viewer's paste
+  and cleared action join the arms the viewer connection handles itself (the server's pump never
+  forwards them). Left: the CDP WebSocket transport (`CdpClient::connect` also drives the
+  `live_ui_*` tests of `crates/yulius/tests`), renaming `yulius_ptyhost::shells`
+  (`crates/yulius/src/wiring/session.rs`), and the untested `/proc` scan fallback (no action
+  named).

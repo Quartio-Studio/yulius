@@ -1,11 +1,8 @@
 // End-to-end tests of the web UI (#86). The runner serves crates/yulius-server/web with a Python
 // static file server (serve.py: keep-alive and a deep listen queue, SPEC-148) and the tests open
-// it in mock mode (`?mock=1`), so no `yulius serve`, account or model is needed. Agent steps
-// (`agent.act`, `agent.assert`) need a model: they use Anthropic when ANTHROPIC_API_KEY is set and
-// are skipped otherwise. CI uses the same budgets and no retries, so a timeout is a failure: they
+// it in mock mode (`?mock=1`), so no `yulius serve`, account or model is needed. CI uses the same budgets and no retries, so a timeout is a failure: they
 // held under agents' builds (SPEC-053 Evidence).
 import type { E2EConfig } from 'e2e';
-import { anthropic } from '@ai-sdk/anthropic';
 import { chromium } from './chromium.ts';
 import { fileURLToPath } from 'node:url';
 
@@ -33,12 +30,6 @@ export default {
       },
     },
   ],
-  ...(process.env.ANTHROPIC_API_KEY
-    ? { agents: { default: { model: anthropic(process.env.E2E_MODEL ?? 'claude-sonnet-5-5') } } }
-    : {}),
-  // Verified agent actions are recorded here and replayed without model calls; the directory is
-  // committed. CI only reads it.
-  cache: { dir: 'replays' },
   // The runner retries once in CI by default; a retry would hide a slow or flaky test.
   retries: 0,
   ...(workers ? { workers } : {}),

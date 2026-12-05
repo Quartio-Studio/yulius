@@ -1,11 +1,11 @@
-// Instance (superadmin; SPEC-001 OPS-006..OPS-009, ADM-002): the version this server runs, the
-// update offered from main (checked when the page opens, SPEC-149) with its new commits, "Update
+// Instance (superadmin): the version this server runs, the
+// update offered from main (checked when the page opens) with its new commits, "Update
 // now" and the update's progress (building → pausing tasks → restarting → resuming, with a
 // failure or rollback said plainly, and the new version's re-check of sandboxes' Docker), a
-// restart with the running version (pausing tasks → restarting → resuming, SPEC-432), the address
-// and whether GitHub accepts it for sign-in (SPEC-466), the move to another host (SPEC-470), the
-// Claude Code sandboxes run (SPEC-461),
-// whether sandboxes get Docker (SPEC-203), the leftovers on the disk (SPEC-215), and the Jev and
+// restart with the running version (pausing tasks → restarting → resuming), the address
+// and whether GitHub accepts it for sign-in, the move to another host, the
+// Claude Code sandboxes run,
+// whether sandboxes get Docker, the leftovers on the disk, and the Jev and
 // Vidoc keys.
 
 import { h, icon, setChildren, errorToast, confirmDialog, badge, skeleton, act } from '../dom.js';
@@ -28,7 +28,7 @@ const STEPS = [
   ['restarting', 'Restart', 'Installs and starts the new version, after a database backup.'],
   ['resuming', 'Resume', 'Tasks continue one by one.'],
 ];
-/** A restart builds and installs nothing (SPEC-432 RST-002). */
+/** A restart builds and installs nothing. */
 const RESTART_STEPS = [
   ['pausing', 'Pause tasks', 'Tasks pause at once, mid-step. The agents don’t notice.'],
   ['restarting', 'Restart', 'Stops and starts the server with the version it runs.'],
@@ -50,7 +50,7 @@ function progressBar(progress, label) {
 }
 
 /** The deploys an update waits for, each linking where its run shows: CI/CD for a CD run, Git for
- * a delivery environment run (SPEC-342). */
+ * a delivery environment run. */
 function deploysLine(deploys) {
   return h('div', { class: 'muted xs' }, 'Deploys still running: ', deploys.map((d, n) => {
     const environment = d.kind === 'environment';
@@ -77,10 +77,10 @@ function stepper(run) {
           ? h('div', { class: 'muted xs' }, 'Still in a turn: ', t.waiting.map((w, n) => h('span', null, n ? ', ' : '',
             h('a', { href: `/s/${encodeURIComponent(w.sandbox)}/t/${w.number}`, dataset: { route: `/s/${encodeURIComponent(w.sandbox)}/t/${w.number}` } }, `#${w.number} ${w.title}`))))
           : null,
-        // Only a task that could not be frozen waits for its turn to end (SPEC-160 OPS-011).
+        // Only a task that could not be frozen waits for its turn to end.
         t.deadline && t.waiting.length ? h('div', { class: 'muted xs' }, `If a task is still in a turn at ${dateTime(t.deadline)}, the update is cancelled and nothing changes.`) : null);
     }
-    // Deploys running when the build is done finish before tasks pause and the restart (SPEC-342).
+    // Deploys running when the build is done finish before tasks pause and the restart.
     if (status === 'current' && (state === 'building' || state === 'pausing') && run.deploys && run.deploys.length) {
       extra = h('div', { class: 'stack-sm' }, extra, deploysLine(run.deploys));
     }
@@ -143,8 +143,8 @@ function outcome(run) {
       : null);
 }
 
-/** The new version's re-check of sandboxes' Docker after the install (SPEC-203 HST-012), in one
- * line: its items are the Sandbox Docker card's, which shows the latest root check (#674). */
+/** The new version's re-check of sandboxes' Docker after the install, in one
+ * line: its items are the Sandbox Docker card's, which shows the latest root check. */
 function dockerRecheck(report) {
   if (!report) return null;
   if (report.ok) return h('p', { class: 'muted small' }, icon('check', { size: 14 }), ' Sandboxes still get Docker.');
@@ -175,7 +175,7 @@ export function mountInstancePage(ctx) {
   const move = moveCard(ctx);
   frame.body.append(updatesCard, address.el, move.el, claude.el, limitsCard(ctx), docker.el, leftovers.el, keySettingsCard(ctx, 'jev'), keySettingsCard(ctx, 'vidoc'));
 
-  /** Whether a cancel is on its way to the server (its button is busy, SPEC-439). */
+  /** Whether a cancel is on its way to the server (its button is busy). */
   let cancelling = false;
   /** The run outcome last rendered; `undefined` before the first render. */
   let shownOutcome;
@@ -184,7 +184,7 @@ export function mountInstancePage(ctx) {
     if (!view) return;
     const run = view.run;
     // An update that ends while the page is open wrote a new host check: the Sandbox Docker
-    // card, which the outcome points to, reads it again (#674).
+    // card, which the outcome points to, reads it again.
     const ended = run && OUTCOMES.has(run.state) ? `${run.id}:${run.state}:${run.docker ? 'checked' : ''}` : null;
     if (shownOutcome !== undefined && ended && ended !== shownOutcome) docker.refresh();
     shownOutcome = ended;
@@ -246,7 +246,7 @@ export function mountInstancePage(ctx) {
     setChildren(updatesBody, ...parts);
   }
 
-  /** Reads main now; `quiet` (the check on opening) keeps the last result if it fails (SPEC-149). */
+  /** Reads main now; `quiet` (the check on opening) keeps the last result if it fails. */
   async function checkNow({ quiet = false } = {}) {
     checkButton.disabled = true;
     checkButton.classList.add('busy');
@@ -268,7 +268,7 @@ export function mountInstancePage(ctx) {
     cancelling = true;
     render(ctx.updates.view());
     try {
-      // The answer is the cancelled run: shown at once, not after another read (SPEC-439).
+      // The answer is the cancelled run: shown at once, not after another read.
       const view = await ctx.api.post('/api/admin/update/cancel', {});
       cancelling = false;
       ctx.updates.apply(view);

@@ -26,7 +26,7 @@ const KEY_FIELD_MAX_BYTES: usize = 64;
 const KEY_TEXT_MAX_BYTES: usize = 32 * 1024;
 /// `char` text up to this many characters is typed as real key presses on a display (in order
 /// with other keys); longer composed text is inserted through CDP once the display settled. A
-/// paste takes its own path ([`BrowserInstance::dispatch_paste`]).
+/// paste takes its own path ([`BrowserInstance::start_paste`]).
 const TYPED_TEXT_MAX_CHARS: usize = 64;
 /// Presses closer than this in time and space count as a multi-click.
 const MULTI_CLICK_WINDOW: Duration = Duration::from_millis(500);
@@ -286,12 +286,6 @@ impl BrowserInstance {
             modifiers: input.modifiers & 0x0F,
             buttons,
         });
-    }
-
-    /// Wheel events summed into others because Chrome had not answered yet.
-    #[must_use]
-    pub fn wheel_coalesced(&self) -> u64 {
-        self.wheel.coalesced()
     }
 
     /// Inserts text in the shown tab's focused field (IME, emoji, non-ASCII letters; a paste
@@ -583,14 +577,6 @@ impl BrowserInstance {
         }))
     }
 
-    /// [`Self::start_paste`] and its delivery.
-    ///
-    /// # Errors
-    /// As [`Self::start_paste`].
-    pub async fn dispatch_paste(&self, tab: &TabId, text: &str) -> Result<(), BrowserError> {
-        self.start_paste(tab, text).await?.await
-    }
-
     /// Types `text` as real key presses through CDP, so pages that read key events (terminals)
     /// get it: each character a key down carrying its text and a key up; `\n` presses Enter and
     /// `\t` Tab, `\r` and other control characters are left out. Returns how many characters
@@ -690,23 +676,19 @@ impl BrowserInstance {
                 };
                 self.dispatch_key(&tab_id, input).await.map(|()| None)
             }
-            ViewerClientMsg::Paste { tab_id, text } => {
-                self.dispatch_paste(&tab_id, &text).await.map(|()| None)
-            }
             ViewerClientMsg::Viewport { width, height } => {
                 self.set_viewport(width, height).await.map(|()| None)
             }
-            // Per-connection choices and answers, handled by the viewer connection.
+            // Per-connection choices and answers, and pastes and cleared actions, which the
+            // viewer connection handles itself.
             ViewerClientMsg::View { .. }
             | ViewerClientMsg::Copy { .. }
             | ViewerClientMsg::AcceptPageCopy { .. }
             | ViewerClientMsg::Watch { .. }
             | ViewerClientMsg::Ack { .. }
-            | ViewerClientMsg::Keyframe => Ok(None),
-            ViewerClientMsg::ClearAction { tab_id } => {
-                self.clear_action(&tab_id);
-                Ok(None)
-            }
+            | ViewerClientMsg::Keyframe
+            | ViewerClientMsg::Paste { .. }
+            | ViewerClientMsg::ClearAction { .. } => Ok(None),
         }
     }
 

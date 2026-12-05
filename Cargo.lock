@@ -3594,12 +3594,14 @@ dependencies = [
 name = "yulius-ptyhost"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "nix 0.31.3",
  "portable-pty",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
