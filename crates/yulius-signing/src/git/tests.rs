@@ -1,0 +1,288 @@
+//! Reading releases from real Git repositories.
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use super::*;
+use crate::check::{Half, State};
+use crate::digest::content_sha256;
+use crate::keys::SigningKey;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+const T: Duration = Duration::from_secs(60);
+
+fn git_in(dir: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .output()?;
+    if !output.status.success() {
+        return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&output.stderr)).into());
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+struct Repo {
+    _dir: tempfile::TempDir,
+    path: PathBuf,
+}
+
+impl Repo {
+    /// `README.md`, an executable `bin/run`, a nested file and a submodule entry.
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().to_path_buf();
+        git_in(&path, &["init", "--quiet", "-b", "main"])?;
+        std::fs::write(path.join("README.md"), "hello\n")?;
+        std::fs::create_dir_all(path.join("bin"))?;
+        std::fs::write(path.join("bin/run"), "#!/bin/sh\n")?;
+        std::fs::set_permissions(path.join("bin/run"), std::fs::Permissions::from_mode(0o755))?;
+        std::fs::create_dir_all(path.join("a/b"))?;
+        std::fs::write(path.join("a/b/c.txt"), vec![0u8, 1, 2, 255])?;
+        git_in(&path, &["add", "-A"])?;
+        git_in(
+            &path,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{},vendor/lib", "e".repeat(40)),
+            ],
+        )?;
+        git_in(&path, &["commit", "--quiet", "-m", "first"])?;
+        Ok(Self { _dir: dir, path })
+    }
+
+    fn make(&self) -> impl Fn() -> Command + '_ {
+        move || {
+            let mut c = Command::new("git");
+            c.arg("-C")
+                .arg(&self.path)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1");
+            c
+        }
+    }
+
+    fn head(&self) -> Result<String, Box<dyn std::error::Error>> {
+        git_in(&self.path, &["rev-parse", "HEAD"])
+    }
+
+    fn commit_file(&self, name: &str, content: &str) -> Result<String, Box<dyn std::error::Error>> {
+        std::fs::write(self.path.join(name), content)?;
+        git_in(&self.path, &["add", name])?;
+        git_in(&self.path, &["commit", "--quiet", "-m", name])?;
+        self.head()
+    }
+
+    /// Tags `commit` as `yulius-signature/<commit>` with `message`, as CD does.
+    fn tag(&self, commit: &str, message: &str) -> Result<String, Box<dyn std::error::Error>> {
+        let file = self.path.join(".git/sig-message");
+        std::fs::write(&file, message)?;
+        let name = crate::tag_name(commit);
+        git_in(
+            &self.path,
+            &[
+                "tag",
+                "--force",
+                "--annotate",
+                "--cleanup=verbatim",
+                "--file",
+                &file.to_string_lossy(),
+                &name,
+                commit,
+            ],
+        )?;
+        Ok(format!("refs/tags/{name}"))
+    }
+}
+
+#[test]
+fn the_content_digest_is_the_definition_over_the_tree() -> TestResult {
+    let repo = Repo::new()?;
+    let head = repo.head()?;
+    let mut expected = crate::digest::ContentDigest::new();
+    // `git ls-tree -r` order: by path bytes.
+    for (mode, kind, path, hash) in [
+        ("100644", "blob", "README.md", content_sha256(b"hello\n")),
+        (
+            "100644",
+            "blob",
+            "a/b/c.txt",
+            content_sha256(&[0, 1, 2, 255]),
+        ),
+        ("100755", "blob", "bin/run", content_sha256(b"#!/bin/sh\n")),
+        (
+            "160000",
+            "commit",
+            "vendor/lib",
+            content_sha256("e".repeat(40).as_bytes()),
+        ),
+    ] {
+        expected.add(mode.as_bytes(), kind.as_bytes(), path.as_bytes(), &hash);
+    }
+    assert_eq!(content_digest(&repo.make(), &head, T)?, expected.finish());
+    assert_eq!(
+        tree_of(&repo.make(), &head, T)?,
+        git_in(&repo.path, &["rev-parse", "HEAD^{tree}"])?
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_byte_or_mode_changes_the_digest() -> TestResult {
+    let repo = Repo::new()?;
+    let first = content_digest(&repo.make(), &repo.head()?, T)?;
+    let edited = repo.commit_file("README.md", "hellO\n")?;
+    let second = content_digest(&repo.make(), &edited, T)?;
+    assert_ne!(first, second);
+    std::fs::set_permissions(
+        repo.path.join("README.md"),
+        std::fs::Permissions::from_mode(0o755),
+    )?;
+    git_in(&repo.path, &["add", "README.md"])?;
+    git_in(&repo.path, &["commit", "--quiet", "-m", "mode"])?;
+    assert_ne!(content_digest(&repo.make(), &repo.head()?, T)?, second);
+    Ok(())
+}
+
+#[test]
+fn an_unknown_commit_is_an_error() -> TestResult {
+    let repo = Repo::new()?;
+    assert!(content_digest(&repo.make(), &"0".repeat(40), T).is_err());
+    assert!(tree_of(&repo.make(), &"0".repeat(40), T).is_err());
+    assert!(content_digest(&repo.make(), "HEAD", T).is_err());
+    Ok(())
+}
+
+#[test]
+fn a_signed_and_tagged_commit_verifies() -> TestResult {
+    let repo = Repo::new()?;
+    let head = repo.head()?;
+    let (key, _) = SigningKey::generate()?;
+    let release = sign_release(&repo.make(), &head, &key, T)?;
+    let refname = repo.tag(&head, &release.to_message())?;
+    let trusted = [key.public().clone()];
+    let v = check_release(&repo.make(), &head, &refname, &trusted, T);
+    assert_eq!(v.state, State::Verified, "{}", v.reason);
+    // A later commit is not covered by it.
+    let next = repo.commit_file("NEW", "x")?;
+    let v = check_release(&repo.make(), &next, &refname, &trusted, T);
+    assert_eq!(v.state, State::Invalid, "{}", v.reason);
+    Ok(())
+}
+
+#[test]
+fn a_signature_of_the_tree_s_old_content_is_invalid() -> TestResult {
+    // The manifest of the parent, tagged onto the child: another commit, tree and content.
+    let repo = Repo::new()?;
+    let parent = repo.head()?;
+    let (key, _) = SigningKey::generate()?;
+    let old = sign_release(&repo.make(), &parent, &key, T)?;
+    let child = repo.commit_file("README.md", "changed\n")?;
+    let mut moved = old.clone();
+    moved.manifest.commit = child.clone();
+    moved.manifest.tree = tree_of(&repo.make(), &child, T)?;
+    let sig = key.sign(&moved.manifest.signed_bytes())?;
+    let relabelled = crate::manifest::SignedRelease::new(moved.manifest.clone(), sig);
+    // Signed by the key, but the content digest is the parent's.
+    let refname = repo.tag(&child, &relabelled.to_message())?;
+    let v = check_release(&repo.make(), &child, &refname, &[key.public().clone()], T);
+    assert_eq!(v.state, State::Invalid);
+    assert!(v.reason.contains("content differs"), "{}", v.reason);
+    Ok(())
+}
+
+#[test]
+fn missing_lightweight_and_foreign_tags_are_told_apart() -> TestResult {
+    let repo = Repo::new()?;
+    let first = repo.head()?;
+    let second = repo.commit_file("NEW", "x")?;
+    let (key, _) = SigningKey::generate()?;
+    let trusted = [key.public().clone()];
+    let refname = format!("refs/tags/{}", crate::tag_name(&second));
+    assert_eq!(
+        signature_tag(&repo.make(), &refname, &second, T)?,
+        TagRead::Missing
+    );
+    let v = check_release(&repo.make(), &second, &refname, &trusted, T);
+    assert_eq!((v.state, v.ml_dsa_65), (State::Unsigned, Half::Missing));
+    git_in(&repo.path, &["tag", &crate::tag_name(&second), &second])?;
+    assert!(matches!(
+        signature_tag(&repo.make(), &refname, &second, T)?,
+        TagRead::Malformed(_)
+    ));
+    assert_eq!(
+        check_release(&repo.make(), &second, &refname, &trusted, T).state,
+        State::Invalid
+    );
+    // An annotated tag of the first commit under the second's name.
+    let signed_first = sign_release(&repo.make(), &first, &key, T)?;
+    let file = repo.path.join(".git/m");
+    std::fs::write(&file, signed_first.to_message())?;
+    git_in(
+        &repo.path,
+        &[
+            "tag",
+            "-f",
+            "-a",
+            "--cleanup=verbatim",
+            "-F",
+            &file.to_string_lossy(),
+            &crate::tag_name(&second),
+            &first,
+        ],
+    )?;
+    assert!(matches!(
+        signature_tag(&repo.make(), &refname, &second, T)?,
+        TagRead::Malformed(_)
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_tag_without_the_ml_dsa_half_is_unsigned_and_a_forged_one_invalid() -> TestResult {
+    let repo = Repo::new()?;
+    let head = repo.head()?;
+    let (key, _) = SigningKey::generate()?;
+    let trusted = [key.public().clone()];
+    let release = sign_release(&repo.make(), &head, &key, T)?;
+    let classical = crate::manifest::SignedRelease {
+        ml_dsa_65: None,
+        ..release.clone()
+    };
+    let refname = repo.tag(&head, &classical.to_message())?;
+    let v = check_release(&repo.make(), &head, &refname, &trusted, T);
+    assert_eq!(
+        (v.state, v.ed25519, v.ml_dsa_65),
+        (State::Unsigned, Half::Valid, Half::Missing)
+    );
+    let mut forged = release;
+    if let Some(sig) = forged.ml_dsa_65.as_mut() {
+        sig[3000] ^= 0x01;
+    }
+    let refname = repo.tag(&head, &forged.to_message())?;
+    let v = check_release(&repo.make(), &head, &refname, &trusted, T);
+    assert_eq!(
+        (v.state, v.ed25519, v.ml_dsa_65),
+        (State::Invalid, Half::Valid, Half::Invalid)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_git_that_cannot_run_leaves_the_release_unchecked() {
+    let make = || Command::new("/nonexistent/git");
+    let v = check_release(&make, &"a".repeat(40), "refs/tags/x", &[], T);
+    assert_eq!(v.state, State::Unchecked);
+}

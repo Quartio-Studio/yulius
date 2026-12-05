@@ -3647,6 +3647,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "yulius-signing"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "clap",
+ "hex",
+ "tempfile",
+ "zeroize",
+]
+
+[[package]]
 name = "yulius-store"
 version = "0.1.0"
 dependencies = [
