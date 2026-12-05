@@ -3509,7 +3509,24 @@ mod tests {
             parse(&["--transcript", "-x"])
                 .is_ok_and(|o| o.transcript.as_deref() == Some(Path::new("-x")))
         );
-        assert!(parse(&["--help"]).is_err());
+        for help in ["--help", "-h"] {
+            assert!(parse(&[help]).is_err_and(|e| e.contains("unexpected argument")));
+        }
+        // Every text or path value may start with a hyphen; numbers and enums are parsed.
+        for arg in <Options as clap::CommandFactory>::command().get_arguments() {
+            let id = arg.get_id().as_str();
+            let text = id.ends_with("_file")
+                || [
+                    "session_id",
+                    "transcript",
+                    "report_env",
+                    "hooks",
+                    "fork_from",
+                ]
+                .contains(&id)
+                || ["prompt", "workflow_limit_model"].contains(&id);
+            assert_eq!(arg.is_allow_hyphen_values_set(), text, "{id}");
+        }
         assert!(parse(&["--credits-reset-s", "-5"]).is_ok_and(|o| o.credits_reset_s == Some(1)));
         assert!(parse(&["--bytes", "1073741825"]).is_err());
     }
