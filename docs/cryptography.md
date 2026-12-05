@@ -40,7 +40,7 @@ handshakes probed in a Yulius sandbox on Ubuntu 26.04.1 (see [Re-checking](#re-c
 | GitHub over SSH | GitHub's servers | Yes: `mlkem768x25519-sha256` negotiated | — | not used by Yulius today |
 | Host Git (libcurl-GnuTLS) | GnuTLS 3.8.12 | **No**: offers no hybrid group (key shares P-256 and X25519) | as GitHub HTTPS | distribution |
 | Updates and installs | TLS plus SHA-256/SHA-512 pins; each release's hybrid signature tag checked by the update helper (ADR-0488) | **Yes** for the release signature (Ed25519 + ML-DSA-65); TLS to GitHub classical | None (public data) | Yulius (`yulius-signing`, ADR-0488); signing waits for the owner |
-| Harness CLIs (Claude Code, Codex) | their own TLS | **Yes** (probed) | — | Anthropic, OpenAI |
+| Harness CLIs (Claude Code, Codex, Antigravity) | their own TLS | **Yes** (probed) | — | Anthropic, OpenAI, Google |
 | Sandbox browser (Chrome) | BoringSSL; CDP over a pipe | **Yes** (probed) | — | Google |
 | Docker engine (registry pulls) | Go `crypto/tls` | **Yes** (probed) | None (public images) | Docker |
 
@@ -206,7 +206,8 @@ signature tag that the update helper checks before compiling
 | Fetch `main` (`crates/yulius/src/update_helper.rs:44,690`) | `git fetch` over HTTPS with an installation token; the commit must be on `main` and not older | host Git: libcurl-GnuTLS, **classical only** (probed); GitHub offers no hybrid group anyway |
 | Build: crates | `cargo build --locked`: `Cargo.lock` SHA-256 checksums | TLS to index.crates.io and static.crates.io: cargo offers X25519MLKEM768 (probed) |
 | Build: toolchain | rustup checks SHA-256 hashes from the channel manifest | rustup 1.29.3 offers X25519MLKEM768 **last**, with a key share for X25519 only (probed), so static.rust-lang.org negotiates X25519; the manifest's own signature is not checked |
-| Bootstrap (`scripts/bootstrap.py:29`) | none: the rustup installer from sh.rustup.rs runs unpinned | TLS only (sh.rustup.rs negotiates the hybrid group) |
+| Bootstrap (`scripts/bootstrap.py`, `scripts/rustup_install.py`) | `rustup-init` 1.29.3 from static.rust-lang.org/rustup/archive, its SHA-256 per target pinned in `.config/tools.toml` `[rustup]` and checked before it runs (SPEC-701); sh.rustup.rs is no longer used here | the pin; Python's TLS is hybrid with OpenSSL 3.5+ (probed: Python 3.14, OpenSSL 3.5.5 sends X25519MLKEM768 and X25519 key shares), classical on older OpenSSL such as Ubuntu 24.04's |
+| Instance install ([README](../README.md), step 2a) | none: `curl https://sh.rustup.rs \| sh` runs the latest installer unpinned; that rustup later builds updates | TLS only |
 | Compile cache (`scripts/compile_cache.py:213`) | SHA-256 pinned in the repository | TLS to GitHub releases (classical, GitHub's) |
 | Claude Code (`crates/yulius/src/wiring/claude_cli.rs:43,457`) | SHA-512 against the npm registry's `integrity` | TLS to registry.npmjs.org: **classical** (the registry refused a hybrid-only handshake); npm's ECDSA registry signatures and provenance are not checked |
 | Codex, Antigravity (`crates/yulius/src/wiring/pinned_cli.rs:135,375`) | SHA-512 pinned in the source | Yulius's TLS (hybrid first) to npm or storage.googleapis.com (Google accepts the hybrid group) |
@@ -268,7 +269,7 @@ the probe. Yulius sets no policy that disables it.
 | Claude Code | 2.1.336 | X25519MLKEM768, X25519 | api.anthropic.com, claude.ai and console.anthropic.com accept the hybrid group; anthropic.com and claude.ai bypass the egress proxy (`NO_PROXY`, `crates/yulius-app/src/vault/runtime.rs:47`) |
 | Codex | 0.160.1 (the host's; Yulius pins 0.170.0) | X25519MLKEM768, X25519 | api.openai.com and chatgpt.com accept it |
 | GitHub CLI (`gh`, in every sandbox) | 2.105.0 | X25519MLKEM768, X25519 | GitHub's HTTPS answers classically |
-| Antigravity | not installed in the probe sandbox | not probed | Google's endpoints accept the hybrid group |
+| Antigravity | 1.5.12 (the pinned release; Go `crypto/tls`, built with go1.28-20261102-RC01) | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521; key shares X25519MLKEM768 and X25519 | negotiated X25519MLKEM768 with a hybrid server, also for a model request (generativelanguage.googleapis.com, Yulius's API-key settings), and X25519 with a classical-only one; the Google sign-in path was not observed from the CLI; play.googleapis.com, generativelanguage.googleapis.com and cloudcode-pa.googleapis.com complete a hybrid-only handshake (probed 2026-12-05, SPEC-701) |
 | Node.js / npm (agents' tools) | 24.21.0 | X25519MLKEM768, X25519 | OpenSSL 3.5 |
 | curl, OpenSSL tools | 8.18.0 / 3.5.5 | X25519MLKEM768, X25519 | |
 | cargo | 1.100.0 (and the pinned 1.99.0) | X25519MLKEM768, X25519 | |
@@ -301,10 +302,22 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
      "unsigned"); a GitHub tag ruleset for `yulius-signature/*` is the owner's.
    Risk to access: none while the switch is off.
 2. **rustup's TLS** in the update build lists X25519MLKEM768 last and sends no key share for it,
-   so toolchain downloads negotiate X25519. The data is public; only integrity is at stake. The
-   change is upstream (preference, not support), or pin the toolchain archives' SHA-256 in the
-   repository. `scripts/bootstrap.py` also runs the rustup installer unpinned. Risk: medium (update
-   path).
+   so toolchain downloads negotiate X25519. The data is public; only integrity is at stake.
+   - ~~The rustup installer that `scripts/bootstrap.py` runs~~: pinned by task #686 (SPEC-701),
+     `rustup-init` 1.29.3 with its SHA-256 per target in `.config/tools.toml` `[rustup]`, the same
+     x86_64 pin as `deploy/build/Dockerfile`.
+   - Still open: the README's instance install runs `sh.rustup.rs` unpinned (a person's command,
+     once per host); it could name the pinned installer as bootstrap does.
+   - **Not done: the update build's toolchain archives.** rustup already checks each archive
+     against the SHA-256 in the channel manifest; only the manifest rests on classical TLS. A pin
+     of the manifest would have to live in the update helper (its `cargo` is rustup's proxy, which
+     installs the toolchain on first use): rustup has no option to pin a manifest's digest, so the
+     helper would need its own download, check and local mirror (`RUSTUP_DIST_SERVER`). That
+     changes the update path the migration protects most, in files task #685 holds for the
+     update signature, and a wrong or stale pin would stop every later update until a release
+     fixes it. Bootstrap's own `rustup toolchain install` rests on the same manifest over TLS.
+     Revisit with #685's signed update manifest (it could carry the toolchain
+     manifest's digest) or when rustup verifies manifest signatures. Risk: medium (update path).
 3. **Host Git over HTTPS** (libcurl-GnuTLS) offers no hybrid group, and GitHub's HTTPS accepts
    none. Nothing to gain until GitHub moves; then a Git built on OpenSSL ≥ 3.5 or a GnuTLS with a
    hybrid group. Risk: high (Git access) for any change.
@@ -334,7 +347,9 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 8. ~~**Staging CD SSH.**~~ Done by task #686 (SPEC-701): `scripts/cd/lib.sh` names a hybrid-first
    `KexAlgorithms` built from the local `ssh -Q kex`, every default kept after it; a test against a
    real classical-only and a hybrid sshd proves both connect. `STAGING_VM_SSH_KEY` is Ed25519.
-9. **Antigravity's TLS** was not probed (not installed in the probe sandbox). Risk: none.
+9. ~~**Antigravity's TLS.**~~ Probed by task #686 on 2026-12-05 (SPEC-701): the pinned CLI 1.5.12,
+   run through a CONNECT proxy that hands every tunnel to the [Re-checking](#re-checking) server,
+   offered X25519MLKEM768 first and negotiated it. Nothing to change; re-probe when the pin moves.
 
 ## Symmetric (out of scope)
 
@@ -355,6 +370,12 @@ openssl s_server -accept 20111 -cert c.pem -key k.pem -www -trace \
 curl -s --cacert c.pem https://localhost:20111/ >/dev/null   # or any client under test
 grep -A40 ServerHello server.log | grep -m1 NamedGroup       # X25519MLKEM768 = hybrid
 ```
+
+A client with fixed hosts (a harness CLI): give it `HTTPS_PROXY=http://127.0.0.1:20112` and a
+CONNECT proxy on 20112 that answers `200` to every `CONNECT` and joins the tunnel to the server
+above; its TLS then ends there, whatever host it named. Run it with a throwaway `HOME` and a
+dummy key, and set what reaches its model: for Antigravity `"modelProvider": "gemini"` in
+`$HOME/.gemini/antigravity-cli/settings.json` with `GEMINI_API_KEY`, as Yulius writes it.
 
 Whether a server accepts the hybrid group:
 `openssl s_client -connect HOST:443 -servername HOST -groups X25519MLKEM768 </dev/null 2>&1 | grep 'Negotiated TLS1.3 group'`

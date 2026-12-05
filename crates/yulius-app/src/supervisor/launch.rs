@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use yulius_domain::harness::{DEFAULT_CLAUDE_MODEL, Harness};
+use yulius_domain::harness::Harness;
 use yulius_domain::ids::{AccountId, AttemptId, SandboxId};
 use yulius_domain::task::{Activity, AttemptState, TaskEvent, TaskStatus};
 use yulius_domain::usage::ModelFamily;
@@ -844,20 +844,12 @@ impl App {
         self.add_agent_gh(&mut launch)?;
         let earlier = store.attempts(&task.id).await?;
         let seq = u32::try_from(earlier.len() + 1).unwrap_or(u32::MAX);
-        let own = task.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL);
-        let model = fallback.unwrap_or(own);
-        // A Codex task runs OpenAI's models and an Antigravity task Gemini: its own model, else
-        // the default (SPEC-511 CXD-002, SPEC-505 AGY-002), which its launch plan passes too.
+        // Its own model, else its agent's default (SPEC-511 CXD-002, SPEC-505 AGY-002), which
+        // its launch plan passes too; only a Claude model falls back.
+        let own = task.model.as_deref().unwrap_or(harness.default_model());
         let model = match harness {
-            Harness::Codex => task
-                .model
-                .as_deref()
-                .unwrap_or(yulius_domain::harness::DEFAULT_CODEX_MODEL),
-            Harness::Antigravity => task
-                .model
-                .as_deref()
-                .unwrap_or(yulius_domain::harness::DEFAULT_ANTIGRAVITY_MODEL),
-            Harness::ClaudeCode => model,
+            Harness::ClaudeCode => fallback.unwrap_or(own),
+            Harness::Codex | Harness::Antigravity => own,
         };
         // Said once per change of the model (SPEC-482 FBK-008): at the launch that falls back,
         // and at the first one that runs the task's own model again. Only Claude models fall
@@ -1233,25 +1225,6 @@ impl App {
                 last_seen: now,
             })
             .await
-    }
-
-    /// The native transcript of `session_id`, which the harness writes below the sandbox home.
-    pub(super) fn transcript_path(
-        &self,
-        sandbox: &SandboxRecord,
-        worktree: &Path,
-        harness: Harness,
-        session_id: &str,
-    ) -> PathBuf {
-        match harness {
-            Harness::ClaudeCode => self.deps.harness.claude_transcript(
-                &self.sandbox_home(&sandbox.id),
-                worktree,
-                session_id,
-            ),
-            Harness::Codex => self.codex_rollout(&sandbox.id, session_id),
-            Harness::Antigravity => self.antigravity_transcript(&sandbox.id, session_id),
-        }
     }
 }
 

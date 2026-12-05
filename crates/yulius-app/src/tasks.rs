@@ -8,7 +8,7 @@ use yulius_contracts::api::tasks::{
     AttemptView, FeedbackView, Metrics, StepProgress, StepView, SwitchView, TaskDetail, TaskSummary,
 };
 use yulius_domain::agent_cli::Version;
-use yulius_domain::harness::{DEFAULT_CLAUDE_MODEL, claude_effort};
+use yulius_domain::harness::claude_effort;
 use yulius_domain::ids::{SandboxId, TaskId, UserId};
 use yulius_domain::permission::{AccessLevel, Action};
 use yulius_domain::task::{Activity, TaskStatus};
@@ -890,15 +890,11 @@ impl App {
         let cli_moves_stopped = moves_to.is_some_and(|to| self.claude_moves_stopped_for(to));
         let cli_moves_to = moves_to.map(|newest| newest.to_string());
         // The task's settings for its next process start. Observed models live in metrics.
-        use yulius_domain::harness::{
-            DEFAULT_ANTIGRAVITY_EFFORT, DEFAULT_ANTIGRAVITY_MODEL, DEFAULT_CODEX_MODEL, Harness,
-            codex_effort,
-        };
-        let model = task.model.clone().unwrap_or_else(|| match task.harness {
-            Harness::Codex => DEFAULT_CODEX_MODEL.to_owned(),
-            Harness::Antigravity => DEFAULT_ANTIGRAVITY_MODEL.to_owned(),
-            Harness::ClaudeCode => DEFAULT_CLAUDE_MODEL.to_owned(),
-        });
+        use yulius_domain::harness::{DEFAULT_ANTIGRAVITY_EFFORT, Harness, codex_effort};
+        let model = task
+            .model
+            .clone()
+            .unwrap_or_else(|| task.harness.default_model().to_owned());
         let effort = match task.harness {
             Harness::Codex => Some(codex_effort(task.effort.as_deref()).to_owned()),
             Harness::Antigravity => task

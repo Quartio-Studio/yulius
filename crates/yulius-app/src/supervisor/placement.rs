@@ -431,9 +431,9 @@ impl App {
     }
 
     /// [`Self::rotate`]; `blind` says the limit that asks for it is a model's that nothing says
-    /// the end of (SPEC-464 UCL-010); `ran` is the model family the limit binds when that is not the one
-    /// the run was launched with ([`switched_model`]). The run placed past the limit is the
-    /// task's own model again, so the subscription it sits on still counts, and the session's
+    /// the end of (SPEC-464 UCL-010); `ran` is the model family the limit binds when that is not
+    /// the one the run was launched with ([`switched_model`]). The run placed past the limit is
+    /// the task's own model again, so the subscription it sits on still counts, and the session's
     /// terminal says why it goes on with another model than its person chose inside it.
     async fn rotate_past(
         self: &Arc<Self>,

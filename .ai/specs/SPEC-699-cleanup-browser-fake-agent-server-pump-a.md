@@ -44,9 +44,9 @@ provider of #675.
 - [x] F7b: type_text split into preflight, record, type and postflight
 - [x] F7b: one key-event and one mouse-event builder
 - [x] F7b: a target event read once; CDP reads that feed security checks kept lenient
-- [ ] F7b: browser crate tests pass (paste handling of #623 kept); pull request reviewed
-- [ ] F10: fake-agent options parsed by one declaration
-- [ ] F10: one transcript writer per CLI and a command table for echo mode
+- [x] F7b: browser crate tests pass (paste handling of #623 kept); pull request reviewed
+- [x] F10: fake-agent options parsed by one declaration
+- [x] F10: Codex and Antigravity transcript writers in their own files, one transcript kind
 - [ ] F10: fake-agent and its consumers' tests pass; pull request reviewed
 - [ ] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
 - [ ] F11: tests pass; pull request reviewed
@@ -83,3 +83,8 @@ except tests of deleted code.
   where the `Value` reads skip only that field, which would change what those checks do with a
   malformed message (charter rules 1 and 7). The rest are one-field replies. The double parse
   of target events in `on_event` is removed instead.
+- F10 keeps the scenario's declaration in the test support (`FakeAgentOptions` and its flag
+  translator in `crates/yulius/tests/support/agents.rs`): a shared serde `Scenario` needs that
+  file, which is outside this task's paths. Inside them the binary declares its options once
+  (clap). Echo mode keeps its `match`: its arms are order-dependent guards (`state.limited`
+  sits between commands) over the loop's local state, so a handler table would not be smaller.

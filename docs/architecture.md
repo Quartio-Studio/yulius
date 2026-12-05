@@ -347,7 +347,7 @@ A task is created by New task in the web UI (files uploaded to the sandbox's dra
 kept in place in the prompt), by `task_create` from a task's agent, a Superagent or the remote MCP,
 by a Telegram message, by an automation run, by a handoff from another sandbox, by a fork, or by
 onboarding and imports. The tools, Telegram, handoffs and automations create through New task's own
-path (`create_task_as`, `create_task_ruled`). A task's owner is its creator until control moves; the
+path (`create_task_as`, `create_task_drawn`). A task's owner is its creator until control moves; the
 owner's GitHub token, commit identity and authority are the task's. Its harness is fixed at
 creation. A task can wait `prepared` (for a person or a time) or `chained` (after a task or a rule)
 before it is queued; each of these moves is a compare-and-set.
@@ -830,7 +830,7 @@ section holds the details.
   stored; live documents are kept in memory per path.
   [details](archive/architecture-until-2026-11-26.md#notes)
 - **Automations.** Each has an immutable creator checked before saves and runs; runs create tasks
-  through `create_task_ruled`.
+  through `create_task_drawn`.
   [catalog](archive/architecture-until-2026-11-26.md#ready-made-automations),
   [starts](archive/architecture-until-2026-11-26.md#how-an-automations-tasks-start)
 
