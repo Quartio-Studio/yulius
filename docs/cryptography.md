@@ -263,7 +263,7 @@ the probe. Yulius sets no policy that disables it.
 | Claude Code | 2.1.336 | X25519MLKEM768, X25519 | api.anthropic.com, claude.ai and console.anthropic.com accept the hybrid group; anthropic.com and claude.ai bypass the egress proxy (`NO_PROXY`, `crates/yulius-app/src/vault/runtime.rs:47`) |
 | Codex | 0.160.1 (the host's; Yulius pins 0.170.0) | X25519MLKEM768, X25519 | api.openai.com and chatgpt.com accept it |
 | GitHub CLI (`gh`, in every sandbox) | 2.105.0 | X25519MLKEM768, X25519 | GitHub's HTTPS answers classically |
-| Antigravity | not installed in the probe sandbox | not probed | Google's endpoints accept the hybrid group |
+| Antigravity | 1.5.12 (the pinned release; Go 1.26+ `crypto/tls`) | X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, X25519, P-256, P-384, P-521; key shares X25519MLKEM768 and X25519 | negotiated X25519MLKEM768 with a hybrid server and X25519 with a classical-only one; play.googleapis.com, generativelanguage.googleapis.com and cloudcode-pa.googleapis.com complete a hybrid-only handshake (probed 2026-12-05, SPEC-701) |
 | Node.js / npm (agents' tools) | 24.21.0 | X25519MLKEM768, X25519 | OpenSSL 3.5 |
 | curl, OpenSSL tools | 8.18.0 / 3.5.5 | X25519MLKEM768, X25519 | |
 | cargo | 1.100.0 (and the pinned 1.99.0) | X25519MLKEM768, X25519 | |
@@ -333,7 +333,9 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 8. ~~**Staging CD SSH.**~~ Done by task #686 (SPEC-701): `scripts/cd/lib.sh` names a hybrid-first
    `KexAlgorithms` built from the local `ssh -Q kex`, every default kept after it; a test against a
    real classical-only and a hybrid sshd proves both connect. `STAGING_VM_SSH_KEY` is Ed25519.
-9. **Antigravity's TLS** was not probed (not installed in the probe sandbox). Risk: none.
+9. ~~**Antigravity's TLS.**~~ Probed by task #686 on 2026-12-05 (SPEC-701): the pinned CLI 1.5.12,
+   run through a CONNECT proxy that hands every tunnel to the [Re-checking](#re-checking) server,
+   offered X25519MLKEM768 first and negotiated it. Nothing to change; re-probe when the pin moves.
 
 ## Symmetric (out of scope)
 
