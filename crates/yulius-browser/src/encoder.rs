@@ -6,8 +6,7 @@
 //! VBV at the hub's [`Tier`] (`-maxrate`, a buffer of 100 ms at that rate), so a fast scroll
 //! never bursts beyond what the viewers' links carry and a keyframe is at most a tenth of a
 //! second of the cap (uncapped, 1138×766 keyframes were 140–370 KB). Keyframes come only when
-//! the encoder starts (the hub restarts it when a viewer needs one), unless a keyframe interval
-//! is configured.
+//! the encoder starts (the hub restarts it when a viewer needs one).
 //! The colour conversion goes through packed BGR first, which takes swscale's fast path (about
 //! half the CPU of a direct `bgr0` → `yuv420p` conversion, measured on the VM). Output is FLV on
 //! stdout, flushed per packet ([`crate::flv`]).
@@ -52,8 +51,6 @@ pub(crate) struct FfmpegStart {
     pub(crate) xauthority: PathBuf,
     /// Highest frame rate (a tier may ask for less).
     pub(crate) fps: u32,
-    /// Seconds between periodic keyframes; `None`: only when the encoder starts.
-    pub(crate) keyframe_seconds: Option<f64>,
 }
 
 /// x264 slice threads for a frame of `pixels`: more slices keep large frames within a frame
@@ -72,17 +69,6 @@ impl FfmpegStart {
     pub(crate) fn args(&self, (width, height): (u32, u32), tier: Tier) -> Vec<OsString> {
         let fps_value = tier.fps.min(self.fps).clamp(5, 60);
         let fps = fps_value.to_string();
-        let keyint = match self.keyframe_seconds {
-            Some(seconds) => {
-                let frames = (seconds * f64::from(fps_value)).round();
-                // Saturating conversion; at least half a second.
-                (frames as u32)
-                    .clamp(fps_value / 2, fps_value * 600)
-                    .to_string()
-            }
-            None => "infinite".to_owned(),
-        };
-        let x264_params = format!("keyint={keyint}");
         let max_kbps = tier.max_kbps.max(100);
         let maxrate = format!("{max_kbps}k");
         let bufsize = format!("{}k", (max_kbps / 10).max(50));
@@ -130,7 +116,9 @@ impl FfmpegStart {
             "-bufsize",
             &bufsize,
             "-x264-params",
-            &x264_params,
+            // A keyframe only when the encoder starts, which the video hub does when a viewer
+            // needs one.
+            "keyint=infinite",
             "-threads",
             &threads,
             "-colorspace",
@@ -263,7 +251,6 @@ mod tests {
             display: ":101".into(),
             xauthority: "/data/displays/s1/Xauthority".into(),
             fps: 60,
-            keyframe_seconds: None,
         };
         let tier = Tier {
             max_kbps: 5_000,
@@ -291,13 +278,12 @@ mod tests {
     }
 
     #[test]
-    fn a_tier_caps_rate_and_frame_rate_and_an_interval_sets_periodic_keyframes() {
+    fn a_tier_caps_rate_and_frame_rate() {
         let start = FfmpegStart {
             program: "ffmpeg".into(),
             display: ":101".into(),
             xauthority: "/x".into(),
             fps: 30,
-            keyframe_seconds: Some(4.0),
         };
         let tier = Tier {
             max_kbps: 800,
@@ -313,7 +299,9 @@ mod tests {
             joined.contains("-framerate 30 "),
             "the configured rate caps the tier"
         );
-        assert!(joined.contains("-maxrate 800k -bufsize 80k -x264-params keyint=120 -threads 2"));
+        assert!(
+            joined.contains("-maxrate 800k -bufsize 80k -x264-params keyint=infinite -threads 2")
+        );
         assert_eq!(threads_for(1920 * 1200), 4);
     }
 }

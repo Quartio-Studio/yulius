@@ -30,13 +30,12 @@ fn keeps_subscription(reason: &str) -> bool {
     matches!(reason, "context_full" | "handover") || reason == crate::claude_code::MOVE_REASON
 }
 
-/// Whether a switch for `reason` interrupts the turn before ending the run: a person's switch
-/// and a hand-over may come mid-turn (SPEC-332), and so may a removal of the subscription (SPEC-447)
-/// and a move for a review round's Fable reviewer, whose refused Agent call the agent answers
-/// (SPEC-493 REV-007);
-/// automatic switches come while the agent is idle, or at a usage limit, where its turn can go
-/// no further: its own thread's when the limit cut its turn, and whatever its thread was doing
-/// when the limit refused a workflow's agents (its next request would be refused, SPEC-486).
+/// Whether a switch for `reason` interrupts the turn before ending the run: a person's switch and a
+/// hand-over may come mid-turn, and so may a removal of the subscription and a move for a review
+/// round's Fable reviewer, whose refused Agent call the agent answers; automatic switches come
+/// while the agent is idle, or at a usage limit, where its turn can go no further: its own thread's
+/// when the limit cut its turn, and whatever its thread was doing when the limit refused a
+/// workflow's agents (its next request would be refused).
 fn interrupts_first(reason: &str) -> bool {
     matches!(reason, "manual" | "handover" | "removed")
         || reason == crate::review::MOVE_FOR_FABLE
@@ -60,10 +59,10 @@ impl App {
     }
 
     /// Records a usage limit the CLI reported on `account` to a session that runs a model of
-    /// `family`: what the CLI was told is the account's state (ROT-009), the limited window full
-    /// until its reset, even when the provider's usage request does not answer. A limit of one
-    /// model family fills that family's own window, never the subscription's week (SPEC-464,
-    /// [`yulius_domain::usage::AccountUsage::record_limit`]). Shared by tasks and the Cockpit (SPEC-074).
+    /// `family`: what the CLI was told is the account's state, the limited window full until its
+    /// reset, even when the provider's usage request does not answer. A limit of one model family
+    /// fills that family's own window, never the subscription's week
+    /// ([`yulius_domain::usage::AccountUsage::record_limit`]). Shared by tasks and the Cockpit.
     pub(crate) async fn record_limit(
         &self,
         account: &AccountId,
@@ -79,8 +78,8 @@ impl App {
         .await;
     }
 
-    /// Switches a task whose turn a usage limit cut (SPEC-034): the session resumes on `account`
-    /// (the policy's choice when `None`) past the limit, with nothing typed or sent.
+    /// Switches a task whose turn a usage limit cut: the session resumes on `account` (the policy's
+    /// choice when `None`) past the limit, with nothing typed or sent.
     ///
     /// # Errors
     /// `Conflict` when the task is not running.
@@ -95,7 +94,7 @@ impl App {
     }
 
     /// Continues a task whose session ran out of context in a fresh session on `account`, opened
-    /// with `handoff` (SPEC-060 CTX-004).
+    /// with `handoff`.
     ///
     /// # Errors
     /// `Conflict` when the task is not running.
@@ -127,9 +126,9 @@ impl App {
             .await
     }
 
-    /// Resumes a task paused at a usage limit past it on `account` (SPEC-034), only while it is
-    /// still waiting for capacity: the CLI may have continued the turn by itself meanwhile
-    /// (SPEC-072 LRS-001), and then the run is left alone.
+    /// Resumes a task paused at a usage limit past it on `account`, only while it is still waiting
+    /// for capacity: the CLI may have continued the turn by itself meanwhile, and then the run is
+    /// left alone.
     ///
     /// # Errors
     /// `Conflict` when the task no longer waits for capacity.
@@ -196,7 +195,7 @@ impl App {
             .apply(TaskEvent::SwitchStarted)
             .map_err(|_| AppError::Conflict(format!("task is {}", task.status.as_str())))?;
         // A restart that only keeps its subscription lets the pool place the run when that
-        // subscription cannot take it and another can (SPEC-482 FBK-004).
+        // subscription cannot take it and another can.
         let account = match account {
             Some(kept) if keeps_subscription(reason) => {
                 let input = self.rotation_input(&task, None).await?;
@@ -219,8 +218,8 @@ impl App {
             }
             other => other,
         };
-        // The new session must be able to start before the running one ends (ROT-014): a
-        // refusal leaves the task as it is.
+        // The new session must be able to start before the running one ends: a refusal leaves the
+        // task as it is.
         let fallback = match self.preflight_start(&task, account.as_ref()).await {
             Ok(fallback) => fallback,
             Err(err) => {
@@ -252,8 +251,8 @@ impl App {
             }
             self.end_pause(task_id, "switched").await;
         }
-        // The turn a limit cut is continued by the new session itself (SPEC-034): nobody has to
-        // send the message a goal pause at that limit asked for (SPEC-464 UCL-007).
+        // The turn a limit cut is continued by the new session itself: nobody has to send the
+        // message a goal pause at that limit asked for.
         if matches!(start, RunStart::AfterLimit) {
             self.end_limit_requests(task_id, crate::goal_retry::TakenOn::Moved)
                 .await;
@@ -264,7 +263,7 @@ impl App {
         };
         let decision_id = self.deps.crypto.new_id();
         let mut to_desc = self.account_desc(task.harness, account.as_ref()).await;
-        // A move onto the fallback names the model (SPEC-482 FBK-008).
+        // A move onto the fallback names the model.
         if let Some(fallback) = fallback {
             to_desc = format!("{to_desc}, {}", claude_model_name(fallback));
         }
@@ -288,7 +287,7 @@ impl App {
         let elsewhere = account.is_some()
             && attempt.as_ref().map(|a| a.account_id.as_ref()) != Some(account.as_ref());
         let fresh = matches!(start, RunStart::Fresh { .. } | RunStart::GoalFresh { .. });
-        // A restart for a newer Claude Code says that, in its one line (SPEC-461 CCM-013).
+        // A restart for a newer Claude Code says that, in its one line.
         let for_claude_code = reason == crate::claude_code::MOVE_REASON;
         if for_claude_code {
             runtime.hub.notice(self.claude_code_move_notice());
@@ -303,7 +302,7 @@ impl App {
             } else {
                 "↻ Yulius continues this session…".to_owned()
             };
-            // A workflow the old process leaves unfinished is resumed (SPEC-486 WFL-004).
+            // A workflow the old process leaves unfinished is resumed.
             let resumes_workflow =
                 !fresh && runtime.with_workflows(|workflows| !workflows.runs().is_empty());
             if resumes_workflow {
@@ -315,7 +314,7 @@ impl App {
         }
         self.publish_task(task_id).await;
         if let Some(attempt) = attempt {
-            // A paused run takes the end as it would unpaused (SPEC-191 PER-004).
+            // A paused run takes the end as it would unpaused.
             self.end_person_pause(task_id).await;
             let (tx, rx) = oneshot::channel();
             crate::race::reached(
@@ -323,12 +322,12 @@ impl App {
                 Path::new(task_id.as_str()),
             );
             // A stop or close that came since the status change owns the old run's end: its intent
-            // is kept, and the switch gives up (SPEC-250 STW-006).
+            // is kept, and the switch gives up.
             let taken = match runtime.intent.lock() {
                 Ok(mut intent) => match *intent {
                     Some(EndIntent::Cancel) => Some(SwitchEnd::Stopped),
                     Some(EndIntent::Close) => Some(SwitchEnd::Closed),
-                    // A park ends the run as a close does (SPEC-512 PRK-003).
+                    // A park ends the run as a close does.
                     Some(EndIntent::Park) => Some(SwitchEnd::Parked),
                     _ => {
                         *intent = Some(EndIntent::Switch(tx));
@@ -386,8 +385,8 @@ impl App {
             }
             match word {
                 Ok(Ok(SwitchEnd::Ended)) => {}
-                // The switch's intent was replaced: a stop or close took over the old run's end,
-                // or its loss dropped it. No new run starts (SPEC-250 STW-006).
+                // The switch's intent was replaced: a stop or close took over the old run's end, or
+                // its loss dropped it. No new run starts.
                 Ok(Ok(why)) => {
                     return self
                         .switch_overtaken(task_id, &decision_id, Some(why))
@@ -402,7 +401,7 @@ impl App {
             }
         }
         // Only while the task is still switching, checked under the launch lock: one stopped or
-        // closed meanwhile is not started again, nor queued (STW-006).
+        // closed meanwhile is not started again, nor queued.
         let from = match pause {
             Some(_) => TaskStatus::WaitingCapacity,
             None => match self.switch_goes_on(task_id).await {
@@ -414,8 +413,8 @@ impl App {
             crate::race::Point::SwitchLaunching,
             Path::new(task_id.as_str()),
         );
-        // An idle session that opens without a turn retains its activity (SPEC-447 MOV-002).
-        // Codex reopens at its prompt in both task modes (SPEC-611 CQS-001).
+        // An idle session that opens without a turn retains its activity. Codex reopens at its
+        // prompt in both task modes.
         let rest = task
             .activity
             .filter(|activity| {
@@ -423,7 +422,7 @@ impl App {
                     && task.status == TaskStatus::Running
                     && (task.mode == TaskMode::Prompt || !task.harness.goal_restart_opens_with_turn())
                     && matches!(start, RunStart::Resume { prompt: None })
-                    // A session told to resume its workflow opens with that turn (SPEC-486).
+                    // A session told to resume its workflow opens with that turn.
                     && runtime.with_workflows(|workflows| workflows.runs().is_empty())
             })
             .map(|activity| IdleRest {
@@ -520,12 +519,12 @@ impl App {
         }
     }
 
-    /// Ends a switch whose old run did not end in time (SPEC-483 SWT-002). Its host is
-    /// terminated and no new run starts: the task rests as `stopped_switch_timeout`, whether
-    /// the switch, the run's reader or the run's own exit records the end first (the task's end
-    /// intent says whose it is). A host that cannot be terminated leaves the run the task's
-    /// live run (SPEC-065 END-001): no session starts beside it, the task runs on, says so to a
-    /// person, and the next turn's end does not try the switch again at once.
+    /// Ends a switch whose old run did not end in time. Its host is terminated and no new run
+    /// starts: the task rests as `stopped_switch_timeout`, whether the switch, the run's reader or
+    /// the run's own exit records the end first (the task's end intent says whose it is). A host
+    /// that cannot be terminated leaves the run the task's live run: no session starts beside it,
+    /// the task runs on, says so to a person, and the next turn's end does not try the switch again
+    /// at once.
     ///
     /// # Errors
     /// Always `Conflict`, saying how the switch ended; a store error when recording it.
@@ -586,8 +585,8 @@ impl App {
                 .await;
         }
         store.set_switch_outcome(decision_id, "failed").await?;
-        // A restart for a newer Claude Code is no switch a person reads about (SPEC-461
-        // CCM-013): the session that could not be ended is.
+        // A restart for a newer Claude Code is no switch a person reads about: the session that
+        // could not be ended is.
         if for_claude_code {
             runtime
                 .claude_move_refused_ms
@@ -608,9 +607,9 @@ impl App {
         ))
     }
 
-    /// Ends a switch that a stop, a close or the old run's loss overtook (SPEC-250 STW-006): no
-    /// new run starts, a task left stopping with no run rests, the decision is recorded
-    /// `cancelled` and viewers are told why.
+    /// Ends a switch that a stop, a close or the old run's loss overtook: no new run starts, a task
+    /// left stopping with no run rests, the decision is recorded `cancelled` and viewers are told
+    /// why.
     ///
     /// # Errors
     /// Always `Conflict`, saying what overtook the switch; a store error when recording it.
@@ -687,9 +686,9 @@ impl App {
     }
 
     /// What a launch would need, checked without changing anything: the repository, a usable
-    /// subscription credential and the sandbox's isolation (disk quota, holder). A switch runs
-    /// it before it ends the running session (ROT-014). `Ok` names the fallback model the
-    /// launch would be placed with (SPEC-482), `None` for the task's own.
+    /// subscription credential and the sandbox's isolation (disk quota, holder). A switch runs it
+    /// before it ends the running session. `Ok` names the fallback model the launch would be placed
+    /// with, `None` for the task's own.
     ///
     /// # Errors
     /// The reason the launch would be refused.
@@ -730,8 +729,8 @@ impl App {
         at > 0 && self.now().0 - at < SWITCH_COOLDOWN_MS
     }
 
-    /// Whether a restart of `task`'s session on a newer Claude Code was refused so recently
-    /// that the next one waits (SPEC-461 CCM-013).
+    /// Whether a restart of `task`'s session on a newer Claude Code was refused so recently that
+    /// the next one waits.
     #[must_use]
     pub fn claude_move_cooling(&self, task: &TaskId) -> bool {
         let at = self
@@ -750,9 +749,9 @@ impl App {
         err: &AppError,
     ) {
         let message = err.public_message();
-        // A restart for a newer Claude Code that cannot start now is no switch of subscriptions
-        // and nothing a person must read: it has its own wait, is neither shown nor recorded,
-        // and a later turn's end tries again (SPEC-461 CCM-013).
+        // A restart for a newer Claude Code that cannot start now is no switch of subscriptions and
+        // nothing a person must read: it has its own wait, is neither shown nor recorded, and a
+        // later turn's end tries again.
         if reason == crate::claude_code::MOVE_REASON {
             self.runtime(&task.id)
                 .claude_move_refused_ms
@@ -767,7 +766,7 @@ impl App {
             .switch_refused_ms
             .store(self.now().0, Ordering::SeqCst);
         tracing::warn!(task = %task.id, error = %err, "switch refused; the running session stays");
-        // At a usage limit the session stays at Claude Code's refusal (SPEC-464 UCL-007).
+        // At a usage limit the session stays at Claude Code's refusal.
         self.limit_move_refused(task).await;
         if repeat {
             return;
@@ -824,14 +823,14 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// Review of SPEC-332 (round 3): a person's switch and a hand-over may come mid-turn, so they
-    /// interrupt the turn first (the transcript keeps it); automatic switches, made while the agent
-    /// is idle, terminate without an interrupt.
+    /// A person's switch and a hand-over may come mid-turn, so they interrupt the turn first (the
+    /// transcript keeps it); automatic switches, made while the agent is idle, terminate without
+    /// an interrupt.
     #[test]
     fn a_hand_over_interrupts_like_a_persons_switch() {
         assert!(super::interrupts_first("manual"));
         assert!(super::interrupts_first("handover"));
-        // SPEC-493 REV-007: the agent goes on after its reviewer was refused for the move.
+        // The agent goes on after its reviewer was refused for the move.
         assert!(super::interrupts_first(crate::review::MOVE_FOR_FABLE));
         assert!(super::interrupts_first(crate::review::MOVE_FOR_ROOM));
         assert!(!super::interrupts_first(crate::review::REVIEW_RESUME));

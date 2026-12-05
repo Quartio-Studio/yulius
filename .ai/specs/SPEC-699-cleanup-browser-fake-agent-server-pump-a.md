@@ -52,7 +52,7 @@ provider of #675.
 - [ ] F11: tests pass; pull request reviewed
 - [x] F12: ShellRuntime built by one constructor, Cockpit fields grouped
 - [ ] F12: tests pass; pull request reviewed
-- [ ] F13: test-only public API moved into tests in the browser and ptyhost crates
+- [x] F13: test-only public API moved into tests in the browser and ptyhost crates
 - [ ] F13: tests pass; pull request reviewed
 - [ ] F14: pump split into a Viewer with one handler per source and a CopyOffer type
 - [ ] F14: server browser route tests pass; pull request reviewed
@@ -96,6 +96,14 @@ except tests of deleted code.
   of 500 becomes 1000, as the task terminal's: the audit names it a fix.
 - F12 builds every `ShellRuntime` through one constructor from the fields that set a shell apart
   (`ShellSeed`); adoption then restores its record's Cockpit state into the unshared runtime. The
-  Cockpit fields stay on `ShellRuntime`: grouping them into an `Option<CockpitRuntime>` changes
-  about 250 reads in `cockpit.rs`, `global_superagent.rs` and `superagent_checks.rs`, outside the
-  task's paths.
+  Cockpit fields stay on `ShellRuntime` (the Plan item's "Cockpit fields grouped" is not done):
+  grouping them into an `Option<CockpitRuntime>` changes about 60 reads in `cockpit.rs`,
+  `global_superagent.rs` and `superagent_checks.rs`, outside the task's paths.
+- F13 deletes what only tests used (the wheel coalesce counter, the unbounded `tool_screenshot`,
+  the `headless`, `extra_args` and periodic-keyframe options) and moves the ptyhost table
+  counters into its tests; `background_shells` reads the one remaining probe. The viewer's paste
+  and cleared action join the arms the viewer connection handles itself (the server's pump never
+  forwards them). Left: the CDP WebSocket transport (`CdpClient::connect` also drives the
+  `live_ui_*` tests of `crates/yulius/tests`), renaming `yulius_ptyhost::shells`
+  (`crates/yulius/src/wiring/session.rs`), and the untested `/proc` scan fallback (no action
+  named).

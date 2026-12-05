@@ -15,7 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::model::{LaunchKind, Secret, TaskRecord};
 
 /// How many times a Codex refresh is stored again after another run's older refresh of the same
-/// sign-in won the swap (SPEC-503 CDX-006).
+/// sign-in won the swap.
 const CODEX_REFRESH_SWAPS: usize = 4;
 
 /// A Codex paste can remain in the composer if no Enter followed it. The run
@@ -84,9 +84,9 @@ impl CodexInput {
         Ok(())
     }
 
-    /// A viewer's resize is authoritative (SPEC-623 FIN-002): it keeps a probed run's saved
-    /// size current, and a record it cannot save is dropped rather than refusing the resize,
-    /// so a reattachment keeps the host's (the viewer's) size instead of a stale one.
+    /// A viewer's resize is authoritative: it keeps a probed run's saved size current, and a record
+    /// it cannot save is dropped rather than refusing the resize, so a reattachment keeps the
+    /// host's (the viewer's) size instead of a stale one.
     pub(super) fn follow_viewer(&mut self, size: (u16, u16)) {
         if self.repaint_size.is_none() || self.remember_size(size).is_ok() {
             return;
@@ -131,8 +131,8 @@ impl CodexInput {
     }
 }
 
-/// Said on every path that found the screen unreadable; Yulius's own input (messages, the
-/// intake's "send anyway") repaints first (#1702), a person's keys never.
+/// Said on every path that found the screen unreadable; Yulius's own input (messages, the intake's
+/// "send anyway") repaints first, a person's keys never.
 pub(crate) const CODEX_UNREADABLE: &str = "Codex's terminal could not confirm a safe input screen";
 
 pub(crate) const CODEX_PICKER: &str = "Codex's rate-limit model picker is open. Choose Keep current model or dismiss the picker in the terminal.";
@@ -141,8 +141,8 @@ pub(crate) const CODEX_PICKER: &str = "Codex's rate-limit model picker is open. 
 const CODEX_SESSIONS_LINK: &str = "../sessions";
 
 /// Makes the Codex home `dir`'s `sessions` the link to the sandbox's shared sessions, or checks
-/// that it is: anything else (a folder, another link) would put rollouts where Yulius and the
-/// other accounts' runs never look, so the start is refused (SPEC-503 CDX-003).
+/// that it is: anything else (a folder, another link) would put rollouts where Yulius and the other
+/// accounts' runs never look, so the start is refused.
 fn ensure_sessions_link(dir: &std::os::fd::OwnedFd) -> AppResult<()> {
     match nix::fcntl::readlinkat(dir, "sessions") {
         Ok(target) if target == std::ffi::OsStr::new(CODEX_SESSIONS_LINK) => Ok(()),
@@ -158,10 +158,10 @@ fn ensure_sessions_link(dir: &std::os::fd::OwnedFd) -> AppResult<()> {
 }
 
 /// The Codex home's `auth.json` a launch wrote, taken back when the launch ends before its run is
-/// live (SPEC-503 CDX-006): a failed spawn, a store error, or a subscription removed just after it
-/// was chosen (SPEC-447) would otherwise leave it for later tasks of the sandbox to read. Dropped
-/// armed, it runs the write-back rule on its own task (the launch lock may be held); disarmed once
-/// the run is live, whose end does it instead.
+/// live: a failed spawn, a store error, or a subscription removed just after it was chosen would
+/// otherwise leave it for later tasks of the sandbox to read. Dropped armed, it runs the write-back
+/// rule on its own task (the launch lock may be held); disarmed once the run is live, whose end
+/// does it instead.
 pub(super) struct CodexLeftover {
     cleanup: Option<(Arc<App>, TaskId, AccountId)>,
 }
@@ -360,15 +360,14 @@ impl TaskRuntime {
 }
 
 impl App {
-    /// The sandbox's Codex sessions, shared by its Codex homes (SPEC-503 CDX-003).
+    /// The sandbox's Codex sessions, shared by its Codex homes.
     pub(crate) fn codex_sessions(&self, sandbox: &SandboxId) -> PathBuf {
         self.sandbox_dir(sandbox).join("codex").join("sessions")
     }
 
     /// The Codex home of `account` in `sandbox`, `<sandbox>/codex/<account>`, opened without
-    /// following a link (the agent owns the sandbox directory, #657), with `sessions` linking to
-    /// the sandbox's shared sessions so a resumed session finds its rollout whichever account
-    /// runs it (CDX-003).
+    /// following a link (the agent owns the sandbox directory), with `sessions` linking to the
+    /// sandbox's shared sessions so a resumed session finds its rollout whichever account runs it.
     pub(super) fn codex_home(
         &self,
         sandbox: &SandboxId,
@@ -406,16 +405,16 @@ impl App {
         }
     }
 
-    /// Path recorded while a Codex session has no discoverable rollout (SPEC-538).
+    /// Path recorded while a Codex session has no discoverable rollout.
     pub(crate) fn missing_codex_rollout(sessions: &Path, session_id: &str) -> PathBuf {
         sessions.join(format!("missing-{session_id}.jsonl"))
     }
 
-    /// After a Codex run ended or was lost (SPEC-503 CDX-006): its home's `auth.json` replaces the
-    /// account's credential when it is a genuine refresh of the same sign-in, at once
+    /// After a Codex run ended or was lost: its home's `auth.json` replaces the account's
+    /// credential when it is a genuine refresh of the same sign-in, at once
     /// ([`Self::keep_codex_refresh`]); the file lies where the agent writes, so a forged one is not
-    /// taken, and the account keeps its state. Its removal waits for the launch lock, so it runs
-    /// on a task of its own ([`Self::remove_codex_auth_after`]): neither the run's end nor a caller
+    /// taken, and the account keeps its state. Its removal waits for the launch lock, so it runs on
+    /// a task of its own ([`Self::remove_codex_auth_after`]): neither the run's end nor a caller
     /// holding that lock waits for it.
     pub(super) async fn codex_run_ended(
         self: &Arc<Self>,
@@ -807,8 +806,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-613 CID-001: the saved Codex size is two big-endian u16s, columns then rows,
-    /// within the host's dimensions; anything else is no record.
+    /// The saved Codex size is two big-endian u16s, columns then rows, within the host's
+    /// dimensions; anything else is no record.
     #[test]
     fn the_codex_size_record_round_trips_and_rejects_malformed_bytes()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -833,8 +832,8 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-623 FIN-002: a viewer's size updates a probed run's record, a run never probed
-    /// keeps none, and a record that cannot be saved is dropped.
+    /// A viewer's size updates a probed run's record, a run never probed keeps none, and a record
+    /// that cannot be saved is dropped.
     #[test]
     fn a_viewer_size_follows_the_codex_record_or_drops_it() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -855,8 +854,8 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-503 CDX-006: the run's `auth.json` is read without following a link the agent put
-    /// there, and a home that is a link is refused; a missing one is nothing to read.
+    /// The run's `auth.json` is read without following a link the agent put there, and a home that
+    /// is a link is refused; a missing one is nothing to read.
     #[test]
     fn codex_credentials_are_read_without_following_links() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -890,8 +889,8 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-503 CDX-003: a Codex home's `sessions` is made the link to the shared sessions, kept
-    /// when it is, and anything else refuses the start.
+    /// A Codex home's `sessions` is made the link to the shared sessions, kept when it is, and
+    /// anything else refuses the start.
     #[test]
     fn a_codex_homes_sessions_is_the_shared_link() -> Result<(), Box<dyn std::error::Error>> {
         use super::ensure_sessions_link;
