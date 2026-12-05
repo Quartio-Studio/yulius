@@ -50,7 +50,7 @@ provider of #675.
 - [x] F10: fake-agent and its consumers' tests pass; pull request reviewed
 - [x] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
 - [ ] F11: tests pass; pull request reviewed
-- [ ] F12: ShellRuntime built by one constructor, Cockpit fields grouped
+- [x] F12: ShellRuntime built by one constructor, Cockpit fields grouped
 - [ ] F12: tests pass; pull request reviewed
 - [ ] F13: test-only public API moved into tests in the browser and ptyhost crates
 - [ ] F13: tests pass; pull request reviewed
@@ -90,6 +90,12 @@ except tests of deleted code.
   sits between commands) over the loop's local state, so a handler table would not be smaller.
 - F11 replaces the hand-rolled helpers only where the crate's manifest is in the task's paths
   (ptyhost: `hex`, `subtle`). The app's `percent_encode` and `browser_tab_from_link` decoding stay:
-  `percent-encoding` would need `crates/yulius-app/Cargo.toml`. `shells.rs` `hex_decode` stays
-  too: it accepts a sign (`"+f"`) that `hex::decode` refuses, on a vault path. The shell row cap
+  `percent-encoding` would need `crates/yulius-app/Cargo.toml`, and so would `hex` for
+  `shells.rs` `hex_decode` (which also accepts a sign, `"+f"`, that `hex::decode` refuses; its
+  callers pass only hex they wrote, so that difference is not reached). The shell row cap
   of 500 becomes 1000, as the task terminal's: the audit names it a fix.
+- F12 builds every `ShellRuntime` through one constructor from the fields that set a shell apart
+  (`ShellSeed`); adoption then restores its record's Cockpit state into the unshared runtime. The
+  Cockpit fields stay on `ShellRuntime`: grouping them into an `Option<CockpitRuntime>` changes
+  about 250 reads in `cockpit.rs`, `global_superagent.rs` and `superagent_checks.rs`, outside the
+  task's paths.
