@@ -105,8 +105,9 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   a classical-only and a hybrid `KexAlgorithms` and connects with the CD's own `ssh_vm`.
 - `doctor/ssh_kex.rs` unit tests: KEXINIT parsing (valid, truncated, oversized, not KEXINIT),
   verdicts, and a loopback fake server; one opt-in test against a real `sshd`.
-- `scripts/test_bootstrap.py`: a local HTTP server stands in for the archive; the right digest
-  installs, a wrong one does not; target mapping.
+- `scripts/test_rustup_install.py`: a local HTTP server stands in for the archive; the right
+  digest installs, a wrong one does not; target mapping and host detection (Rosetta); and
+  `scripts/bootstrap.py --install-rustup` itself, run without rustup on a patched glibc host.
 - Each touched test binary run in full; Yulius CI on each head.
 
 ## Decisions
@@ -147,4 +148,13 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   at 8c429ec, which contains a9baa66c1. Every connection logged `client key ED25519` and
   `key exchange: mlkem768x25519-sha256 first, then the local ssh's defaults, none removed`.
 - Review: yulius-reviewer approved 198a1fe00 (3 minor, 3 nit, fixed in c5affbed1).
+
+### PR 3, gap 2 (PR #1904)
+
+- `python3 -m unittest scripts.test_rustup_install scripts.test_bootstrap`: 15 tests OK, the
+  review's surviving mutation (`libc_ver()[1]`) now fails 2 of them; 294 script tests OK.
+- Clean home (`HOME`, `CARGO_HOME`, `RUSTUP_HOME` in /tmp): the pinned
+  `x86_64-unknown-linux-gnu` rustup-init 1.29.3 downloaded, checked and run;
+  `rustup 1.29.3 (edbc831ce 2026-11-02)`, no toolchain, no profile edits.
+- The reviewer hashed all six pinned installers: each equals upstream's `.sha256` and the pin.
 

@@ -203,7 +203,8 @@ builds it from source ([operations §8](operations.md#8-upgrades),
 | Fetch `main` (`crates/yulius/src/update_helper.rs:44,690`) | `git fetch` over HTTPS with an installation token; the commit must be on `main` and not older | host Git: libcurl-GnuTLS, **classical only** (probed); GitHub offers no hybrid group anyway |
 | Build: crates | `cargo build --locked`: `Cargo.lock` SHA-256 checksums | TLS to index.crates.io and static.crates.io: cargo offers X25519MLKEM768 (probed) |
 | Build: toolchain | rustup checks SHA-256 hashes from the channel manifest | rustup 1.29.3 offers X25519MLKEM768 **last**, with a key share for X25519 only (probed), so static.rust-lang.org negotiates X25519; the manifest's own signature is not checked |
-| Bootstrap (`scripts/bootstrap.py`, `scripts/rustup_install.py`) | `rustup-init` 1.29.3 from static.rust-lang.org/rustup/archive, its SHA-256 per target pinned in `.config/tools.toml` `[rustup]` and checked before it runs (SPEC-701); sh.rustup.rs is no longer used | the pin; TLS to static.rust-lang.org is classical (X25519) for Python's client too when the server prefers it |
+| Bootstrap (`scripts/bootstrap.py`, `scripts/rustup_install.py`) | `rustup-init` 1.29.3 from static.rust-lang.org/rustup/archive, its SHA-256 per target pinned in `.config/tools.toml` `[rustup]` and checked before it runs (SPEC-701); sh.rustup.rs is no longer used here | the pin; Python's TLS is hybrid with OpenSSL 3.5+ (probed: Python 3.14, OpenSSL 3.5.5 sends X25519MLKEM768 and X25519 key shares), classical on older OpenSSL such as Ubuntu 24.04's |
+| Instance install ([README](../README.md), step 2a) | none: `curl https://sh.rustup.rs \| sh` runs the latest installer unpinned; that rustup later builds updates | TLS only |
 | Compile cache (`scripts/compile_cache.py:213`) | SHA-256 pinned in the repository | TLS to GitHub releases (classical, GitHub's) |
 | Claude Code (`crates/yulius/src/wiring/claude_cli.rs:43,457`) | SHA-512 against the npm registry's `integrity` | TLS to registry.npmjs.org: **classical** (the registry refused a hybrid-only handshake); npm's ECDSA registry signatures and provenance are not checked |
 | Codex, Antigravity (`crates/yulius/src/wiring/pinned_cli.rs:135,375`) | SHA-512 pinned in the source | Yulius's TLS (hybrid first) to npm or storage.googleapis.com (Google accepts the hybrid group) |
@@ -289,7 +290,10 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 2. **rustup's TLS** in the update build lists X25519MLKEM768 last and sends no key share for it,
    so toolchain downloads negotiate X25519. The data is public; only integrity is at stake.
    - ~~The rustup installer that `scripts/bootstrap.py` runs~~: pinned by task #686 (SPEC-701),
-     `rustup-init` 1.29.3 with its SHA-256 per target in `.config/tools.toml` `[rustup]`.
+     `rustup-init` 1.29.3 with its SHA-256 per target in `.config/tools.toml` `[rustup]`, the same
+     x86_64 pin as `deploy/build/Dockerfile`.
+   - Still open: the README's instance install runs `sh.rustup.rs` unpinned (a person's command,
+     once per host); it could name the pinned installer as bootstrap does.
    - **Not done: the update build's toolchain archives.** rustup already checks each archive
      against the SHA-256 in the channel manifest; only the manifest rests on classical TLS. A pin
      of the manifest would have to live in the update helper (its `cargo` is rustup's proxy, which
@@ -297,7 +301,8 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
      helper would need its own download, check and local mirror (`RUSTUP_DIST_SERVER`). That
      changes the update path the migration protects most, in files task #685 holds for the
      update signature, and a wrong or stale pin would stop every later update until a release
-     fixes it. Revisit with #685's signed update manifest (it could carry the toolchain
+     fixes it. Bootstrap's own `rustup toolchain install` rests on the same manifest over TLS.
+     Revisit with #685's signed update manifest (it could carry the toolchain
      manifest's digest) or when rustup verifies manifest signatures. Risk: medium (update path).
 3. **Host Git over HTTPS** (libcurl-GnuTLS) offers no hybrid group, and GitHub's HTTPS accepts
    none. Nothing to gain until GitHub moves; then a Git built on OpenSSL ≥ 3.5 or a GnuTLS with a
