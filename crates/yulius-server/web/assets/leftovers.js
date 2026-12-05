@@ -5,7 +5,7 @@
 // Delete all safe takes every item Yulius deletes by itself, each after a confirmation that names
 // the size. Deletions run in the background, and the card follows them until the list updates.
 
-import { h, icon, setChildren, errorToast, confirmDialog, badge, skeleton, toast } from './dom.js';
+import { h, icon, setChildren, errorToast, confirmDialog, badge, skeleton, act } from './dom.js';
 import { relLong, bytes, plural } from './format.js';
 import { BRAND } from './brand.js';
 
@@ -187,23 +187,16 @@ export function leftoversCard(ctx) {
 
   async function rescan() {
     refreshButton.disabled = true;
-    try {
-      view = await ctx.api.post(`${API}/scan`, {});
-      render();
-    } catch (error) {
-      refreshButton.disabled = false;
-      errorToast(error, 'Couldn’t scan for leftovers');
-    }
+    if (await act(null, async () => { view = await ctx.api.post(`${API}/scan`, {}); }, { fail: 'Couldn’t scan for leftovers' })) render();
+    else refreshButton.disabled = false;
   }
 
   async function start(request) {
-    try {
+    await act(null, async () => {
       view = await ctx.api.post(`${API}/delete`, request);
       selected.clear();
       render();
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete the leftovers');
-    }
+    }, { fail: 'Couldn’t delete the leftovers' });
   }
 
   async function removeSelected(chosen, chosenBytes) {
@@ -227,15 +220,13 @@ export function leftoversCard(ctx) {
       danger: true,
     });
     if (!ok) return;
-    try {
-      const result = await ctx.api.post(`/api/sandboxes/${encodeURIComponent(sandbox.id)}/purge`, {});
-      toast(result.state === 'purged'
+    const purged = await act(null, () => ctx.api.post(`/api/sandboxes/${encodeURIComponent(sandbox.id)}/purge`, {}), {
+      ok: (result) => (result.state === 'purged'
         ? `The files of ${sandbox.slug} are deleted.`
-        : `The files of ${sandbox.slug} are deleted once ${(result.waiting_for || []).join(', ') || 'its processes'} ended.`, { kind: 'ok' });
-      await refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete the files');
-    }
+        : `The files of ${sandbox.slug} are deleted once ${(result.waiting_for || []).join(', ') || 'its processes'} ended.`),
+      fail: 'Couldn’t delete the files',
+    });
+    if (purged) await refresh();
   }
 
   async function removeAllSafe(safe) {
