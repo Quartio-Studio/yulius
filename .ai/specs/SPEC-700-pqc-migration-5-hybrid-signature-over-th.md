@@ -249,5 +249,13 @@ PR 1 (the check), head after merging `origin/dev` at 5dfe2d666:
   the commit but of another is `invalid` unfetched; a tag deleted since the last build reads
   `unsigned`; a failed `ls-remote` is `unchecked` with git's control characters removed; with the
   switch on, a build staged unverified is not installed.
+- After review round 2 (the tag fetched by the listed object id; the listing read as bounded
+  bytes in its own process group; looked up after the on-main checks), the proof ran a third time
+  at 4ccf96a13 and passed the same way (release before 241 s, this change built in 229 s and
+  installed; refused with the switch on; built `invalid`; rolled back; installed; doctor `warn`).
+  New tests: a tag swapped on the remote between listing and fetch never reaches the checkout
+  (the swap asserted); a lightweight tag named for the commit is `invalid` unfetched; a listing
+  over 64 KiB or malformed is an error (`unchecked`), another ref's non-UTF-8 name does not hide
+  the tag; only this request's verdict is staged.
 - Not proven with real binaries: a `verified` verdict (it needs the production key, which this
   task never uses); the unit tests prove it with a test key trusted through the test-only field.
