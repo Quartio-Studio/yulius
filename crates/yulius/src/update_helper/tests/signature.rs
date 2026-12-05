@@ -1,0 +1,457 @@
+//! The helper's release signature check (SPEC-700): real Git repositories with signature tags
+//! made by the same code production CD runs, fake cargo, systemctl and health. Each verdict is
+//! kept; unsigned and badly signed commits are built while the switch is off and refused before
+//! cargo runs once it is on; updates that skip releases, and rollbacks, keep working.
+
+use yulius_contracts::update::{
+    INSTALLED_SIGNATURE_FILE, ReleaseSignature, SIGNATURE_FILE, SignatureHalf, SignatureState,
+};
+use yulius_signing::keys::SigningKey;
+use yulius_signing::manifest::SignedRelease;
+
+use super::*;
+
+const T: Duration = Duration::from_secs(60);
+
+impl Env {
+    fn work(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        Ok(self.dir.path().canonicalize()?.join("work"))
+    }
+
+    /// Signs `commit` with `key` as CD does, lets `change` alter the tag, and pushes the tag.
+    fn sign_with(
+        &self,
+        commit: &str,
+        key: &SigningKey,
+        change: impl FnOnce(&mut SignedRelease),
+    ) -> TestResult {
+        let work = self.work()?;
+        let make = || {
+            let mut c = Command::new("git");
+            c.arg("-C").arg(&work).env("GIT_CONFIG_GLOBAL", "/dev/null");
+            c
+        };
+        let mut release = yulius_signing::git::sign_release(&make, commit, key, T)?;
+        change(&mut release);
+        let message = work.join(".git").join("signature-message");
+        std::fs::write(&message, release.to_message())?;
+        let tag = yulius_signing::tag_name(commit);
+        git_in(
+            &work,
+            &[
+                "tag",
+                "--force",
+                "--annotate",
+                "--cleanup=verbatim",
+                "--file",
+                &message.to_string_lossy(),
+                &tag,
+                commit,
+            ],
+        )?;
+        git_in(
+            &work,
+            &[
+                "push",
+                "--quiet",
+                "--force",
+                &self.args.repo,
+                &format!("refs/tags/{tag}"),
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn sign(&self, commit: &str, key: &SigningKey) -> TestResult {
+        self.sign_with(commit, key, |_| {})
+    }
+
+    fn trust(&mut self, key: &SigningKey) {
+        self.args.trusted_keys = Some(vec![key.public().clone()]);
+    }
+
+    fn verdict(&self, name: &str) -> Result<ReleaseSignature, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_slice(&std::fs::read(
+            self.args.state_dir.join(name),
+        )?)?)
+    }
+
+    fn cargo_ran(&self) -> bool {
+        self.bin("cargo.log").exists()
+    }
+
+    fn build(&self, id: &str, commit: &str) -> Result<HelperStatus, Box<dyn std::error::Error>> {
+        self.request(id, HelperAction::Build, commit)?;
+        self.run()
+    }
+
+    fn install(&self, id: &str, commit: &str) -> Result<HelperStatus, Box<dyn std::error::Error>> {
+        self.request(id, HelperAction::Install, commit)?;
+        self.run()
+    }
+}
+
+#[test]
+fn a_verified_commit_is_built_and_its_verdict_follows_it_to_the_install() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.c, &key)?;
+    env.health(None)?;
+    let built = env.build("sig-0001-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Verified, "{verdict:?}");
+    assert_eq!(
+        (verdict.ed25519, verdict.ml_dsa_65),
+        (SignatureHalf::Valid, SignatureHalf::Valid)
+    );
+    assert_eq!(verdict.key.as_deref(), Some(key.public().id()));
+    assert_eq!(
+        (verdict.id.as_str(), verdict.commit.as_str()),
+        ("sig-0001-build", env.c.as_str())
+    );
+    assert!(!verdict.required);
+    assert!(!env.args.state_dir.join(INSTALLED_SIGNATURE_FILE).exists());
+    let installed = env.install("sig-0001-install", &env.c)?;
+    assert_eq!(installed.state, HelperState::Done, "{installed:?}");
+    assert_eq!(env.verdict(INSTALLED_SIGNATURE_FILE)?, verdict);
+    // The service user reads both.
+    for name in [SIGNATURE_FILE, INSTALLED_SIGNATURE_FILE] {
+        let mode = std::fs::metadata(env.args.state_dir.join(name))?
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o644, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unsigned_commit_is_built_with_a_warning_and_refused_when_required() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    let built = env.build("sig-0002-build", &env.c)?;
+    assert_eq!(
+        built.state,
+        HelperState::Done,
+        "the switch is off: {built:?}"
+    );
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Unsigned);
+    assert!(
+        verdict.reason.contains("no tag yulius-signature/"),
+        "{verdict:?}"
+    );
+
+    let mut env = Env::new()?;
+    env.trust(&key);
+    env.args.require_signature = true;
+    let refused = env.build("sig-0003-build", &env.c)?;
+    assert_eq!(refused.state, HelperState::Failed, "{refused:?}");
+    let error = refused.error.unwrap_or_default();
+    assert!(error.starts_with("Refused: Not signed"), "{error}");
+    assert!(error.contains("YULIUS_UPDATE_REQUIRE_SIGNATURE"), "{error}");
+    assert!(!env.cargo_ran(), "refused before cargo ran");
+    assert!(!env.args.state_dir.join("staged").join("commit").exists());
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Unsigned);
+    assert!(verdict.required);
+    Ok(())
+}
+
+/// A tag whose ML-DSA-65 half is removed, or has one byte changed.
+fn ml_dsa_changed(env: &mut Env, forged: bool) -> Result<SigningKey, Box<dyn std::error::Error>> {
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign_with(&env.c, &key, |release| {
+        if forged {
+            if let Some(sig) = release.ml_dsa_65.as_mut() {
+                sig[1234] ^= 0x10;
+            }
+        } else {
+            release.ml_dsa_65 = None;
+        }
+    })?;
+    Ok(key)
+}
+
+#[test]
+fn a_missing_ml_dsa_half_is_reported_and_refused_when_required() -> TestResult {
+    let mut env = Env::new()?;
+    ml_dsa_changed(&mut env, false)?;
+    let built = env.build("sig-0004-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done);
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(
+        (verdict.state, verdict.ed25519, verdict.ml_dsa_65),
+        (
+            SignatureState::Unsigned,
+            SignatureHalf::Valid,
+            SignatureHalf::Missing
+        )
+    );
+    assert!(
+        verdict.reason.contains("ML-DSA-65 half is missing"),
+        "{verdict:?}"
+    );
+
+    let mut env = Env::new()?;
+    ml_dsa_changed(&mut env, false)?;
+    env.args.require_signature = true;
+    let refused = env.build("sig-0005-build", &env.c)?;
+    assert_eq!(refused.state, HelperState::Failed);
+    assert!(
+        refused
+            .error
+            .unwrap_or_default()
+            .contains("ML-DSA-65 half is missing")
+    );
+    assert!(!env.cargo_ran());
+    Ok(())
+}
+
+#[test]
+fn a_forged_ml_dsa_half_is_reported_and_refused_when_required() -> TestResult {
+    let mut env = Env::new()?;
+    ml_dsa_changed(&mut env, true)?;
+    let built = env.build("sig-0006-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done);
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(
+        (verdict.state, verdict.ed25519, verdict.ml_dsa_65),
+        (
+            SignatureState::Invalid,
+            SignatureHalf::Valid,
+            SignatureHalf::Invalid
+        )
+    );
+
+    let mut env = Env::new()?;
+    ml_dsa_changed(&mut env, true)?;
+    env.args.require_signature = true;
+    let refused = env.build("sig-0007-build", &env.c)?;
+    assert_eq!(refused.state, HelperState::Failed);
+    assert!(
+        refused
+            .error
+            .unwrap_or_default()
+            .contains("ML-DSA-65 half of the signature does not verify")
+    );
+    assert!(!env.cargo_ran());
+    Ok(())
+}
+
+#[test]
+fn a_signature_by_a_key_the_binary_does_not_pin_is_invalid() -> TestResult {
+    // No test key trusted: the binary's own pinned keys decide.
+    let env = Env::new()?;
+    let (stranger, _) = SigningKey::generate()?;
+    env.sign(&env.c, &stranger)?;
+    let built = env.build("sig-0008-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done);
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Invalid);
+    assert!(verdict.reason.contains("does not trust"), "{verdict:?}");
+    Ok(())
+}
+
+#[test]
+fn a_signature_moved_onto_another_commit_is_invalid() -> TestResult {
+    // b's valid signature, retagged as c's (an attacker's replay).
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    let work = env.work()?;
+    let make = || {
+        let mut c = Command::new("git");
+        c.arg("-C").arg(&work).env("GIT_CONFIG_GLOBAL", "/dev/null");
+        c
+    };
+    let of_b = yulius_signing::git::sign_release(&make, &env.b, &key, T)?;
+    env.sign_with(&env.c, &key, |release| *release = of_b)?;
+    env.args.require_signature = true;
+    let refused = env.build("sig-0009-build", &env.c)?;
+    assert_eq!(refused.state, HelperState::Failed);
+    assert_eq!(env.verdict(SIGNATURE_FILE)?.state, SignatureState::Invalid);
+    assert!(!env.cargo_ran());
+    Ok(())
+}
+
+#[test]
+fn signatures_that_cannot_be_fetched_leave_the_commit_unchecked() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.c, &key)?;
+    // A Git whose fetch of the signature tags fails (as an outage between two fetches would).
+    let git = env.bin("git");
+    script(
+        &git,
+        r#"case "$*" in *yulius-signature/*:*) echo "fatal: unable to access" >&2; exit 128 ;; esac
+exec git "$@""#,
+    )?;
+    env.args.git = git;
+    let built = env.build("sig-0010-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Unchecked);
+    assert!(
+        verdict.reason.contains("could not be fetched"),
+        "{verdict:?}"
+    );
+
+    let mut env2 = Env::new()?;
+    env2.trust(&key);
+    env2.args.git = env.args.git.clone();
+    env2.args.require_signature = true;
+    let refused = env2.build("sig-0011-build", &env2.c)?;
+    assert_eq!(refused.state, HelperState::Failed);
+    assert!(!env2.cargo_ran());
+    Ok(())
+}
+
+#[test]
+fn an_instance_that_skipped_releases_installs_the_newest_signed_head() -> TestResult {
+    // Installed at a; b and c were released (signed) meanwhile; the instance goes to c at once.
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.args.require_signature = true;
+    std::fs::create_dir_all(&env.args.state_dir)?;
+    std::fs::write(env.args.state_dir.join("installed-commit"), &env.a)?;
+    env.sign(&env.b, &key)?;
+    env.sign(&env.c, &key)?;
+    env.health(None)?;
+    let built = env.build("sig-0012-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    let installed = env.install("sig-0012-install", &env.c)?;
+    assert_eq!(installed.state, HelperState::Done, "{installed:?}");
+    assert_eq!(std::fs::read_to_string(&env.args.binary)?, env.c);
+    assert_eq!(env.verdict(INSTALLED_SIGNATURE_FILE)?.commit, env.c);
+    Ok(())
+}
+
+#[test]
+fn a_failed_install_rolls_back_and_keeps_the_previous_release_s_verdict() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.b, &key)?;
+    env.sign(&env.c, &key)?;
+    env.health(Some(env.c.clone()))?;
+    assert_eq!(
+        env.build("sig-0013-build", &env.b)?.state,
+        HelperState::Done
+    );
+    assert_eq!(
+        env.install("sig-0013-install", &env.b)?.state,
+        HelperState::Done
+    );
+    let before = env.verdict(INSTALLED_SIGNATURE_FILE)?;
+    assert_eq!(before.commit, env.b);
+    assert_eq!(
+        env.build("sig-0014-build", &env.c)?.state,
+        HelperState::Done
+    );
+    let rolled = env.install("sig-0014-install", &env.c)?;
+    assert_eq!(rolled.state, HelperState::RolledBack, "{rolled:?}");
+    assert_eq!(std::fs::read_to_string(&env.args.binary)?, env.b);
+    assert_eq!(env.verdict(INSTALLED_SIGNATURE_FILE)?, before);
+    Ok(())
+}
+
+#[test]
+fn an_unsigned_revert_after_a_signed_release_installs_while_the_switch_is_off() -> TestResult {
+    // A release with the check is installed (b, signed); production reverts it and promotes
+    // again: c, whose tree is a's and which nobody signed. The instance goes back to that code.
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.b, &key)?;
+    env.health(None)?;
+    assert_eq!(
+        env.build("sig-0015-build", &env.b)?.state,
+        HelperState::Done
+    );
+    assert_eq!(
+        env.install("sig-0015-install", &env.b)?.state,
+        HelperState::Done
+    );
+    let built = env.build("sig-0016-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    assert_eq!(
+        env.install("sig-0016-install", &env.c)?.state,
+        HelperState::Done
+    );
+    let installed = env.verdict(INSTALLED_SIGNATURE_FILE)?;
+    assert_eq!(
+        (installed.commit.as_str(), installed.state),
+        (env.c.as_str(), SignatureState::Unsigned)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_staged_without_a_verdict_leaves_no_installed_verdict_of_another_release() -> TestResult {
+    // A staged build from a helper before SPEC-700 has no verdict beside it.
+    let mut env = Env::new()?;
+    std::fs::create_dir_all(&env.args.state_dir)?;
+    std::fs::write(
+        env.args.state_dir.join(INSTALLED_SIGNATURE_FILE),
+        serde_json::to_vec(&ReleaseSignature {
+            id: "old-0000-build".into(),
+            commit: env.b.clone(),
+            state: SignatureState::Verified,
+            ed25519: SignatureHalf::Valid,
+            ml_dsa_65: SignatureHalf::Valid,
+            key: None,
+            reason: "x".into(),
+            required: false,
+            checked_at: 1,
+        })?,
+    )?;
+    env.health(None)?;
+    env.stage(&env.c)?;
+    assert_eq!(
+        env.install("sig-0017-install", &env.c)?.state,
+        HelperState::Done
+    );
+    assert!(!env.args.state_dir.join(INSTALLED_SIGNATURE_FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn the_switch_is_off_unless_the_unit_turns_it_on() {
+    use clap::CommandFactory as _;
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: HelperArgs,
+    }
+    // Read from the definition, not by parsing: parsing would read this process's environment.
+    let command = Cli::command();
+    let switch = command
+        .get_arguments()
+        .find(|a| a.get_id() == "require_signature");
+    assert_eq!(
+        switch.and_then(|a| a.get_env()).and_then(|e| e.to_str()),
+        Some("YULIUS_UPDATE_REQUIRE_SIGNATURE")
+    );
+    let default: Vec<String> = switch
+        .map(|a| {
+            a.get_default_values()
+                .iter()
+                .map(|v| v.to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(default, ["false"]);
+    assert!(!yulius_signing::REQUIRE_BY_DEFAULT);
+    // `trusted_keys` has no flag and no variable.
+    assert!(
+        command
+            .get_arguments()
+            .all(|a| a.get_id() != "trusted_keys")
+    );
+}

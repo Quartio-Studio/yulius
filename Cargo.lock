@@ -3417,6 +3417,7 @@ dependencies = [
  "yulius-ptyhost",
  "yulius-sandbox",
  "yulius-server",
+ "yulius-signing",
  "yulius-store",
  "yulius-tls",
  "zeroize",
