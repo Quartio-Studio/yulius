@@ -675,6 +675,418 @@ fn droppable(message: &ViewerClientMsg) -> bool {
     )
 }
 
+/// What a connection does after one event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    Go,
+    Stop,
+}
+
+impl From<bool> for Flow {
+    /// `true` (the client still drains its messages) goes on.
+    fn from(delivered: bool) -> Self {
+        if delivered { Self::Go } else { Self::Stop }
+    }
+}
+
+/// A viewer message's failure, sent back to it as an `error`.
+type Refusal = (ViewerErrorCode, String);
+
+/// A page's text offered for the viewer's clipboard after its primary click: `pending` until
+/// the page answers with an offer, then `offered` to the viewer until it accepts or something
+/// else happens on the page.
+#[derive(Default)]
+struct CopyOffer {
+    pending: Option<(TabId, String, tokio::sync::oneshot::Receiver<u32>)>,
+    offered: Option<(TabId, String, u32)>,
+}
+
+impl CopyOffer {
+    fn reset(&mut self) {
+        self.pending = None;
+        self.offered = None;
+    }
+
+    /// The page's answer to the pending click; never ends without one.
+    async fn answer(&mut self) -> Option<u32> {
+        match &mut self.pending {
+            Some((_, _, copy)) => copy.await.ok(),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// Whether `tab` is the active tab and still shows `url`.
+fn shows(session: &Arc<dyn BrowserSession>, tab: &TabId, url: &str) -> bool {
+    session
+        .tabs()
+        .iter()
+        .any(|t| t.active && t.id == *tab && t.url == url)
+}
+
+/// Pastes on their way to the page: each ends within the paste window (SPEC-639).
+type Pastes = futures::stream::FuturesUnordered<
+    futures::future::BoxFuture<'static, Result<(), yulius_app::ports::browser::BrowserFailure>>,
+>;
+
+/// One viewer connection's state, with a handler for each source [`pump`] waits on.
+struct Viewer<'a> {
+    app: &'a AppState,
+    ctx: &'a AuthContext,
+    grant: &'a BrowserGrant,
+    session: &'a Arc<dyn BrowserSession>,
+    out: &'a Outbox,
+    watching: Option<TabId>,
+    /// `Some(choice)` once the viewer chose what to watch (`watch`); until then it follows the
+    /// shared active tab.
+    chosen: Option<Option<TabId>>,
+    view: View,
+    copy: CopyOffer,
+    pastes: Pastes,
+    budget: InputBudget,
+}
+
+impl Viewer<'_> {
+    async fn send(&mut self, message: &ViewerServerMsg) -> Flow {
+        self.out.json(message).await.into()
+    }
+
+    /// Streams the watched tab ([`View::watch`]).
+    async fn watch(&mut self) -> Flow {
+        self.view
+            .watch(self.session, self.watching.as_ref(), self.out)
+            .await
+            .into()
+    }
+
+    /// Shows `tab` to this viewer: pixels follow the shown tab, video keeps its stream.
+    async fn show(&mut self, tab: Option<TabId>) -> Flow {
+        if matches!(self.view.stream, Stream::Pixels(_)) {
+            self.view.stream = Stream::None;
+        }
+        self.copy.reset();
+        self.watching = tab;
+        self.watch().await
+    }
+
+    async fn on_paste(
+        &mut self,
+        delivered: Result<(), yulius_app::ports::browser::BrowserFailure>,
+    ) -> Flow {
+        match delivered {
+            Ok(()) => Flow::Go,
+            Err(failure) => {
+                self.send(&ViewerServerMsg::Error {
+                    code: failure.viewer_code(),
+                    message: failure.message,
+                })
+                .await
+            }
+        }
+    }
+
+    async fn on_copy_answer(&mut self, offer: Option<u32>) -> Flow {
+        if let Some((tab_id, url, _)) = self.copy.pending.take()
+            && self.watching.as_ref() == Some(&tab_id)
+            && shows(self.session, &tab_id, &url)
+            && let Some(offer) = offer
+        {
+            self.copy.offered = Some((tab_id.clone(), url, offer));
+            return self
+                .send(&ViewerServerMsg::PageCopyAvailable { tab_id, offer })
+                .await;
+        }
+        Flow::Go
+    }
+
+    async fn on_tabs(&mut self, tabs: Vec<TabInfo>) -> Flow {
+        // The display shows the active tab (a watched tab was brought to the front; when it
+        // closes the next one is); `watch null` streams nothing.
+        let next = match &self.chosen {
+            Some(None) => None,
+            _ => active_tab(&tabs),
+        };
+        if !self.out.json(&ViewerServerMsg::Tabs { tabs }).await {
+            self.out.close(CLOSE_LAGGING, "lagging; reconnect").await;
+            return Flow::Stop;
+        }
+        let idle = matches!(self.view.stream, Stream::None);
+        if next != self.watching || (idle && next.is_some()) {
+            return self.show(next).await;
+        }
+        Flow::Go
+    }
+
+    async fn on_notice(&mut self, notice: Option<BrowserNotice>) -> Flow {
+        let message = match notice {
+            Some(BrowserNotice::ActionRequested {
+                tab_id,
+                reason,
+                task_id,
+            }) => ViewerServerMsg::ActionRequested {
+                tab_id,
+                reason,
+                task_id,
+            },
+            Some(BrowserNotice::ActionCleared { tab_id }) => {
+                ViewerServerMsg::ActionCleared { tab_id }
+            }
+            Some(BrowserNotice::AgentActivity {
+                tab_id,
+                x,
+                y,
+                action,
+                label,
+            }) => {
+                self.copy.reset();
+                ViewerServerMsg::AgentActivity {
+                    tab_id,
+                    x,
+                    y,
+                    action,
+                    label,
+                }
+            }
+            Some(BrowserNotice::Viewport { width, height }) => {
+                ViewerServerMsg::Viewport { width, height }
+            }
+            Some(BrowserNotice::Disconnected) | None => {
+                let _ = self
+                    .send(&ViewerServerMsg::Error {
+                        code: ViewerErrorCode::Upstream,
+                        message: "the sandbox browser stopped; reconnect to restart it".into(),
+                    })
+                    .await;
+                self.out
+                    .close(CLOSE_BROWSER_FAILED, "browser stopped")
+                    .await;
+                return Flow::Stop;
+            }
+        };
+        self.send(&message).await
+    }
+
+    async fn on_media(&mut self, event: StreamEvent) -> Flow {
+        match event {
+            StreamEvent::Video(Some(update)) => {
+                let behind = self.out.media.video(update);
+                self.view.request_keyframe(behind, self.out);
+            }
+            StreamEvent::Jpeg(tab, Some(jpeg)) => self.out.media.jpeg(&tab, &jpeg),
+            // The video ended (its encoder failed): fall back to pixels.
+            StreamEvent::Video(None) => {
+                self.view.stream = Stream::None;
+                return self.watch().await;
+            }
+            // The tab closed; a tab-list update selects the next one.
+            StreamEvent::Jpeg(_, None) => self.view.stream = Stream::None,
+        }
+        Flow::Go
+    }
+
+    async fn on_incoming(&mut self, incoming: Option<Result<Message, axum::Error>>) -> Flow {
+        let Some(Ok(message)) = incoming else {
+            return Flow::Stop;
+        };
+        let text = match message {
+            Message::Text(text) => text,
+            Message::Close(_) => return Flow::Stop,
+            Message::Binary(_) => {
+                return self
+                    .send(&ViewerServerMsg::Error {
+                        code: ViewerErrorCode::Invalid,
+                        message: "binary messages are not accepted".into(),
+                    })
+                    .await;
+            }
+            _ => return Flow::Go,
+        };
+        let result = match serde_json::from_str::<ViewerClientMsg>(&text) {
+            Ok(message) => self.on_client(message).await,
+            Err(err) => Err((ViewerErrorCode::Invalid, format!("invalid message: {err}"))),
+        };
+        match result {
+            Ok(flow) => flow,
+            Err((code, message)) => self.send(&ViewerServerMsg::Error { code, message }).await,
+        }
+    }
+
+    async fn on_client(&mut self, message: ViewerClientMsg) -> Result<Flow, Refusal> {
+        let session = self.session;
+        match message {
+            // Flow control and recovery of this connection's video.
+            ViewerClientMsg::Ack { frames } => {
+                self.out.media.ack(frames);
+                self.view.request_keyframe(false, self.out);
+                Ok(Flow::Go)
+            }
+            ViewerClientMsg::Keyframe => {
+                self.view.request_keyframe(true, self.out);
+                Ok(Flow::Go)
+            }
+            // Per-connection choices.
+            ViewerClientMsg::View { mode } => {
+                self.view.mode = mode;
+                self.view.stream = Stream::None;
+                Ok(self.watch().await)
+            }
+            ViewerClientMsg::Watch { tab_id } => {
+                self.chosen = Some(tab_id.clone());
+                // The display shows one tab: watching a tab brings it to the front.
+                let shown = match &tab_id {
+                    Some(tab) => session
+                        .apply_viewer(ViewerClientMsg::Activate {
+                            tab_id: tab.clone(),
+                        })
+                        .await
+                        .map(|_| ())
+                        .map_err(|failure| (failure.viewer_code(), failure.message)),
+                    None => Ok(()),
+                };
+                match self.show(tab_id).await {
+                    Flow::Go => shown.map(|()| Flow::Go),
+                    Flow::Stop => Ok(Flow::Stop),
+                }
+            }
+            ViewerClientMsg::AcceptPageCopy { tab_id, offer } => {
+                let current = self
+                    .copy
+                    .offered
+                    .as_ref()
+                    .filter(|(tab, _, id)| tab == &tab_id && *id == offer);
+                let text = if let Some((_, url, _)) = current
+                    && self.watching.as_ref() == Some(&tab_id)
+                {
+                    let url = url.clone();
+                    self.copy.offered = None;
+                    if shows(session, &tab_id, &url)
+                        && self.app.browser_still_allowed(self.ctx, self.grant).await
+                    {
+                        session
+                            .accept_page_copy(offer)
+                            .await
+                            .filter(|_| shows(session, &tab_id, &url))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                match text {
+                    Some(text) => Ok(self
+                        .send(&ViewerServerMsg::PageClipboard {
+                            tab_id,
+                            offer,
+                            text,
+                        })
+                        .await),
+                    None => Err((
+                        ViewerErrorCode::ClipboardUnavailable,
+                        "Clipboard text is unavailable. Copy plain text up to 1 MiB on the \
+                         webpage and try again."
+                            .into(),
+                    )),
+                }
+            }
+            ViewerClientMsg::Copy { tab_id } => {
+                self.copy.reset();
+                match session.copy_selection(&tab_id).await {
+                    Ok(text) => Ok(self.send(&ViewerServerMsg::Clipboard { text }).await),
+                    Err(failure) => Err((failure.viewer_code(), failure.message)),
+                }
+            }
+            // A paste is queued in order with the input before it; how it ended arrives in
+            // `pastes` while this connection goes on (SPEC-639).
+            ViewerClientMsg::Paste { tab_id, text } => {
+                if !self.budget.take(Instant::now(), false) {
+                    return Err(too_fast());
+                }
+                match session.paste(&tab_id, &text).await {
+                    Ok(delivery) => {
+                        self.pastes.push(delivery);
+                        Ok(Flow::Go)
+                    }
+                    Err(failure) => Err((failure.viewer_code(), failure.message)),
+                }
+            }
+            message @ (ViewerClientMsg::Mouse { .. } | ViewerClientMsg::Key { .. }) => {
+                let silent = droppable(&message);
+                if !self.budget.take(Instant::now(), silent) {
+                    return if silent {
+                        Ok(Flow::Go)
+                    } else {
+                        Err(too_fast())
+                    };
+                }
+                let page = match &message {
+                    ViewerClientMsg::Mouse {
+                        tab_id,
+                        event: MouseEventKind::Down,
+                        ..
+                    } if self.watching.as_ref() == Some(tab_id) => session
+                        .tabs()
+                        .into_iter()
+                        .find(|t| t.active && t.id == *tab_id),
+                    _ => None,
+                };
+                match session.apply_viewer(message).await {
+                    Ok(Some(copy)) => {
+                        self.copy.offered = None;
+                        self.copy.pending = page.map(|t| (t.id, t.url, copy));
+                        Ok(Flow::Go)
+                    }
+                    Ok(None) => Ok(Flow::Go),
+                    // A move or wheel that did not apply is superseded by the next one: never
+                    // an error for the user (F 2026-10-10).
+                    Err(failure) if silent => {
+                        tracing::debug!(%failure, "viewer move or wheel not applied");
+                        Ok(Flow::Go)
+                    }
+                    Err(failure) => Err((failure.viewer_code(), failure.message)),
+                }
+            }
+            ViewerClientMsg::ClearAction { tab_id } => {
+                self.app
+                    .clear_browser_action_for_sandbox(&self.grant.sandbox_id, &tab_id)
+                    .await;
+                Ok(Flow::Go)
+            }
+            message => session
+                .apply_viewer(message)
+                .await
+                .map(|_| Flow::Go)
+                .map_err(|failure| (failure.viewer_code(), failure.message)),
+        }
+    }
+
+    fn on_report(&mut self) {
+        if let Some(report) = self.out.media.report() {
+            self.view.report(report);
+        }
+        self.view.request_keyframe(false, self.out);
+    }
+
+    /// Ends the connection of a viewer signed out or no longer allowed.
+    async fn recheck(&mut self) -> Flow {
+        if !self.app.still_signed_in(self.ctx).await {
+            self.out.close(CLOSE_REVOKED, "signed out").await;
+            return Flow::Stop;
+        }
+        if !self.app.browser_still_allowed(self.ctx, self.grant).await {
+            self.out.close(CLOSE_REVOKED, "access revoked").await;
+            return Flow::Stop;
+        }
+        Flow::Go
+    }
+}
+
+fn too_fast() -> Refusal {
+    (
+        ViewerErrorCode::Invalid,
+        "input arrives too fast; slow down".into(),
+    )
+}
+
 async fn pump(
     app: &AppState,
     ctx: &AuthContext,
@@ -696,293 +1108,51 @@ async fn pump(
     if !out.json(&ViewerServerMsg::Viewport { width, height }).await {
         return;
     }
-    let mut watching = active_tab(&tabs);
-    // `Some(choice)` once the viewer chose what to watch (`watch`); until then it follows the
-    // shared active tab.
-    let mut chosen: Option<Option<TabId>> = None;
-    let mut view = View::new();
-    if !view.watch(session, watching.as_ref(), out).await {
+    let mut viewer = Viewer {
+        app,
+        ctx,
+        grant,
+        session,
+        out,
+        watching: active_tab(&tabs),
+        chosen: None,
+        view: View::new(),
+        copy: CopyOffer::default(),
+        pastes: Pastes::new(),
+        budget: InputBudget::new(),
+    };
+    if viewer.watch().await == Flow::Stop {
         return;
     }
-    let mut page_copy: Option<(TabId, String, tokio::sync::oneshot::Receiver<u32>)> = None;
-    // Pastes on their way to the page: each ends within the paste window (SPEC-639).
-    let mut pastes: futures::stream::FuturesUnordered<
-        futures::future::BoxFuture<'static, Result<(), yulius_app::ports::browser::BrowserFailure>>,
-    > = futures::stream::FuturesUnordered::new();
-    let mut offered_copy = None;
-    let mut budget = InputBudget::new();
     let mut recheck = tokio::time::interval(RECHECK);
     recheck.tick().await;
     let mut reports = tokio::time::interval(flow::REPORT_PERIOD);
     reports.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tokio::select! {
-            Some(delivered) = pastes.next(), if !pastes.is_empty() => {
-                if let Err(failure) = delivered {
-                    let error = ViewerServerMsg::Error { code: failure.viewer_code(), message: failure.message };
-                    if !out.json(&error).await { return; }
-                }
+        let flow = tokio::select! {
+            Some(delivered) = viewer.pastes.next(), if !viewer.pastes.is_empty() => {
+                viewer.on_paste(delivered).await
             }
-            offer = async {
-                match &mut page_copy {
-                    Some((_, _, copy)) => copy.await.ok(),
-                    None => std::future::pending().await,
-                }
-            } => {
-                if let Some((tab_id, url, _)) = page_copy.take() && watching.as_ref() == Some(&tab_id)
-                    && session.tabs().iter().any(|t| t.active && t.id == tab_id && t.url == url)
-                    && let Some(offer) = offer {
-                    offered_copy = Some((tab_id.clone(), url, offer));
-                    if !out.json(&ViewerServerMsg::PageCopyAvailable { tab_id, offer }).await { return; }
-                }
-            }
+            offer = viewer.copy.answer() => viewer.on_copy_answer(offer).await,
             changed = tabs_rx.changed() => {
                 if changed.is_err() {
                     out.close(CLOSE_BROWSER_FAILED, "browser stopped").await;
                     return;
                 }
                 let tabs = tabs_rx.borrow_and_update().clone();
-                // The display shows the active tab (a watched tab was brought to the front; when
-                // it closes the next one is); `watch null` streams nothing.
-                let next = match &chosen {
-                    Some(None) => None,
-                    _ => active_tab(&tabs),
-                };
-                if !out.json(&ViewerServerMsg::Tabs { tabs }).await {
-                    out.close(CLOSE_LAGGING, "lagging; reconnect").await;
-                    return;
-                }
-                let idle = matches!(view.stream, Stream::None);
-                if next != watching || (idle && next.is_some()) {
-                    // Pixels follow the shown tab; video keeps its stream.
-                    if matches!(view.stream, Stream::Pixels(_)) {
-                        view.stream = Stream::None;
-                    }
-                    if !view.watch(session, next.as_ref(), out).await {
-                        return;
-                    }
-                    page_copy = None;
-                    offered_copy = None;
-                    watching = next;
-                }
+                viewer.on_tabs(tabs).await
             }
-            notice = notices.next() => {
-                match notice {
-                    Some(BrowserNotice::ActionRequested { tab_id, reason, task_id }) => {
-                        if !out.json(&ViewerServerMsg::ActionRequested { tab_id, reason, task_id }).await {
-                            return;
-                        }
-                    }
-                    Some(BrowserNotice::ActionCleared { tab_id }) => {
-                        if !out.json(&ViewerServerMsg::ActionCleared { tab_id }).await {
-                            return;
-                        }
-                    }
-                    Some(BrowserNotice::AgentActivity { tab_id, x, y, action, label }) => {
-                        page_copy = None;
-                        offered_copy = None;
-                        let message = ViewerServerMsg::AgentActivity { tab_id, x, y, action, label };
-                        if !out.json(&message).await {
-                            return;
-                        }
-                    }
-                    Some(BrowserNotice::Viewport { width, height }) => {
-                        if !out.json(&ViewerServerMsg::Viewport { width, height }).await {
-                            return;
-                        }
-                    }
-                    Some(BrowserNotice::Disconnected) | None => {
-                        let _ = out.json(&ViewerServerMsg::Error {
-                            code: ViewerErrorCode::Upstream,
-                            message: "the sandbox browser stopped; reconnect to restart it".into(),
-                        }).await;
-                        out.close(CLOSE_BROWSER_FAILED, "browser stopped").await;
-                        return;
-                    }
-                }
-            }
-            event = next_media(&mut view.stream) => {
-                match event {
-                    StreamEvent::Video(Some(update)) => {
-                        let behind = out.media.video(update);
-                        view.request_keyframe(behind, out);
-                    }
-                    StreamEvent::Jpeg(tab, Some(jpeg)) => out.media.jpeg(&tab, &jpeg),
-                    // The video ended (its encoder failed): fall back to pixels.
-                    StreamEvent::Video(None) => {
-                        view.stream = Stream::None;
-                        if !view.watch(session, watching.as_ref(), out).await {
-                            return;
-                        }
-                    }
-                    // The tab closed; a tab-list update selects the next one.
-                    StreamEvent::Jpeg(_, None) => view.stream = Stream::None,
-                }
-            }
-            incoming = stream.next() => {
-                let Some(Ok(message)) = incoming else { return };
-                let text = match message {
-                    Message::Text(text) => text,
-                    Message::Close(_) => return,
-                    Message::Binary(_) => {
-                        let error = ViewerServerMsg::Error {
-                            code: ViewerErrorCode::Invalid,
-                            message: "binary messages are not accepted".into(),
-                        };
-                        if !out.json(&error).await { return; }
-                        continue;
-                    }
-                    _ => continue,
-                };
-                let result = match serde_json::from_str::<ViewerClientMsg>(&text) {
-                    // Flow control and recovery of this connection's video.
-                    Ok(ViewerClientMsg::Ack { frames }) => {
-                        out.media.ack(frames);
-                        view.request_keyframe(false, out);
-                        Ok(())
-                    }
-                    Ok(ViewerClientMsg::Keyframe) => {
-                        view.request_keyframe(true, out);
-                        Ok(())
-                    }
-                    // Per-connection choices.
-                    Ok(ViewerClientMsg::View { mode }) => {
-                        view.mode = mode;
-                        view.stream = Stream::None;
-                        if !view.watch(session, watching.as_ref(), out).await {
-                            return;
-                        }
-                        Ok(())
-                    }
-                    Ok(ViewerClientMsg::Watch { tab_id }) => {
-                        page_copy = None;
-                        offered_copy = None;
-                        chosen = Some(tab_id.clone());
-                        // The display shows one tab: watching a tab brings it to the front.
-                        let shown = match &tab_id {
-                            Some(tab) => session
-                                .apply_viewer(ViewerClientMsg::Activate { tab_id: tab.clone() })
-                                .await.map(|_| ())
-                                .map_err(|failure| (failure.viewer_code(), failure.message)),
-                            None => Ok(()),
-                        };
-                        if matches!(view.stream, Stream::Pixels(_)) {
-                            view.stream = Stream::None;
-                        }
-                        watching = tab_id;
-                        if !view.watch(session, watching.as_ref(), out).await {
-                            return;
-                        }
-                        shown
-                    }
-                    Ok(ViewerClientMsg::AcceptPageCopy { tab_id, offer }) => {
-                        let current = offered_copy.as_ref().filter(|(tab, _, id)| tab == &tab_id && *id == offer);
-                        let text = if let Some((_, url, _)) = current && watching.as_ref() == Some(&tab_id) {
-                            let url = url.clone();
-                            offered_copy = None;
-                            let same_page = || session.tabs().iter().any(|t| t.active && t.id == tab_id && t.url == url);
-                            if same_page() && app.browser_still_allowed(ctx, grant).await {
-                                session.accept_page_copy(offer).await.filter(|_| same_page())
-                            } else { None }
-                        } else { None };
-                        if let Some(text) = text {
-                            if !out.json(&ViewerServerMsg::PageClipboard { tab_id, offer, text }).await { return; }
-                            Ok(())
-                        } else {
-                            Err((ViewerErrorCode::ClipboardUnavailable, "Clipboard text is unavailable. Copy plain text up to 1 MiB on the webpage and try again.".into()))
-                        }
-                    }
-                    Ok(ViewerClientMsg::Copy { tab_id }) => {
-                        page_copy = None;
-                        offered_copy = None;
-                        match session.copy_selection(&tab_id).await {
-                            Ok(text) => {
-                                if !out.json(&ViewerServerMsg::Clipboard { text }).await {
-                                    return;
-                                }
-                                Ok(())
-                            }
-                            Err(failure) => Err((failure.viewer_code(), failure.message)),
-                        }
-                    }
-                    // A paste is queued in order with the input before it; how it ended arrives
-                    // in `pastes` while this connection goes on (SPEC-639).
-                    Ok(ViewerClientMsg::Paste { tab_id, text }) => {
-                        if budget.take(Instant::now(), false) {
-                            match session.paste(&tab_id, &text).await {
-                                Ok(delivery) => {
-                                    pastes.push(delivery);
-                                    Ok(())
-                                }
-                                Err(failure) => Err((failure.viewer_code(), failure.message)),
-                            }
-                        } else {
-                            Err((ViewerErrorCode::Invalid, "input arrives too fast; slow down".into()))
-                        }
-                    }
-                    Ok(message @ (ViewerClientMsg::Mouse { .. } | ViewerClientMsg::Key { .. })) => {
-                        let silent = droppable(&message);
-                        if budget.take(Instant::now(), silent) {
-                            let page = match &message {
-                                ViewerClientMsg::Mouse { tab_id, event: MouseEventKind::Down, .. }
-                                    if watching.as_ref() == Some(tab_id) => {
-                                    session.tabs().into_iter().find(|t| t.active && t.id == *tab_id)
-                                }
-                                _ => None,
-                            };
-                            match session.apply_viewer(message).await {
-                                Ok(Some(copy)) => {
-                                    offered_copy = None;
-                                    page_copy = page.map(|t| (t.id, t.url, copy));
-                                    Ok(())
-                                }
-                                Ok(None) => Ok(()),
-                                // A move or wheel that did not apply is superseded by the
-                                // next one: never an error for the user (F 2026-10-10).
-                                Err(failure) if silent => {
-                                    tracing::debug!(%failure, "viewer move or wheel not applied");
-                                    Ok(())
-                                }
-                                Err(failure) => Err((failure.viewer_code(), failure.message)),
-                            }
-                        } else if silent {
-                            Ok(())
-                        } else {
-                            Err((ViewerErrorCode::Invalid, "input arrives too fast; slow down".into()))
-                        }
-                    }
-                    Ok(ViewerClientMsg::ClearAction { tab_id }) => {
-                        app.clear_browser_action_for_sandbox(&grant.sandbox_id, &tab_id)
-                            .await;
-                        Ok(())
-                    }
-                    Ok(message) => session.apply_viewer(message).await.map(|_| ()).map_err(|failure| {
-                        (failure.viewer_code(), failure.message)
-                    }),
-                    Err(err) => Err((ViewerErrorCode::Invalid, format!("invalid message: {err}"))),
-                };
-                if let Err((code, message)) = result
-                    && !out.json(&ViewerServerMsg::Error { code, message }).await
-                {
-                    return;
-                }
-            }
+            notice = notices.next() => viewer.on_notice(notice).await,
+            event = next_media(&mut viewer.view.stream) => viewer.on_media(event).await,
+            incoming = stream.next() => viewer.on_incoming(incoming).await,
             _ = reports.tick() => {
-                if let Some(report) = out.media.report() {
-                    view.report(report);
-                }
-                view.request_keyframe(false, out);
+                viewer.on_report();
+                Flow::Go
             }
-            _ = recheck.tick() => {
-                if !app.still_signed_in(ctx).await {
-                    out.close(CLOSE_REVOKED, "signed out").await;
-                    return;
-                }
-                if !app.browser_still_allowed(ctx, grant).await {
-                    out.close(CLOSE_REVOKED, "access revoked").await;
-                    return;
-                }
-            }
+            _ = recheck.tick() => viewer.recheck().await,
+        };
+        if flow == Flow::Stop {
+            return;
         }
     }
 }
