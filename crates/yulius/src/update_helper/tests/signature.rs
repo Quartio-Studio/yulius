@@ -447,7 +447,7 @@ fn the_switch_is_off_unless_the_unit_turns_it_on() {
         })
         .unwrap_or_default();
     assert_eq!(default, ["false"]);
-    assert!(!yulius_signing::REQUIRE_BY_DEFAULT);
+    const { assert!(!yulius_signing::REQUIRE_BY_DEFAULT) };
     // `trusted_keys` has no flag and no variable.
     assert!(
         command
