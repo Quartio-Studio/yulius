@@ -556,7 +556,7 @@ fn hook(command: String, timeout: u64) -> Value {
     json!({ "type": "command", "command": command, "timeout": timeout })
 }
 
-/// A group of one hook in Claude Code's and Codex's hook files, for the tools `matcher` names
+/// A group of one hook in the CLIs' hook files, for the tools `matcher` names
 /// (`None`: a lifecycle event, which has no matcher).
 fn hook_group(matcher: Option<&str>, command: String, timeout: u64) -> Value {
     match matcher {
@@ -626,10 +626,11 @@ fn yulius_mcp(exe: &Path) -> Result<McpServerSpec, LaunchError> {
     })
 }
 
-/// A stdio server's variables all keep their names in the run environment: the CLI can pass
-/// them on as they are, with no shell to rename them.
-fn same_names(env_vars: &[(String, String)]) -> bool {
-    env_vars.iter().all(|(name, var)| name == var)
+/// A stdio server the CLI starts as it is, with no shell to rename its variables: one without
+/// variables, or Yulius's own bridge, whose variables keep their names (a sandbox server cannot be
+/// named `yulius`).
+fn started_as_is(server: &McpServerSpec, env_vars: &[(String, String)]) -> bool {
+    env_vars.is_empty() || server.name == YULIUS_MCP_NAME
 }
 
 /// The `mcpServers` of a JSON MCP configuration: each server `entry` can express, by name.
@@ -644,14 +645,15 @@ fn mcp_servers<'a>(
 }
 
 /// Adds the words that resume or fork the session of a Codex or Antigravity launch to `argv`
-/// (`resume` or `fork`, then the session id; `fork` `None`: the CLI cannot fork at launch), and
+/// (`resume` or `fork_word`, then the session id; `fork_word` `None`: the CLI cannot fork at
+/// launch), and
 /// gives the session id the run will have and the prompt to send. Neither CLI continues a cut turn
 /// by itself, so it is sent [`CONTINUE_PROMPT`].
 fn session_args(
     request: &LaunchRequest,
     argv: &mut Vec<String>,
     resume: &str,
-    fork: Option<&str>,
+    fork_word: Option<&str>,
 ) -> Result<(Option<String>, Option<String>), LaunchError> {
     let (session_id, prompt, continue_interrupted, forked) = match &request.mode {
         LaunchMode::New { prompt, .. } => return Ok((None, prompt.clone())),
@@ -663,7 +665,7 @@ fn session_args(
         } => (session_id, prompt, *continue_interrupted, fork.is_some()),
     };
     if forked {
-        let word = fork.ok_or(LaunchError::ForkUnsupported(request.harness))?;
+        let word = fork_word.ok_or(LaunchError::ForkUnsupported(request.harness))?;
         argv.extend([word.to_owned(), session_id.clone()]);
         return Ok((None, prompt.clone()));
     }
@@ -1219,7 +1221,7 @@ fn plan_codex(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
                 command,
                 args,
                 env_vars,
-            } if same_names(env_vars) => {
+            } if started_as_is(server, env_vars) => {
                 config(&format!("{key}.command"), toml_string(command));
                 config(&format!("{key}.args"), toml_string_array(args));
                 if !env_vars.is_empty() {
@@ -1322,7 +1324,7 @@ fn antigravity_mcp_entry(server: &McpServerSpec) -> Option<Value> {
             command,
             args,
             env_vars,
-        } if same_names(env_vars) => Some(json!({ "command": command, "args": args })),
+        } if started_as_is(server, env_vars) => Some(json!({ "command": command, "args": args })),
         McpTransport::Stdio {
             command,
             args,
@@ -1576,7 +1578,7 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
     }
     validate_mcp_servers(&request.mcp_servers)?;
     let mut secret_env = vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), token.to_owned())];
-    let mut yulius_mcp = None;
+    let mut yulius_server = None;
     let mut allowed = None;
     if let Some(yulius) = &request.yulius {
         check(valid_url(&yulius.url), "yulius url")?;
@@ -1585,7 +1587,7 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
             !bearer.is_empty() && bearer.chars().all(|c| c.is_ascii_graphic()),
             "yulius token",
         )?;
-        yulius_mcp = Some(McpServerSpec {
+        yulius_server = Some(McpServerSpec {
             name: YULIUS_MCP_NAME.to_owned(),
             transport: McpTransport::Http {
                 url: format!("{}/mcp", yulius.url.trim_end_matches('/')),
@@ -1611,7 +1613,7 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
         secret_env.push((COCKPIT_TOKEN_ENV.into(), bearer.to_owned()));
     }
     // The sandbox's servers, as a task run gets them (SPEC-147 SAM-001).
-    let servers = mcp_servers(yulius_mcp.iter().chain(&request.mcp_servers), |server| {
+    let servers = mcp_servers(yulius_server.iter().chain(&request.mcp_servers), |server| {
         Some(mcp_entry(server))
     });
     if !servers.is_empty() {
@@ -1678,10 +1680,10 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
     // on the fallback while no subscription can run the default (SPEC-482).
     let model = request.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL);
     check(valid_model(model), "model")?;
-    // Bypass-permissions mode rather than Claude Code's auto mode (SPEC-208 BYP-001); as uid 0
-    // Claude Code takes the flag only inside a declared sandbox.
+    // Bypass-permissions mode rather than Claude Code's auto mode (SPEC-208 BYP-001).
     claude_model_args(&mut argv, model, None, request.bypass_permissions);
     let mut env = claude_env(&request.config_dir, "config_dir", None)?;
+    // As uid 0 Claude Code takes the flag only inside a declared sandbox.
     if request.bypass_permissions {
         env.push(var(IS_SANDBOX_ENV));
     }

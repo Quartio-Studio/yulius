@@ -2315,3 +2315,38 @@ fn a_refused_memory_write_is_explained() -> TestResult {
     assert!(after[0].1.contains("hook codex MemoryGuard"));
     Ok(())
 }
+
+/// A sandbox server whose variable has the same name as its run variable still starts through
+/// the renaming shell on Codex and Antigravity; only Yulius's own bridge starts as it is.
+#[test]
+fn a_same_named_server_variable_still_goes_through_the_shell() -> TestResult {
+    let same = McpServerSpec {
+        name: "keep".into(),
+        transport: McpTransport::Stdio {
+            command: "srv".into(),
+            args: Vec::new(),
+            env_vars: vec![("KEEP".into(), "KEEP".into())],
+        },
+    };
+    let new = || LaunchMode::New {
+        session_id: None,
+        prompt: None,
+    };
+    let mut codex = codex_request(new(), true);
+    codex.mcp_servers = vec![same.clone()];
+    let argv = plan_launch(&codex)?.argv;
+    assert!(
+        argv.contains(&"mcp_servers.keep.command=\"sh\"".to_owned()),
+        "{argv:?}"
+    );
+    assert!(
+        argv.contains(&"mcp_servers.yulius.command=\"/opt/yulius/bin/yulius\"".to_owned()),
+        "{argv:?}"
+    );
+    let mut agy = agy_request(new(), true, agy_api_key()?);
+    agy.mcp_servers = vec![same];
+    let mcp = json_of(file(&plan_launch(&agy)?, "mcp_config.json")?)?;
+    assert_eq!(mcp["mcpServers"]["keep"]["command"], "sh", "{mcp}");
+    assert_eq!(mcp["mcpServers"]["yulius"]["args"], json!(["mcp"]), "{mcp}");
+    Ok(())
+}
