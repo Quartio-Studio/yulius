@@ -54,7 +54,7 @@ provider of #675.
 - [ ] F12: tests pass; pull request reviewed
 - [x] F13: test-only public API moved into tests in the browser and ptyhost crates
 - [ ] F13: tests pass; pull request reviewed
-- [ ] F14: pump split into a Viewer with one handler per source and a CopyOffer type
+- [x] F14: pump split into a Viewer with one handler per source and a CopyOffer type
 - [ ] F14: server browser route tests pass; pull request reviewed
 
 ## Acceptance criteria
@@ -107,3 +107,8 @@ except tests of deleted code.
   `live_ui_*` tests of `crates/yulius/tests`), renaming `yulius_ptyhost::shells`
   (`crates/yulius/src/wiring/session.rs`), and the untested `/proc` scan fallback (no action
   named).
+- F14 splits the viewer connection's `pump` into a `Viewer` with a handler per source returning
+  `Flow` (go on or stop), a `CopyOffer` for the page's clipboard offer, and one same-page check.
+  The notices map to viewer messages in a `match` (a `From<BrowserNotice>` would need
+  `yulius-app` or `yulius-contracts`, outside the task's paths). The handlers take the viewer
+  mutably across awaits: a shared borrow would ask the stream handles to be `Sync`.
