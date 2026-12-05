@@ -2212,6 +2212,8 @@ fn a_claude_run_keeps_to_its_read_only_memory_folder() -> TestResult {
             .is_some_and(|e| e.iter().any(|p| p == "/data/sandboxes/s1/CLAUDE.md")),
         "{settings}"
     );
+    // With no `yulius` to run, no guard hooks and no empty `hooks` either.
+    assert!(settings.get("hooks").is_none(), "{settings}");
     // The Global Superagent's configuration is beside its working folder, in a folder above it:
     // its own `CLAUDE.md` and `rules` keep loading (review round 2).
     let global = CockpitRequest {
@@ -2311,5 +2313,40 @@ fn a_refused_memory_write_is_explained() -> TestResult {
     let after = memory_guard_entries(&hooks["hooks"], "PostToolUse");
     assert_eq!(after.len(), 1, "{hooks}");
     assert!(after[0].1.contains("hook codex MemoryGuard"));
+    Ok(())
+}
+
+/// A sandbox server whose variable has the same name as its run variable still starts through
+/// the renaming shell on Codex and Antigravity; only Yulius's own bridge starts as it is.
+#[test]
+fn a_same_named_server_variable_still_goes_through_the_shell() -> TestResult {
+    let same = McpServerSpec {
+        name: "keep".into(),
+        transport: McpTransport::Stdio {
+            command: "srv".into(),
+            args: Vec::new(),
+            env_vars: vec![("KEEP".into(), "KEEP".into())],
+        },
+    };
+    let new = || LaunchMode::New {
+        session_id: None,
+        prompt: None,
+    };
+    let mut codex = codex_request(new(), true);
+    codex.mcp_servers = vec![same.clone()];
+    let argv = plan_launch(&codex)?.argv;
+    assert!(
+        argv.contains(&"mcp_servers.keep.command=\"sh\"".to_owned()),
+        "{argv:?}"
+    );
+    assert!(
+        argv.contains(&"mcp_servers.yulius.command=\"/opt/yulius/bin/yulius\"".to_owned()),
+        "{argv:?}"
+    );
+    let mut agy = agy_request(new(), true, agy_api_key()?);
+    agy.mcp_servers = vec![same];
+    let mcp = json_of(file(&plan_launch(&agy)?, "mcp_config.json")?)?;
+    assert_eq!(mcp["mcpServers"]["keep"]["command"], "sh", "{mcp}");
+    assert_eq!(mcp["mcpServers"]["yulius"]["args"], json!(["mcp"]), "{mcp}");
     Ok(())
 }
