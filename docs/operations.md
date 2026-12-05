@@ -1822,7 +1822,7 @@ GitHub. A tag that already verifies is kept; any other tag of that name is repla
 
 - **Best effort: signing never stops a release.** Without the secrets, or when anything fails
   (the signer's build, a key that is not the pinned one, GitHub, a refused push, the 20-minute
-  bound, 5 minutes per network step), the run prints `cd: WARNING: release <commit> has no
+  bound, 5 minutes per connection to GitHub), the run prints `cd: WARNING: release <commit> has no
   confirmed signature (…)` after the reason and passes: the promotion stands, and instances
   install the release with their own "unsigned" warning. The bound stops every process the
   signing started (git, ssh, the agent holding the deploy key, docker's client).
@@ -1835,7 +1835,7 @@ GitHub. A tag that already verifies is kept; any other tag of that name is repla
   access**): `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN0X8JdJajJzWySp7OoLa+YX9x0Zr/p8cL+PUjej2k+C`
   (`SHA256:JtaOotKNt0bX5P9ueXGx0OnCkR1FarNKkFLhEjmZaKc`). A branch ruleset that limits pushes to
   `main` does not apply to tags.
-- GitHub's host keys changed (a run fails "Host key verification failed"): compare GitHub's
+- GitHub's host keys changed (a run warns after "Host key verification failed"): compare GitHub's
   published fingerprints with `ssh-keyscan github.com`, and pin the new keys in a pull request.
 
 **The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE=1`, in the root unit only (a request cannot set
@@ -1847,9 +1847,9 @@ an instance only when all of these hold:
 1. production CD signs: the owner allowed `RELEASE_SIGNING_KEY` and `RELEASE_TAG_DEPLOY_KEY` for
    production deploys, and the deploy key may push to the repository;
 2. the last few promotions each have a verified tag (`verify` above on each, exit 0), and whoever
-   deploys production reads its run for `WARNING: release … is unsigned` (signing is best effort
-   and never fails the run; with the switch on, an unsigned head holds every opted-in instance's
-   updates until a production deploy signs it);
+   deploys production reads its run for `WARNING: release … has no confirmed signature` (signing
+   is best effort and never fails the run; with the switch on, an unsigned head holds every
+   opted-in instance's updates until a production deploy signs it);
 3. the instance runs a release with the check, and its `yulius doctor` prints `ok  release
    signature`;
 4. a GitHub tag ruleset lets only the signing deploy key create, change or delete

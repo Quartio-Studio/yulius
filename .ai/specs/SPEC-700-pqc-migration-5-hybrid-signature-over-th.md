@@ -282,3 +282,34 @@ PR 1 (the check), head after merging `origin/dev` at 5dfe2d666:
   the tag; only this request's verdict is staged.
 - Not proven with real binaries: a `verified` verdict (it needs the production key, which this
   task never uses); the unit tests prove it with a test key trusted through the test-only field.
+
+### PR 2: production CD signs (best effort)
+
+- `python3 scripts/test_release_signature.py`: 26 tests OK (about 16 s) with the fake signer, and
+  26 OK with the real tool (`YULIUS_RELEASE_SIGNATURE_BIN=target/debug/yulius-release-signature`,
+  verify trusting a test key through `--public-key`). They cover: sign, keep a valid tag, re-sign
+  a dropped one, replace an invalid, lightweight or other-commit tag, never one swapped after the
+  listing (lease); a tag GitHub swaps or drops right after the push is reported, not called
+  signed; the secrets missing, a failing signer, a signer that does not build, a wrong key, a
+  refused push, a commit GitHub lacks: each warns `has no confirmed signature` and exits 0; the
+  secrets reach only the signer and `ssh-add`; the whole bound (3 s, a GitHub that never
+  answers), a connection's bound (2 s, an ssh that ends neither on EOF nor with git) and a signer
+  that ignores TERM: each leaves no process, agent, socket directory or work directory.
+- Mutation check on the script (`target/relsig-evidence/mutate2.py`, ignored): 9 of 9 caught,
+  namely lease to force, secrets not unset, no cleanup trap, no signal trap, no connection bound,
+  the connection bound not in the foreground, no kill-after on the whole bound, the agent
+  daemonized, no read-back after the push.
+- `the_repositorys_own_cd_is_defined` (yulius-domain, 681 tests) and
+  `yuliuss_own_config_promotes_only_what_staging_verified` with `staging::` (99 tests) pass: a
+  verify-only `[cd.prod]` is `Ready`, has no drill gate and keeps "rollback: not needed".
+- Real Docker builds at 3117d5b5e through `deploy/build/Dockerfile`: the signer
+  (`YULIUS_PACKAGE=yulius-signing`) and the server through `scripts/cd/build.sh` (defaults), both
+  exit 0.
+- Real github.com:22 (2026-12-05) with the script's options: the pinned host keys match,
+  `mlkem768x25519-sha256` is negotiated, and the bounded command shape (`timeout --foreground …
+  ssh`, `GIT_SSH_VARIANT=ssh`) reaches authentication ("Permission denied (publickey)" without a
+  key); `ls-remote` with `^{}` and a depth-1 fetch by id work there (reviewer, round 1).
+- Not proven: a tag push to the real GitHub with the deploy key (it needs write access the owner
+  grants) and a run in the production holder (its Docker engine, egress to port 22, a cold signer
+  build within 20 minutes); production runs get the secrets only after PR 3 and the owner's
+  request.

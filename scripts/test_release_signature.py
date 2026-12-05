@@ -13,7 +13,9 @@ the real tool (verify then trusts the test key with `--public-key`).
 
 from __future__ import annotations
 
+import itertools
 import os
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -117,8 +119,8 @@ for a; do case "$a" in type=local,dest=*) dest="${a#type=local,dest=}" ;; esac; 
 mkdir -p "$dest" && cp "@TOOL@" "$dest/yulius-release-signature"
 """
 
-# A sleep no other process runs: what the hanging stubs exec, found again in /proc.
-SLEEP = "6177.25"
+# A sleep no other process runs, one per test: what the hanging stubs exec, found again in /proc.
+SLEEPS = itertools.count(1)
 
 
 def write_exe(path: Path, text: str) -> None:
@@ -136,8 +138,8 @@ def run(cmd, cwd=None, env=None, check=True) -> subprocess.CompletedProcess:
     return p
 
 
-def processes_naming(text: str) -> list[str]:
-    """Command lines of the running processes that hold `text`."""
+def processes_naming(text: str) -> list[tuple[int, str]]:
+    """Pids and command lines of the running processes that hold `text`."""
     found = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -147,7 +149,7 @@ def processes_naming(text: str) -> list[str]:
         except OSError:
             continue
         if text in line:
-            found.append(line)
+            found.append((int(entry.name), line))
     return found
 
 
@@ -186,6 +188,7 @@ class ReleaseSignature(unittest.TestCase):
         self.ssh_log, self.tool_log, self.docker_log = t / "ssh.log", t / "tool.log", t / "docker.log"
         self.hang, self.stall, self.swap = t / "hang", t / "stall", t / "swap.sh"
         self.agents = t / "tmp"
+        self.sleep = f"6177.{next(SLEEPS):04d}"
         self.agents.mkdir()
         self.env = dict(os.environ, **GIT_ENV, TMPDIR=str(self.agents))
         for name in ("SSH_AUTH_SOCK", "SSH_AGENT_PID"):
@@ -206,7 +209,7 @@ class ReleaseSignature(unittest.TestCase):
             .replace("@FINGERPRINT@", fp)
             .replace("@HANG@", str(self.hang))
             .replace("@STALL@", str(self.stall))
-            .replace("@SLEEP@", SLEEP)
+            .replace("@SLEEP@", self.sleep)
             .replace("@GITHUB@", str(self.github)),
         )
         self.env["PATH"] = f"{self.bin}:{self.env['PATH']}"
@@ -262,10 +265,16 @@ class ReleaseSignature(unittest.TestCase):
         shutil.copy2(self.tool, dest)
 
     def assert_nothing_left(self) -> None:
-        """After any run: no agent, no socket directory, no work directory, no hanging stub."""
+        """After any run: no agent, no socket directory, no work directory, no hanging stub. What is
+        left is stopped, so that only this test fails."""
+        left = processes_naming(str(self.agents)) + processes_naming(self.sleep)
+        for pid, _ in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        self.assertEqual([line for _, line in left], [], "a process of this run was left running")
         self.assertEqual(list(self.agents.iterdir()), [], "an agent's directory was left")
-        self.assertEqual(processes_naming(str(self.agents)), [], "an agent was left running")
-        self.assertEqual(processes_naming(SLEEP), [], "a hanging step was left running")
         if self.cache.exists():
             self.assertEqual([p.name for p in self.cache.glob("run.*")], [], "a work directory was left")
 
@@ -327,6 +336,9 @@ class ReleaseSignature(unittest.TestCase):
         p = self.script()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn("WARNING", p.stderr)
+        # The new tag was checked before the push and the one GitHub serves after it.
+        calls = [line.split()[0] for line in self.tool_log.read_text().splitlines()]
+        self.assertEqual(calls[calls.index("sign"):], ["sign", "verify", "verify"])
         _, kind, peeled = self.remote_tag(self.c2).split()
         self.assertEqual((kind, peeled), ("tag", self.c2))
         self.assertTrue(self.verifies(self.c2))
@@ -380,6 +392,22 @@ class ReleaseSignature(unittest.TestCase):
         p = self.script()
         self.assert_unconfirmed(p, "cannot push")
         self.assertEqual(self.remote_tag(self.c2).split(), [self.c1, "commit"], "the swapped tag stays")
+
+    def test_a_tag_github_swaps_after_the_push_is_reported(self) -> None:
+        self.cache_tool()
+        name = f"yulius-signature/{self.c2}"
+        write_exe(self.remote / "hooks" / "post-receive", f"#!/bin/sh\ngit tag -f {name} {self.c1} >/dev/null\n")
+        p = self.script()
+        self.assert_unconfirmed(p, "pushed, but the tag GitHub serves does not verify")
+        self.assertEqual(self.remote_tag(self.c2).split(), [self.c1, "commit"])
+
+    def test_a_tag_github_drops_after_the_push_is_reported(self) -> None:
+        self.cache_tool()
+        name = f"yulius-signature/{self.c2}"
+        write_exe(self.remote / "hooks" / "post-receive", f"#!/bin/sh\ngit tag -d {name} >/dev/null\n")
+        p = self.script()
+        self.assert_unconfirmed(p, "pushed, but the tag GitHub serves does not verify", "no signature tag")
+        self.assertIsNone(self.remote_tag(self.c2))
 
     def test_a_stale_work_directory_does_not_stop_signing(self) -> None:
         self.cache_tool()
@@ -491,10 +519,22 @@ class ReleaseSignature(unittest.TestCase):
         self.assert_unconfirmed(p, "GitHub does not serve commit")
         self.assertLess(elapsed, 15)
 
+    def test_a_step_past_its_bound_stops_its_ssh_too(self) -> None:
+        # An ssh that ends neither on its input's end nor on git's: the step's bound stops it, not
+        # the whole signing's (left at its default here).
+        self.cache_tool()
+        self.hang.write_text("")
+        started = time.monotonic()
+        p = self.script(RELEASE_SIGNATURE_STEP_TIMEOUT="2")
+        elapsed = time.monotonic() - started
+        self.assert_unconfirmed(p, "GitHub does not serve commit")
+        self.assertLess(elapsed, 15)
+        # assert_nothing_left: no hanging ssh.
+
     def test_a_signer_that_ignores_the_stop_is_killed(self) -> None:
         write_exe(
             self.cache / "signer" / self.c2 / "yulius-release-signature",
-            f"#!/bin/sh\ncase \"$1\" in verify) echo unsigned; exit 1 ;; esac\ntrap '' TERM\nexec sleep {SLEEP}\n",
+            f"#!/bin/sh\ncase \"$1\" in verify) echo unsigned; exit 1 ;; esac\ntrap '' TERM\nexec sleep {self.sleep}\n",
         )
         started = time.monotonic()
         p = self.script(RELEASE_SIGNATURE_TIMEOUT="2", RELEASE_SIGNATURE_KILL_AFTER="2")

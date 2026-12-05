@@ -90,6 +90,8 @@ the release before reads the helper's status.
 - Until production runs get the two secrets and the deploy key is on GitHub, no commit is signed
   and every instance warns "unsigned"; promotions go on meanwhile. `[cd.prod]` names no secret,
   because a named one that is not allowed refuses the whole run before it promotes.
+- While the switch is off, an attacker who can serve a different `main` can also drop the tag; the
+  instance then warns but installs. The switch closes that once releases are reliably signed.
 - Anyone with push access (agents' tokens included) can create, delete or replace a signature
   tag; making a valid one needs the private key. While the switch is off that costs a warning;
   with it on, replacing the tag of `main`'s head blocks every opted-in instance's update until
