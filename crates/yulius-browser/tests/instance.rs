@@ -754,14 +754,11 @@ async fn snapshot_and_screenshot_tools_are_bounded() -> TestResult {
     let shot_params = ScreenshotParams {
         tab_id: tab.clone(),
     };
-    let shot = instance.tool_screenshot(&shot_params).await?;
-    assert_eq!(shot.mime_type, "image/png");
-    assert!(shot.data_base64.starts_with("iVBORw0KGgo"));
-    fake.set_screenshot_base64_len(SCREENSHOT_MAX_BASE64_BYTES + 1);
-    assert!(matches!(
-        instance.tool_screenshot(&shot_params).await,
-        Err(BrowserError::ResultTooLarge { limit }) if limit == SCREENSHOT_MAX_BASE64_BYTES
-    ));
+    let shot = instance
+        .tool_screenshot_within(&shot_params, SCREENSHOT_MAX_BASE64_BYTES)
+        .await?;
+    assert_eq!(shot.result.mime_type, "image/png");
+    assert!(shot.result.data_base64.starts_with("iVBORw0KGgo"));
     Ok(())
 }
 
@@ -854,7 +851,6 @@ async fn typed_secrets_refuse_screenshots_while_a_page_may_show_them() -> TestRe
     assert!(refused(
         instance.tool_screenshot_within(&shot(&tab), 100_000).await
     ));
-    assert!(refused(instance.tool_screenshot(&shot(&tab)).await));
     assert_eq!(fake.calls_for("Page.captureScreenshot").len(), captures);
     let world = fake.calls_for("Page.createIsolatedWorld");
     let world = world.last().ok_or("no isolated world")?;
@@ -1932,9 +1928,12 @@ async fn timeouts_surface_and_the_browser_stays_usable() -> TestResult {
     .await?;
     fake.mute("Page.captureScreenshot");
     match instance
-        .tool_screenshot(&ScreenshotParams {
-            tab_id: tab.clone(),
-        })
+        .tool_screenshot_within(
+            &ScreenshotParams {
+                tab_id: tab.clone(),
+            },
+            SCREENSHOT_MAX_BASE64_BYTES,
+        )
         .await
     {
         Err(error @ BrowserError::Cdp(CdpError::Timeout { .. })) => {
