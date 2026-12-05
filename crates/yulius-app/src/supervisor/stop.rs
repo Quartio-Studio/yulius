@@ -15,17 +15,17 @@ use crate::context::App;
 use crate::error::{AppError, AppResult};
 use crate::model::TaskRecord;
 
-/// How long a closed run may take to be recorded as ended after the close escalation (SPEC-039).
+/// How long a closed run may take to be recorded as ended after the close escalation.
 const CLOSE_SETTLE_MS: u64 = 5_000;
 /// How long asking a run to shut down may take: one frame on a local socket; a host that takes
-/// longer is stuck, which the escalation handles (SPEC-065 END-005).
+/// longer is stuck, which the escalation handles.
 const SHUTDOWN_WRITE_BOUND: Duration = Duration::from_secs(2);
-/// How often a close waiting for its run looks again without an update (SPEC-039).
+/// How often a close waiting for its run looks again without an update.
 const CLOSE_RECHECK: Duration = Duration::from_secs(1);
 
 /// Asks the task's run, if one is attached, to shut down gracefully (interrupt, then TERM, then
-/// kill on the host's side). Taking the run lock and writing are bounded together (SPEC-065
-/// END-005): a stuck host must not hold the lock that ending the run needs.
+/// kill on the host's side). Taking the run lock and writing are bounded together: a stuck host
+/// must not hold the lock that ending the run needs.
 pub(super) async fn request_shutdown(runtime: &TaskRuntime, selected: Option<&AttemptId>) {
     let asked = tokio::time::timeout(SHUTDOWN_WRITE_BOUND, async {
         if let Some(run) = runtime.run.lock().await.as_mut()
@@ -44,8 +44,8 @@ pub(super) async fn request_shutdown(runtime: &TaskRuntime, selected: Option<&At
 }
 
 impl App {
-    /// Closes a finished, running task (TSK-014): its session is shut down gracefully and the
-    /// task ends `closed`, not stopped. It stays Running until the session is gone.
+    /// Closes a finished, running task: its session is shut down gracefully and the task ends
+    /// `closed`, not stopped. It stays Running until the session is gone.
     ///
     /// # Errors
     /// `Conflict` when the task is not running.
@@ -103,8 +103,8 @@ impl App {
         Ok(())
     }
 
-    /// Closes a parked task (SPEC-512 PRK-001): it has no session to end, so it is `closed` at
-    /// once, as a close leaves a running one, and tasks chained after it learn it.
+    /// Closes a parked task: it has no session to end, so it is `closed` at once, as a close leaves
+    /// a running one, and tasks chained after it learn it.
     ///
     /// # Errors
     /// `Conflict` when it is no longer parked.
@@ -128,11 +128,11 @@ impl App {
     }
 
     /// Closes a finished, running task like [`Self::close_task_now`] and waits until its run has
-    /// ended, the task rests and the run's ending is fully recorded (SPEC-039, SPEC-065 END-003),
-    /// so its records and directories can go. A run that already ended by itself is not a
-    /// conflict. The close and the wait are bounded together by the close escalation, after which
-    /// the run's host is terminated, plus `CLOSE_SETTLE_MS`; the wait follows the task's update
-    /// events and looks again every `CLOSE_RECHECK`, on an interval other events do not reset.
+    /// ended, the task rests and the run's ending is fully recorded, so its records and directories
+    /// can go. A run that already ended by itself is not a conflict. The close and the wait are
+    /// bounded together by the close escalation, after which the run's host is terminated, plus
+    /// `CLOSE_SETTLE_MS`; the wait follows the task's update events and looks again every
+    /// `CLOSE_RECHECK`, on an interval other events do not reset.
     ///
     /// # Errors
     /// `Conflict` when the task was not closed and is neither resting nor stopping, when its
@@ -232,9 +232,9 @@ impl App {
     }
 
     /// Arms the escalation of a stop or close: if `attempt` is still the task's live run after
-    /// `stop_escalation_ms`, its host is terminated (SPEC-065 END-001). Armed before the run lock
-    /// is taken, so neither a blocked writer nor a cancelled caller leaves the run without it
-    /// (END-005). Only that run: a task continued meanwhile has a new one.
+    /// `stop_escalation_ms`, its host is terminated. Armed before the run lock is taken, so neither
+    /// a blocked writer nor a cancelled caller leaves the run without it. Only that run: a task
+    /// continued meanwhile has a new one.
     pub(super) fn arm_escalation(self: &Arc<Self>, task_id: &TaskId, attempt: Option<AttemptId>) {
         let Some(attempt) = attempt else {
             return;
@@ -258,9 +258,9 @@ impl App {
         });
     }
 
-    /// Stops a task: graceful shutdown with escalation, then (if needed) termination and `lost`.
-    /// A status change that loses to a concurrent one (a switch or a start completing) is made
-    /// again from the status read anew, so the stop always takes effect (SPEC-250 STW-001).
+    /// Stops a task: graceful shutdown with escalation, then (if needed) termination and `lost`. A
+    /// status change that loses to a concurrent one (a switch or a start completing) is made again
+    /// from the status read anew, so the stop always takes effect.
     ///
     /// # Errors
     /// `Conflict` when the task is not live, or still changes after `STOP_ROUNDS` rounds.
@@ -283,7 +283,7 @@ impl App {
 
     /// One round of [`Self::stop_task_now`]: `false` when its status change lost to a concurrent
     /// one. After a lost round (`again`), a task that rests was ended meanwhile, by this stop's
-    /// intent or by its run's own end: the stop is done (STW-002).
+    /// intent or by its run's own end: the stop is done.
     pub(super) async fn stop_round(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -298,9 +298,8 @@ impl App {
             }
             return Ok(true);
         }
-        // A resting task with a run still on record (SPEC-458 RUN-003, #439): the stop ends that
-        // run instead of answering "task is …" and leaving it. One no server holds is settled as
-        // after a restart (ADR-0050).
+        // A resting task with a run still on record: the stop ends that run instead of answering
+        // "task is …" and leaving it. One no server holds is settled as after a restart (ADR-0050).
         if task.status.is_resting()
             && let Some(run) = store.live_attempt(task_id).await?
         {
@@ -314,7 +313,7 @@ impl App {
             self.end_stopped_run(task_id).await;
             return Ok(true);
         }
-        // A parked task has no run either (SPEC-512 PRK-001).
+        // A parked task has no run either.
         if task.status == TaskStatus::Queued
             || task.status == TaskStatus::Chained
             || task.status == TaskStatus::Prepared
@@ -337,17 +336,17 @@ impl App {
             self.end_pause(task_id, "cancelled").await;
             self.publish_task(task_id).await;
             self.advance_chains(task_id).await;
-            // A cancelled supertask no longer holds its project (SUP-005): the queue may go on.
-            // Any other task that waited frees no session, so it starts nothing (a pass here
-            // would start the next waiting task of a bulk stop before the stop reaches it).
+            // A cancelled supertask no longer holds its project: the queue may go on. Any other
+            // task that waited frees no session, so it starts nothing (a pass here would start the
+            // next waiting task of a bulk stop before the stop reaches it).
             if task.supertask {
                 self.drain_queue().await;
             }
             return Ok(true);
         }
-        // A task already stopping is stopped again: its escalation is armed anew (SPEC-065). One
-        // whose run has ended gets no intent (nothing would consume it): it rests by itself while
-        // its ending is recorded, or now when nothing records it (records cut by a crash).
+        // A task already stopping is stopped again: its escalation is armed anew. One whose run has
+        // ended gets no intent (nothing would consume it): it rests by itself while its ending is
+        // recorded, or now when nothing records it (records cut by a crash).
         let next = if task.status == TaskStatus::Stopping {
             if store.live_attempt(task_id).await?.is_none() {
                 if *self.runtime(task_id).finalizing.borrow() == 0
@@ -361,7 +360,7 @@ impl App {
                         )
                         .await?
                 {
-                    // An earlier stop's intent that no run consumed goes with it (STP-002).
+                    // An earlier stop's intent that no run consumed goes with it.
                     if let Ok(mut intent) = self.runtime(task_id).intent.lock() {
                         *intent = None;
                     }
@@ -382,8 +381,8 @@ impl App {
             replace_intent(&mut intent, Some(EndIntent::Cancel), SwitchEnd::Stopped);
         }
         crate::race::reached(crate::race::Point::StopDecided, Path::new(task_id.as_str()));
-        // Lost to a concurrent change: the task is read again. The intent stays: it is this
-        // stop's, and a run that ends on it meanwhile rests its task (STW-003).
+        // Lost to a concurrent change: the task is read again. The intent stays: it is this stop's,
+        // and a run that ends on it meanwhile rests its task.
         if task.status != TaskStatus::Stopping
             && !store
                 .transition_task(task_id, Some(task.status), next, None, self.now())
