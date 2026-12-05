@@ -38,7 +38,7 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR1: hypothetical ServerLost fallbacks dropped; status predicate copies in tasks.rs use domain helpers (F6, F7)
 - [x] PR1: touched test binaries green and independent review approved
 - [x] PR2: mark_lost/finalize_attempt divergences pinned by tests
-- [x] PR2: one end-of-run recorder and one loss dispatch (F2)
+- [x] PR2: one settle dispatch and one unheld-run end for both run-end recorders (F2)
 - [x] PR2: start/resume/switch set-up duplicates folded (F9)
 - [ ] PR2: touched test binaries green and independent review approved
 - [ ] PR3: task creation pass-throughs and prompt check folded (F10)
@@ -79,8 +79,8 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   branch on almost every step and move race points (`LossRecorded`, `RunEndTaken`). What both do
   the same is shared: the settle dispatch (`settle_run_end`), the end of an unheld run with its
   loss reason (`end_unheld_run`, also for `reconcile_lost`) and the rest after a restart
-  (`rest_as_server_lost`). The existing tests that pin each divergence were checked by mutating
-  it (see Evidence).
+  (`rest_as_server_lost`). The settle divergences are pinned by existing tests, each checked by
+  mutating it (see Evidence); the run-slot clear is not pinned and is issue #1901.
 - Since `reconcile_lost` ends an unheld run through `end_unheld_run`, its terminate branch passes
   the `LostRunTermination` race point too; race points do nothing outside tests.
 
