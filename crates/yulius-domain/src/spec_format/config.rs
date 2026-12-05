@@ -1882,26 +1882,18 @@ mod tests {
         );
         assert_eq!(parse_yulius_toml_local(raw)?, None);
         let prod = cd.target("prod").ok_or("prod")?;
-        // SPEC-700: production's deploy signs the release it promotes, best effort; its rollback
-        // makes sure the release returned to is signed (no branch moves). It names no secret: a
-        // named one that is not allowed would refuse the deploy before it promotes.
-        assert!(prod.promote);
-        assert_eq!(
-            prod.deploy.as_deref(),
-            Some("scripts/cd/release_signature.sh sign")
-        );
+        // SPEC-700: production's verify signs the release it just promoted, best effort. No
+        // deploy (no drill gate) and no named secret (one not allowed would refuse the run).
+        assert!(prod.promote && prod.deploy.is_none());
         assert_eq!(
             prod.verify.as_deref(),
-            Some("scripts/cd/release_signature.sh verify")
+            Some("scripts/cd/release_signature.sh sign")
         );
-        assert_eq!(
-            prod.rollback.as_deref(),
-            Some("scripts/cd/release_signature.sh rollback")
-        );
-        assert!(prod.migrations.is_some());
         assert!(prod.secrets.is_empty(), "{:?}", prod.secrets);
         assert_eq!(cd.state("prod", CdStage::Prod), CdState::Ready);
-        // SPEC-418 AC4: the line says how an instance rolls back an update.
+        // SPEC-418 AC4: no rollback command (nothing to redeploy); the line says how Yulius
+        // rolls back instead.
+        assert!(prod.rollback.is_none());
         let about = prod.about.as_deref().unwrap_or_default();
         assert!(
             about.contains("restores the previous binary and database")

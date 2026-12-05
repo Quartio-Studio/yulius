@@ -93,11 +93,12 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   makes a key pair (`keygen`: the private half into a 0600 file, never printed), signs a commit of
   a Git repository with the key from `RELEASE_SIGNING_KEY` (`sign`), and verifies a commit's
   tag with the pinned keys (`verify`).
-- **SIG-009 Production signs each release, best effort.** `[cd.prod]`'s `deploy` builds the
+- **SIG-009 Production signs each release, best effort.** `[cd.prod]`'s `verify` (no `deploy`
+  and no `rollback`: Yulius's own production rolls back through its update, ADR-0264) builds the
   signer from the promoted files, fetches `YULIUS_CD_SHA` over SSH (GitHub's host keys pinned)
-  with a deploy key, signs it, checks the tag with the pinned keys, pushes it, and its `verify`
-  fetches the tag back and verifies it. Re-running the deploy signs a promoted commit that has no
-  valid signature yet and leaves a valid one alone; a rollback signs the release it returns to.
+  with a deploy key, signs it, checks the tag with the pinned keys, pushes it only over the tag it
+  listed, then fetches the tag back and verifies it. A later production run of the same head signs
+  a commit that has no valid signature yet and leaves a valid one alone.
 - **SIG-012 Signing never stops a release** (the owner's coordinator, 2026-12-05). Missing or
   not-allowed secrets, a failing signer, a refused push, a tag that does not verify or a step past
   its bound leave the release unsigned: the run prints a warning naming the reason and passes, as
@@ -126,8 +127,8 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
 - [x] Cross-version proof with real binaries and the release builds (CD Docker, macOS)
 - [x] ADR-0488, cryptography inventory, operations, architecture and changes for the check
 - [x] Review of the check (PR 1) approved
-- [ ] Production CD signs the promoted commit: signer build, deploy key, pinned GitHub host keys, tag pushed and verified
-- [ ] `[cd.prod]` deploy, verify and rollback, best effort (never fails a run), with the script's tests and docs
+- [x] Production CD signs the promoted commit: signer build, deploy key, pinned GitHub host keys, tag pushed and verified
+- [x] `[cd.prod]` verify signs, best effort (never fails a run), with the script's tests and docs
 - [ ] Review of the signing (PR 2) approved
 - [ ] CD tables name optional secrets (`[cd_optional_secrets]`): given when allowed, left out with a line otherwise; `prod` names the two signing secrets
 - [ ] Review of the optional secrets (PR 3) approved
@@ -151,8 +152,11 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   for an unsigned or invalid build; `yulius doctor` prints `ok` for a verified installed release,
   `warn` for an unsigned one or no record, never `FAIL`.
 - AC-6 (SIG-009): the signing script, against a local origin over a fake `ssh`, signs the head,
-  pushes `yulius-signature/<head>`, verifies it back; refuses when `YULIUS_CD_SHA` is not the head;
-  leaves a valid tag alone; replaces an invalid one.
+  pushes `yulius-signature/<head>`, verifies it back; leaves a valid tag alone; replaces an
+  invalid, lightweight or other-commit one, never one that changed after its listing; every
+  failure (no secrets, failing signer or build, refused push, wrong key, a hang, a stalled step)
+  warns and exits 0 with no process, agent or work directory left; the secrets reach only the
+  signer and `ssh-add`.
 - AC-7 (SIG-010): no private key is in the repository, in a log or in the transcript; the
   pinned public key's id matches the vault secret's (the tool prints only ids).
 
@@ -210,10 +214,11 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   `yulius.toml` of `dev`, CI included, until it updates; unknown top-level tables are ignored by
   design. The owner's one request (allow the two secrets, add the deploy key) is raised once PR 3
   merges; nothing waits on it.
-- **A deploy in `[cd.prod]` adds the drill condition** (a production deploy needs a passed
-  staging drill at the same tree). Accepted: staging drills after every verified deploy and Yulius
-  runs one first when missing (SPEC-438); only a failing staging drill holds a release, which is
-  a staging incident anyway. Recorded in ADR-0488.
+- **Signing is `[cd.prod]`'s `verify`, not a `deploy`** (review round 1 of PR 2). A `deploy`
+  would need a `rollback` and a passed staging drill (`production_gate`), against ADR-0264
+  (Yulius's own production rolls back through its update, not a CD command) and adding a
+  condition to every release. A verify-only promoting table keeps "promoting is the release" and
+  "rollback: not needed". Recorded in ADR-0488.
 - **The verdict lives in files of its own**, not in `HelperStatus` or `HelperRequest`:
   `signature.json` (last build, for the update view, matched by request id and commit),
   `staged/signature.json` (beside the staged binary) and `installed-signature.json` (after a

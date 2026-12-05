@@ -1808,26 +1808,29 @@ target/release/yulius-release-signature verify --repo . --commit "$c"
 # exit 0: verified; 1: not verified (the reason is printed); 2: could not check
 ```
 
-**Signing: production CD.** `[cd.prod]`'s deploy is `scripts/cd/release_signature.sh sign`: after
-the promotion it builds `yulius-release-signature` from the promoted files (`deploy/build/Dockerfile`
-with `YULIUS_PACKAGE=yulius-signing`, kept per commit in the CD cache), fetches the new head of
-`main` from GitHub over SSH (`git@github.com`, GitHub's host keys pinned in
-`scripts/cd/github_known_hosts`, the deploy key in an agent of the run's own), signs it with
-`RELEASE_SIGNING_KEY`, checks the new tag with the keys that release pins (a key that is not the
-pinned one pushes nothing), pushes it only over what it listed (`--force-with-lease`) and reads
-it back from GitHub. A tag that already verifies is kept; any other tag of that name is replaced.
-`verify` checks the tag GitHub serves; `rollback` moves no branch (instances keep what they run)
-and signs the release it returns to if it is not signed yet.
+**Signing: production CD.** `[cd.prod]` promotes and then runs its verify,
+`scripts/cd/release_signature.sh sign` (no deploy command: production has nothing to deploy or
+roll back, [ADR-0264](decisions/0264-yulius-own-production-rolls-back-through-its-update-not-a-cd-command.md), and a deploy
+command would add the rollback drill gate). It builds `yulius-release-signature` from the
+promoted files (`deploy/build/Dockerfile` with `YULIUS_PACKAGE=yulius-signing`, kept per commit in
+the CD cache), fetches the promoted commit from GitHub over SSH (`git@github.com`, GitHub's host
+keys pinned in `scripts/cd/github_known_hosts`, the deploy key in an agent of the run's own) into a
+repository of the run's own, signs it with `RELEASE_SIGNING_KEY`, checks the new tag with the keys
+that release pins (a key that is not the pinned one pushes nothing), pushes it only over what it
+listed (`--force-with-lease`: a tag changed meanwhile is not overwritten) and reads it back from
+GitHub. A tag that already verifies is kept; any other tag of that name is replaced.
 
 - **Best effort: signing never stops a release.** Without the secrets, or when anything fails
   (the signer's build, a key that is not the pinned one, GitHub, a refused push, the 20-minute
-  bound; verify's is 5), the run prints `cd: WARNING: release <commit> is unsigned (…)` after the
-  reason and passes: the promotion stands, and instances install the release with their own
-  "unsigned" warning. The next production deploy, or a rollback to that release, signs it.
-- `[cd.prod]` names no secret, because a named secret that is not allowed refuses the whole deploy
+  bound, 5 minutes per network step), the run prints `cd: WARNING: release <commit> has no
+  confirmed signature (…)` after the reason and passes: the promotion stands, and instances
+  install the release with their own "unsigned" warning. The bound stops every process the
+  signing started (git, ssh, the agent holding the deploy key, docker's client).
+- `[cd.prod]` names no secret, because a named secret that is not allowed refuses the whole run
   before it promotes. Until production runs get the two secrets, every release is unsigned.
-  The Delivery page's **Promote** promotes without signing; a production deploy afterwards
-  finds nothing to promote and signs the head.
+- A release left unsigned is signed by a later production deploy of the same head (with nothing to
+  promote, it runs the verify again); a newer release is signed on its own. The Delivery page's
+  **Promote** promotes without running CD, so without signing.
 - The deploy key's public half goes on GitHub (repository → Settings → Deploy keys, **Allow write
   access**): `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN0X8JdJajJzWySp7OoLa+YX9x0Zr/p8cL+PUjej2k+C`
   (`SHA256:JtaOotKNt0bX5P9ueXGx0OnCkR1FarNKkFLhEjmZaKc`). A branch ruleset that limits pushes to

@@ -130,20 +130,19 @@ rollback = "scripts/cd/rollback.sh dev"
 migrations = "embedded SQLite, migrated forward at the new server's start; each deploy keeps the store the replaced release left, and a rollback across a schema change restores the release's own store (staging data written since is lost)"
 secrets = "STAGING_VM_SSH_KEY"
 
-# [cd.prod]'s deploy signs the release it promotes, best effort (SPEC-700, ADR-0488): the annotated
-# tag yulius-signature/<commit> on GitHub, Ed25519 + ML-DSA-65 with RELEASE_SIGNING_KEY, pushed
-# with the deploy key RELEASE_TAG_DEPLOY_KEY over SSH to GitHub's pinned host keys
-# (scripts/cd/github_known_hosts); verify reads it back with the keys the release pins. Nothing in
-# it fails a run: without its secrets, or when any step fails, the release stays unsigned with a
-# warning and the deploy goes on. The table names no secret yet: a named secret that is not allowed
-# refuses the whole deploy before it promotes (docs/operations.md, "Release signatures").
+# [cd.prod]'s verify signs the release it just promoted, best effort (SPEC-700, ADR-0488): the
+# annotated tag yulius-signature/<commit> on GitHub, Ed25519 + ML-DSA-65 with RELEASE_SIGNING_KEY,
+# pushed with the deploy key RELEASE_TAG_DEPLOY_KEY over SSH to GitHub's pinned host keys
+# (scripts/cd/github_known_hosts), then read back and checked with the keys the release pins.
+# Nothing in it fails a run: without its secrets, or when any step fails, the release stays
+# unsigned with a warning. It is the verify, not a deploy: a production deploy command would bring
+# the rollback drill gate and a rollback command, and production has nothing to roll back
+# (ADR-0264). The table names no secret: a named secret that is not allowed refuses the whole run
+# before it promotes (docs/operations.md, "Release signatures").
 [cd.prod]
-about = "A push to main is the release, signed by this deploy when it can; an instance installs it on Update now and checks the signature. Rollback (ADR-0264): a new build that fails to start restores the previous binary and database by itself; otherwise revert on dev and promote again"
+about = "A push to main is the release: each instance installs it on Update now (Settings, Instance) and checks the signature tag this verify pushes. Rollback (ADR-0264): a new build that fails to start restores the previous binary and database by itself; otherwise revert on dev and promote again"
 promote = true
-deploy = "scripts/cd/release_signature.sh sign"
-verify = "scripts/cd/release_signature.sh verify"
-rollback = "scripts/cd/release_signature.sh rollback"
-migrations = "none: a deploy adds the signature tag of the promoted commit; a rollback moves no branch (instances keep what they run) and makes sure the release returned to is signed"
+verify = "scripts/cd/release_signature.sh sign"
 
 # Build caches beyond the recognised ones (SPEC-008): pruned for tasks that do not work.
 [disk]

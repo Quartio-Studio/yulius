@@ -291,7 +291,7 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 1. ~~**Update authenticity.**~~ The check is done by task #685 (SPEC-700, ADR-0488): the update
    helper checks each commit's hybrid signature tag (Ed25519 and ML-DSA-65) with keys pinned in
    the running binary, and reports the verdict in the update view and `yulius doctor`. Left:
-   - **Signing.** Production CD's deploy signs each promoted commit and pushes the tag over SSH
+   - **Signing.** Production CD's `verify` signs each promoted commit and pushes the tag over SSH
      to GitHub's pinned host keys (`scripts/cd/release_signature.sh`), best effort: it never
      stops a release, and an unsigned one only warns. Left: production runs get the secrets
      `RELEASE_SIGNING_KEY` and `RELEASE_TAG_DEPLOY_KEY` (the owner allows them for production and
