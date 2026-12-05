@@ -1,5 +1,5 @@
 // Center views: the selected task (step strip + native terminal + phone quick input)
-// and the new-task composer shown when no task is selected (SPEC-001 §6.1, STP-003).
+// and the new-task composer shown when no task is selected.
 
 import { enc } from './api.js';
 import { h, icon, iconButton, setChildren, toast, errorToast, skeleton, openMenu, statusMark, singleFlight, keepFocus, confirmDialog, act } from './dom.js';
@@ -33,7 +33,7 @@ import { createQueueCard, RAN } from './taskview/queue.js';
 const STEP_MARK = { done: '✓', in_progress: '▸', pending: '·', skipped: '–', blocked: '✕' };
 const STEP_LABEL = { done: 'Done', in_progress: 'In progress', pending: 'To do', blocked: 'Blocked', skipped: 'Skipped' };
 const STRIP_KEY = 'yulius.stepsOpen';
-// Phone quick-input keys (SPEC-001 §6.4).
+// Phone quick-input keys.
 const QUICK_KEYS = [
   ['Esc', '\x1b'],
   ['Ctrl-C', '\x03'],
@@ -48,14 +48,14 @@ function readOnlyText(sandbox) {
 }
 
 /**
- * What a blank terminal means while the agent has not drawn anything yet (F 2026-10-09: helpful
+ * What a blank terminal means while the agent has not drawn anything yet (helpful
  * empty states instead of an empty black screen); null once it should show the session. `busy`
- * states shimmer like the composer's working state (F 2026-10-10).
+ * states shimmer like the composer's working state.
  */
 function emptyTerminalMessage(task) {
   switch (task.status) {
-    // What it waits for, when the server says (SPEC-512 PRK-007).
-    // A sentence of the server already says when it starts (SPEC-689 QWT-004).
+    // What it waits for, when the server says.
+    // A sentence of the server already says when it starts.
     case 'queued': return { title: 'Queued', text: !task.queue_reason ? 'The agent starts as soon as a session slot is free.' : /\.$/.test(task.queue_reason) ? task.queue_reason : `${task.queue_reason}. It starts by itself.`, busy: true };
     case 'starting': return { title: `Starting ${cliOf(task)}…`, text: 'The session appears here in a moment.', busy: true };
     case 'switching': return { title: 'Continuing…', text: 'The session picks up where it left off in a moment.', busy: true };
@@ -78,7 +78,7 @@ function emptyTerminalMessage(task) {
 export function mountTaskView(ctx, sandbox, task) {
   let current = task;
   let detail = null;
-  // The limit the sandbox was at when the last run ended, as its record says (SPEC-268 PID-006).
+  // The limit the sandbox was at when the last run ended, as its record says.
   const lastLimitCause = () => {
     const runs = (detail && detail.attempts) || [];
     const last = runs.reduce((latest, run) => (!latest || run.seq > latest.seq ? run : latest), null);
@@ -86,14 +86,14 @@ export function mountTaskView(ctx, sandbox, task) {
   };
   let stripOpen = Boolean(readJson(STRIP_KEY, false));
   const destroyers = [];
-  // Only the task's owner changes it (SPEC-070): `owner()` names another owner, else null.
+  // Only the task's owner changes it: `owner()` names another owner, else null.
   const me = () => ctx.store.state.me?.user?.login;
   const owner = () => otherOwner(current, me());
 
   // ---- step strip
   const stripLabel = h('span', { class: 'step-label' });
   const progressFill = h('div', { class: 'step-progress-fill' });
-  // The step in progress follows the finished share in the working colour (#150, SPEC-159).
+  // The step in progress follows the finished share in the working colour.
   const progressActive = h('div', { class: 'step-progress-active', hidden: true });
   const progress = h('div', { class: 'step-progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100 }, progressFill, progressActive);
   // The session's state in words, coloured by tone; announced when it changes. The mode stays
@@ -109,9 +109,9 @@ export function mountTaskView(ctx, sandbox, task) {
   const stripMain = h('div', { class: 'stepstrip-main' }, toggleButton, progress, statusEl, extrasEl, deliveryEl, kebab);
   const strip = h('div', { class: ['stepstrip', stripOpen && 'open'] }, stripMain, stepList);
   /**
-   * The strip never passes its edge (#348): parts give way whole, lowest priority first. The chain
+   * The strip never passes its edge: parts give way whole, lowest priority first. The chain
    * chips (the last first), Auto or Goal, then Supertask go while the state keeps its words; then
-   * the state's words shrink (SPEC-073), then the bar and the pull request chip go. The label, the
+   * the state's words shrink, then the bar and the pull request chip go. The label, the
    * state's icon and Task actions stay. Runs after every paint of the strip, when it resizes and
    * when a web font finishes loading.
    */
@@ -145,12 +145,12 @@ export function mountTaskView(ctx, sandbox, task) {
     terminal.refit();
   });
 
-  // ---- terminal, or the live transcript of someone else's task (SPEC-179): the owner's terminal
+  // ---- terminal, or the live transcript of someone else's task: the owner's terminal
   // is drawn for the owner's window, so a watcher reads the session as the Sessions view prints it.
   // `terminal` stays a terminal's interface: while watching, one that sends nothing.
   const makeTerminal = () => {
     // Ordinary owner typing into a parked terminal wakes it through the supervisor and replays
-    // the buffered keys once running (SPEC-553 PRK-102). Never wakes operator-stopped or crashed
+    // the buffered keys once running. Never wakes operator-stopped or crashed
     // tasks or non-owners.
     let parkedHeld = [];
     let resumingParked = false;
@@ -171,13 +171,13 @@ export function mountTaskView(ctx, sandbox, task) {
       path: `/api/tasks/${enc(task.id)}/terminal`,
       onLink: (uri, event) => ctx.openLink(uri, event),
       // Without write access to the sandbox that is the reason; someone else's task is watched as
-      // its transcript, never in a terminal (SPEC-179).
+      // its transcript, never in a terminal.
       readOnlyLabel: () => readOnlyText(ctx.store.sandboxById(sandbox.id) || sandbox),
       // The limit the sandbox was at: from the exit, else from the last run's record (a reload).
       exitMessage: (exit) => endedMessage(exit.status || current.status, exit.cause || lastLimitCause(), current.harness),
       emptyMessage: () => emptyTerminalMessage(current),
       // Claude Code shows a session only from its last compaction: past the terminal's top, the
-      // whole session is offered (SPEC-326).
+      // whole session is offered.
       // A task that never started has no session to show.
       topOffer: { label: 'Earlier messages: show the whole session', open: () => openHistory(), when: () => !(detail && detail.started === false) },
       onExitedInput: (data, exit) => {
@@ -195,7 +195,7 @@ export function mountTaskView(ctx, sandbox, task) {
       onPendingInput: (data) => {
         // Keep buffering while `continueTask` transitions `parked -> starting/queued -> running`
         // until WS `onState({ status: 'running' })` flushes `parkedHeld` atomically (preserving
-        // FIFO order even if SSE `task.updated` arrives before WS `state`, SPEC-553 PRK-102).
+        // FIFO order even if SSE `task.updated` arrives before WS `state`).
         if (!resumingParked) return false;
         if (!['parked', 'starting', 'queued', 'running'].includes(current.status)) {
           resumingParked = false;
@@ -220,17 +220,17 @@ export function mountTaskView(ctx, sandbox, task) {
         const message = endedMessage(exit.status || current.status, exit.cause || lastLimitCause(), current.harness);
         const actions = [];
         // Administrators go to the Subscriptions page, where a subscription signs in again; everyone
-        // else sees the subscriptions' state in the Status panel (#147).
+        // else sees the subscriptions' state in the Status panel.
         if (message.accounts) actions.push({ label: 'Check subscriptions', run: () => (ctx.isInstanceAdmin() ? ctx.navigate('/admin/accounts') : ctx.openStatus && ctx.openStatus()) });
         // The exit can arrive before the task's new status: write access is enough, but an archived
         // task is restored first, as in its menu (taskActions).
         if (allows(sandbox.access, 'write') && !owner() && !current.archived) {
-          // A parked task resumes in its session (SPEC-512 PRK-005).
+          // A parked task resumes in its session.
           actions.push({ label: message.retry ? 'Try again' : message.resume ? 'Resume' : 'Continue', run: () => continueTask(ctx, current) });
         }
         return actions;
       },
-      // Paths of files in the task's worktree open in the Editor (F 2026-10-10). The files API needs
+      // Paths of files in the task's worktree open in the Editor. The files API needs
       // write access, as the editor does.
       fileLinks: allows(sandbox.access, 'write') ? {
         list: (dir) => ctx.api.get(`/api/sandboxes/${enc(sandbox.id)}/files?root=${encodeURIComponent(`task:${task.id}`)}&path=${encodeURIComponent(dir)}`).then((listing) => listing.entries || []),
@@ -238,8 +238,8 @@ export function mountTaskView(ctx, sandbox, task) {
         open: (file) => ctx.openFile && ctx.openFile(sandbox, { root: `task:${task.id}`, ...file }),
       } : null,
     });
-    // Files dropped (or an image pasted) here reach the agent by path, as in a local terminal
-    // (UI-048); a Codex task's is Codex (SPEC-503).
+    // Files dropped (or an image pasted) here reach the agent by path, as in a local terminal;
+    // a Codex task's is Codex.
     attachTerminalDrop(ctx, view, { label: `Drop to send to ${agentOf(task)}`, upload: taskAttachments(ctx, task.id) });
     return view;
   };
@@ -258,7 +258,7 @@ export function mountTaskView(ctx, sandbox, task) {
   let watch = owner() ? makeWatch() : null;
   let terminal = watch ? watchingTerminal(watch) : makeTerminal();
   let started = false;
-  /** Control passed (SPEC-070): a watcher gets the transcript, the owner the terminal. */
+  /** Control passed: a watcher gets the transcript, the owner the terminal. */
   function placeScreen() {
     if (Boolean(owner()) === Boolean(watch)) return;
     const previous = terminal;
@@ -276,7 +276,7 @@ export function mountTaskView(ctx, sandbox, task) {
     }
   }
 
-  // ---- the whole session (SPEC-326): Claude Code shows a session only from its last compaction,
+  // ---- the whole session: Claude Code shows a session only from its last compaction,
   // so a wheel turn that reaches the terminal's top offers (terminal-core.js) the session's
   // transcript from its first line, in the terminal's place. The terminal stays connected
   // underneath, hidden, until the person comes back to it.
@@ -351,12 +351,12 @@ export function mountTaskView(ctx, sandbox, task) {
   const { el: attention, render: renderAttention } = createAttentionBar(ctx, sandbox, view);
   // A browser request changes the bar and the state in the strip ("Needs you in the browser").
   destroyers.push(ctx.store.on('browser-action', (event) => { if (event.sandbox_id === sandbox.id) renderStrip(); }));
-  // So does its pull request ("Done · PR #…"), read on its own and often after this view (#294).
+  // So does its pull request ("Done · PR #…"), read on its own and often after this view.
   destroyers.push(ctx.store.on('pulls', (sandboxId) => { if (sandboxId === sandbox.id) renderStrip(); }));
 
   // The view's heading for screen readers and the page title (the strip shows it visually).
   const heading = h('h1', { class: 'sr-only' }, `#${task.number} ${task.title || ''}`);
-  // A prompt typed into the session that Yulius held before it reached the agent (TSK-013):
+  // A prompt typed into the session that Yulius held before it reached the agent:
   // the choices float over the terminal, which keeps its size.
   const held = h('div', { class: 'held-slot', hidden: true });
   let heldKey = '';
@@ -371,20 +371,20 @@ export function mountTaskView(ctx, sandbox, task) {
 
   const { el: queueSlot, render: renderQueue, open: queueOpen } = createQueueCard(ctx, sandbox, view);
 
-  // Watching, the control card sits above the transcript in the flow (SPEC-179 WAT-005).
-  // Where it was handed off from, and its own handoffs (SPEC-512 HOF-004, HOF-005).
+  // Watching, the control card sits above the transcript in the flow.
+  // Where it was handed off from, and its own handoffs.
   const handoffs = handoffsPanel(ctx, () => current, () => Boolean(current.owner && current.owner.login === me()));
   destroyers.push(handoffs.destroy);
   const termArea = h('div', { class: ['taskview-term', watch && 'watching'] }, terminal.el, attention, held, handoffs.el, queueSlot);
-  // The terminal's corner notices start below the attention bar, however tall it is (SPEC-327).
+  // The terminal's corner notices start below the attention bar, however tall it is.
   const attentionSize = new ResizeObserver(() => {
     termArea.style.setProperty('--attention-h', `${attention.offsetHeight}px`);
     fitNeedsYou(attention);
   });
   attentionSize.observe(attention);
   destroyers.push(() => attentionSize.disconnect());
-  // The way on past the terminal's top (terminal-core.js) sits below the cards floating over it
-  // (SPEC-326 HIS-002), however tall they are.
+  // The way on past the terminal's top (terminal-core.js) sits below the cards floating over it,
+  // however tall they are.
   let overlayBottom = null;
   const overlays = new ResizeObserver(() => {
     const bottom = [attention, held].reduce((most, card) => (card.hidden ? most : Math.max(most, card.offsetTop + card.offsetHeight)), 0);
@@ -417,7 +417,7 @@ export function mountTaskView(ctx, sandbox, task) {
         if (current.status !== 'parked' || (index < total && matchesActive)) n = index + 1;
       }
     }
-    // A plan that grew since its first step was finished says what it had then (SPEC-484): the
+    // A plan that grew since its first step was finished says what it had then: the
     // server sends `first_total` only for such a plan.
     const first = planGrowth(steps);
     setChildren(stripLabel,
@@ -425,7 +425,7 @@ export function mountTaskView(ctx, sandbox, task) {
       total
         ? [h('span', { class: 'step-count' }, `Step ${n || done}/${total}`, first ? h('span', { class: 'step-first', title: first.title }, ` · ${first.text}`) : null), h('span', { class: 'step-current' }, steps.current ? `· ${steps.current}` : done === total ? '· All steps done' : '')]
         : h('span', { class: 'step-current muted' }, 'No plan steps yet'));
-    // The server weighs steps by their declared effort (STP-006); older servers send no percent.
+    // The server weighs steps by their declared effort; older servers send no percent.
     const pct = !total ? 0 : Number.isFinite(steps.percent) ? steps.percent : Math.floor((done / total) * 100);
     // Older servers send no in-progress share: no second segment.
     const active = !total || !Number.isFinite(steps.active_percent) ? 0 : Math.max(0, Math.min(100 - pct, steps.active_percent));
@@ -436,7 +436,7 @@ export function mountTaskView(ctx, sandbox, task) {
     progress.setAttribute('aria-label', `${done} of ${total} steps done, ${pct}% of the plan${active ? `, ${active}% in progress` : ''}`);
     progress.hidden = !total;
     statusEl.dataset.tone = info.tone;
-    // Waiting for an account of its agent to be connected has no reset to wait for (SPEC-246).
+    // Waiting for an account of its agent to be connected has no reset to wait for.
     const reset = current.status !== 'waiting_capacity' ? '' : current.waits_for_account ? `waits for ${aName(agentOfHarness(current.harness))} account` : resetAround(current.resumes_at);
     const notice = info.group === 'needs' ? current.needs_you_notice : null;
     const needsBrief = notice && !info.needsYou ? (notice.happened || notice.action) : null;
@@ -449,7 +449,7 @@ export function mountTaskView(ctx, sandbox, task) {
         current.staging_outcome ? h('span', { class: 'strip-reset', title: current.staging_outcome }, ` · ${current.staging_outcome}`) : null,
         // A hold's label names it already; its sentence is on the bar below.
         current.status === 'queued' && current.queue_reason && !heldBy(current).length ? h('span', { class: 'strip-reset' }, ` · ${current.queue_reason}`) : null));
-    // The chain shows on both tasks (TSK-012): what this task runs after, what runs after it.
+    // The chain shows on both tasks: what this task runs after, what runs after it.
     const slug = encodeURIComponent((ctx.store.sandboxById(sandbox.id) || sandbox).slug);
     const chainLink = (link, text, title) => (link.task_id
       ? h('a', { class: 'chip strip-extra chain-chip', href: href(`/s/${slug}/t/${link.number}`), dataset: { route: `/s/${slug}/t/${link.number}` }, title }, icon('branch', { size: 12 }), text)
@@ -458,16 +458,16 @@ export function mountTaskView(ctx, sandbox, task) {
       ? chainLink(current.after, `When ${current.after.rule}`, `Starts by itself when ${current.after.rule}`)
       : chainLink(current.after, `After #${current.after.number}`, current.after.title ? `Runs after #${current.after.number} ${current.after.title}` : `#${current.after.number} was deleted`)) : null;
     const next = (current.next || []).map((link) => chainLink(link, `Then #${link.number}`, `#${link.number} ${link.title || ''} runs after this task`));
-    // A fork shows on both tasks too (SPEC-628 FRK-008): where it came from, and its forks.
+    // A fork shows on both tasks too: where it came from, and its forks.
     const origin = current.forked_from;
     const forkedFrom = origin ? chainLink(origin, `Fork of #${origin.number}`, `Continues #${origin.number} ${origin.title} from commit ${shortSha(origin.commit)}${origin.task_id ? '' : ' (deleted since)'}`) : null;
     const forks = (current.forks || []).map((link) => chainLink(link, `Forked: #${link.number}`, `#${link.number} ${link.title} continues this conversation from commit ${shortSha(link.commit)}`));
-    // How the task runs: "Auto → Goal · Feature" when Auto chose it (TSK-015), else Goal.
+    // How the task runs: "Auto → Goal · Feature" when Auto chose it, else Goal.
     const auto = autoChoiceLabel(current);
     const supertask = current.supertask
       ? h('span', { class: 'chip strip-extra supertask-chip', title: 'A supertask: it runs alone in its project, the other tasks wait for it' }, icon('shield', { size: 12 }), 'Supertask')
       : null;
-    // The subscription it runs on, a button to run it on another (SPEC-447 MOV-001, MOV-004).
+    // The subscription it runs on, a button to run it on another.
     const known = ctx.store.sandboxById(sandbox.id) || sandbox;
     const movable = taskActions(current, known.access, ctx.store.pullsOf(current.sandbox_id).get(current.id), ctx.store.state.me?.user?.login).move;
     const live = current.status === 'running' || current.status === 'waiting_capacity';
@@ -525,15 +525,15 @@ export function mountTaskView(ctx, sandbox, task) {
   // Reads overlap (every status change reads again): an answer older than one already applied is
   // dropped, and only the latest read's answer sets the summary, so an older answer landing last
   // never brings back an older status. A newer read that fails leaves an older answer's details
-  // standing (SPEC-056 WUI-105). A change heard of while a read was out (an event, the answer to an
+  // standing. A change heard of while a read was out (an event, the answer to an
   // action) may be newer than the read's answer: the server answered, then the change arrived first,
   // both dated the same second. Every change carries each summary key the view shows, so that
-  // answer leaves the summary as the change set it (#506).
+  // answer leaves the summary as the change set it.
   let detailRead = 0;
   let appliedRead = 0;
   let changesHeard = 0;
   // The model the task asks for, known from its details (the summary carries none): which
-  // subscriptions can take it depends on it (SPEC-464).
+  // subscriptions can take it depends on it.
   const taskModel = () => (detail && detail.id === current.id && detail.model) || null;
   async function loadDetail() {
     const read = ++detailRead;
@@ -550,7 +550,7 @@ export function mountTaskView(ctx, sandbox, task) {
         current = publishParked(detail, summary);
         heldKey = '';
         renderStrip();
-        // The end banner may name the limit the last run met (SPEC-268), known only from here.
+        // The end banner may name the limit the last run met, known only from here.
         terminal.refreshBanner();
       }
     } catch (error) {
@@ -619,13 +619,13 @@ export function mountTaskView(ctx, sandbox, task) {
       else renderDelivery();
       // A continued task gets a new attempt: reconnect if the socket had ended.
       if (!wasLive && isLive(current.status) && terminal.socket.status !== 'open') terminal.reconnect();
-      // Control passed (SPEC-070): the screen changes between the terminal and the transcript, or
+      // Control passed: the screen changes between the terminal and the transcript, or
       // the terminal asks again whether this viewer may type.
       if (owner() !== previousOwner) {
         if (Boolean(owner()) !== Boolean(watch)) placeScreen();
         else terminal.reconnect();
       }
-      // The user left the agent session (e.g. /exit): back to the task list (HRN-002).
+      // The user left the agent session (e.g. /exit): back to the task list.
       if (wasLive && current.status === 'closed' && ctx.onTaskClosed) ctx.onTaskClosed(current);
     },
     get task() { return current; },
@@ -643,7 +643,7 @@ export function mountTaskView(ctx, sandbox, task) {
 function pickSummary(detail) {
   const keys = ['status', 'activity', 'title', 'steps', 'account_label', 'account_email', 'harness', 'branch', 'updated_at', 'archived', 'mode', 'after', 'next', 'held_prompt', 'auto', 'owner', 'control_request', 'control_from'];
   // The server omits the subscription ID when a task is no longer attached.
-  // Fork links too, absent when empty, so a deleted fork or source leaves no stale chip (SPEC-628).
+  // Fork links too, absent when empty, so a deleted fork or source leaves no stale chip.
   const out = { account_id: detail.account_id, staging_wait: detail.staging_wait, staging_outcome: detail.staging_outcome,
     forked_from: detail.forked_from, forks: detail.forks, candidate_pending: detail.candidate_pending };
   for (const key of keys) if (key in detail) out[key] = detail[key];
@@ -654,20 +654,20 @@ function pickSummary(detail) {
 
 const AUTO = 'auto';
 // The sandboxes whose Start onboarding was pressed in this tab and has not answered yet: a composer
-// mounted again meanwhile (the person left and came back) still shows it loading (SPEC-111).
+// mounted again meanwhile (the person left and came back) still shows it loading.
 const onboardingStarts = new Set();
 const onboardingStartsChanged = new EventTarget();
 // The sandboxes whose onboarding task a page is opening and announcing ("Onboarding started:
-// opened #N."): a start then has no toast of its own, whichever composer it was pressed in (#436).
+// opened #N."): a start then has no toast of its own, whichever composer it was pressed in.
 const onboardingAnnounced = new Set();
-// Auto is the default for the mode and the workflow (TSK-015): Jev decides when the task is created.
+// Auto is the default for the mode and the workflow: Jev decides when the task is created.
 const MODES = [
   { id: AUTO, name: 'Auto mode', icon: 'zap', description: 'Jev decides: a goal for work to build, change or fix; a prompt for questions and research.' },
   { id: 'goal', name: 'Goal', icon: 'target', description: 'The agent keeps working until the goal is met.' },
   { id: 'prompt', name: 'Prompt', icon: 'send', description: 'Sent as a normal first message.' },
 ];
 
-/** "Auto → Goal · Feature" for a task whose mode or workflow Auto chose (TSK-015), with its why. */
+/** "Auto → Goal · Feature" for a task whose mode or workflow Auto chose, with its why. */
 export function autoChoiceLabel(task) {
   const auto = task && task.auto;
   if (!auto) return null;
@@ -681,7 +681,7 @@ export function autoChoiceLabel(task) {
 }
 
 /**
- * New-task composer (J3, UI-021, F 2026-10-10): a rounded prompt box whose bottom edge holds the
+ * New-task composer: a rounded prompt box whose bottom edge holds the
  * task's choices — mode and workflow (Auto by default: Jev decides), run after, model and effort
  * — and the ↑ Start button. Enter adds a line and continues Markdown lists (mdinput.js);
  * ⌘/Ctrl+Enter or ↑ starts. While intake decides, a calm status shimmers below the box, and the
@@ -691,12 +691,12 @@ export function autoChoiceLabel(task) {
 export function mountComposer(ctx, sandbox, draft) {
   const destroyers = [];
   const write = allows(sandbox.access, 'write');
-  // What was typed, attached and chosen here waits in the sandbox's draft (SPEC-026).
+  // What was typed, attached and chosen here waits in the sandbox's draft.
   const userId = ctx.store.state.me && ctx.store.state.me.user ? ctx.store.state.me.user.id : null;
   const remember = (options) => saveDraft(draft, options);
-  // Files added to the prompt show in the tray above it (SPEC-150), an image as a thumbnail drawn
+  // Files added to the prompt show in the tray above it, an image as a thumbnail drawn
   // from its file (an object URL of this view) or from its stored thumbnail after a reload, which
-  // opens large; inside the text each sits as a placeholder (SPEC-124), `Image N` for an image (N
+  // opens large; inside the text each sits as a placeholder, `Image N` for an image (N
   // its number in the tray), a file's name otherwise. `known` holds every file this view has seen,
   // so one deleted and brought back (undo, a cut and paste) is the same file; the draft keeps the
   // tray's files. A file opened in a tab has its own URL (`tabUrls`).
@@ -768,7 +768,7 @@ export function mountComposer(ctx, sandbox, draft) {
   /** The tray's files without a placeholder in the text: sent after the text, as older prompts. */
   const unplaced = () => { const placed = new Set(prompt.paths()); return draft.attached.filter((item) => !placed.has(item.path)); };
 
-  // The tray (SPEC-150): every uploaded file, in upload order. A thumbnail opens the file large;
+  // The tray: every uploaded file, in upload order. A thumbnail opens the file large;
   // × takes it out of the tray and its placeholders out of the text (one undo step); a file the
   // text does not hold yet has a button putting it at the caret, and every tile drags into the
   // text, where its placeholder lands (moving there when the text holds it).
@@ -833,17 +833,17 @@ export function mountComposer(ctx, sandbox, draft) {
   let mode = MODES.some((m) => m.id === draft.mode) ? draft.mode : AUTO;
   let workflowId = draft.workflowId ?? AUTO;
   let workflows = [];
-  // Run after another task of this sandbox (TSK-012): the new task waits until it is Done.
+  // Run after another task of this sandbox: the new task waits until it is Done.
   let afterTaskId = draft.afterTaskId;
-  // Or wait for a logical sentence over the sandbox's tasks (SPEC-017), like `#12 done and #13 done`,
-  // picked as conditions in the rule editor (SPEC-022): `{ join, conditions }` or null.
+  // Or wait for a logical sentence over the sandbox's tasks, like `#12 done and #13 done`,
+  // picked as conditions in the rule editor: `{ join, conditions }` or null.
   let startRule = draft.startRule;
-  // Or run as a supertask (SPEC-071): after the project's running tasks, then alone.
+  // Or run as a supertask: after the project's running tasks, then alone.
   let supertask = Boolean(draft.supertask);
-  // Or prepare it (SPEC-105): `{ at: null }` waits until the person starts it ("When I decide"),
+  // Or prepare it: `{ at: null }` waits until the person starts it ("When I decide"),
   // `{ at: iso }` starts by itself then; null starts as chosen above.
   let prepare = draft.prepare || null;
-  let split = null; // the split card while it shows (TSK-011)
+  let split = null; // the split card while it shows
   const picks = modelPreferences();
 
   const chip = (label, onOpen, extra = {}) => {
@@ -861,7 +861,7 @@ export function mountComposer(ctx, sandbox, draft) {
   const modeChip = chip('Mode', openModeMenu);
   const workflowChip = chip('Workflow', openWorkflowMenu);
   const afterChip = chip('Run after', openAfterMenu);
-  // Below the box: the intake status, then the split card, in one place (TSK-011).
+  // Below the box: the intake status, then the split card, in one place.
   const intakeSlot = h('div', { class: 'intake-slot' });
   const modelChip = chip('Model', openModelMenu, { class: 'plain' });
   const effortChip = chip('Effort', openEffortMenu, { class: 'plain muted-chip' });
@@ -896,7 +896,7 @@ export function mountComposer(ctx, sandbox, draft) {
     prompt.el,
     previewEl,
     h('div', { class: 'composer-tools' }, modeChip, workflowChip, afterChip, h('div', { class: 'composer-right' }, previewButton, modelChip, effortChip, startButton)));
-  // While the sandbox awaits onboarding, a centred message takes the card's place (SPEC-096).
+  // While the sandbox awaits onboarding, a centred message takes the card's place.
   const gate = h('section', { class: 'onboarding-gate', hidden: true, 'aria-labelledby': `onboarding-gate-${sandbox.id}` });
   // Says that onboarding finished and the task box is ready (the gate's text is rebuilt silently).
   // A live region without the status role: the page's own status messages stay the only ones.
@@ -934,7 +934,7 @@ export function mountComposer(ctx, sandbox, draft) {
   // Files dropped (or an image pasted) on the prompt reach the new task's agent by path.
   attachPromptDrop(ctx, { box, prompt, label: 'Drop to add to the prompt', upload: draftAttachments(ctx, sandbox.id), onAttach: (items, place) => {
     // At the place kept when they came, in this composer; an upload that ends after the person
-    // left still joins the draft (DRF-002), in the tray of the composer open then (SPEC-150).
+    // left still joins the draft, in the tray of the composer open then.
     const here = place && !destroyed;
     arriving = here;
     attachToDraft(draft, items);
@@ -974,7 +974,7 @@ export function mountComposer(ctx, sandbox, draft) {
     const after = (tasks || []).find((t) => t.id === afterTaskId);
     if (afterTaskId && tasks && !after) {
       afterTaskId = ''; // gone (a kept draft waits for the list)
-      // An open supertask card names "After #12": it answered a choice that is gone (SPEC-234).
+      // An open supertask card names "After #12": it answered a choice that is gone.
       // The keyboard in it lands in the prompt, as after a changed choice (startChanged).
       if (split) {
         const focused = split.el.contains(document.activeElement);
@@ -984,13 +984,13 @@ export function mountComposer(ctx, sandbox, draft) {
     }
     const rule = startRule ? ruleText(startRule) : '';
     // A kept time that has passed (a draft from yesterday) waits for the person instead: sending
-    // it would be refused, and starting it now was not asked for (SPEC-105).
+    // it would be refused, and starting it now was not asked for.
     if (prepare && prepare.at && Date.parse(prepare.at) < Date.now() - 60e3) prepare = { at: null };
     const kind = startKind({ supertask, afterTaskId: after && after.id, rule, prepare });
     renderStartChip(afterChip, { kind, number: after && after.number, rule, at: prepare && prepare.at, prefix: 'Run after: ' });
     const at = prepare && prepare.at ? whenLabel(prepare.at) : '';
     afterChip.title = prepare ? (at ? `Starts by itself ${at}` : WHEN_I_DECIDE_HELP) : supertask ? SUPERTASK_HELP : rule ? `Starts by itself when ${rule}` : after ? `Runs after #${after.number} ${after.title} is done` : 'Starts right away; or pick a task to run after, or give a rule';
-    // The send button says what it does: a prepared task is not started (SPEC-105).
+    // The send button says what it does: a prepared task is not started.
     startButton.setAttribute('aria-label', startAction());
     startButton.title = write ? `${startAction()} (${SUBMIT_KEYS})` : 'Requires write access';
     const found = findModel(picks.model);
@@ -1000,7 +1000,7 @@ export function mountComposer(ctx, sandbox, draft) {
     effortChip.hidden = found?.model.efforts?.length === 0;
     const effort = findEffort(picks.effort);
     setChildren(effortChip, h('span', { class: 'sr-only' }, 'Effort: '), h('span', { class: 'chip-label' }, effort ? effort.name : 'Default effort'), icon('down', { size: 12 }));
-    // Every choice shown here is the draft's (DRF-003).
+    // Every choice shown here is the draft's.
     if (draft.mode !== mode || draft.workflowId !== workflowId || draft.afterTaskId !== afterTaskId || draft.startRule !== startRule || draft.supertask !== supertask || draft.prepare !== prepare) {
       Object.assign(draft, { mode, workflowId, afterTaskId, startRule, supertask, prepare });
       remember();
@@ -1020,14 +1020,14 @@ export function mountComposer(ctx, sandbox, draft) {
       { label: 'Auto workflow', icon: 'zap', description: 'Jev picks the workflow that fits, or none: features get a spec, research and questions do not', checked: workflowId === AUTO, onSelect: () => { workflowId = AUTO; renderChips(); } },
       { label: 'No workflow', icon: 'x', description: 'The agent plans the work itself', checked: !workflowId, onSelect: () => { workflowId = ''; renderChips(); } },
       ...workflows.map((wf) => ({ label: `${wf.name}${wf.builtin ? ' (default)' : wf.scope === 'instance' ? ' (instance)' : ''}`, icon: 'workflow', description: wf.description || (Array.isArray(wf.steps) ? wf.steps.join(' → ') : null), checked: wf.id === workflowId, onSelect: () => { workflowId = wf.id; renderChips(); } })),
-      // A playground's guest uses its workflows but manages none (SPEC-410).
+      // A playground's guest uses its workflows but manages none.
       ...(ctx.guest && ctx.guest() ? [] : [{ separator: true }, { label: 'Manage workflows…', icon: 'gear', onSelect: () => ctx.navigate(`/s/${slug}/workflows`) }]),
     ]);
   }
 
   /**
    * A new start choice: an open split or supertask card answered the old one (it names "After
-   * #12" and its buttons would start the task differently), so it closes (SPEC-188).
+   * #12" and its buttons would start the task differently), so it closes.
    */
   function startChanged() {
     if (split) clearSplit();
@@ -1052,7 +1052,7 @@ export function mountComposer(ctx, sandbox, draft) {
     });
   }
 
-  /** A start rule (SPEC-017) picked as conditions (SPEC-022); the server checks it. */
+  /** A start rule picked as conditions; the server checks it. */
   function openRuleDialog() {
     openRuleEditor({
       tasks: ctx.store.tasksOf(sandbox.id),
@@ -1067,13 +1067,13 @@ export function mountComposer(ctx, sandbox, draft) {
     });
   }
 
-  /** What the send button does with the start choice (SPEC-105). */
+  /** What the send button does with the start choice. */
   function startAction() {
     if (!prepare) return 'Start task';
     return prepare.at ? 'Schedule task' : 'Prepare task';
   }
 
-  /** At a time… (SPEC-105): the task is prepared and starts by itself then. */
+  /** At a time…: the task is prepared and starts by itself then. */
   function openTimeDialog() {
     openScheduleDialog({
       value: prepare && prepare.at,
@@ -1101,12 +1101,12 @@ export function mountComposer(ctx, sandbox, draft) {
     if (on && !prompt.value.trim() && !unplaced().length) { toast('Nothing to preview yet.', { kind: 'info' }); return; }
     if (preview) { preview.destroy(); preview = null; }
     if (on) {
-      // Each file shows where it sits in the formatted text (SPEC-124).
+      // Each file shows where it sits in the formatted text.
       const { plain, paths } = prompt.model();
       let n = 0;
       const markdown = withoutMarks(plain).replace(new RegExp(ATOM, 'g'), () => `${FILE_MARK}${n++}${FILE_MARK_END}`);
       preview = createMarkdownEditor({ markdown, readOnly: true, frontmatter: false });
-      // Each file shows where it sits in the formatted text (SPEC-124), and opens from there.
+      // Each file shows where it sits in the formatted text, and opens from there.
       const shown = (item) => {
         const image = imageOf(item);
         const face = image ? h('img', { class: 'pi-preview-image', src: image, alt: item.name })
@@ -1116,7 +1116,7 @@ export function mountComposer(ctx, sandbox, draft) {
           : h('span', { class: 'pi-atom pi-file', title: `${item.name}: attach it again to open it here` }, face);
       };
       placeFiles(preview.el, (i) => { const item = known.get(paths[i]); return item ? shown(item) : null; });
-      // The files without a placeholder follow the text, as they are sent (SPEC-150).
+      // The files without a placeholder follow the text, as they are sent.
       const after = unplaced();
       setChildren(previewEl, preview.el, after.length ? h('div', { class: 'pi-preview-after', role: 'group', 'aria-label': 'Sent after the text' }, after.map(shown)) : null);
       previewEl.style.minHeight = `${prompt.el.offsetHeight}px`;
@@ -1139,7 +1139,7 @@ export function mountComposer(ctx, sandbox, draft) {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); start(); }
   });
 
-  // The superadmin is reminded while no recovery code exists (ACC-011).
+  // The superadmin is reminded while no recovery code exists.
   let recovery = null;
   const me0 = ctx.store.state.me;
   if (me0 && me0.user && me0.user.is_superadmin) {
@@ -1159,7 +1159,7 @@ export function mountComposer(ctx, sandbox, draft) {
         h('span', { class: 'banner-text' }, h('strong', null, recovery.locked ? 'Password recovery is disabled. ' : 'No recovery code yet. '), 'Without a recovery code a forgotten superadmin password cannot be reset.'),
         h('a', { class: 'btn btn-sm', href: href('/admin/users'), dataset: { route: '/admin/users' } }, 'Generate one')));
     }
-    // Onboarding is mandatory (SPEC-096, ADR-0076): while it is `pending` or `preparing` the page
+    // Onboarding is mandatory: while it is `pending` or `preparing` the page
     // shows only the onboarding message, never the task input; the composer stays built, hidden.
     const preparing = sb.onboarding === 'pending' || sb.onboarding === 'preparing';
     const wasGated = !gate.hidden;
@@ -1170,7 +1170,7 @@ export function mountComposer(ctx, sandbox, draft) {
     if (sb.onboarding === 'pending') loadPlan(prep);
     // Rebuilt only when what it says changes (task events are frequent), and a rebuild keeps the
     // keyboard on its action.
-    // While onboarding runs the page opens its task, where the session is (SPEC-111): no message
+    // While onboarding runs the page opens its task, where the session is: no message
     // stands in between, only a loading state until the task is known.
     const shown = sb.onboarding === 'pending'
       ? [onboardingStarts.has(sb.id) || [prep && prep.title, plans.get(planKey(prep)), branchOf(sb)]]
@@ -1217,12 +1217,12 @@ export function mountComposer(ctx, sandbox, draft) {
   const branchOf = (sb) => (sb.profile && sb.profile.integration_branch) || baseBranch;
 
   /**
-   * Opens the running onboarding's task in this page's place (SPEC-111), once. Later than the
+   * Opens the running onboarding's task in this page's place, once. Later than the
    * render that asks for it: the router mounts views synchronously, and this one may be mid-mount.
    */
   function openOnboarding(sb, prep) {
     // A view already left acts on nothing: its timer would take back the announcement of the page
-    // that did open the task, and the start would then say so a second time (#581).
+    // that did open the task, and the start would then say so a second time.
     if (opening || destroyed) return;
     opening = true;
     // Said by this page: a start running meanwhile (pressed here or in a composer since left) says
@@ -1240,7 +1240,7 @@ export function mountComposer(ctx, sandbox, draft) {
 
   // What exactly onboarding will do, `{ title, steps }`, whichever kind it is (`onboarding_prompt`
   // or `environment_prompt`): its task's own plan, or before that task exists (it is created when
-  // onboarding starts, SPEC-097) the plan it will get. Per task id, or `''` while there is no task.
+  // onboarding starts) the plan it will get. Per task id, or `''` while there is no task.
   // `null` while it loads, `false` when it could not be read.
   const plans = new Map();
   const planKey = (task) => (task ? task.id : '');
@@ -1260,7 +1260,7 @@ export function mountComposer(ctx, sandbox, draft) {
 
   /**
    * What onboarding will do and its one action, Start onboarding; then a loading state until its
-   * task opens (SPEC-111). Only a task that cannot be read or is missing is said in words.
+   * task opens. Only a task that cannot be read or is missing is said in words.
    */
   function onboardingGate(sb, prep) {
     const titleId = `onboarding-gate-${sandbox.id}`;
@@ -1289,7 +1289,7 @@ export function mountComposer(ctx, sandbox, draft) {
     }
     const plan = plans.get(planKey(prep));
     const intro = 'Onboarding is one task an agent runs before any other in this sandbox';
-    // Onboarding runs an agent: connecting Claude is its first step (SPEC-246 CLA-006, CLA-007). A
+    // Onboarding runs an agent: connecting Claude is its first step. A
     // start that failed before (for want of an account, or for a reason from before it was told
     // apart) is offered again once one is connected.
     const connected = claudeConnected(ctx.store.state.me);
@@ -1315,7 +1315,7 @@ export function mountComposer(ctx, sandbox, draft) {
 
   // One start per press: a double click must not send two approvals (singleFlight).
   // The gate loads at once and nothing in it can be pressed again; the approval answers once the
-  // task's run has started, and the page then opens that task (SPEC-111).
+  // task's run has started, and the page then opens that task.
   const approveOnboarding = singleFlight(async () => {
     const away = () => !gate.contains(document.activeElement) && document.activeElement !== document.body && document.activeElement;
     if (onboardingStarts.has(sandbox.id)) return;
@@ -1348,7 +1348,7 @@ export function mountComposer(ctx, sandbox, draft) {
   }
 
   /**
-   * The request body of a new task with the composer's choices (`auto`: Jev decides, TSK-015);
+   * The request body of a new task with the composer's choices (`auto`: Jev decides);
    * `text` is the prompt as sent, its files in it.
    */
   function bodyFor(text, title) {
@@ -1413,7 +1413,7 @@ export function mountComposer(ctx, sandbox, draft) {
   }
 
   /**
-   * The gentle split card (TSK-011), below the box: parallel tasks, a chain, or one task. `text`
+   * The gentle split card, below the box: parallel tasks, a chain, or one task. `text`
    * is the request's words (its files left out), `value` the prompt as sent; split tasks each get
    * the files after their text.
    */
@@ -1434,8 +1434,8 @@ export function mountComposer(ctx, sandbox, draft) {
       }),
       keep: () => busyRun(autoStage(), async () => opened(await createTask(bodyFor(value)))),
       close: () => clearSplit(),
-      // A task of another agent runs without a Claude account (SPEC-503, SPEC-505), and so does a
-      // Random one while Codex or Antigravity is usable (SPEC-520 RHM-006).
+      // A task of another agent runs without a Claude account, and so does a
+      // Random one while Codex or Antigravity is usable.
       codex: Boolean(bodyFor(value).harness) || (!findModel(picks.model) && (codexConnected(ctx.store.state.me) || antigravityConnected(ctx.store.state.me))),
     });
     setChildren(intakeSlot, split.el);
@@ -1455,7 +1455,7 @@ export function mountComposer(ctx, sandbox, draft) {
   }
 
   /**
-   * The supertask proposal (SPEC-188), below the box: broad work started now, after a task or by
+   * The supertask proposal, below the box: broad work started now, after a task or by
    * a rule. A supertask cannot also wait for a task or a rule, so it replaces that choice.
    */
   function showSupertask(value) {
@@ -1485,7 +1485,7 @@ export function mountComposer(ctx, sandbox, draft) {
     try {
       // A request mixing separate workstreams gets the split card first; a chosen "Run after"
       // already decided how the work is scheduled. Broad work started another way gets the
-      // supertask proposal (SPEC-188); a supertask or a prepared task is one task by intent and
+      // supertask proposal; a supertask or a prepared task is one task by intent and
       // is never stopped. The check never blocks for long (≤ 4 s).
       if (!supertask && !prepare) {
         working('Reading your request…');
@@ -1526,7 +1526,7 @@ export function mountComposer(ctx, sandbox, draft) {
   return {
     el,
     start() {
-      // While onboarding comes first the keyboard lands on its action (SPEC-096).
+      // While onboarding comes first the keyboard lands on its action.
       if (!isPhone()) {
         if (card.hidden) focusGate();
         else if (!prompt.disabled) prompt.focus();

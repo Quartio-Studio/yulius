@@ -1,4 +1,4 @@
-// Connect your local agent (SPEC-247 RMT-001, RMT-040): the signed-in person's API tokens for
+// Connect your local agent: the signed-in person's API tokens for
 // Claude Code (or any agent) on their computer and the `yulius` CLI. A token is shown once, with
 // the exact `claude mcp add` and `yulius remote login` commands; the list shows each token's
 // scope and last use, and Revoke ends it at once.

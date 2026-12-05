@@ -1,9 +1,8 @@
-// The Superagent (SPEC-074 SUP-007; the Agent of SPEC-035, formerly the Cockpit of SPEC-021
-// CKP-008): the user's own plain Claude Code session in this sandbox, in the right tool panel beside
+// The Superagent: the user's own plain Claude Code session in this sandbox, in the right tool panel beside
 // the page, for quick work that should not become a task. One per user and sandbox, opened (or started, resuming its last conversation) by
 // POST /api/sandboxes/{sid}/cockpit; its terminal is the shell terminal protocol. There is no way
 // to delete it: /clear starts over inside it. The panel shows it and the person's Global
-// Superagent (SPEC-427) as two tabs, This sandbox and All sandboxes (SPEC-428).
+// Superagent as two tabs, This sandbox and All sandboxes.
 
 import { enc } from './api.js';
 import { BRAND } from './brand.js';
@@ -17,11 +16,11 @@ import { readJson, writeJson } from './store.js';
 import { createTabDrag, movedBy } from './tabdrag.js';
 
 const TAB_KEY = 'yulius.superagentTab';
-/** The tabs' order as this browser keeps it (SPEC-434 MTB-001), in every sandbox and page. */
+/** The tabs' order as this browser keeps it, in every sandbox and page. */
 const ORDER_KEY = 'yulius.superagentOrder';
-/** SPEC-428 SAT-001: the panel's tabs, local first. */
+/** The panel's tabs, local first. */
 const TABS = [['sandbox', 'This sandbox'], ['global', 'All sandboxes']];
-/** The tab the person picked last, as this browser stored it (SAT-002): This sandbox until one is picked. */
+/** The tab the person picked last, as this browser stored it: This sandbox until one is picked. */
 export const chosenSuperagentTab = () => (readJson(TAB_KEY, 'sandbox') === 'global' ? 'global' : 'sandbox');
 /** The tabs' keys in the order stored, or local first when what is stored is not the two tabs. */
 function tabOrder() {
@@ -34,8 +33,8 @@ let panelSeq = 0;
 
 /**
  * The Superagent panel of `sandbox` (null outside a sandbox): This sandbox and All sandboxes as tabs,
- * as Notes shows its notepads (SPEC-428). `global()` is the page's one Global Superagent view
- * (SAT-004): the panel showing its tab holds it, so its session is attached once. A session starts
+ * as Notes shows its notepads. `global()` is the page's one Global Superagent view:
+ * the panel showing its tab holds it, so its session is attached once. A session starts
  * when its tab first shows. `tab()` is the page's tab in front in every sandbox, which `onTab`
  * updates (review round 2).
  */
@@ -61,9 +60,9 @@ export function createSuperagentPanel(ctx, sandbox, { global, tab, onTab }) {
   const viewOf = (key) => (key === 'global' ? global() : own);
   let key = null;
   let shown = false;
-  // Outside a sandbox only All sandboxes is there (SAT-003).
+  // Outside a sandbox only All sandboxes is there.
   const enabled = (k) => Boolean(sandbox) || k === 'global';
-  // The tabs move as the sandbox and Notes tabs do (SPEC-434 MTB-001): by drag, Alt+←/→ and their
+  // The tabs move as the sandbox and Notes tabs do: by drag, Alt+←/→ and their
   // menu; a disabled tab moves too.
   const drag = createTabDrag(tablist, { keyOf: (tab) => tab.dataset.key, commit: (order) => arrange(order) });
   const tabs = TABS.map(([k, label]) => {
@@ -191,7 +190,7 @@ export function createSuperagentPanel(ctx, sandbox, { global, tab, onTab }) {
 
 /**
  * The Superagent's panel view: its quick-work notice above the session. Starts on the first show.
- * Without a sandbox it is the person's Global Superagent (SPEC-427 GSA-006): one session that sees
+ * Without a sandbox it is the person's Global Superagent: one session that sees
  * every sandbox of theirs, opened by POST /api/superagent.
  */
 export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
@@ -203,9 +202,9 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
   // On phones the panel covers the page: it closes so the composer shows.
   const closeOnPhone = () => { if (isPhone() && ctx.closePanel) ctx.closePanel(); };
   const newTask = !global && write ? h('a', { href: href(`/s/${encodeURIComponent(sandbox.slug)}`), dataset: { route: `/s/${encodeURIComponent(sandbox.slug)}` }, onClick: closeOnPhone }, 'New task') : null;
-  // SPEC-428 SAT-006: the other tab of the same panel.
+  // The other tab of the same panel.
   const globalTab = h('button', { type: 'button', class: 'link-btn agent-note-tab', onClick: () => openGlobal && openGlobal() }, 'All sandboxes');
-  // AGT-002: what the Superagent is for, and where bigger work goes.
+  // What the Superagent is for, and where bigger work goes.
   const notice = global
     ? h('div', { class: 'banner banner-info agent-note small', role: 'note', 'aria-label': 'About the Global Superagent' },
       icon('info', { size: 16 }),
@@ -239,7 +238,7 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
 
   /** Opens the session; `focus` only when the person asked for the Superagent (not a new page or sandbox). */
   /**
-   * What the person typed while the session restarted in place, for the new one (SPEC-487 SES-001):
+   * What the person typed while the session restarted in place, for the new one:
    * whole frames, so a cut never splits a key's sequence or a paste's markers.
    */
   let held = [];
@@ -251,7 +250,7 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
     const from = document.activeElement;
     opening = true;
     // A restart in place keeps the ended terminal, and the keyboard in it, until the new one runs:
-    // what the person types meanwhile is kept for it (SPEC-487 SES-001).
+    // what the person types meanwhile is kept for it.
     if (!keep) {
       drop();
       setChildren(body, skeleton(`Starting your ${name}…`, 3, { block: true }));
@@ -294,7 +293,7 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
   }
 
   /**
-   * SPEC-355 SLR-006: Restart Superagent. The server ends the session and starts it again in place,
+   * Restart Superagent. The server ends the session and starts it again in place,
    * resuming its conversation; the panel follows it to the new one.
    */
   async function restart() {
@@ -334,8 +333,8 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
       transport: ctx.transport,
       path: `/api/shells/${enc(shell.id)}/terminal`,
       onLink: (uri, event) => ctx.openLink(uri, event),
-      // A usage limit moved it to another subscription (SPEC-074 SUP-006), or an update restarts
-      // it to get new tools (SPEC-186 SAV-006): it goes on, so the panel follows it instead of
+      // A usage limit moved it to another subscription, or an update restarts
+      // it to get new tools: it goes on, so the panel follows it instead of
       // offering Start again.
       exitMessage: (exit) => (exit.status === 'switched'
         ? { tone: 'info', text: `Restarting the ${name}; its conversation continues…` }
@@ -344,7 +343,7 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
       // Opened again rather than recovered: the server answers once the new one runs (it holds the
       // start), and a failure shows why with Try again instead of leaving "Moving…" on screen.
       onExit: (exit) => { if (exit.status === 'switched' && !restarting) open({ focus: el.contains(document.activeElement), keep: true }); },
-      // Typed while it restarts in place: kept, and typed into the new session once it runs (SPEC-487 SES-001).
+      // Typed while it restarts in place: kept, and typed into the new session once it runs.
       onExitedInput: (data, exit) => {
         if (exit.status !== 'switched') return false;
         // A Ctrl-C would interrupt the new session as it starts (review of slice 9a, F7).
@@ -372,7 +371,7 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
       },
     });
     // Files dropped here (or a pasted image) reach Claude by path, as in a task's terminal; the
-    // Global Superagent's images go to its own folder, the only one it sees (SPEC-433).
+    // Global Superagent's images go to its own folder, the only one it sees.
     attachTerminalDrop(ctx, terminal, global
       ? { label: 'Drop an image to send to Claude', upload: globalSuperagentAttachments(ctx) }
       : { label: 'Drop to send to Claude', upload: shellAttachments(ctx, sandbox.id, shell.id) });
@@ -411,7 +410,7 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
 }
 
 /**
- * SPEC-355 SLR-006: when the Superagent's link to Yulius is lost (tested from its sandbox), above
+ * When the Superagent's link to Yulius is lost (tested from its sandbox), above
  * its session: that it cannot reach Yulius, or that it lost it and its Yulius tools may stay
  * disconnected, with Restart Superagent, which keeps the conversation. Nothing while the link works.
  */
@@ -489,17 +488,17 @@ const OPTION_LABELS = {
   start_at: (v) => `Starts at ${v}`,
   model: (v) => `Model: ${v}`,
   effort: (v) => `Effort: ${v}`,
-  // A production release (SPEC-487 REL-001).
+  // A production release.
   environment: (v) => `Environment: ${v}`,
   expect: (v) => `Commit: ${v}`,
   release: (v) => `Release: ${v}`,
   part: (v) => `Part: ${v}`,
-  // Whose a secret asked for is (SPEC-487, review of slice 10a, M2).
+  // Whose a secret asked for is (review of slice 10a, M2).
   scope: (v) => (v === 'personal' ? 'Yours only (personal)' : 'This project’s (sandbox)'),
 };
 
 /**
- * SPEC-442 XST-006: what each request asks, its card's heading (before the target) and button.
+ * What each request asks, its card's heading (before the target) and button.
  * A request about a task names it as `#N`.
  */
 function askedFor(request) {
@@ -514,13 +513,13 @@ function askedFor(request) {
       return { heading: `to send ${task} a message from you in `, button: 'Send message', done: `Sent the message to ${task}`, failed: `send ${task} the message`, declined: 'nothing was sent', text: 'Message' };
     case 'stop':
       return { heading: `to stop ${task} in `, button: 'Stop task', done: `Stopped ${task}`, failed: `stop ${task}`, declined: 'nothing was changed' };
-    // SPEC-487 XRQ-005: a decision only the person makes, on the Superagent's own panel: no target.
+    // A decision only the person makes, on the Superagent's own panel: no target.
     case 'ask':
       return { heading: 'you to decide', own: true, answer: true, button: 'Yes', decline: 'No', done: 'Answered yes', failed: 'answer', declined: 'answered no', text: 'Question' };
-    // SPEC-487 SEC-001: a secret's value, typed masked here and sent to the vault; never shown.
+    // A secret's value, typed masked here and sent to the vault; never shown.
     case 'secret':
       return { heading: `you for the secret ${request.title} in `, secret: true, button: 'Store', done: `Stored ${request.title}`, failed: `store ${request.title}`, declined: 'nothing was stored', text: request.prompt ? 'What it is for' : null };
-    // SPEC-487 REL-001: production, on the Superagent's own panel; the slug typed, as on the CD page.
+    // Production, on the Superagent's own panel; the slug typed, as on the CD page.
     case 'deploy': {
       const env = (request.options && request.options.environment) || 'production';
       return { heading: `to deploy ${env} in `, button: 'Deploy', done: 'Deploy started', failed: `deploy ${env}`, declined: 'nothing was deployed', typed: true };
@@ -556,13 +555,13 @@ export function shownPrompt(text) {
 }
 
 /**
- * SPEC-335 XSR-008: what the person's Superagent asks to start in another sandbox, above its
+ * What the person's Superagent asks to start in another sandbox, above its
  * session. Nothing reaches that sandbox until the person presses Create task; each request is
- * answered once, and stays until it is answered or the Superagent withdraws it (SPEC-487 XRQ-001). Create task takes a click only once the
- * whole prompt was in view (scrolled to its end) and the card has been there a moment. SPEC-442
- * XST-006: the same cards ask to start, re-chain, message or stop a task there (Start now, Change
- * start, Send message, Stop task); a message is read to its end as a prompt is. SPEC-487 XRQ-005:
- * a decision the Superagent leaves to its person (Yes, No), its question read to its end too.
+ * answered once, and stays until it is answered or the Superagent withdraws it. Create task takes a click only once the
+ * whole prompt was in view (scrolled to its end) and the card has been there a moment.
+ * The same cards ask to start, re-chain, message or stop a task there (Start now, Change
+ * start, Send message, Stop task); a message is read to its end as a prompt is.
+ * A decision the Superagent leaves to its person (Yes, No), its question read to its end too.
  */
 function createRequests(ctx, sandbox, onCount) {
   const el = h('div', { class: 'agent-requests', hidden: true });
@@ -596,7 +595,7 @@ function createRequests(ctx, sandbox, onCount) {
     for (const id of gone) { cards.get(id).destroy(); cards.delete(id); }
     for (const request of items) {
       const old = cards.get(request.id);
-      // An amended request (SPEC-487) is drawn again, to be read to its end again.
+      // An amended request is drawn again, to be read to its end again.
       if (old && old.revision === (request.revision || 0)) continue;
       const shown = card(request);
       cards.set(request.id, shown);
@@ -619,9 +618,9 @@ function createRequests(ctx, sandbox, onCount) {
     const end = asked.text ? h('span', { class: 'agent-request-end', 'aria-hidden': 'true' }) : null;
     const prompt = asked.text ? h('pre', { class: 'agent-request-prompt', tabindex: '0', 'aria-label': asked.text }, shownPrompt(request.prompt || ''), end) : null;
     const hint = h('div', { class: 'agent-request-hint', hidden: true }, `Scroll to the end of the ${{ Message: 'message to send it', Question: 'question to answer it', 'Hand-over': 'hand-over to start onboarding' }[asked.text] || 'prompt to create the task'}.`);
-    // A production release takes the project's slug typed (SPEC-487 REL-001), as the CD page does.
+    // A production release takes the project's slug typed, as the CD page does.
     const typed = asked.typed ? h('input', { type: 'text', class: 'input', autocomplete: 'off', spellcheck: 'false', 'aria-label': `Type ${slug} to confirm`, onInput: () => update() }) : null;
-    // A secret's value (SPEC-487 SEC-002): masked, line breaks kept, sent once and cleared.
+    // A secret's value: masked, line breaks kept, sent once and cleared.
     // Masked as typed; where a browser cannot mask a text box, a password field (one line).
     const masks = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('-webkit-text-security', 'disc');
     const fieldAttrs = { class: 'input agent-request-secret', autocomplete: 'new-password', autocapitalize: 'off', spellcheck: 'false', 'data-1p-ignore': '', 'data-lpignore': 'true', 'aria-label': `${request.title}’s value`, onInput: () => update() };
@@ -673,7 +672,7 @@ function createRequests(ctx, sandbox, onCount) {
           const said = asked.done ? `${asked.done} in ${answer.sandbox || slug}.` : `Created #${answer.task.number} in ${answer.sandbox || slug}.`;
           toast(said, { kind: 'ok', action: { label: 'Open', run: () => ctx.navigate(to) } });
         } else if (approve && answer && answer.staging) {
-          // SPEC-650 PST-004: staging was asked for the integration head; nothing started yet.
+          // Staging was asked for the integration head; nothing started yet.
           const env = (request.options && request.options.environment) || 'staging';
           const wait = answer.staging.waiting || `the request is ${String(answer.staging.state).replace(/_/g, ' ')}`;
           toast(`Asked ${env} for the integration head in ${slug}. ${wait.replace(/\.$/, '')}.`, { kind: 'ok' });

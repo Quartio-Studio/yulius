@@ -1,4 +1,4 @@
-// Claude Code (superadmin, Settings → Instance; SPEC-461 CCM-008): which Claude Code sandboxes
+// Claude Code (superadmin, Settings → Instance): which Claude Code sandboxes
 // get and where it comes from, npm's newest releases at the last check and what that check did,
 // loudly when the version in use does not know the default model, with the fix; "Check now"; the
 // release channel, changed here without editing the unit; and the tasks whose running session
@@ -30,7 +30,7 @@ function models(ids) {
 
 /** The version sandboxes run, where it comes from and what it knows. */
 function versionLine(view) {
-  // A binary that could not be read says nothing about the models it knows (SPEC-468 CCF-007).
+  // A binary that could not be read says nothing about the models it knows.
   const knows = view.models_unread ? badge('models not read', 'warn')
     : !view.models_read ? null
     : view.problem ? badge('default model unknown', 'danger')
@@ -79,8 +79,8 @@ function warnings(view) {
 }
 
 /**
- * The tasks whose running session still runs an older Claude Code (CCM-013). While running tasks
- * are no longer moved to that version, only their next start is promised (SPEC-468 CCF-003).
+ * The tasks whose running session still runs an older Claude Code. While running tasks
+ * are no longer moved to that version, only their next start is promised.
  */
 function behind(view) {
   if (!view.behind.length) return null;

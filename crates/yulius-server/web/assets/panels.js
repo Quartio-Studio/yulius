@@ -1,8 +1,8 @@
 // Right rail (Agent, Browser, Editor, Shell, Notes) and its resizable panel; each tool keeps the width
-// its user gave it (UI-044). The whole rail is hidden by default (F 2026-10-07) and shown with the
+// its user gave it. The whole rail is hidden by default and shown with the
 // top-bar Tools toggle, remembered per browser; opening a panel from a link shows it.
 // Sandbox-scoped panels stay alive while hidden so the browser stream, editor and shell sessions
-// are not torn down on every toggle, nor on a switch to another sandbox and back (SPEC-113): each
+// are not torn down on every toggle, nor on a switch to another sandbox and back: each
 // sandbox keeps its open tool and, for the sandboxes used last, its views. A panel can be maximized
 // over the center.
 
@@ -22,22 +22,22 @@ import { createTabDrag, inOrder, movedBy } from './tabdrag.js';
 /** The panel's width per browser before widths were kept per user (read once as a fallback). */
 const WIDTH_KEY = 'yulius.panelWidth';
 const RAIL_KEY = 'yulius.railVisible';
-/** The panel's narrowest width and the room it leaves the centre (UI-042, UI-044). */
+/** The panel's narrowest width and the room it leaves the centre. */
 const PANEL_MIN = 300;
 const CENTER_MIN = 360;
 const MAX_KEY = 'yulius.panelMaximized';
 /** Default panel width per kind (share of the work area); the editor needs room. */
 const DEFAULT_FRACTION = { editor: 0.62 };
 const KINDS = [
-  // The user's own Claude Code session for quick work (SPEC-035): first, the tool used most.
+  // The user's own Claude Code session for quick work: first, the tool used most.
   ['agent', 'spark', 'Superagent'],
   ['browser', 'globe', 'Browser'],
   ['editor', 'code', 'Editor'],
   ['shell', 'terminal', 'Shell'],
-  // Auto-saved notepads for this sandbox and the team (SPEC-041).
+  // Auto-saved notepads for this sandbox and the team.
   ['notes', 'note', 'Notes'],
 ];
-/** Tool views kept for this many sandboxes, the one in view included (SPEC-113 KST-006). */
+/** Tool views kept for this many sandboxes, the one in view included. */
 const KEEP_SANDBOXES = 3;
 /**
  * Tools whose views a sandbox switch keeps. Notes are rebuilt instead: the Team and Me notepads are
@@ -66,7 +66,7 @@ export function createPanelHost(ctx) {
   const headExtra = h('div', { class: 'row' });
   const body = h('div', { class: 'panel-body' });
   const prefs = layoutPrefs(ctx);
-  // The splitter on the panel's left edge (UI-044): dragging left widens it.
+  // The splitter on the panel's left edge: dragging left widens it.
   const splitter = createSplitter({
     label: 'Resize panel',
     className: 'panel-resize',
@@ -86,7 +86,7 @@ export function createPanelHost(ctx) {
   let maximized = false;
   let railVisible = Boolean(readJson(RAIL_KEY, false));
   // The rail shown only for a panel opened without it (a Superagent link, a sandbox's tool coming
-  // back): it goes again when that panel closes, and the remembered choice stays (SPEC-035 review).
+  // back): it goes again when that panel closes, and the remembered choice stays.
   let railForPanel = false;
 
   /** Shows or hides the whole rail (and closes the panel when hiding). */
@@ -101,7 +101,7 @@ export function createPanelHost(ctx) {
     if (!visible && !panel.hidden) close();
     if (persist) writeJson(RAIL_KEY, visible);
     if (ctx.onRailChange) ctx.onRailChange(visible);
-    // The rail's width changes the room the sidebar may take (UI-044).
+    // The rail's width changes the room the sidebar may take.
     if (ctx.fitSidebar) ctx.fitSidebar();
   }
 
@@ -125,18 +125,18 @@ export function createPanelHost(ctx) {
   let task = null;
   const views = new Map(); // key → view
   let recent = []; // sandbox ids whose views are kept, the one used last first
-  const toolOf = new Map(); // sandbox id → the tool it had open, or null (SPEC-113 KST-005)
-  const arriving = new Set(); // sandbox ids whose page is loading, not the context yet (SPEC-170)
+  const toolOf = new Map(); // sandbox id → the tool it had open, or null
+  const arriving = new Set(); // sandbox ids whose page is loading, not the context yet
   let arrivingLast = null; // the one whose page started loading last
   // The tool the person chose while a sandbox's page loads and none is the context yet, and how
   // (`{ kind, opts }`): it opens in that sandbox, the one arriving last, and is not wanted any
-  // more once another sandbox's page starts loading (SPEC-450).
+  // more once another sandbox's page starts loading.
   let chosen = null;
-  // The page's one Global Superagent view, held by whichever Superagent panel shows its tab (SPEC-428).
+  // The page's one Global Superagent view, held by whichever Superagent panel shows its tab.
   let globalAgent = null;
   const sharedGlobal = () => globalAgent || (globalAgent = createAgentView(ctx, null));
   // The Superagent tab in front in every sandbox of this page: the stored choice once, then whatever
-  // a sandbox's panel shows (SAT-002, review round 2).
+  // a sandbox's panel shows (review round 2).
   let agentTab = chosenSuperagentTab();
 
   // ---- width (default 45 % of the work area, resizable, remembered per user in this browser). The
@@ -170,8 +170,8 @@ export function createPanelHost(ctx) {
     return width;
   }
   // A panel opened in a wide window kept its pixel width when the window narrowed (or the sidebar
-  // widened), pushing the rail past the window's edge (F 2026-10-09): re-fit it. The sidebar calls
-  // this after it changed its own width (UI-044).
+  // widened), pushing the rail past the window's edge: re-fit it. The sidebar calls
+  // this after it changed its own width.
   function refit() {
     if (panel.hidden || maximized || !wanted || window.matchMedia('(max-width: 767px)').matches) return;
     applyWidth(wanted, { remember: false });
@@ -184,8 +184,8 @@ export function createPanelHost(ctx) {
   }
 
   function createView(k) {
-    // This sandbox's Superagent and the person's Global one, as tabs (SPEC-428); outside a sandbox
-    // only the Global one (SPEC-427 GSA-006).
+    // This sandbox's Superagent and the person's Global one, as tabs; outside a sandbox
+    // only the Global one.
     if (k === 'agent') return createSuperagentPanel(ctx, sandbox, { global: sharedGlobal, tab: () => agentTab, onTab: (tab) => { agentTab = tab; } });
     if (!sandbox) return simpleView(h('div', { class: 'panel-msg' }, 'Open a sandbox first.'));
     if (k === 'browser') return createBrowserPanel(ctx, sandbox);
@@ -214,7 +214,7 @@ export function createPanelHost(ctx) {
       const hiding = otherKey !== key && !other.wrapper.hidden;
       other.wrapper.hidden = otherKey !== key;
       // Another tool in front: the one it replaces is hidden as when the panel closes (its presence
-      // leaves, its stream stops; SPEC-127).
+      // leaves, its stream stops).
       if (hiding && other.hide) other.hide();
     }
     const label = KINDS.find(([name]) => name === k)[2];
@@ -250,8 +250,7 @@ export function createPanelHost(ctx) {
    * Opens tool `k` for the person (rail, link). While a sandbox's page loads and no sandbox is
    * the context yet, it waits for that sandbox, the one whose page started loading last: opened
    * now it would be the tool of no sandbox ("Open a sandbox first.", the Global Superagent), shown
-   * again for the sandbox as its context's, without the keyboard (SPEC-170 TKS-002, SPEC-428
-   * SAT-005).
+   * again for the sandbox as its context's, without the keyboard.
    */
   function open(k, opts = {}) {
     if (sandbox || !arriving.size) { show(k, opts); return; }
@@ -308,7 +307,7 @@ export function createPanelHost(ctx) {
     if (gone) for (const id of dropped) toolOf.delete(id);
   }
 
-  /** A sandbox removed, or no longer visible to the person: its views and sockets go (KST-006). */
+  /** A sandbox removed, or no longer visible to the person: its views and sockets go. */
   function pruneGone() {
     const known = new Set(ctx.store.state.sandboxes.map((s) => s.id));
     const gone = [...new Set([...views.keys()].map(keySandbox))].filter((id) => id !== 'none' && !known.has(id));
@@ -326,7 +325,7 @@ export function createPanelHost(ctx) {
     for (const [k] of KINDS) {
       const button = buttons.get(k);
       button.hidden = k === 'agent' && Boolean(ctx.guest());
-      // Outside a sandbox only the Superagent, the Global one, is there (SPEC-427 GSA-006); the
+      // Outside a sandbox only the Superagent, the Global one, is there; the
       // tools of a sandbox whose page loads can be chosen already.
       button.disabled = !sandbox && !arriving.size && k !== 'agent';
       // Readers still edit the team's notes.
@@ -368,7 +367,7 @@ export function createPanelHost(ctx) {
     },
     setContext(nextSandbox, nextTask) {
       // A sandbox left while its page loaded never was the context: it comes back with no tool,
-      // unless it kept one from an earlier visit (SPEC-170 TKS-001, #489).
+      // unless it kept one from an earlier visit.
       for (const id of arriving) {
         if (id !== (nextSandbox && nextSandbox.id) && id !== (sandbox && sandbox.id) && !toolOf.has(id)) toolOf.set(id, null);
       }
@@ -383,9 +382,9 @@ export function createPanelHost(ctx) {
       if (sandboxChanged) {
         // The sandbox left keeps its views, hidden (the browser stream stops, the editor lets its
         // Monaco models go); its notes are rebuilt when it is back. Past KEEP_SANDBOXES the views of
-        // the sandbox used longest ago go (SPEC-113 KST-006).
+        // the sandbox used longest ago go.
         if (left) {
-          // What it shows when it is back, also when nothing was open (KST-005).
+          // What it shows when it is back, also when nothing was open.
           toolOf.set(left.id, panel.hidden ? null : kind);
           for (const [key, view] of views) {
             if (keySandbox(key) !== left.id) continue;
@@ -402,7 +401,7 @@ export function createPanelHost(ctx) {
         if (editor && editor.taskChanged) editor.taskChanged();
       }
       // The Global Superagent in front: it stays open from page to page, in and out of sandboxes,
-      // and a sandbox entered starts no session of its own (SPEC-428 SAT-005).
+      // and a sandbox entered starts no session of its own.
       const globalOpen = !panel.hidden && kind === 'agent' && (!left || agentTab === 'global');
       if (wish && sandbox) {
         // Chosen while this sandbox's page loaded (`arrive` ended the wait for any other):
@@ -415,7 +414,7 @@ export function createPanelHost(ctx) {
       } else if (globalOpen && sandboxChanged) {
         show('agent', { context: true, tab: 'global' });
       } else if (sandboxChanged && toolOf.has(sandbox.id)) {
-        // Back in a sandbox: the tool it had open, or none (KST-005). A rail the person hid is shown
+        // Back in a sandbox: the tool it had open, or none. A rail the person hid is shown
         // for that tool only, as for a Superagent link.
         const tool = toolOf.get(sandbox.id);
         if (tool) show(tool, { context: true, persistRail: false });
@@ -440,14 +439,14 @@ function simpleView(el) {
 // ---------------------------------------------------------------- shell
 
 /**
- * The user's own terminals in this sandbox (UI-015, UI-016, F 2026-10-09): a tab per terminal,
+ * The user's own terminals in this sandbox: a tab per terminal,
  * private to the user and the sandbox. Opening the panel shows a working terminal at once — the
  * one used last, or a new one when the user has none here; "+" opens another in the chosen
  * folder (the sandbox repository or the current task's worktree). Tabs close with × or Delete
  * and rename with a double-click or F2. Terminals keep running when the page reloads or the
  * server restarts (`GET /api/sandboxes/{sid}/shells` lists them again); the views of opened
  * tabs stay attached, so switching tabs is instant. The tabs move by drag, Alt+←/→ and their menu,
- * in an order this browser keeps per sandbox; a new terminal comes last (SPEC-434 MTB-002).
+ * in an order this browser keeps per sandbox; a new terminal comes last.
  */
 function createShellView(ctx, sandbox, getTask) {
   const el = h('div', { class: 'panel-view' });
@@ -465,7 +464,7 @@ function createShellView(ctx, sandbox, getTask) {
   let active = null;
   let loaded = false;
   let shown = false;
-  // Shown by the person (it takes the keyboard), not again for a new page (SPEC-170 TKS-002).
+  // Shown by the person (it takes the keyboard), not again for a new page.
   let focusWanted = false;
   let destroyed = false;
   let where = '';
@@ -628,7 +627,7 @@ function createShellView(ctx, sandbox, getTask) {
         },
         onConnection: (status) => { if (status === 'reconnecting') syncList(); },
         // Paths of files in the terminal's folder (and below the directory bash reports) open in the
-        // Editor (F 2026-10-10).
+        // Editor.
         fileLinks: {
           list: (dir) => ctx.api.get(`/api/sandboxes/${enc(sandbox.id)}/files?root=${encodeURIComponent(shellRoot(shell))}&path=${encodeURIComponent(dir)}`).then((listing) => listing.entries || []),
           roots: () => (shell.folder ? [shell.folder] : []),
@@ -682,7 +681,7 @@ function createShellView(ctx, sandbox, getTask) {
   });
 
   async function closeShell(shell, { fromKeyboard = false } = {}) {
-    // Closed from the keyboard, focus stays on the tab strip (#81); otherwise it goes to the
+    // Closed from the keyboard, focus stays on the tab strip; otherwise it goes to the
     // terminal now shown.
     removeTab(shell, { focus: shown && !fromKeyboard });
     if (fromKeyboard) tablist.querySelector('[role="tab"][tabindex="0"]')?.focus();
@@ -694,7 +693,7 @@ function createShellView(ctx, sandbox, getTask) {
     }
   }
 
-  /** The server's list (UI-016: this user's terminals in this sandbox only). */
+  /** The server's list (this user's terminals in this sandbox only). */
   async function fetchList() {
     const list = await ctx.api.get(`/api/sandboxes/${enc(sandbox.id)}/shells`);
     return Array.isArray(list) ? list : [];
@@ -749,7 +748,7 @@ function createShellView(ctx, sandbox, getTask) {
     show(opts = {}) {
       shown = true;
       // Shown again for a new task or sandbox, not opened by the person: the keyboard stays with
-      // the page, as for the Superagent and Notes (SPEC-056, #439).
+      // the page, as for the Superagent and Notes.
       focusWanted = !opts.context;
       if (!loaded) { load(); return; }
       const shell = shells.find((s) => s.id === active);

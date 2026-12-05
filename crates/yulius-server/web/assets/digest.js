@@ -1,4 +1,4 @@
-// The end-of-day digest (SPEC-512 part 3, #1413): the instance's setting (instance
+// The end-of-day digest: the instance's setting (instance
 // administrators, Settings) and the person's latest digest at /digest, which the bell opens.
 
 import { h, icon, setChildren, act } from './dom.js';

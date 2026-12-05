@@ -9,7 +9,7 @@ import { createPromptInput } from '../promptinput.js';
 import { parsePrompt } from '../promptparts.js';
 import { isPhone } from '../theme.js';
 
-// Waiting states in which a task that never started takes queued messages (SPEC-052).
+// Waiting states in which a task that never started takes queued messages.
 const WAITING = new Set(['queued', 'chained', 'prepared', 'waiting_capacity']);
 // An attached file the server serves as an image (`is_image` in yulius-domain).
 const IMAGE_PATH = /\.(png|jpe?g|gif|webp)$/i;
@@ -19,12 +19,12 @@ export const RAN = new Set(['running', 'switching', 'stopping']);
 /** The queue card of a task view; `view` is its state (taskview.js). Returns {el, render(), open()}. */
 export function createQueueCard(ctx, sandbox, view) {
   const { owner, closeHistory, destroyers } = view;
-  // ---- queued messages (SPEC-052): a task that waits and never started takes messages into its
+  // ---- queued messages: a task that waits and never started takes messages into its
   // request, so a person can correct it before the agent sees it. The card sits at the bottom of
   // the empty terminal, where a message is typed; the request shows as the agent will get it.
   const queueSlot = h('div', { class: 'queue-slot', hidden: true });
   const requestEl = h('div', { class: 'queue-request', role: 'region', 'aria-label': 'Request', tabindex: 0 });
-  // The message box is the composer's prompt input (SPEC-168): a file pasted or dropped uploads to
+  // The message box is the composer's prompt input: a file pasted or dropped uploads to
   // the task's own folder and sits at the caret as a placeholder that moves and deletes like one
   // character; double-click opens it. Its images are numbered after the request's, in the order
   // the text holds them: the numbers the request gives them once queued.
@@ -72,7 +72,7 @@ export function createQueueCard(ctx, sandbox, view) {
   const queueButton = h('button', { type: 'button', class: 'btn btn-primary', title: `Queue (${SUBMIT_KEYS})`, onClick: () => queueMessage() }, 'Queue');
   const queueError = h('div', { class: 'field-error', role: 'alert' });
   const queueNote = h('span', { class: 'muted' });
-  // A card kept after the start (below) goes once the person has their text (SPEC-056 WUI-106).
+  // A card kept after the start (below) goes once the person has their text.
   const queueDismiss = h('button', { type: 'button', class: 'btn', hidden: true, onClick: () => {
     queueBox.setValue('');
     queueError.textContent = '';
@@ -80,7 +80,7 @@ export function createQueueCard(ctx, sandbox, view) {
     closeHistory(false);
     if (!isPhone()) view.terminal.focus();
   } }, 'Dismiss');
-  // The request's files (SPEC-168): each a placeholder where it sits, `Image N` for an image (N
+  // The request's files: each a placeholder where it sits, `Image N` for an image (N
   // its number among the request's images), its name otherwise; a click reads the file from the
   // prompt endpoint (by its index among the request's files) and opens it.
   // One read per file at a time and one URL per file (the request only grows, so an index keeps
@@ -102,7 +102,7 @@ export function createQueueCard(ctx, sandbox, view) {
     if (!url) {
       requestReads.add(key);
       try {
-        // Another file can be as large as an upload (1 GiB, a screen recording: SPEC-325): the
+        // Another file can be as large as an upload (1 GiB, a screen recording): the
         // browser downloads it from its link.
         if (!image) {
           await ctx.api.download(fileUrl, name, { signal: view.reads.signal });
@@ -160,7 +160,7 @@ export function createQueueCard(ctx, sandbox, view) {
     // A task that started meanwhile takes no more queued files (its card is gone or kept read-only).
     writable: () => view.alive && !queueSlot.hidden,
     unwritable: 'The task has started: the file was not added.',
-    // In the card's error line, which keeps a kept card until dismissed (SPEC-306); a card already
+    // In the card's error line, which keeps a kept card until dismissed; a card already
     // gone (the task ended or was archived) takes none, so none comes back with it.
     onRefused: (message) => {
       if (!view.alive || queueSlot.hidden) return;
@@ -191,7 +191,7 @@ export function createQueueCard(ctx, sandbox, view) {
       if (view.detail) view.detail = { ...view.detail, request: out.request };
       renderQueue();
     } catch (error) {
-      // The text stays in the box; the reason shows in place (UI-050).
+      // The text stays in the box; the reason shows in place.
       if (view.alive) queueError.textContent = error.message || 'Couldn’t queue the message.';
     } finally {
       queueing = false;
@@ -207,7 +207,7 @@ export function createQueueCard(ctx, sandbox, view) {
   function renderQueue() {
     const waiting = queueOpen();
     // The task started while the box held text or a refusal: the card stays with them, so the
-    // person can copy the text into the session (SPEC-052 QMS-006, SPEC-056 WUI-106). A task that
+    // person can copy the text into the session. A task that
     // ended or was archived instead takes the card away.
     const started = view.task.status === 'starting' || RAN.has(view.task.status);
     const kept = !waiting && started && !view.task.archived && !queueSlot.hidden && Boolean(queueBox.value.trim() || queueError.textContent || queueBox.el.querySelector('.pi-pending'));

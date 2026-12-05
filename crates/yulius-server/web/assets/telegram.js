@@ -1,6 +1,6 @@
-// The personal Telegram channel (SPEC-498): the instance's bot, set and removed by an instance
-// administrator (Settings → Administration, TGC-001), and each person's own chat, linked with a
-// single-use code and unlinked in Settings → Notifications (TGC-010..TGC-020). The token goes to
+// The personal Telegram channel: the instance's bot, set and removed by an instance
+// administrator (Settings → Administration), and each person's own chat, linked with a
+// single-use code and unlinked in Settings → Notifications. The token goes to
 // the server once and never comes back.
 
 import { h, icon, field, setChildren, toast, confirmDialog, act } from './dom.js';
@@ -164,7 +164,7 @@ export function telegramLink(ctx) {
     if (await act(null, async () => { state = await ctx.api.del('/api/me/telegram'); }, { ok: 'Telegram unlinked.', fail: 'Couldn’t unlink Telegram' })) render();
   }
 
-  // SPEC-512 TGI-001: replies and new tasks from the chat, off by default, with the project a
+  // Replies and new tasks from the chat, off by default, with the project a
   // new message starts its task in (one the person may work in).
   async function saveIntake(enabled, sandboxId, revert) {
     const saved = await act(null, async () => { state = await ctx.api.put('/api/me/telegram/intake', { enabled, sandbox_id: sandboxId || null }); }, {
