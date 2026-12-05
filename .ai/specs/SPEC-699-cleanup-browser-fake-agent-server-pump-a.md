@@ -109,9 +109,13 @@ except tests of deleted code.
   named).
 - F14 splits the viewer connection's `pump` into a `Viewer` with a handler per source returning
   `Flow` (go on or stop), a `CopyOffer` for the page's clipboard offer, and one same-page check.
-  The notices map to viewer messages in a `match` (a `From<BrowserNotice>` would need
-  `yulius-app` or `yulius-contracts`, outside the task's paths). The handlers take the viewer
-  mutably across awaits: a shared borrow would ask the stream handles to be `Sync`.
+  The notices map to viewer messages in a `match`: no total `From<BrowserNotice>` exists
+  (`Disconnected` is an error and a close, and `AgentActivity` also resets the offer), and a
+  partial one would serve one caller. The handlers take the viewer mutably across awaits: a
+  shared borrow would ask the stream handles to be `Sync`. The file grows by 169 product lines
+  (989 to 1158) against the Goal's "less code": `pump` goes from 311 lines to 69 and the largest
+  function to 147, and the growth is handler signatures, the two named types and rustfmt
+  laying out what the `select!` macro hid; the owner decides whether that price is right.
 
 ## Evidence
 
@@ -130,7 +134,8 @@ Each pull request was reviewed in a fresh session and merged into `dev` on green
   (adoption after a restart included) pass.
 - F13, #1920: 245 `yulius-browser` and `yulius-ptyhost` tests, 6 real-Chrome tests and 173
   integration tests pass; `cargo check --workspace --all-targets --all-features` clean.
-- F14: 29 `yulius-server` tests, 97 browser and viewer integration tests, and the opt-in
+- F14, #1924: 29 `yulius-server` tests, 97 integration tests matching `browser|viewer` (48 of
+  them drive the sandbox browser), and the opt-in
   `live_ui_browser::` tests with a real Chrome (4 headless, and the panel test with
   `YULIUS_LIVE_DISPLAY=1` on Xvfb showing video) pass; `clippy -D warnings` clean.
 

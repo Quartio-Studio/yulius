@@ -1066,7 +1066,7 @@ impl Viewer<'_> {
         self.view.request_keyframe(false, self.out);
     }
 
-    /// Ends the connection of a viewer signed out or no longer allowed (ACC-008).
+    /// Ends the connection of a viewer signed out or no longer allowed.
     async fn recheck(&mut self) -> Flow {
         if !self.app.still_signed_in(self.ctx).await {
             self.out.close(CLOSE_REVOKED, "signed out").await;
@@ -1156,6 +1156,7 @@ async fn pump(
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
