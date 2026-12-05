@@ -1,4 +1,4 @@
-//! Superadmin password recovery code (SPEC-001 ACC-002/011, SPEC-002 ADR-13).
+//! Superadmin password recovery code.
 //!
 //! Contract:
 //! - the code is 6 uniformly random digits, shown exactly once (setup, after a recovery, after
