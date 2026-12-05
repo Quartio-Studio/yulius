@@ -248,7 +248,7 @@ impl App {
             let plain = self.deps.crypto.open(sealed).ok()?;
             self.deps
                 .harness
-                .antigravity_refreshed_credential(&fresh, &plain)
+                .refreshed_credential(Harness::Antigravity, &fresh, &plain, self.now())
         });
         let kept = match (given, refreshed) {
             (Some(given), Some(refreshed)) => match self.deps.crypto.seal(&refreshed) {
