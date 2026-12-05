@@ -1408,8 +1408,8 @@ pub mod gated;
 /// Process host and Git adapters whose every call fails.
 pub mod pending;
 /// The parked reads' time held still until a test passes a deadline (SPEC-687).
-pub mod read_clock;
-pub use read_clock::HeldReadClock;
+pub mod held_timer;
+pub use held_timer::HeldReadClock;
 /// Repository fixtures (real Git over local remotes) for project and import tests.
 pub mod repos;
 pub use repos::{git, git_stdout};
@@ -1922,7 +1922,7 @@ pub fn harness_with(options: HarnessOptions) -> Result<Harness, Box<dyn std::err
     let deps = Deps {
         store: Arc::new(store.clone()),
         clock: match options.read_clock {
-            Some(reads) => Arc::new(read_clock::WithHeldReads {
+            Some(reads) => Arc::new(held_timer::WithHeldReads {
                 wall: clock.clone(),
                 reads,
             }),
