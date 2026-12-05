@@ -710,7 +710,7 @@ impl Helper {
             &["fetch", "--quiet", "--no-tags", "origin", &refspec],
             request.token.as_deref(),
         )?;
-        let signatures = self.fetch_signatures(request.token.as_deref());
+        let signatures = self.fetch_signature(commit, request.token.as_deref());
         self.step("verifying");
         if !self.has_commit(commit) {
             return Err(format!("{} was not found on {BRANCH}.", short(commit)));
@@ -752,7 +752,7 @@ impl Helper {
         }
         self.step("compiling");
         self.compile(request)?;
-        self.stage(commit)?;
+        self.stage(&request.id, commit)?;
         self.report(HelperState::Done, "built", |s| s.progress = None);
         Ok(())
     }
@@ -902,14 +902,14 @@ impl Helper {
         self.state("staged")
     }
 
-    fn stage(&self, commit: &str) -> Result<(), String> {
+    fn stage(&self, id: &str, commit: &str) -> Result<(), String> {
         let built = self.state("target").join("release").join("yulius");
         let staged = self.staged();
         std::fs::create_dir_all(&staged).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(staged.join("commit"));
-        self.stage_signature(commit, &staged);
+        self.stage_signature(id, commit, &staged);
         copy_file(&built, &staged.join("yulius"), 0o755, None)?;
         write_atomic(&staged.join("commit"), commit.as_bytes(), 0o600).map_err(|e| e.to_string())
     }
@@ -1170,6 +1170,7 @@ impl Helper {
                 short(commit)
             ));
         }
+        self.install_allowed(commit, &staged)?;
         self.restart_guard()?;
         let previous = reported_commit(&self.args.health_url).ok().flatten();
         self.report(HelperState::Running, "stopping", |s| {

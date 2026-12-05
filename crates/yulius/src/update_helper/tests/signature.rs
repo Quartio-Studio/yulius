@@ -473,6 +473,15 @@ fn the_release_before_reads_the_same_request_and_status() -> TestResult {
     );
     let parsed: HelperRequest = serde_json::from_str(&request)?;
     assert_eq!(parsed.commit, env.c);
+    // And what this server writes has exactly the keys the release before's strict parser takes.
+    let written = serde_json::to_value(&parsed)?;
+    let mut request_keys: Vec<&String> =
+        written.as_object().ok_or("not an object")?.keys().collect();
+    request_keys.sort();
+    assert_eq!(
+        request_keys,
+        ["action", "commit", "id", "requested_at", "token", "version"]
+    );
     let keys = |path: &Path| -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
         let mut keys: Vec<String> = value
@@ -508,5 +517,173 @@ fn the_release_before_reads_the_same_request_and_status() -> TestResult {
         HelperState::Done
     );
     assert_eq!(keys(&env.args.state_dir.join("status.json"))?, before);
+    Ok(())
+}
+
+impl Env {
+    /// Whether the helper's checkout holds `object`.
+    fn checkout_has(&self, object: &str) -> bool {
+        Command::new("git")
+            .arg("-C")
+            .arg(self.args.state_dir.join("src"))
+            .args(["cat-file", "-e", object])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    fn push_tag_ref(&self, args: &[&str]) -> TestResult {
+        let work = self.work()?;
+        git_in(&work, args)?;
+        Ok(())
+    }
+}
+
+/// Review round 1 of SPEC-700: anyone who may push tags can put anything behind
+/// `yulius-signature/*`. The helper fetches only the tag of the commit it builds, so nothing else
+/// in that namespace reaches the root-owned checkout, however large.
+#[test]
+fn only_the_built_commit_s_tag_is_fetched() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.c, &key)?;
+    let work = env.work()?;
+    let junk = work.join("junk.bin");
+    let mut bytes = Vec::with_capacity(1 << 20);
+    let mut x: u32 = 0x9e37_79b9;
+    while bytes.len() < 1 << 20 {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        bytes.extend_from_slice(&x.to_le_bytes());
+    }
+    std::fs::write(&junk, &bytes)?;
+    let blob = git_in(&work, &["hash-object", "-w", &junk.to_string_lossy()])?;
+    env.push_tag_ref(&["tag", "yulius-signature/junk-1", &blob])?;
+    env.push_tag_ref(&[
+        "push",
+        "--quiet",
+        &env.args.repo,
+        "refs/tags/yulius-signature/junk-1",
+    ])?;
+    let built = env.build("sig-0020-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    assert_eq!(env.verdict(SIGNATURE_FILE)?.state, SignatureState::Verified);
+    assert!(!env.checkout_has(&blob), "the junk tag's blob was fetched");
+    Ok(())
+}
+
+/// A tag named for the commit that points at another one is refused as invalid from the remote's
+/// own answer, before anything is fetched.
+#[test]
+fn a_tag_named_for_the_commit_but_of_another_is_invalid_unfetched() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    // b's genuine signature tag, published under c's name.
+    env.sign(&env.b, &key)?;
+    let work = env.work()?;
+    let tag_of_b = git_in(
+        &work,
+        &[
+            "rev-parse",
+            &format!("refs/tags/yulius-signature/{}", env.b),
+        ],
+    )?;
+    env.push_tag_ref(&[
+        "push",
+        "--quiet",
+        &env.args.repo,
+        &format!("{tag_of_b}:refs/tags/yulius-signature/{}", env.c),
+    ])?;
+    let built = env.build("sig-0021-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    let verdict = env.verdict(SIGNATURE_FILE)?;
+    assert_eq!(verdict.state, SignatureState::Invalid, "{verdict:?}");
+    assert!(verdict.reason.contains("another commit"), "{verdict:?}");
+    assert!(!env.checkout_has(&tag_of_b), "the tag was fetched");
+    Ok(())
+}
+
+/// A tag deleted on the remote after an earlier build reads as unsigned, not as the tag the
+/// checkout kept.
+#[test]
+fn a_tag_removed_since_the_last_build_reads_unsigned() -> TestResult {
+    let mut env = Env::new()?;
+    let (key, _) = SigningKey::generate()?;
+    env.trust(&key);
+    env.sign(&env.c, &key)?;
+    assert_eq!(
+        env.build("sig-0022-build", &env.c)?.state,
+        HelperState::Done
+    );
+    assert_eq!(env.verdict(SIGNATURE_FILE)?.state, SignatureState::Verified);
+    env.push_tag_ref(&[
+        "push",
+        "--quiet",
+        &env.args.repo,
+        &format!(":refs/tags/yulius-signature/{}", env.c),
+    ])?;
+    assert_eq!(
+        env.build("sig-0023-build", &env.c)?.state,
+        HelperState::Done
+    );
+    assert_eq!(env.verdict(SIGNATURE_FILE)?.state, SignatureState::Unsigned);
+    Ok(())
+}
+
+/// The remote that cannot be asked which tag it holds leaves the commit unchecked, and the build
+/// goes on while the switch is off.
+#[test]
+fn a_remote_that_cannot_list_the_tag_leaves_the_commit_unchecked() -> TestResult {
+    let mut env = Env::new()?;
+    let git = env.bin("git");
+    script(
+        &git,
+        r#"case "$1 $2 $3 $4" in *ls-remote*) echo "fatal: unable to access" >&2; exit 128 ;; esac
+exec git "$@""#,
+    )?;
+    env.args.git = git;
+    let built = env.build("sig-0024-build", &env.c)?;
+    assert_eq!(built.state, HelperState::Done, "{built:?}");
+    assert_eq!(
+        env.verdict(SIGNATURE_FILE)?.state,
+        SignatureState::Unchecked
+    );
+    Ok(())
+}
+
+/// Review round 1: with the switch on, a build staged without a verified signature (before the
+/// switch was turned on) is not installed either.
+#[test]
+fn with_the_switch_on_an_unverified_staged_build_is_not_installed() -> TestResult {
+    let mut env = Env::new()?;
+    env.health(None)?;
+    assert_eq!(
+        env.build("sig-0025-build", &env.c)?.state,
+        HelperState::Done
+    );
+    assert_eq!(env.verdict(SIGNATURE_FILE)?.state, SignatureState::Unsigned);
+    env.args.require_signature = true;
+    let refused = env.install("sig-0025-install", &env.c)?;
+    assert_eq!(refused.state, HelperState::Failed, "{refused:?}");
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("Refused: "),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&env.args.binary)?,
+        OLD,
+        "nothing installed"
+    );
+    assert!(
+        !env.bin("systemctl.log").exists(),
+        "the service was not stopped"
+    );
     Ok(())
 }

@@ -14,12 +14,18 @@ use yulius_contracts::update::{
 use yulius_domain::update::short;
 use yulius_signing::check::{Half, State, Verdict};
 
-use super::{GIT_TIMEOUT, Helper, last_line, now_ms};
+use std::time::Duration;
+
+use super::{Helper, Output, last_line, now_ms, run_bounded};
 use crate::wiring::update_files::{read_bounded, write_atomic};
 use yulius_contracts::update::HelperRequest;
 
-/// Where fetched signature tags are kept in the checkout.
+/// Where a fetched signature tag is kept in the checkout.
 const SIGNATURE_REFS: &str = "refs/yulius-signature/";
+
+/// Each signature step's bound: a listing, a fetch of one tag object, the check over the tree.
+/// Short, so a stalled remote adds minutes, not quarter hours, to a build.
+const SIGNATURE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
 /// The verdict in the contract's terms.
 pub(super) fn report(
@@ -70,29 +76,82 @@ pub(super) fn read_verdict(path: &Path, commit: &str) -> Option<ReleaseSignature
         .filter(|s| s.commit == commit)
 }
 
+/// Git's words with control characters replaced (they reach a terminal through `yulius doctor`).
+fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// What the remote holds at a commit's signature tag.
+pub(super) enum Remote {
+    /// No tag: unsigned.
+    Absent,
+    /// A tag of something else (another commit, a blob, a lightweight tag): why. Not fetched.
+    Elsewhere(String),
+    /// The annotated tag of the commit, now in the checkout.
+    Fetched,
+}
+
 impl Helper {
-    /// Fetches every signature tag (`+refs/tags/yulius-signature/*`, pruned) in a fetch of its
-    /// own: its failure is the verdict "unchecked", never a failed build.
-    pub(super) fn fetch_signatures(&self, token: Option<&str>) -> Result<(), String> {
-        let refspec = format!(
-            "+refs/tags/{}*:{SIGNATURE_REFS}*",
-            yulius_signing::TAG_PREFIX
-        );
-        let output = self.git(
-            &[
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--prune",
-                "origin",
-                &refspec,
-            ],
-            token,
-        )?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            Err(last_line(&output.stderr))
+    /// Git in the checkout, bounded by [`SIGNATURE_TIMEOUT`].
+    fn signature_git(&self, args: &[&str], token: Option<&str>) -> Result<Output, String> {
+        let mut command = self.git_command(token);
+        command.args(args);
+        run_bounded(&mut command, SIGNATURE_TIMEOUT, "git")
+    }
+
+    /// Fetches the signature tag of `commit` alone, and only once the remote's own answer says it
+    /// is an annotated tag of that commit: nothing else under `yulius-signature/` reaches the
+    /// checkout, whatever anyone pushed there. An error is the verdict "unchecked", never a
+    /// failed build.
+    pub(super) fn fetch_signature(
+        &self,
+        commit: &str,
+        token: Option<&str>,
+    ) -> Result<Remote, String> {
+        let remote = format!("refs/tags/{}", yulius_signing::tag_name(commit));
+        let local = format!("{SIGNATURE_REFS}{commit}");
+        // Forget an earlier build's copy: a tag deleted since reads as unsigned.
+        let forgot = self.signature_git(&["update-ref", "-d", &local], None)?;
+        if !forgot.status.success() {
+            return Err(clean(&last_line(&forgot.stderr)));
+        }
+        // The peeled line (`^{}`) is listed only when it is asked for by name.
+        let peeled_name = format!("{remote}^{{}}");
+        let listed = self.signature_git(&["ls-remote", "origin", &remote, &peeled_name], token)?;
+        if !listed.status.success() {
+            return Err(clean(&last_line(&listed.stderr)));
+        }
+        let (mut direct, mut peeled) = (None, None);
+        for line in listed.stdout.lines() {
+            match line.split_once('\t') {
+                Some((id, name)) if name == remote => direct = Some(id.to_owned()),
+                Some((id, name)) if name == peeled_name => peeled = Some(id.to_owned()),
+                _ => {}
+            }
+        }
+        match (direct, peeled) {
+            (None, _) => Ok(Remote::Absent),
+            (Some(_), None) => Ok(Remote::Elsewhere(
+                "it is not an annotated tag of a commit".into(),
+            )),
+            (Some(_), Some(target)) if target != commit => Ok(Remote::Elsewhere(format!(
+                "it is a tag of another commit, {}",
+                short(&clean(&target))
+            ))),
+            (Some(_), Some(_)) => {
+                let refspec = format!("+{remote}:{local}");
+                let fetched = self.signature_git(
+                    &["fetch", "--quiet", "--no-tags", "origin", &refspec],
+                    token,
+                )?;
+                if fetched.status.success() {
+                    Ok(Remote::Fetched)
+                } else {
+                    Err(clean(&last_line(&fetched.stderr)))
+                }
+            }
         }
     }
 
@@ -101,14 +160,15 @@ impl Helper {
     pub(super) fn check_signature(
         &self,
         request: &HelperRequest,
-        fetched: Result<(), String>,
+        fetched: Result<Remote, String>,
     ) -> Result<(), String> {
         let commit = request.commit.as_str();
         let verdict = match fetched {
             Err(err) => yulius_signing::check::unchecked(format!(
                 "The signatures could not be fetched: {err}."
             )),
-            Ok(()) => {
+            Ok(Remote::Elsewhere(why)) => yulius_signing::check::malformed(&why),
+            Ok(Remote::Absent | Remote::Fetched) => {
                 let trusted = self
                     .args
                     .trusted_keys
@@ -120,7 +180,7 @@ impl Helper {
                     commit,
                     &format!("{SIGNATURE_REFS}{commit}"),
                     &trusted,
-                    GIT_TIMEOUT,
+                    SIGNATURE_TIMEOUT,
                 )
             }
         };
@@ -143,12 +203,34 @@ impl Helper {
         Ok(())
     }
 
-    /// Keeps the build's verdict beside the staged binary.
-    pub(super) fn stage_signature(&self, commit: &str, staged: &Path) {
+    /// Keeps this build's verdict (request `id`) beside the staged binary.
+    pub(super) fn stage_signature(&self, id: &str, commit: &str, staged: &Path) {
         let kept = staged.join(SIGNATURE_FILE);
         let _ = std::fs::remove_file(&kept);
-        if let Some(signature) = read_verdict(&self.state(SIGNATURE_FILE), commit) {
+        if let Some(signature) =
+            read_verdict(&self.state(SIGNATURE_FILE), commit).filter(|s| s.id == id)
+        {
             write_json(&kept, &signature, 0o600);
+        }
+    }
+
+    /// With the switch on, a staged build is installed only with a verified verdict: one staged
+    /// before the switch was turned on, or by a helper without the check, is refused.
+    pub(super) fn install_allowed(&self, commit: &str, staged: &Path) -> Result<(), String> {
+        if !self.args.require_signature {
+            return Ok(());
+        }
+        let verified = read_verdict(&staged.join(SIGNATURE_FILE), commit)
+            .is_some_and(|s| s.state == SignatureState::Verified);
+        if verified {
+            Ok(())
+        } else {
+            Err(format!(
+                "Refused: the build of {} was staged without a verified release signature. This \
+                 instance requires one (YULIUS_UPDATE_REQUIRE_SIGNATURE); nothing was installed. \
+                 Build it again.",
+                short(commit)
+            ))
         }
     }
 
