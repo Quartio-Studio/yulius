@@ -17,7 +17,7 @@
 // (drag, Alt+←/→, the tab's menu).
 
 import { enc } from './api.js';
-import { DRAG_TAB_HINT, h, icon, iconButton, setChildren, toast, errorToast, confirmDialog, openMenu, openModal, field, closableTabKeys, skeleton } from './dom.js';
+import { DRAG_TAB_HINT, h, icon, iconButton, setChildren, toast, errorToast, confirmDialog, openMenu, openModal, field, closableTabKeys, skeleton, act } from './dom.js';
 import { allows } from './status.js';
 import { token, activeTheme, onThemeChange, px, hexToken } from './theme.js';
 import { readJson, writeJson } from './store.js';
@@ -497,12 +497,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     const name = (await modal.result) === 'create' ? input.value.trim() : '';
     if (!name) return;
     const path = dir ? `${dir}/${name}` : name;
-    try {
-      await api.post(`/api/sandboxes/${sid}/files`, { root, path, kind });
-    } catch (error) {
-      errorToast(error, `Couldn’t create ${path}`);
-      return;
-    }
+    if (!(await act(null, () => api.post(`/api/sandboxes/${sid}/files`, { root, path, kind }), { fail: `Couldn’t create ${path}` }))) return;
     await loadDir(dir);
     if (kind === 'file') openFile(path);
   }
@@ -515,12 +510,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       danger: true,
     });
     if (!ok) return;
-    try {
-      await api.del(`/api/sandboxes/${sid}/files?${query(entry.path)}`);
-    } catch (error) {
-      errorToast(error, `Couldn’t delete ${entry.path}`);
-      return;
-    }
+    if (!(await act(null, () => api.del(`/api/sandboxes/${sid}/files?${query(entry.path)}`), { fail: `Couldn’t delete ${entry.path}` }))) return;
     for (const tab of [...tabs]) if (tab.path === entry.path || tab.path.startsWith(`${entry.path}/`)) closeTab(tab, true);
     const parent = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : '';
     expanded.delete(entry.path);
@@ -753,23 +743,15 @@ export function createEditorView(ctx, sandbox, getTask) {
     const from = root;
     if (!(await ensureEditor()) || root !== from) return;
     let file;
-    try {
-      file = await api.get(`/api/sandboxes/${sid}/files/content?${query(path)}`);
-    } catch (error) {
-      errorToast(error, `Couldn’t open ${path}`);
-      return;
-    }
+    if (!(await act(null, async () => { file = await api.get(`/api/sandboxes/${sid}/files/content?${query(path)}`); }, { fail: `Couldn’t open ${path}` }))) return;
     if (root !== from) return;
     if (file.binary || file.too_large || file.content == null) {
       toast(notEditable(path, file), { kind: 'info' });
       return;
     }
     const tab = withLive({ path, root, model: null, text: file.content, viewState: null });
-    try {
-      await tab.live.join();
-    } catch (error) {
+    if (!(await act(null, () => tab.live.join(), { fail: `Couldn’t open ${path}` }))) {
       tab.live.destroy();
-      errorToast(error, `Couldn’t open ${path}`);
       return;
     }
     if (root !== from || tabs.some((t) => t.path === path)) { tab.live.destroy(); return; }
@@ -1012,12 +994,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       return;
     }
     if (tab.live.state.diskSha != null) { await resolveConflict(tab); return; }
-    try {
-      await tab.live.flush();
-      if (tab.live.saved) toast(`Saved ${tab.path}`, { kind: 'ok' });
-    } catch (error) {
-      errorToast(error, `Couldn’t save ${tab.path}`);
-    }
+    await act(null, () => tab.live.flush(), { ok: () => tab.live.saved && `Saved ${tab.path}`, fail: `Couldn’t save ${tab.path}` });
   }
 
   /** The choice for a file that changed on disk under unsaved text (EDT-020). */
@@ -1039,11 +1016,11 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   async function keepMine(tab) {
-    try { await tab.live.save({ force: true }); } catch (error) { errorToast(error, `Couldn’t save ${tab.path}`); }
+    await act(null, () => tab.live.save({ force: true }), { fail: `Couldn’t save ${tab.path}` });
   }
 
   async function takeDisk(tab) {
-    try { await tab.live.disk({ force: true }); } catch (error) { errorToast(error, `Couldn’t take the disk’s version of ${tab.path}`); }
+    await act(null, () => tab.live.disk({ force: true }), { fail: `Couldn’t take the disk’s version of ${tab.path}` });
   }
 
   /** Puts the open files' tabs in `order` (paths); answers the strip's tabs as drawn again. */
