@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use yulius_app::ports::updates::UpdateHelper;
 use yulius_contracts::update::{
-    HelperRequest, HelperStatus, HostCheckReport, MAX_STATUS_BYTES, VERSION,
+    HelperRequest, HelperStatus, HostCheckReport, MAX_STATUS_BYTES, ReleaseSignature,
+    SIGNATURE_FILE, VERSION,
 };
 
 /// Name of the request file in `<data>/update/`.
@@ -109,6 +110,12 @@ impl UpdateHelper for FileUpdateHelper {
 
     fn host_check(&self) -> Option<HostCheckReport> {
         let path = self.state_dir.join(crate::update_helper::HOST_CHECK_FILE);
+        let bytes = read_bounded(&path, MAX_STATUS_BYTES).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn signature(&self) -> Option<ReleaseSignature> {
+        let path = self.state_dir.join(SIGNATURE_FILE);
         let bytes = read_bounded(&path, MAX_STATUS_BYTES).ok()?;
         serde_json::from_slice(&bytes).ok()
     }
