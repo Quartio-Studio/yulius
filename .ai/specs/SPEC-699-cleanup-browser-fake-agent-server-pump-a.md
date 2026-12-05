@@ -1,0 +1,79 @@
+---
+yulius-task: 9a58f734-d9f3-40ca-8123-c488b4f781ff
+status: in-progress
+---
+
+# SPEC-699: Cleanup: browser, fake-agent, server pump (audit L5)
+
+## Goal
+
+Carry out audit L5 (2026-11-25, runtime adapters) findings F6, F7, F10, F11, F12, F13 and F14 for
+the repository owner's November cleanup: less code doing the same thing, in a shape a person can
+read. One pull request per step, delivered in order.
+
+## Context
+
+The owner's cleanup charter governs this task: behaviour stays the same, no new features or
+abstractions unless they replace at least two copies, move first then change, one concern per
+pull request, tests kept (never weakened), security boundaries untouched, stay in the task's
+paths. The charter asks for no spec; this file exists only because a task without a workflow gets
+no Yulius CI run for a code change without one (docs/engineering/specifications.md), and it is
+kept short.
+
+Paths: `crates/yulius-browser/**`, `tools/fake-agent/**`, `crates/yulius-app/src/browser.rs`,
+`crates/yulius-app/src/shells.rs`, `crates/yulius-server/src/routes/browser.rs`,
+`crates/yulius-ptyhost/**`. Anything a finding needs outside them is listed under "Not done" in
+its pull request. Out of scope: F1-F3, F8, F9, F15 (other tasks or the owner) and the TLS crypto
+provider of #675.
+
+## Requirements
+
+- **CLN-001** Each change keeps behaviour: every existing test passes unchanged; a simplification
+  that would change behaviour is reported, not made.
+- **CLN-002** A file split moves code verbatim in its own commit (`git diff --color-moved`).
+- **CLN-003** Each pull request names its finding, the product and test lines before and after,
+  the behaviour statement, what was run and what was not done.
+
+## Plan
+
+- [x] F6: one helper ends a task's browser hand-off attention; one reconcile with a tab filter
+- [x] F6: yulius-app unit tests and the browser integration tests pass
+- [x] F6: pull request reviewed in a fresh session
+- [x] F7a: instance.rs secret guard, policy probe and input moved verbatim into their own files
+- [ ] F7a: browser crate tests pass; pull request reviewed in a fresh session
+- [ ] F7b: type_text split into preflight, record, type and postflight
+- [ ] F7b: one key-event and one mouse-event builder
+- [ ] F7b: typed CDP events and replies instead of Value chains
+- [ ] F7b: browser crate tests pass (paste handling of #623 kept); pull request reviewed
+- [ ] F10: fake-agent options parsed by one declaration
+- [ ] F10: one transcript writer per CLI and a command table for echo mode
+- [ ] F10: fake-agent and its consumers' tests pass; pull request reviewed
+- [ ] F11: hand-rolled hex, constant-time compare and percent-encoding replaced in the task's paths
+- [ ] F11: tests pass; pull request reviewed
+- [ ] F12: ShellRuntime built by one constructor, Cockpit fields grouped
+- [ ] F12: tests pass; pull request reviewed
+- [ ] F13: test-only public API moved into tests in the browser and ptyhost crates
+- [ ] F13: tests pass; pull request reviewed
+- [ ] F14: pump split into a Viewer with one handler per source and a CopyOffer type
+- [ ] F14: server browser route tests pass; pull request reviewed
+
+## Acceptance criteria
+
+- **AC-1** (CLN-001) For each pull request the touched test binaries pass with their tests
+  unchanged, and Yulius CI is green on its head.
+- **AC-2** (CLN-002) The F7a commit shows only moved lines under `git diff --color-moved`.
+- **AC-3** (CLN-003) Each pull request description carries the charter's four statements.
+
+## Test plan
+
+Existing tests are the proof of unchanged behaviour: `yulius-app` unit tests and the `yulius`
+integration binary's `browser::`, `superagent_browser::` and `cockpit::` files for F6 and F14;
+`yulius-browser` tests for F7 and F13; `fake-agent` tests and the integration files that launch it
+for F10; `yulius-ptyhost` and `yulius-app` tests for F11 to F13. No test is weakened or deleted
+except tests of deleted code.
+
+## Decisions
+
+- A short spec rather than none: without a workflow, Yulius runs no CI for a code change without a
+  spec; the charter's intent (no design document) is kept by keeping this one minimal.
+- No ADR: no build or run choice changes.

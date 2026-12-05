@@ -227,8 +227,9 @@ impl App {
             Vec::new()
         };
         let held_by: Vec<u32> = holders.iter().map(|holder| holder.number).collect();
-        let idle_run = matches!(task.status, TaskStatus::Running | TaskStatus::Parked)
-            && task.activity.is_some_and(Activity::is_idle);
+        let idle = task.activity.is_some_and(Activity::is_idle);
+        let idle_running = task.status == TaskStatus::Running && idle;
+        let idle_run = idle_running || (task.status == TaskStatus::Parked && idle);
         let owned_requested;
         let requested = match requested {
             Some(set) => set,
@@ -323,10 +324,9 @@ impl App {
             start_at: self.prepared_start_at(task).await.map(rfc3339),
             queue_reason: self.queue_reason_of(task, &holders).await,
             held_by,
-            background_shells: (task.status == TaskStatus::Running
-                && task.activity.is_some_and(Activity::is_idle))
-            .then(|| self.background_shells_of(&task.id))
-            .flatten(),
+            background_shells: idle_running
+                .then(|| self.background_shells_of(&task.id))
+                .flatten(),
             background_shells_since: self
                 .background_shells_since(&task.id)
                 .map(|ms| rfc3339(yulius_domain::time::Timestamp(ms))),
@@ -338,9 +338,7 @@ impl App {
             staging_wait: facts
                 .staging_wait
                 .map(|state| state.task_wait_label().to_owned()),
-            merge_armed: task.status == TaskStatus::Running
-                && task.activity.is_some_and(Activity::is_idle)
-                && self.merge_is_armed(&task.id),
+            merge_armed: idle_running && self.merge_is_armed(&task.id),
             // A parked task's facts are its idle run's (SPEC-512 PRK-004): the web reads it as
             // that run.
             goal_unfinished: idle_run && self.goal_unfinished_of(task).await,
@@ -1119,14 +1117,7 @@ impl App {
                 .await?
                 .ok_or(AppError::NotFound)?;
         }
-        let starting = matches!(
-            task.status,
-            TaskStatus::Starting
-                | TaskStatus::Running
-                | TaskStatus::Switching
-                | TaskStatus::Stopping
-        );
-        if starting || self.deps.store.live_attempt(&task.id).await?.is_some() {
+        if task.status.is_live() || self.deps.store.live_attempt(&task.id).await?.is_some() {
             return Err(AppError::Conflict(
                 "stop the task before deleting it".into(),
             ));
@@ -1252,10 +1243,7 @@ impl App {
     /// Whether a status counts toward "active" lists.
     #[must_use]
     pub fn is_active_status(status: TaskStatus) -> bool {
-        !matches!(
-            status,
-            TaskStatus::Closed | TaskStatus::Stopped(_) | TaskStatus::Failed(_)
-        )
+        !status.is_resting()
     }
 }
 
