@@ -1882,7 +1882,15 @@ mod tests {
         );
         assert_eq!(parse_yulius_toml_local(raw)?, None);
         let prod = cd.target("prod").ok_or("prod")?;
+        // SPEC-700: production's verify signs the release it just promoted, best effort. No
+        // deploy (no drill gate) and no named secret (one not allowed would refuse the run).
         assert!(prod.promote && prod.deploy.is_none());
+        assert_eq!(
+            prod.verify.as_deref(),
+            Some("scripts/cd/release_signature.sh sign")
+        );
+        assert!(prod.secrets.is_empty(), "{:?}", prod.secrets);
+        assert_eq!(cd.state("prod", CdStage::Prod), CdState::Ready);
         // SPEC-418 AC4: no rollback command (nothing to redeploy); the line says how Yulius
         // rolls back instead.
         assert!(prod.rollback.is_none());
