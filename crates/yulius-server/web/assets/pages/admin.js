@@ -2,7 +2,7 @@
 // subscription pool with the login terminal, and the GitHub App connection (manifest flow).
 
 import { enc } from '../api.js';
-import { h, icon, iconButton, badge, openModal, field, invalid, toast, confirmDialog, errorToast, toggle, setChildren, emptyState, skeleton, bar, pollPaused } from '../dom.js';
+import { h, icon, iconButton, badge, openModal, field, invalid, toast, confirmDialog, errorToast, toggle, setChildren, emptyState, skeleton, bar, pollPaused, act } from '../dom.js';
 import { href } from '../router.js';
 import { openSandboxDialog } from '../actions.js';
 import { claudeConnected, CONNECT_PATH } from '../claude.js';
@@ -42,16 +42,7 @@ export function mountUsersPage(ctx) {
   if (superadmin) frame.body.append(recoveryCard(ctx));
   frame.body.append(host);
 
-  const patch = async (user, body, message) => {
-    try {
-      await ctx.api.patch(`/api/admin/users/${enc(user.id)}`, body);
-      toast(message, { kind: 'ok' });
-      return true;
-    } catch (error) {
-      errorToast(error, 'Couldn’t update user');
-      return false;
-    }
-  };
+  const patch = (user, body, message) => act(null, () => ctx.api.patch(`/api/admin/users/${enc(user.id)}`, body), { ok: message, fail: 'Couldn’t update user' });
 
   // A lost authenticator (SPEC-061): confirm, then the administrator's own code when the vault is
   // locked; the person sets two-factor up again on their next reveal.
@@ -245,14 +236,12 @@ export function recoveryCard(ctx) {
     });
     setTimeout(() => password.focus(), 30);
     if ((await modal.result) !== 'go') return;
-    try {
+    await act(null, async () => {
       const result = await ctx.api.post('/api/admin/recovery-code', { password: password.value });
       const shown = openModal({ title: 'New recovery code', body: h('div'), actions: [], dismissible: false });
       shown.body.replaceChildren(recoveryCodeCard(result.recovery_code, { title: 'Your new recovery code', continueLabel: 'Done', onContinue: () => shown.close(true) }));
       refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t generate a recovery code');
-    }
+    }, { fail: 'Couldn’t generate a recovery code' });
   });
   refresh();
   return card;
@@ -822,12 +811,10 @@ export function mountAccountsPage(ctx, route) {
           // Like the pencils, the card's buttons say whose they are (`data-focus-key`): a list
           // drawn again after a rename keeps the keyboard on this subscription (SPEC-463).
           broken ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', dataset: { focusKey: `account:${account.id}:signin` }, onClick: async () => {
-            try {
+            await act(null, async () => {
               const result = await ctx.api.post(`/api/admin/accounts/${enc(account.id)}/relogin`);
               openLoginTerminal(ctx, { loginId: result.login_id, account, onFinish: reload });
-            } catch (error) {
-              errorToast(error, 'Couldn’t start the sign-in');
-            }
+            }, { fail: 'Couldn’t start the sign-in' });
           } }, 'Sign in again') : null,
           // Or a token made with `claude setup-token` elsewhere (SPEC-502 TKP-009); a Codex
           // subscription takes a new auth.json from a `codex login` elsewhere (SPEC-503 CDX-011).
@@ -842,13 +829,7 @@ export function mountAccountsPage(ctx, route) {
           h('button', { type: 'button', class: 'btn btn-sm btn-quiet-danger', dataset: { focusKey: `account:${account.id}:remove` }, title: account.in_use_by > 0 ? `${account.in_use_by} live task${account.in_use_by === 1 ? '' : 's'} on this subscription move to another one` : null, onClick: async () => {
             const moving = account.in_use_by > 0 ? ` ${account.in_use_by === 1 ? 'The task' : `The ${account.in_use_by} tasks`} on it ${account.in_use_by === 1 ? 'moves' : 'move'} to another subscription in the same session, or ${account.in_use_by === 1 ? 'waits' : 'wait'} for one.` : '';
             if (!(await confirmDialog({ title: `Remove ${account.label}?`, message: `Its stored credential is deleted and a running sign-in is cancelled.${moving} Done tasks on it are closed (Continue starts them on another subscription), and nothing runs on it again.`, confirmLabel: 'Remove', danger: true }))) return;
-            try {
-              await ctx.api.del(`/api/admin/accounts/${enc(account.id)}`);
-              toast(`Subscription ${account.label} removed.`, { kind: 'ok' });
-              reload();
-            } catch (error) {
-              errorToast(error, 'Couldn’t remove the subscription');
-            }
+            if (await act(null, () => ctx.api.del(`/api/admin/accounts/${enc(account.id)}`), { ok: `Subscription ${account.label} removed.`, fail: 'Couldn’t remove the subscription' })) reload();
           } }, 'Remove')));
     }));
   }, { shape: 'cards', hold: held });

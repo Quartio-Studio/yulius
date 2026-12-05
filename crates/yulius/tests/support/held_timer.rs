@@ -72,7 +72,7 @@ impl HeldTimer {
     }
 
     /// Moves the timer to each deadline once it is waited on, the earliest first, for ever: the
-    /// caller spawns it and aborts it.
+    /// caller spawns it, and it ends with the runtime.
     pub async fn pass_every_wait(&self) {
         let mut pending = self.pending.subscribe();
         loop {

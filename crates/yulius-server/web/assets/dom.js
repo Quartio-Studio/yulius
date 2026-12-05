@@ -1060,7 +1060,7 @@ export function singleFlight(fn) {
 }
 
 /**
- * Runs a request a control asked for: `controls` (an element, a list of them, or null) are
+ * Runs a request a control asked for: `controls` (an element, an array of them, or null) are
  * disabled until it ends; on success `ok` shows as a toast (a function gets what `work` returned
  * and may give nothing), on failure the error shows after `fail`. True when it went through, so
  * the caller reloads or rolls back.
