@@ -125,6 +125,20 @@ pub struct HelperArgs {
     /// HST-012); the installed binary when unset.
     #[arg(long, env = "YULIUS_UPDATE_HOST_CHECK", hide = true)]
     pub host_check: Option<PathBuf>,
+    /// Refuse to build a commit whose release signature (Ed25519 and ML-DSA-65, SPEC-700) does
+    /// not verify with the keys pinned in this binary. Off unless the owner turns it on
+    /// (ADR-0488): an unsigned commit is then built with a warning.
+    #[arg(
+        long,
+        env = "YULIUS_UPDATE_REQUIRE_SIGNATURE",
+        default_value_t = yulius_signing::REQUIRE_BY_DEFAULT,
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    pub require_signature: bool,
+    /// Keys trusted instead of the pinned ones: tests only, as no flag or variable sets it.
+    #[arg(skip)]
+    pub trusted_keys: Option<Vec<yulius_signing::keys::PublicKey>>,
     /// The cgroup tree (a test double).
     #[arg(
         long,
@@ -611,11 +625,17 @@ impl Helper {
 
     /// Git in the helper's checkout, with no user or system configuration and no prompts.
     fn git(&self, args: &[&str], token: Option<&str>) -> Result<Output, String> {
+        let mut command = self.git_command(token);
+        command.args(args);
+        run_bounded(&mut command, GIT_TIMEOUT, "git")
+    }
+
+    /// `git -C <checkout>` with the helper's environment (and the read token as a header).
+    fn git_command(&self, token: Option<&str>) -> Command {
         let mut command = Command::new(&self.args.git);
         command
             .arg("-C")
             .arg(self.src())
-            .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -632,7 +652,7 @@ impl Helper {
                     format!("Authorization: Basic {basic}"),
                 );
         }
-        run_bounded(&mut command, GIT_TIMEOUT, "git")
+        command
     }
 
     fn git_ok(&self, args: &[&str], token: Option<&str>) -> Result<String, String> {
@@ -709,6 +729,9 @@ impl Helper {
                 ));
             }
         }
+        // After the checks above: a commit that is not to be built has no tag fetched.
+        let signature = self.fetch_signature(commit, request.token.as_deref());
+        self.check_signature(request, signature)?;
         self.git_ok(
             &[
                 "-c",
@@ -730,7 +753,7 @@ impl Helper {
         }
         self.step("compiling");
         self.compile(request)?;
-        self.stage(commit)?;
+        self.stage(&request.id, commit)?;
         self.report(HelperState::Done, "built", |s| s.progress = None);
         Ok(())
     }
@@ -880,13 +903,14 @@ impl Helper {
         self.state("staged")
     }
 
-    fn stage(&self, commit: &str) -> Result<(), String> {
+    fn stage(&self, id: &str, commit: &str) -> Result<(), String> {
         let built = self.state("target").join("release").join("yulius");
         let staged = self.staged();
         std::fs::create_dir_all(&staged).map_err(|e| e.to_string())?;
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(staged.join("commit"));
+        self.stage_signature(id, commit, &staged);
         copy_file(&built, &staged.join("yulius"), 0o755, None)?;
         write_atomic(&staged.join("commit"), commit.as_bytes(), 0o600).map_err(|e| e.to_string())
     }
@@ -1147,6 +1171,7 @@ impl Helper {
                 short(commit)
             ));
         }
+        self.install_allowed(commit, &staged)?;
         self.restart_guard()?;
         let previous = reported_commit(&self.args.health_url).ok().flatten();
         self.report(HelperState::Running, "stopping", |s| {
@@ -1188,6 +1213,7 @@ impl Helper {
                 {
                     eprintln!("yulius update-helper: cannot record the installed commit: {err}");
                 }
+                self.record_installed_signature(commit, &staged);
                 // The new version knows what it needs: its `host check` re-checks the host and
                 // applies only safe fixes (SPEC-203 HST-012). A regression is reported, never
                 // rolled back: the server itself is healthy.
@@ -1299,6 +1325,8 @@ fn prune_backups(root: &Path, keep: usize) {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+mod signature;
 
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { editorShown, failOnPageErrors, firstShown, MONACO_LOAD_MS, mock, openSuperagent } from './support.ts';
+import { editorShown, failOnPageErrors, firstShown, MONACO_LOAD_MS, mock, openSuperagent, openEditor } from './support.ts';
 
 failOnPageErrors();
 
@@ -151,8 +151,7 @@ const modelTexts = (browser: Browser) => browser.evaluate(() => (window as unkno
 test('the editor keeps open files and unsaved text across a sandbox switch, without feeding the other sandbox', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
   await firstShown(heading(screen), '#12 Checkout API');
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   const content = screen.getByRole('textbox', 'Editor content');
@@ -311,8 +310,7 @@ test('signing out forgets where each sandbox was left', async ({ app, browser, s
 
 test('a file opened just before a sandbox switch shows when the sandbox is back', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12', '&hold=/api/sandboxes/sb_studio/files/content'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   // Its read waits at the hold: asked once Monaco loaded and the editor was made, which shows no
   // view before a file's model is set (#1087).

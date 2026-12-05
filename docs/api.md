@@ -2101,7 +2101,11 @@ UpdateView = {"current":{"commit":"<40 hex>|null","short":"…|null"},
          "message|null","progress":{"done","total"}|null,
          "tasks":{"paused","total","waiting":[{"id","number","title","sandbox"}],"deadline|null"}|null,
          "deploys":[{"sandbox","environment","kind":"cd|environment","run"}],  // ≤ 20 deploys it waits for (SPEC-342)
-         "error|null","log_tail":["…"],"docker":{"ok","lines":[…],"error|null","commit|null","checked_at"}|null,"requested_by","started_at","state_since","finished_at|null",
+         "error|null","log_tail":["…"],"docker":{"ok","lines":[…],"error|null","commit|null","checked_at"}|null,
+         "signature":{"id","commit","state":"verified|unsigned|invalid|unchecked",
+                      "ed25519":"valid|missing|invalid","ml_dsa_65":"valid|missing|invalid",
+                      "key|null","reason","required","checked_at"}|null,  // SPEC-700: the helper's check of this run's build
+         "requested_by","started_at","state_since","finished_at|null",
          "can_cancel","can_proceed"}|null}
 JevKeyView = {"configured","source":"settings|config|null","set_at|null","set_by|null",
               "config_present","config_error|null"}

@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, editorShown, failOnPageErrors, mock, promptText } from './support.ts';
+import { axeViolations, editorShown, failOnPageErrors, mock, promptText, dropFiles, openEditor } from './support.ts';
 
 failOnPageErrors();
 
@@ -10,27 +10,8 @@ failOnPageErrors();
 
 type Mocked = Window & {
   __yuliusMock: { repoTrees: Record<string, { files: Map<string, string> }> };
-  __e2eDrop?: (selector: string, files: [string, string, string][], steps?: string[]) => boolean;
 };
 
-/** Installs a helper that dispatches a file drag (dragenter, dragover, drop) on an element. */
-async function installDrop(browser: Browser): Promise<void> {
-  await browser.evaluate(() => {
-    (window as unknown as Mocked).__e2eDrop = (selector, files, steps = ['dragenter', 'dragover', 'drop']) => {
-      const target = document.querySelector(selector);
-      if (!target) throw new Error(`no ${selector}`);
-      const data = new DataTransfer();
-      for (const [name, text, type] of files) data.items.add(new File([text], name, { type }));
-      for (const type of steps) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
-      return true;
-    };
-  });
-}
-
-async function openEditor(screen: Screen): Promise<void> {
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
-}
 
 /** A file of the studio sandbox repository as the mock stores it (null when absent). */
 async function repoFile(browser: Browser, path: string): Promise<string | null> {
@@ -43,14 +24,13 @@ test('files dropped on a folder of the explorer are added to it', async ({ app, 
   await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   await expect(tree.getByRole('treeitem', /src$/)).toBeVisible();
-  await installDrop(browser);
 
   // While the files are over the folder, the overlay names it and the row is marked.
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['dragenter', 'dragover']));
+  await dropFiles(browser, '.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['dragenter', 'dragover']);
   await expect(browser.locator('.ed-side .drop-overlay')).toHaveText('Drop to add to src/');
   await expect(browser.locator('.ed-row[data-path="src"]')).toHaveAttribute('class', /\bed-drop-target\b/);
 
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['drop']));
+  await dropFiles(browser, '.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['drop']);
   await expect(browser.locator('.drop-overlay')).toBeHidden();
   await expect(tree.getByRole('treeitem', 'notes.txt')).toBeVisible();
   await expect(browser.locator('.ed-side .upload-text')).toHaveText('Added src/notes.txt');
@@ -68,10 +48,9 @@ test('a folder under a file drag stays marked when the explorer redraws', async 
   const tree = screen.getByRole('tree', 'Files');
   await expect(tree.getByRole('treeitem', /src$/)).toBeVisible();
   await expect.poll(() => browser.evaluate(() => (window as unknown as Held).__yuliusMock.heldWaiting || 0)).toBe(1);
-  await installDrop(browser);
   const src = browser.locator('.ed-row[data-path="src"]');
 
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['dragenter', 'dragover']));
+  await dropFiles(browser, '.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['dragenter', 'dragover']);
   await expect(src).toHaveAttribute('class', /\bed-drop-target\b/);
   await browser.evaluate(() => { (window as unknown as Held).__e2eSrcRow = document.querySelector('.ed-row[data-path="src"]'); });
 
@@ -82,7 +61,7 @@ test('a folder under a file drag stays marked when the explorer redraws', async 
   await expect(src).toHaveAttribute('class', /\bed-drop-target\b/);
   await expect(browser.locator('.ed-row.ed-drop-target')).toHaveCount(1);
 
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['drop']));
+  await dropFiles(browser, '.ed-row[data-path="src"]', [['notes.txt', 'hello from a drop\n', 'text/plain']], ['drop']);
   await expect(browser.locator('.ed-side .upload-text')).toHaveText('Added src/notes.txt');
   await expect(tree.getByRole('treeitem', 'notes.txt')).toBeVisible();
   await expect(browser.locator('.ed-row.ed-drop-target')).toHaveCount(0);
@@ -92,10 +71,9 @@ test('dropping a file that exists asks before replacing it', async ({ app, brows
   await app.open(mock('/s/studio/t/12'));
   await openEditor(screen);
   await expect(screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md')).toBeVisible();
-  await installDrop(browser);
   const original = await repoFile(browser, 'README.md');
 
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.ed-tree', [['README.md', '# Dropped\n', 'text/markdown']]));
+  await dropFiles(browser, '.ed-tree', [['README.md', '# Dropped\n', 'text/markdown']]);
   const dialog = screen.getByRole('dialog', 'Replace README.md?');
   await expect(dialog).toBeVisible();
   // Nothing is replaced before the answer; keeping the file changes nothing.
@@ -104,7 +82,7 @@ test('dropping a file that exists asks before replacing it', async ({ app, brows
   await expect(dialog).toBeHidden();
   expect(await repoFile(browser, 'README.md')).toBe(original);
 
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.ed-tree', [['README.md', '# Dropped\n', 'text/markdown']]));
+  await dropFiles(browser, '.ed-tree', [['README.md', '# Dropped\n', 'text/markdown']]);
   await screen.getByRole('dialog', 'Replace README.md?').getByRole('button', 'Replace').click();
   await expect.poll(() => repoFile(browser, 'README.md')).toBe('# Dropped\n');
 });
@@ -120,8 +98,7 @@ test('a text file dropped on the editor opens in a tab', async ({ app, browser, 
   await tree.getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   await expect(screen.getByRole('tab', 'README.md')).toHaveAttribute('aria-selected', 'true');
-  await installDrop(browser);
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.ed-stage', [['hello.md', '# Hello\n', 'text/markdown'], ['logo.png', 'not really a png', 'image/png']]));
+  await dropFiles(browser, '.ed-stage', [['hello.md', '# Hello\n', 'text/markdown'], ['logo.png', 'not really a png', 'image/png']]);
   // The drop is listed, uploaded, listed again and then opened: several round trips, each as slow
   // as the page is starved. The condition is the tab, not a time.
   await expect(screen.getByRole('tab', 'hello.md')).toHaveAttribute('aria-selected', 'true', { timeout: 20000 });
@@ -140,11 +117,10 @@ const typedIntoTask = (browser: Browser) =>
 test('files dropped on the task terminal are typed into it by path', async ({ app, browser }) => {
   await app.open(mock('/s/studio/t/12'));
   await expect(taskTerminal(browser)).toHaveText(/Welcome to Claude Code/);
-  await installDrop(browser);
 
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.taskview-term .term', [['screen shot.png', 'png', 'image/png']], ['dragenter', 'dragover']));
+  await dropFiles(browser, '.taskview-term .term', [['screen shot.png', 'png', 'image/png']], ['dragenter', 'dragover']);
   await expect(browser.locator('.taskview-term .drop-overlay')).toHaveText('Drop to send to Claude');
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.taskview-term .term', [['screen shot.png', 'png', 'image/png'], ['brief.pdf', '%PDF-1.4', 'application/pdf']], ['drop']));
+  await dropFiles(browser, '.taskview-term .term', [['screen shot.png', 'png', 'image/png'], ['brief.pdf', '%PDF-1.4', 'application/pdf']], ['drop']);
   // Both paths, space-separated, in names that need no quoting: what the session received as
   // input (the screen may wrap or redraw a long line).
   await expect.poll(() => typedIntoTask(browser)).toBe(
@@ -291,8 +267,7 @@ test('a terminal whose files nobody takes says it takes text only (SPEC-638)', a
 test('a read-only terminal refuses dropped files', async ({ app, browser }) => {
   await app.open(mock('/s/sandbox-3/t/2'));
   await expect(taskTerminal(browser)).toHaveText(/Welcome to Claude Code/);
-  await installDrop(browser);
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.taskview-term .term', [['x.txt', 'x', 'text/plain']], ['dragenter', 'dragover']));
+  await dropFiles(browser, '.taskview-term .term', [['x.txt', 'x', 'text/plain']], ['dragenter', 'dragover']);
   await expect(browser.locator('.taskview-term .drop-overlay')).toHaveText(/Read-only/);
 });
 
@@ -300,11 +275,10 @@ test('files dropped or pasted on the new-task prompt sit in its text, at the car
   await app.open(mock('/s/studio'));
   const prompt = screen.getByRole('textbox', 'Task prompt');
   await prompt.fill('Fix the layout in ');
-  await installDrop(browser);
 
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.composer-box', [['screen shot.png', 'png', 'image/png']], ['dragenter', 'dragover']));
+  await dropFiles(browser, '.composer-box', [['screen shot.png', 'png', 'image/png']], ['dragenter', 'dragover']);
   await expect(browser.locator('.composer-box .drop-overlay')).toHaveText('Drop to add to the prompt');
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.composer-box', [['screen shot.png', 'png', 'image/png']], ['drop']));
+  await dropFiles(browser, '.composer-box', [['screen shot.png', 'png', 'image/png']], ['drop']);
   await expect(browser.locator('.composer-prompt .pi-image')).toHaveCount(1);
   await expect.poll(() => promptText(browser)).toBe('Fix the layout in [screen-shot.png]');
 
@@ -333,10 +307,9 @@ test('files dropped or pasted on the new-task prompt sit in its text, at the car
   await screen.getByRole('button', 'Open screen-shot.png').press('ControlOrMeta+Enter');
   await expect(browser).toHaveURL(/#\/s\/studio\/t\/\d+$/);
   await browser.locator('.btn-newtask').click();
-  await installDrop(browser);
   const prompt2 = screen.getByRole('textbox', 'Task prompt');
   await prompt2.fill('Fix the layout in ');
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.composer-box', [['screen shot.png', 'png', 'image/png'], ['shot2.png', 'png', 'image/png']], ['drop']));
+  await dropFiles(browser, '.composer-box', [['screen shot.png', 'png', 'image/png'], ['shot2.png', 'png', 'image/png']], ['drop']);
   await expect(browser.locator('.composer-prompt .pi-atom:not(.pi-pending)')).toHaveCount(2);
   // Backspace takes the file before the caret, whole.
   await prompt.press('End');
@@ -354,7 +327,6 @@ async function openFromPreview(screen: Screen, name: string): Promise<void> {
 test('an attached page opens as plain text and an unknown file downloads, never running as the site', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio'));
   await expect(screen.getByRole('textbox', 'Task prompt')).toBeVisible();
-  await installDrop(browser);
   await browser.evaluate(() => {
     const w = window as unknown as { __opened: string[]; __downloads: string[][]; __blobs: Map<string, Blob> };
     w.__opened = [];
@@ -368,7 +340,7 @@ test('an attached page opens as plain text and an unknown file downloads, never 
     HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) { w.__downloads.push([this.href, this.download]); };
   });
   await screen.getByRole('textbox', 'Task prompt').fill('See the files');
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.composer-box', [['bug.html', '<script>alert(1)</script>', 'text/html'], ['logs.zip', 'PK', 'application/zip']], ['drop']));
+  await dropFiles(browser, '.composer-box', [['bug.html', '<script>alert(1)</script>', 'text/html'], ['logs.zip', 'PK', 'application/zip']], ['drop']);
   await expect(browser.locator('.composer-prompt .pi-file')).toHaveCount(2);
   await openFromPreview(screen, 'bug.html');
   await screen.getByRole('button', 'Open logs.zip').click();
@@ -384,13 +356,12 @@ test('an attached page opens as plain text and an unknown file downloads, never 
 test('a file attached on the new-task prompt that is not an image opens in a new tab', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio'));
   await expect(screen.getByRole('textbox', 'Task prompt')).toBeVisible();
-  await installDrop(browser);
   await browser.evaluate(() => {
     (window as unknown as { __opened: unknown[] }).__opened = [];
     window.open = (...args: unknown[]) => { (window as unknown as { __opened: unknown[] }).__opened.push(args); return null; };
   });
   await screen.getByRole('textbox', 'Task prompt').fill('See the notes');
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.composer-box', [['notes.txt', 'hello', 'text/plain']], ['drop']));
+  await dropFiles(browser, '.composer-box', [['notes.txt', 'hello', 'text/plain']], ['drop']);
   await expect(browser.locator('.composer-prompt .pi-file')).toHaveCount(1);
   await openFromPreview(screen, 'notes.txt');
   const opened = await browser.evaluate(() => (window as unknown as { __opened: string[][] }).__opened);
@@ -404,7 +375,6 @@ test('a file attached on the new-task prompt that is not an image opens in a new
 test('leaving the new-task composer revokes the URL of a file opened in a tab', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio'));
   await expect(screen.getByRole('textbox', 'Task prompt')).toBeVisible();
-  await installDrop(browser);
   await browser.evaluate(() => {
     const w = window as unknown as { __opened: string[]; __revoked: string[] };
     w.__opened = [];
@@ -414,7 +384,7 @@ test('leaving the new-task composer revokes the URL of a file opened in a tab', 
     URL.revokeObjectURL = (url: string) => { w.__revoked.push(url); revoke(url); };
   });
   await screen.getByRole('textbox', 'Task prompt').fill('See the notes');
-  await browser.evaluate(() => (window as unknown as Mocked).__e2eDrop!('.composer-box', [['notes.txt', 'hello', 'text/plain']], ['drop']));
+  await dropFiles(browser, '.composer-box', [['notes.txt', 'hello', 'text/plain']], ['drop']);
   await expect(browser.locator('.composer-prompt .pi-file')).toHaveCount(1);
   await openFromPreview(screen, 'notes.txt');
   const [opened] = await browser.evaluate(() => (window as unknown as { __opened: string[] }).__opened);

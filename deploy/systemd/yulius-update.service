@@ -20,6 +20,11 @@ Environment=YULIUS_UPDATE_HEALTH=http://127.0.0.1:8081/internal/version
 Environment=YULIUS_UPDATE_BINARY=/usr/local/bin/yulius
 Environment=YULIUS_UPDATE_SERVICE=yulius.service
 Environment=YULIUS_UPDATE_STATE=/var/lib/yulius-update
+# Release signatures (SPEC-700, ADR-0488): each build checks the commit's Ed25519 + ML-DSA-65
+# signature with the keys pinned in this binary and reports it; an unsigned or badly signed
+# commit is still built. Uncomment to refuse it instead, only once docs/operations.md
+# ("Release signatures") says it may be turned on.
+#Environment=YULIUS_UPDATE_REQUIRE_SIGNATURE=1
 # local: rustup's cargo for root (rust-toolchain.toml in the checkout picks the compiler).
 Environment=HOME=/root
 Environment=PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin

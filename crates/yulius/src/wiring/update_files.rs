@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use yulius_app::ports::updates::UpdateHelper;
 use yulius_contracts::update::{
-    HelperRequest, HelperStatus, HostCheckReport, MAX_STATUS_BYTES, VERSION,
+    HelperRequest, HelperStatus, HostCheckReport, MAX_STATUS_BYTES, ReleaseSignature,
+    SIGNATURE_FILE, VERSION,
 };
 
 /// Name of the request file in `<data>/update/`.
@@ -113,6 +114,12 @@ impl UpdateHelper for FileUpdateHelper {
         serde_json::from_slice(&bytes).ok()
     }
 
+    fn signature(&self) -> Option<ReleaseSignature> {
+        let path = self.state_dir.join(SIGNATURE_FILE);
+        let bytes = read_bounded(&path, MAX_STATUS_BYTES).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
     fn restart_blocker(&self) -> Option<String> {
         crate::restart_safety::of_this_server()
     }
@@ -193,6 +200,34 @@ mod tests {
         );
         std::fs::write(state.join(STATUS_FILE), vec![b' '; 300 * 1024])?;
         assert!(helper.status().is_none(), "an oversized status is ignored");
+        Ok(())
+    }
+
+    /// SPEC-700: the server reads the helper's last signature verdict, and nothing else.
+    #[test]
+    fn the_last_signature_verdict_is_read_from_the_helper_s_state() -> TestResult {
+        use yulius_contracts::update::{SignatureHalf, SignatureState};
+        let dir = tempfile::tempdir()?;
+        let helper = FileUpdateHelper::new(dir.path(), dir.path().to_path_buf());
+        assert!(helper.signature().is_none());
+        let verdict = ReleaseSignature {
+            id: "run-1-build".into(),
+            commit: "a".repeat(40),
+            state: SignatureState::Unsigned,
+            ed25519: SignatureHalf::Missing,
+            ml_dsa_65: SignatureHalf::Missing,
+            key: None,
+            reason: "Not signed.".into(),
+            required: false,
+            checked_at: 1,
+        };
+        std::fs::write(
+            dir.path().join(SIGNATURE_FILE),
+            serde_json::to_vec(&verdict)?,
+        )?;
+        assert_eq!(helper.signature(), Some(verdict));
+        std::fs::write(dir.path().join(SIGNATURE_FILE), b"{}")?;
+        assert!(helper.signature().is_none(), "not a verdict");
         Ok(())
     }
 }
