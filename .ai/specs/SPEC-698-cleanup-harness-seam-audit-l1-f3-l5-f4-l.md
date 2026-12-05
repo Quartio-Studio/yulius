@@ -31,9 +31,9 @@ not change, and lists any conflict.
 
 ## Plan
 
-- [ ] PR 1a: hook table and hook entry helpers for the three CLIs, shared constants renamed
-- [ ] PR 1a: Yulius MCP entry and session-mode helpers
-- [ ] PR 1a: plan_cockpit built from plan_claude's helpers (credential, settings, model, environment)
+- [x] PR 1a: hook table and hook entry helpers for the three CLIs, shared constants renamed
+- [x] PR 1a: Yulius MCP entry and session-mode helpers
+- [x] PR 1a: plan_cockpit built from plan_claude's helpers (credential, settings, model, environment)
 - [ ] PR 1a: launch tests, quick checks, review approved, merge armed
 - [ ] PR 1b: LaunchMode, ForkSession, PlannedFile and LaunchPlan in yulius-domain, used by harness and app
 - [ ] PR 1b: field-by-field copies in wiring removed; tests, review approved, merge armed
