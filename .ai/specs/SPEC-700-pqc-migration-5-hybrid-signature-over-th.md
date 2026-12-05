@@ -65,25 +65,30 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   alone), and the key id. Both halves sign the same bytes, which start with a domain-separation
   line. A signature is valid only when **both** halves verify under one pinned key.
 - **SIG-003 How it travels.** An annotated tag `yulius-signature/<commit>` pointing at the commit,
-  whose message is the manifest and the two signatures. The helper fetches
-  `refs/tags/yulius-signature/*` in a fetch of its own; a failure there is "no signature", never a
-  failed build.
+  whose message is the manifest and the two signatures. The helper lists that one tag with its
+  peeled id (`git ls-remote`) and fetches it alone, only when it is an annotated tag of the commit
+  (review round 1: a wildcard fetch let anyone who may push tags fill the root checkout); a
+  failure there is the verdict `unchecked`, never a failed build.
 - **SIG-004 The check.** Before compiling, the helper checks the commit's signature with the keys
   pinned in its own binary and records a verdict: `verified`, `unsigned` (no tag, or one half
-  missing) or `invalid` (a half does not verify, the manifest names another commit, tree or
-  content, or an unknown key), with each half's state (`valid`, `missing`, `invalid`). The verdict
-  is in the build's and the install's status, kept with the staged build, and kept as the
-  installed release's record (`<state>/installed-signature.json`, readable by the service).
+  missing), `invalid` (a half does not verify, the manifest names another commit, tree or
+  content, an unknown key, or the tag is of something else) or `unchecked` (the tag could not be
+  listed, fetched or read), with each half's state (`valid`, `missing`, `invalid`). The verdict is
+  kept in files of its own (Decisions): the last build's (`<state>/signature.json`), with the
+  staged build, and as the installed release's record (`<state>/installed-signature.json`),
+  readable by the service.
 - **SIG-005 Additive.** With the switch off (the default) every verdict lets the build go on; the
   build's status says what was found.
 - **SIG-006 The switch.** `YULIUS_UPDATE_REQUIRE_SIGNATURE=1` in the root-owned unit (or the
   binary's default, a constant set to off) makes any verdict but `verified` refuse the build
-  before compiling, with the reason; nothing is staged. Neither the service user nor a request can
-  change it.
+  before compiling, with the reason; nothing is staged. A build staged without a verified verdict
+  (before the switch was turned on) is not installed while it is on. Neither the service user nor
+  a request can change it.
 - **SIG-007 Seen by people.** The update view shows the verdict of a run's build (verified, or a
   warning that says what is missing or wrong and that it is installed anyway or was refused).
   `yulius doctor` reports the installed release's verdict: `ok` when verified, `warn` otherwise
-  (never `FAIL` while the switch is off), and whether the switch is on.
+  (never `FAIL`), and whether the switch was on at that release's build (the doctor cannot read
+  the root unit's environment).
 - **SIG-008 The signer.** A small tool `yulius-release-signature` (a binary of `yulius-signing`)
   makes a key pair (`keygen`: the private half into a 0600 file, never printed), signs a commit of
   a Git repository with the key from `RELEASE_SIGNING_KEY` (`sign`), and verifies a commit's
@@ -147,7 +152,7 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
 - `yulius-signing` unit tests: sign and verify round trip; each half missing, changed, from
   another key; manifest fields changed; parse errors bounded; key id stable; the content digest
   of a known tree (a fixed vector) and its change with one byte, a mode or a path.
-- Helper unit tests (`crates/yulius/src/update_helper/signature_tests.rs`, real Git repositories,
+- Helper unit tests (`crates/yulius/src/update_helper/tests/signature.rs`, real Git repositories,
   fake cargo and systemctl as the existing ones): AC-1 to AC-4 except the real-binary part.
 - Protocol compatibility: a status written by the new helper parses as the old `HelperStatus`
   (a copy of its shape at `dev` d3a254fd8), and a request the new server writes parses under the

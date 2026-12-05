@@ -33,9 +33,11 @@ the release before reads the helper's status.
    runs over each entry's mode, path and the SHA-256 of its bytes (`yulius-tree-content-v1`), so
    the binding does not rest on SHA-1 alone.
 4. **How it travels.** As the annotated tag `yulius-signature/<commit>` in the same repository,
-   message = manifest plus the two signatures in base64. The helper fetches
-   `+refs/tags/yulius-signature/*` in a fetch of its own beside `main`; a failed fetch is a verdict
-   ("unchecked"), never a failed build. Tags need no new service, no token and no API.
+   message = manifest plus the two signatures in base64. The helper asks the remote for that one
+   tag and its peeled id (`git ls-remote`), and fetches the tag alone only when it is an annotated
+   tag of the commit: nothing else under `yulius-signature/` reaches the root-owned checkout. A
+   failed listing or fetch is a verdict ("unchecked"), never a failed build; each step is bounded
+   by 2 minutes. Tags need no new service, no token and no API.
 5. **Who signs, where.** Production CD, right after the promotion to `main`, signs the promoted
    commit and pushes the tag with a write deploy key (PR 2 of SPEC-700). The private key is the
    production secret `RELEASE_SIGNING_KEY` (one line, two seeds), which only production CD may
@@ -80,7 +82,10 @@ the release before reads the helper's status.
   promotes while those secrets are missing (PR 2).
 - While the switch is off, an attacker who can serve a different `main` can also drop the tag; the
   instance then warns but installs. The switch closes that once releases are reliably signed.
-- Anyone with push access can delete or replace a signature tag; replacing it with a valid one
-  needs the private key. A GitHub tag ruleset for `yulius-signature/*` is left to the owner.
+- Anyone with push access (agents' tokens included) can create, delete or replace a signature
+  tag; making a valid one needs the private key. While the switch is off that costs a warning;
+  with it on, replacing the tag of `main`'s head blocks every opted-in instance's update until
+  production CD signs again. A GitHub tag ruleset that lets only the signing deploy key write
+  `yulius-signature/*` is therefore a condition for turning the switch on, and the owner's.
 - Signing and checking add one Git fetch and a pass over the tree's content (a few seconds) per
   build.

@@ -1783,8 +1783,8 @@ queued tasks start when capacity allows.
 Production CD signs each commit it promotes to `main` with a hybrid key, Ed25519 and ML-DSA-65,
 and pushes the signature as the tag `yulius-signature/<commit>`
 ([ADR-0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)).
-Before compiling, the update helper fetches the tags and checks the commit's with the public keys
-pinned in its own binary (`crates/yulius-signing/release-keys/`). The release that brings the
+Before compiling, the update helper asks GitHub for that commit's tag alone, fetches it only when it
+is an annotated tag of the commit, and checks it with the public keys pinned in its own binary (`crates/yulius-signing/release-keys/`). The release that brings the
 check is installed without it; every later build is checked.
 
 | Verdict | Means | Switch off (default) | Switch on |
@@ -1796,7 +1796,7 @@ check is installed without it; every later build is checked.
 
 The verdict shows on the update run in **Settings → Instance**, and `yulius doctor` prints a
 `release signature` line for the installed release (`ok` when verified, `warn` otherwise, never
-`FAIL`; `--update-state`, default `/var/lib/yulius-update`). The helper keeps it in
+`FAIL`; it says whether the switch was on at that release's build; `--update-state`, default `/var/lib/yulius-update`). The helper keeps it in
 `/var/lib/yulius-update/signature.json` (last build) and `installed-signature.json` (after a
 healthy install). By hand, with the tool built from the repository
 (`cargo build --release -p yulius-signing`):
@@ -1809,7 +1809,8 @@ target/release/yulius-release-signature verify --repo . --commit "$(git rev-pars
 
 **The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE=1`, in the root unit only (a request cannot set
 it), makes any verdict but `verified` refuse the build before cargo runs; nothing is staged and the
-running version stays. It is off by default (`yulius_signing::REQUIRE_BY_DEFAULT`). Turn it on for
+running version stays. A build staged before the switch was turned on is not installed either
+unless its verdict was `verified`. It is off by default (`yulius_signing::REQUIRE_BY_DEFAULT`). Turn it on for
 an instance only when all of these hold:
 
 1. production CD signs: the owner allowed `RELEASE_SIGNING_KEY` and the tag deploy key for
@@ -1818,7 +1819,10 @@ an instance only when all of these hold:
    signing fails production CD's verify, so nobody promotes past an unsigned head unnoticed;
 3. the instance runs a release with the check, and its `yulius doctor` prints `ok  release
    signature`;
-4. a person can reach the host if an update is refused (a refused build changes nothing, but no
+4. a GitHub tag ruleset lets only the signing deploy key create, change or delete
+   `yulius-signature/*` (otherwise anyone who may push could replace the head's tag and hold
+   every opted-in instance's updates);
+5. a person can reach the host if an update is refused (a refused build changes nothing, but no
    newer release installs until a signed one is on `main`).
 
 To turn it on: `systemctl edit yulius-update.service`, add `Environment=YULIUS_UPDATE_REQUIRE_SIGNATURE=1`
