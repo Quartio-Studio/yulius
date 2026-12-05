@@ -70,11 +70,11 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] Real sshd proves the hybrid and the classical-only fallback for the CD
 - [x] STAGING_VM_SSH_KEY type recorded and logged by each CD run
 - [x] Gap 8 documented in cryptography, operations and changes
-- [ ] Independent review of the staging CD SSH change answered
+- [x] Independent review of the staging CD SSH change answered
 - [ ] Staging deploy and rollback drill pass with the hybrid kex list
-- [ ] sshd KEXINIT reader names the kex a server offers
-- [ ] yulius doctor reports the host sshd's hybrid kex without failing
-- [ ] Gap 7 documented in cryptography, operations and changes
+- [x] sshd KEXINIT reader names the kex a server offers
+- [x] yulius doctor reports the host sshd's hybrid kex without failing
+- [x] Gap 7 documented in cryptography, operations and changes
 - [ ] Independent review of the sshd kex check answered
 - [ ] Staging doctor shows the sshd kex line
 - [ ] bootstrap.py installs a pinned rustup-init checked by SHA-256

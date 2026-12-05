@@ -135,8 +135,9 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 - **Signatures** (host keys, client keys): Ed25519, quantum-vulnerable, authentication only.
   **Not possible yet** to replace: OpenSSH has no post-quantum signature algorithm.
 - **Replacement**: put the hybrid algorithms first on the client, with the classical ones kept
-  after them. A move does so since SPEC-692; reporting when a move negotiates a classical one is
-  still open ([gap 7](#gaps)). The
+  after them. A move does so since SPEC-692, the staging CD since SPEC-701; `yulius doctor` says
+  whether the host's sshd offers a hybrid (SPEC-701); reporting when a move negotiates a classical
+  one is still open ([gap 7](#gaps)). The
   list must be built from `ssh -Q kex` of the local binary: an unknown name is fatal (`Bad SSH2
   KexAlgorithms`, exit 255, with the `^` prefix too, and `sshd -t` fails alike). So a fixed
   `mlkem768x25519-sha256,…` list stops `ssh` and `sshd` on OpenSSH below 9.9 (Ubuntu 24.04,
@@ -307,9 +308,12 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
    [operations](operations.md#post-quantum-tls-and-ssh) gives the pin for a person's own `ssh`,
    the instance copy included (SPEC-692).
 7. **A check that says what is hybrid.** The proxy half is done: `yulius doctor --public-url`
-   reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). Still open: whether the
-   host's `sshd` offers a hybrid kex (its KEXINIT on port 22 names them in clear), and a move
-   saying when its connection agreed on a classical kex. Read-only. Risk: none.
+   reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). The sshd half is done by
+   task #686 (SPEC-701): every `yulius doctor` reads the KEXINIT of the sshd on 127.0.0.1:22
+   (`crates/yulius/src/doctor/ssh_kex.rs`, the names of `PQ_KEX`) and says `ok` with the hybrids
+   it offers, `warn` when it offers classical ones only (or hybrids only), and an `ok` note when
+   nothing listens there; never a failure. Still open: a move saying when its connection agreed
+   on a classical kex. Read-only. Risk: none.
 8. ~~**Staging CD SSH.**~~ Done by task #686 (SPEC-701): `scripts/cd/lib.sh` names a hybrid-first
    `KexAlgorithms` built from the local `ssh -Q kex`, every default kept after it; a test against a
    real classical-only and a hybrid sshd proves both connect. `STAGING_VM_SSH_KEY` is Ed25519.
