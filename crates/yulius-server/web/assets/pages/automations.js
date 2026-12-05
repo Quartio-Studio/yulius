@@ -5,7 +5,7 @@
 // enables it (SPEC-042 AUT-008); then the project's other automations, Custom.
 
 import { enc } from '../api.js';
-import { h, badge, iconBadge, itemCard, iconButton, openModal, toast, confirmDialog, errorToast, toggle, setChildren, placeholder, emptyState } from '../dom.js';
+import { h, badge, iconBadge, itemCard, iconButton, openModal, toast, confirmDialog, toggle, setChildren, placeholder, emptyState, act } from '../dom.js';
 import { relLong, dateTime, describeCron, utcOffset, startPhrase } from '../format.js';
 import { allows } from '../status.js';
 import { href, navigate } from '../router.js';
@@ -92,12 +92,8 @@ export function mountAutomationsPage(ctx, sandbox) {
     enabling.add(t.id);
     input.setAttribute('aria-busy', 'true');
     try {
-      await ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/automation-templates/${enc(t.id)}/enable`);
-      toast(`${t.name} enabled.`, { kind: 'ok' });
-      await reload();
-    } catch (error) {
-      input.checked = false;
-      errorToast(error, 'Couldn’t enable automation');
+      if (await act(null, () => ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/automation-templates/${enc(t.id)}/enable`), { ok: `${t.name} enabled.`, fail: 'Couldn’t enable automation' })) await reload();
+      else input.checked = false;
     } finally {
       enabling.delete(t.id);
       input.removeAttribute('aria-busy');
@@ -118,15 +114,12 @@ export function mountAutomationsPage(ctx, sandbox) {
       extra: template ? [h('div', { class: 'item-meta' }, template.description), meta] : meta,
       controls: [
         toggle({ checked: a.enabled, disabled: !canEdit, label: `${a.name} runs on schedule`, onChange: async (checked, input) => {
-          try {
+          const changed = await act(null, async () => {
             await ctx.api.put(`/api/automations/${enc(a.id)}`, { ...editable(a), enabled: checked });
             a.enabled = checked;
             input.closest('.item-card').classList.toggle('off', !checked);
-            toast(`${a.name} ${checked ? 'enabled' : 'paused'}.`, { kind: 'ok' });
-          } catch (error) {
-            input.checked = !checked;
-            errorToast(error, 'Couldn’t update automation');
-          }
+          }, { ok: `${a.name} ${checked ? 'enabled' : 'paused'}.`, fail: 'Couldn’t update automation' });
+          if (!changed) input.checked = !checked;
         } }),
         h('button', { type: 'button', class: 'btn btn-sm', disabled: !canEdit, title: canEdit ? 'Create a task from this automation now' : 'Requires the creator and write access', onClick: () => runNow(a) }, 'Run now'),
         iconButton('clock', `Run history of ${a.name}`, () => history(a)),
@@ -151,7 +144,7 @@ export function mountAutomationsPage(ctx, sandbox) {
     try { await runNowOnce(a); } finally { running.delete(a.id); }
   }
   async function runNowOnce(a) {
-    try {
+    await act(null, async () => {
       const run = await ctx.api.post(`/api/automations/${enc(a.id)}/run`);
       const state = run && run.state;
       const task = run && run.task_id ? ctx.store.findTask(run.task_id) : null;
@@ -159,9 +152,7 @@ export function mountAutomationsPage(ctx, sandbox) {
       else toast(`${a.name}: ${(RUN_LABEL[state] || state || 'run recorded').toLowerCase()}${task ? ` (#${task.number})` : ''}.`, { kind: state === 'task_created' ? 'ok' : 'info' });
       if (run && run.task_id) ctx.store.loadTasks(sandbox.id).catch(() => null);
       reload();
-    } catch (error) {
-      errorToast(error, 'Run refused');
-    }
+    }, { fail: 'Run refused' });
   }
 
   function history(a) {
@@ -178,13 +169,7 @@ export function mountAutomationsPage(ctx, sandbox) {
 
   async function remove(a, template) {
     if (!(await confirmDialog({ title: `Delete automation “${a.name}”?`, message: deleteMessage(Boolean(template)), confirmLabel: 'Delete', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/automations/${enc(a.id)}`);
-      toast('Automation deleted.', { kind: 'ok' });
-      reload();
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete automation');
-    }
+    if (await act(null, () => ctx.api.del(`/api/automations/${enc(a.id)}`), { ok: 'Automation deleted.', fail: 'Couldn’t delete automation' })) reload();
   }
 
   const off = ctx.store.on('automation-run', () => reload());

@@ -9,17 +9,15 @@ use yulius_app::error::{AppError, AppResult};
 use yulius_app::memory_guard;
 use yulius_app::ports::harness::{
     CockpitLaunch, HarnessLaunch, HarnessPlan, HarnessPort, McpAttachment, Observation,
-    OutputMasker, ProvideFuture, ProvidedCli, SessionMode, SkillsRefresh, TranscriptWatch,
-    UsageSnapshot, WatchFrom,
+    OutputMasker, ProvideFuture, ProvidedCli, SkillsRefresh, TranscriptWatch, UsageSnapshot,
+    WatchFrom,
 };
-use yulius_app::ports::session::{Containment, LaunchPlan, PlannedFile};
+use yulius_app::ports::session::{Containment, LaunchPlan};
 use yulius_domain::harness::Harness;
 
 use yulius_domain::time::Timestamp;
 use yulius_domain::usage::{LimitScope, ModelFamily};
-use yulius_harness::launch::{
-    self, Credential, LaunchMode, LaunchRequest, McpServerSpec, McpTransport,
-};
+use yulius_harness::launch::{self, Credential, LaunchRequest, McpServerSpec, McpTransport};
 use yulius_harness::observe::{Observed, UsageAccumulator};
 use yulius_harness::secret::Secret as HSecret;
 use yulius_harness::subagents::{LinesSince, SubagentTails};
@@ -241,28 +239,9 @@ impl HarnessPort for HarnessAdapter {
                 Credential::Antigravity(HSecret::bytes(l.credential.expose().as_bytes().to_vec()))
             }
         };
-        let mode = match &l.mode {
-            SessionMode::New { session_id, prompt } => LaunchMode::New {
-                session_id: session_id.clone(),
-                prompt: prompt.clone(),
-            },
-            SessionMode::Resume {
-                session_id,
-                prompt,
-                continue_interrupted,
-                fork,
-            } => LaunchMode::Resume {
-                session_id: session_id.clone(),
-                prompt: prompt.clone(),
-                continue_interrupted: *continue_interrupted,
-                fork: fork.as_ref().map(|f| launch::ForkSession {
-                    session_id: f.session_id.clone(),
-                }),
-            },
-        };
         let request = LaunchRequest {
             harness: l.harness,
-            mode,
+            mode: l.mode.clone(),
             worktree: l.worktree.clone(),
             sandbox_home: l.sandbox_home.clone(),
             run_dir: l.run_dir.clone(),
@@ -320,15 +299,7 @@ impl HarnessPort for HarnessAdapter {
                 cwd: plan.cwd,
                 env: plan.env,
                 secret_env,
-                files: plan
-                    .files
-                    .into_iter()
-                    .map(|f| PlannedFile {
-                        path: f.path,
-                        contents: f.contents,
-                        mode: f.mode,
-                    })
-                    .collect(),
+                files: plan.files,
                 containment: Containment::None,
             },
             session_id: plan.session_id,
@@ -1989,7 +1960,7 @@ mod tests {
         );
         let request = launch::LaunchRequest {
             harness: Harness::ClaudeCode,
-            mode: LaunchMode::New {
+            mode: launch::SessionMode::New {
                 session_id: None,
                 prompt: None,
             },
@@ -2071,7 +2042,7 @@ mod tests {
         repository(&home.join(".claude"), &worktree)?;
         let planned = adapter.plan(&HarnessLaunch {
             harness: Harness::ClaudeCode,
-            mode: SessionMode::New {
+            mode: launch::SessionMode::New {
                 session_id: None,
                 prompt: None,
             },
@@ -2215,7 +2186,7 @@ mod tests {
         let home = dir.path().join("home");
         adapter.plan(&HarnessLaunch {
             harness: Harness::ClaudeCode,
-            mode: SessionMode::New {
+            mode: launch::SessionMode::New {
                 session_id: None,
                 prompt: None,
             },
