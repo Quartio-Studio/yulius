@@ -198,7 +198,7 @@ fn trimmed_prompt(prompt: &str) -> AppResult<&str> {
 }
 
 impl App {
-    /// Creates a task record (and optionally starts it). Enforces the onboarding gate (U-08).
+    /// Creates a task record (and optionally starts it). Enforces the onboarding gate.
     ///
     /// # Errors
     /// `Invalid` input, `Conflict` while the sandbox is being prepared.
@@ -293,7 +293,7 @@ impl App {
             .filter(|s| s.removed_at.is_none())
             .ok_or(AppError::NotFound)?;
         // While the sandbox is being prepared a new task is not refused: it waits after the
-        // preparation task and starts by itself once the sandbox is ready (U-08). A prepared task
+        // preparation task and starts by itself once the sandbox is ready. A prepared task
         // waits for onboarding when it is released instead.
         let after = match after {
             Some(task) => Some(task),
@@ -745,7 +745,7 @@ impl App {
         // Continuing a pending sandbox's onboarding task starts onboarding: a person only, in the
         // browser or through their operate token (ADR-0188).
         self.ensure_onboarding_continue_allowed(ctx, &task).await?;
-        // Continuing is starting a task: refused while the sandbox is being prepared (U-08).
+        // Continuing is starting a task: refused while the sandbox is being prepared.
         self.ensure_tasks_may_start(&task.sandbox_id, task.origin)
             .await?;
         self.ensure_agent_account(task.harness.provider()).await?;

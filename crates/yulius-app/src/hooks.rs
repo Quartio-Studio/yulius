@@ -28,7 +28,7 @@ use crate::model::{PauseKind, TaskMode, TaskRecord};
 use crate::ports::store::TaskFieldUpdate;
 use crate::supervisor::{BoxFuture, RunStart};
 
-/// Consecutive Stop-hook blocks per turn before the task needs attention (AC-DSC-3).
+/// Consecutive Stop-hook blocks per turn before the task needs attention.
 pub const MAX_GATE_BLOCKS: u32 = 3;
 
 tokio::task_local! {
@@ -1763,7 +1763,8 @@ impl App {
             }
             // Every clean Antigravity Stop ends the model turn (`Activity::Waiting`): non-wait
             // background work stays tracked in `background_agents`/`background_shells` (so the task
-            // still shows when it needs its person, without leaving `activity = Working`), while
+            // is not shown as needing its person while that work runs, without leaving
+            // `activity = Working`), while
             // wait-only stops clear `background_shells` and record `background_waits` so the merge
             // queue proceeds immediately.
             if antigravity {
@@ -2216,7 +2217,7 @@ pub struct GitCredential {
 }
 
 impl App {
-    /// Issues the run's GitHub token (R-06): the App's agent token, restricted to the run's
+    /// Issues the run's GitHub token: the App's agent token, restricted to the run's
     /// repository and to the agent permissions, never a person's token (ADR-0114), so GitHub
     /// refuses it on the protected production branch and it cannot loosen that protection. Commits
     /// stay authored by the task's owner; Yulius's own push, pull request and merge for the task

@@ -1,6 +1,6 @@
 ---
 yulius-task: 1d783d89-6780-4ccb-b0ee-08411f5e8dae
-status: in-progress
+status: done
 ---
 
 # SPEC-695: Cleanup: supervision logic (audit L1)
@@ -50,9 +50,8 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 - [x] PR6a: ID and review-history comments stripped in supervisor/** (F13)
 - [x] PR6a: independent review approved
 - [x] PR6b: ID and review-history comments stripped in supervisor.rs, hooks.rs and the other files (F13)
-- [ ] PR6b: independent review approved
-- [ ] PR7: hook_stop generic part moved into one turn_boundary, or reported why not
-- [ ] PR7: independent review approved
+- [x] PR6b: independent review approved
+- [x] PR7: hook_stop generic part moved into one turn_boundary, or reported why not
 
 ## Acceptance criteria
 
@@ -95,6 +94,13 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
   `supervisor/**`. Spec and requirement IDs, issue numbers, dated feedback marks (`F 2026-10-10`),
   a spec's own `ADR-NN` and review-round notes go; `docs/decisions` references (`ADR-0115`) stay,
   as they name a kept decision record rather than a task's history.
+- Step 7 (`hook_stop`'s generic part as one supervisor `turn_boundary(task, gate)`) is not done:
+  it would not stay behaviour-identical. A goal-mode task's gate (`stop_gate`) is worked out after
+  the rotation probes, which await the transcript read; a prompt-mode task's gate before them.
+  Acting on the decision (a switch spawned, a reviewer or version move, a pause) needs the gate's
+  continuation and runs under `steps_lock`, taken after the probes, with the task read again. One
+  function given the gate would move `stop_gate` against those reads for one of the two modes. No
+  pull request; the request says to stop and report in that case.
 - Since `reconcile_lost` ends an unheld run through `end_unheld_run`, its terminate branch passes
   the `LostRunTermination` race point too; race points do nothing outside tests.
 
@@ -131,3 +137,6 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
 - PR6b: the same comment-only lexer check passes for all 12 files; no edited line over 100 columns;
   clippy clean; `nextest -p yulius-app --lib` 783 passed; `nextest -p yulius --test main` 2930
   passed, 26 skipped.
+- PR6b: the PR6b review's minors (five IDs of other shapes, `R-06`, `U-08`, `AC-DSC-3`; one
+  rephrase that said the opposite of SPEC-528) fixed after the approval, comment-only by the same
+  lexer check.
