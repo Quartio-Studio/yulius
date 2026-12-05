@@ -130,7 +130,7 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
 - [x] Production CD signs the promoted commit: signer build, deploy key, pinned GitHub host keys, tag pushed and verified
 - [x] `[cd.prod]` verify signs, best effort (never fails a run), with the script's tests and docs
 - [x] PR 2 review findings fixed: verify-only `[cd.prod]`, bounded connections, read-back and guard tests
-- [ ] Review of the signing (PR 2) approved
+- [x] Review of the signing (PR 2) approved
 - [ ] CD tables name optional secrets (`[cd_optional_secrets]`): given when allowed, left out with a line otherwise; `prod` names the two signing secrets
 - [ ] Review of the optional secrets (PR 3) approved
 
