@@ -2212,6 +2212,8 @@ fn a_claude_run_keeps_to_its_read_only_memory_folder() -> TestResult {
             .is_some_and(|e| e.iter().any(|p| p == "/data/sandboxes/s1/CLAUDE.md")),
         "{settings}"
     );
+    // With no `yulius` to run, no guard hooks and no empty `hooks` either.
+    assert!(settings.get("hooks").is_none(), "{settings}");
     // The Global Superagent's configuration is beside its working folder, in a folder above it:
     // its own `CLAUDE.md` and `rules` keep loading (review round 2).
     let global = CockpitRequest {
