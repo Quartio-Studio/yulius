@@ -68,12 +68,19 @@ pub fn clean_message(text: &str) -> String {
         .to_owned()
 }
 
+/// `text` as one bracketed paste (xterm `ESC [200~ … ESC [201~`): the agent's prompt box takes
+/// it as typed text, newlines included, without submitting it.
+pub(crate) fn bracketed(text: &str) -> Vec<u8> {
+    format!("\x1b[200~{text}\x1b[201~").into_bytes()
+}
+
+/// What a [`bracketed`] paste carries; `None` for bytes that are not one.
+fn unbracketed(paste: &[u8]) -> Option<&[u8]> {
+    paste.strip_prefix(b"\x1b[200~")?.strip_suffix(b"\x1b[201~")
+}
+
 fn pasted_notice(paste: &[u8]) -> std::borrow::Cow<'_, str> {
-    let text = paste
-        .strip_prefix(b"\x1b[200~")
-        .and_then(|text| text.strip_suffix(b"\x1b[201~"))
-        .unwrap_or_default();
-    String::from_utf8_lossy(text)
+    String::from_utf8_lossy(unbracketed(paste).unwrap_or_default())
 }
 
 /// `prefix` and the logins `who` as `@a, @b` (SPEC-512 ANS-002); empty for nobody.
@@ -101,14 +108,14 @@ fn through(channel: Channel) -> &'static str {
 /// paste of its label and text. Enter is sent separately.
 #[must_use]
 pub fn message_paste(login: &str, channel: Channel, text: &str) -> Vec<u8> {
-    paste(login, channel, text, "")
+    bracketed(&message_prompt(login, channel, text))
 }
 
 /// [`message_paste`] for a message typed behind a person's possible draft (SPEC-487 TCT-006):
 /// a blank line first, so their text and the label are not glued into one line.
 #[must_use]
 pub fn message_paste_behind_draft(login: &str, channel: Channel, text: &str) -> Vec<u8> {
-    paste(login, channel, text, "\n\n")
+    bracketed(&format!("\n\n{}", message_prompt(login, channel, text)))
 }
 
 /// The prompt a parked task resumes with for a (cleaned) message from `login` sent through
@@ -120,23 +127,12 @@ pub fn message_prompt(login: &str, channel: Channel, text: &str) -> String {
     format!("Message from {login} (through {through}):\n\n{text}")
 }
 
-fn paste(login: &str, channel: Channel, text: &str, before: &str) -> Vec<u8> {
-    let login = clean_message(login);
-    let through = through(channel);
-    format!("\x1b[200~{before}Message from {login} (through {through}):\n\n{text}\x1b[201~")
-        .into_bytes()
-}
-
 /// The bytes typed for a (cleaned) answer from `login` to what the agent asked with `needs_you`
 /// (SPEC-516 NYA-002): one bracketed paste. From someone other than the task's `owner` (`mine`
 /// false) it says so, and that the answer moves nothing of the task. Enter is sent separately.
 #[must_use]
 pub fn answer_paste(login: &str, owner: &str, mine: bool, text: &str) -> Vec<u8> {
-    format!(
-        "\x1b[200~{}\x1b[201~",
-        answer_prompt(login, owner, mine, text)
-    )
-    .into_bytes()
+    bracketed(&answer_prompt(login, owner, mine, text))
 }
 
 /// The words of [`answer_paste`], unpasted: what a parked task resumes with when the answer
@@ -334,20 +330,14 @@ impl App {
                 "task": format!("#{} {}", task.number, task.title),
                 "delivered": "answered",
             });
-            if let Err(err) = self
-                .deps
-                .store
-                .audit(
-                    self.now(),
-                    &caller.actor,
-                    "task.messaged",
-                    Some(task.id.as_str()),
-                    Some(&tool_detail(caller, &named)),
-                )
-                .await
-            {
-                tracing::warn!(task = %task.id, error = %err, "task message audit failed");
-            }
+            self.audit_sent(
+                &caller.actor,
+                "task.messaged",
+                &task,
+                &tool_detail(caller, &named),
+                "task message audit failed",
+            )
+            .await;
             let task = self
                 .deps
                 .store
@@ -424,12 +414,7 @@ impl App {
             );
             let login = self.login_of(&caller.user).await;
             let prompt = message_prompt(&login, caller.channel, &text);
-            if !self.resume_parked(&task, Some(prompt)).await? {
-                return Err(AppError::Conflict(format!(
-                    "task #{} changed while it was resumed: try again",
-                    task.number
-                )));
-            }
+            self.resume_with(&task, prompt).await?;
             self.end_needs_you(&task.id).await;
             "resumed"
         } else if task.status == TaskStatus::Running {
@@ -462,22 +447,14 @@ impl App {
         if past_draft {
             named["with_draft"] = json!(true);
         }
-        // The message went out: a failed audit write is logged, not reported as a failed call
-        // (which would invite sending it twice).
-        if let Err(err) = self
-            .deps
-            .store
-            .audit(
-                self.now(),
-                &caller.actor,
-                "task.messaged",
-                Some(task.id.as_str()),
-                Some(&tool_detail(caller, &named)),
-            )
-            .await
-        {
-            tracing::warn!(task = %task.id, error = %err, "task message audit failed");
-        }
+        self.audit_sent(
+            &caller.actor,
+            "task.messaged",
+            &task,
+            &tool_detail(caller, &named),
+            "task message audit failed",
+        )
+        .await;
         tracing::info!(task = %task.id, actor = %caller.actor, delivered, "task messaged by a tool");
         let note = match delivered {
             "sent" if past_draft => {
@@ -595,12 +572,7 @@ impl App {
             // Resumed in its own session with the answer as its first prompt, as a message to a
             // parked task resumes it (PRK-005); it stays its owner's.
             let prompt = answer_prompt(&login, &owner, mine, &text);
-            if !self.resume_parked(&task, Some(prompt)).await? {
-                return Err(AppError::Conflict(format!(
-                    "task #{} changed while it was resumed: try again",
-                    task.number
-                )));
-            }
+            self.resume_with(&task, prompt).await?;
         } else {
             let paste = answer_paste(&login, &owner, mine, &text);
             self.type_into_session(&task, &paste, Typed::Prompt, Sender::Person)
@@ -618,22 +590,14 @@ impl App {
             "owner": owner,
             "by_owner": mine,
         });
-        // The answer went out: a failed audit write is logged, not reported as a failed call
-        // (which would invite sending it twice).
-        if let Err(err) = self
-            .deps
-            .store
-            .audit(
-                self.now(),
-                &login,
-                "task.needs_you.answered",
-                Some(task.id.as_str()),
-                Some(&detail.to_string()),
-            )
-            .await
-        {
-            tracing::warn!(task = %task.id, error = %err, "needs_you answer audit failed");
-        }
+        self.audit_sent(
+            &login,
+            "task.needs_you.answered",
+            &task,
+            &detail.to_string(),
+            "needs_you answer audit failed",
+        )
+        .await;
         let task = self
             .deps
             .store
@@ -641,6 +605,46 @@ impl App {
             .await?
             .ok_or(AppError::NotFound)?;
         self.task_summary(&task).await
+    }
+
+    /// Resumes parked `task` in its own session with `prompt` as its first prompt.
+    ///
+    /// # Errors
+    /// As [`App::resume_parked`]; `Conflict` when the task was no longer parked.
+    async fn resume_with(self: &Arc<Self>, task: &TaskRecord, prompt: String) -> AppResult<()> {
+        if self.resume_parked(task, Some(prompt)).await? {
+            return Ok(());
+        }
+        Err(AppError::Conflict(format!(
+            "task #{} changed while it was resumed: try again",
+            task.number
+        )))
+    }
+
+    /// Audits text that went out to `task`: a failed write is logged as `failed`, not reported
+    /// as a failed call (which would invite sending it twice).
+    async fn audit_sent(
+        &self,
+        actor: &str,
+        action: &str,
+        task: &TaskRecord,
+        detail: &str,
+        failed: &'static str,
+    ) {
+        if let Err(err) = self
+            .deps
+            .store
+            .audit(
+                self.now(),
+                actor,
+                action,
+                Some(task.id.as_str()),
+                Some(detail),
+            )
+            .await
+        {
+            tracing::warn!(task = %task.id, error = %err, "{failed}");
+        }
     }
 
     /// Checks whether this person may answer the question the task is asking now.
@@ -1060,9 +1064,7 @@ impl App {
         tokio::time::sleep(SUBMIT_DELAY).await;
         if task.mode == crate::model::TaskMode::Goal
             && from.is_yulius()
-            && let Some(text) = paste
-                .strip_prefix(b"\x1b[200~")
-                .and_then(|data| data.strip_suffix(b"\x1b[201~"))
+            && let Some(text) = unbracketed(paste)
         {
             self.note_issued_prompt(&task.id, text);
         }
