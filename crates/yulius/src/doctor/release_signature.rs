@@ -217,6 +217,21 @@ mod tests {
         };
         std::fs::write(&path, serde_json::to_vec(&signature)?)?;
         assert!(matches!(read(dir.path()), Record::Found(s) if s.commit == A));
+        // Any error but "not found" is unreadable, never "no verdict".
+        std::fs::remove_file(&path)?;
+        std::fs::create_dir(&path)?;
+        assert!(matches!(read(dir.path()), Record::Unreadable(_)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_doctor_s_line_reads_the_helper_s_state_directory()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        assert!(release_signature_check(&dir.path().join("missing")).is_none());
+        let (level, detail) = level_and_detail(release_signature_check(dir.path()));
+        assert_eq!(level, Level::Warn);
+        assert!(detail.starts_with("no verdict recorded"), "{detail}");
         Ok(())
     }
 }
