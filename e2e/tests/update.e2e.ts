@@ -336,7 +336,7 @@ test('a rolled-back or refused update says so beside its signature warning', asy
   await screen.getByRole('dialog', /to 9c1e7d3\?$/).getByRole('button', 'Update to 9c1e7d3').click();
   await expect.poll(() => browser.evaluate(() => document.body.innerText), { timeout: 15000 }).toMatch(/The last update was rolled back/);
   const rolledBack = await browser.evaluate(() => document.body.innerText);
-  expect(rolledBack).toContain('This release is not hybrid-signed. Not hybrid-signed: the ML-DSA-65 half is missing. This server does not require a verified signature yet.');
+  expect(rolledBack).toContain('This release is not hybrid-signed. Not hybrid-signed: the ML-DSA-65 half is missing. This server did not require a verified signature for this build.');
   expect(rolledBack).not.toContain('installed anyway');
   expect(rolledBack).not.toContain('goes on');
 

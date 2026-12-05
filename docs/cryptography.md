@@ -298,8 +298,10 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
      installed with a warning. Turn it on per instance when
      [operations](operations.md#release-signatures) says so; making it the default is the owner's
      decision.
-   - **Tag protection.** Anyone with push access can delete a signature tag (it then reads
-     "unsigned"); a GitHub tag ruleset for `yulius-signature/*` is the owner's.
+   - **Tag protection.** Anyone with push access can delete or replace a signature tag (it then
+     reads "unsigned" or "invalid"). A GitHub tag ruleset that lets only the signing deploy key
+     write `yulius-signature/*` is the owner's, and a condition for turning the switch on
+     ([operations](operations.md#release-signatures)).
    Risk to access: none while the switch is off.
 2. **rustup's TLS** in the update build lists X25519MLKEM768 last and sends no key share for it,
    so toolchain downloads negotiate X25519. The data is public; only integrity is at stake.

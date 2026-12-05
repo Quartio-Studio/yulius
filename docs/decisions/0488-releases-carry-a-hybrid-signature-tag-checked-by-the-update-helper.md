@@ -34,10 +34,12 @@ the release before reads the helper's status.
    the binding does not rest on SHA-1 alone.
 4. **How it travels.** As the annotated tag `yulius-signature/<commit>` in the same repository,
    message = manifest plus the two signatures in base64. The helper asks the remote for that one
-   tag and its peeled id (`git ls-remote`), and fetches the tag alone only when it is an annotated
-   tag of the commit: nothing else under `yulius-signature/` reaches the root-owned checkout. A
-   failed listing or fetch is a verdict ("unchecked"), never a failed build; each step is bounded
-   by 2 minutes. Tags need no new service, no token and no API.
+   tag and its peeled id (`git ls-remote`, read as bounded bytes, exact names only), and only when
+   it is an annotated tag of the commit fetches the tag object by the id the remote named. So no
+   other object under `yulius-signature/` reaches the root-owned checkout, and a tag replaced
+   between the two steps is not fetched instead; what remains is that one tag object, up to the
+   host's object size limit. A failed listing or fetch is a verdict ("unchecked"), never a failed
+   build; each step is bounded by 2 minutes and killed with its process group. Tags need no new service, no token and no API.
 5. **Who signs, where.** Production CD, right after the promotion to `main`, signs the promoted
    commit and pushes the tag with a write deploy key (PR 2 of SPEC-700). The private key is the
    production secret `RELEASE_SIGNING_KEY` (one line, two seeds), which only production CD may

@@ -150,6 +150,20 @@ mod tests {
     }
 
     #[test]
+    fn a_verified_release_built_with_the_switch_on_says_so() {
+        let Record::Found(mut signature) = found(A, SignatureState::Verified, "Verified.") else {
+            unreachable!()
+        };
+        signature.required = true;
+        let (level, detail) = level_and_detail(line(Some(A), Record::Found(signature)));
+        assert_eq!(level, Level::Ok);
+        assert_eq!(
+            detail,
+            "Verified. YULIUS_UPDATE_REQUIRE_SIGNATURE was on at its build."
+        );
+    }
+
+    #[test]
     fn anything_else_warns_and_never_fails() {
         for state in [
             SignatureState::Unsigned,

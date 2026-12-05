@@ -111,7 +111,7 @@ function signatureLine(signature, state) {
     : state === 'succeeded'
       ? 'It was installed anyway: this server does not require a verified signature yet.'
       : OUTCOMES.has(state)
-        ? 'This server does not require a verified signature yet.'
+        ? 'This server did not require a verified signature for this build.'
         : 'This server does not require a verified signature yet, so the update goes on.';
   return h('div', { class: 'banner banner-warn update-signature', role: 'status' }, icon('warn', { size: 16 }),
     h('div', { class: 'banner-text' }, h('strong', null, title), ` ${signature.reason} ${then}`));

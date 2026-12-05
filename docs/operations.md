@@ -1783,8 +1783,8 @@ queued tasks start when capacity allows.
 Production CD signs each commit it promotes to `main` with a hybrid key, Ed25519 and ML-DSA-65,
 and pushes the signature as the tag `yulius-signature/<commit>`
 ([ADR-0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)).
-Before compiling, the update helper asks GitHub for that commit's tag alone, fetches it only when it
-is an annotated tag of the commit, and checks it with the public keys pinned in its own binary (`crates/yulius-signing/release-keys/`). The release that brings the
+Before compiling, the update helper asks GitHub for that commit's tag alone, fetches that tag object
+by the id GitHub named only when it is an annotated tag of the commit, and checks it with the public keys pinned in its own binary (`crates/yulius-signing/release-keys/`). The release that brings the
 check is installed without it; every later build is checked.
 
 | Verdict | Means | Switch off (default) | Switch on |
@@ -1802,8 +1802,9 @@ healthy install). By hand, with the tool built from the repository
 (`cargo build --release -p yulius-signing`):
 
 ```sh
-git fetch origin '+refs/tags/yulius-signature/*:refs/tags/yulius-signature/*'
-target/release/yulius-release-signature verify --repo . --commit "$(git rev-parse origin/main)"
+c="$(git rev-parse origin/main)"
+git fetch origin "+refs/tags/yulius-signature/$c:refs/tags/yulius-signature/$c"
+target/release/yulius-release-signature verify --repo . --commit "$c"
 # exit 0: verified; 1: not verified (the reason is printed); 2: could not check
 ```
 
