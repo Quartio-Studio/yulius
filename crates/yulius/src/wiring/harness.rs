@@ -21,9 +21,7 @@ use yulius_harness::observe::{Observed, UsageAccumulator};
 use yulius_harness::secret::Secret as HSecret;
 use yulius_harness::subagents::{LinesSince, SubagentTails};
 use yulius_harness::workflow_agents::{WorkflowAgents, subagent_id};
-use yulius_harness::{
-    antigravity, claude, codex, codex_children, login, paths, recount, skills, tail,
-};
+use yulius_harness::{claude, cli, codex, codex_children, login, paths, skills, tail};
 
 /// Harness adapter.
 pub struct HarnessAdapter {
@@ -228,17 +226,7 @@ impl HarnessPort for HarnessAdapter {
 
     fn plan(&self, l: &HarnessLaunch) -> AppResult<HarnessPlan> {
         let (mcp_servers, extra_secrets) = mcp_specs(&l.mcp);
-        let credential = match l.harness {
-            Harness::ClaudeCode => {
-                Credential::ClaudeOauthToken(HSecret::new(l.credential.expose().to_owned()))
-            }
-            Harness::Codex => {
-                Credential::CodexAuthJson(HSecret::bytes(l.credential.expose().as_bytes().to_vec()))
-            }
-            Harness::Antigravity => {
-                Credential::Antigravity(HSecret::bytes(l.credential.expose().as_bytes().to_vec()))
-            }
-        };
+        let credential = cli::adapter(l.harness).credential(l.credential.expose());
         let request = LaunchRequest {
             harness: l.harness,
             mode: l.mode.clone(),
@@ -436,13 +424,7 @@ impl HarnessPort for HarnessAdapter {
     }
 
     fn api_key_credential(&self, harness: Harness, key: &str) -> Option<Vec<u8>> {
-        match harness {
-            Harness::ClaudeCode => None,
-            Harness::Codex => {
-                login::valid_openai_api_key(key).then(|| login::codex_api_key_auth(key))
-            }
-            Harness::Antigravity => login::antigravity_api_key_credential(key),
-        }
+        cli::adapter(harness).api_key_credential(key)
     }
 
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
@@ -456,11 +438,7 @@ impl HarnessPort for HarnessAdapter {
         held: &[u8],
         now: Timestamp,
     ) -> Option<Vec<u8>> {
-        match harness {
-            Harness::ClaudeCode => None,
-            Harness::Codex => login::codex_auth_replaces(fresh, held, now).then(|| fresh.to_vec()),
-            Harness::Antigravity => login::antigravity_refreshed_credential(fresh, held),
-        }
+        cli::adapter(harness).refreshed_credential(fresh, held, now)
     }
 
     fn find_codex_rollout(
@@ -561,7 +539,8 @@ impl HarnessPort for HarnessAdapter {
             // Codex keeps no sub-agent transcripts beside its rollout: for one, the tails find none.
             subagents: SubagentTails::new(path, since),
             // Its subagents have rollouts of their own (SPEC-619).
-            children: (harness == Harness::Codex)
+            children: cli::adapter(harness)
+                .has_child_rollouts()
                 .then(|| codex_children::CodexChildren::between(path, since, None)),
             children_warned: false,
             children_bounded: false,
@@ -590,35 +569,14 @@ impl HarnessPort for HarnessAdapter {
             WatchFrom::Start => None,
             WatchFrom::Since(at) => Some(at),
         };
-        let counted = match harness {
-            Harness::ClaudeCode => {
-                let path = self.claude_transcript(sandbox_home, worktree, session_id);
-                recount::count_run(&path, since, until).map_err(io)?
-            }
-            Harness::Codex => {
-                let sessions = paths::codex_sessions_of(sandbox_home);
-                match paths::find_codex_rollout(&sessions, session_id).map_err(io)? {
-                    Some(path) => recount::count_codex_run(&path, since, until).map_err(io)?,
-                    None => None,
-                }
-            }
-            Harness::Antigravity => {
-                let path = paths::antigravity_transcript_path(
-                    &paths::antigravity_brain_of(sandbox_home),
-                    session_id,
-                );
-                recount::count_antigravity_run(&path, since, until).map_err(io)?
-            }
-        };
+        let counted = cli::adapter(harness)
+            .recount(sandbox_home, worktree, session_id, since, until)
+            .map_err(io)?;
         Ok(counted.map(|acc| snapshot(&acc)))
     }
 
     fn login_argv(&self, harness: Harness) -> Vec<String> {
-        match harness {
-            Harness::ClaudeCode => login::claude_setup_token_argv(),
-            Harness::Codex => login::codex_device_login_argv(),
-            Harness::Antigravity => login::antigravity_sign_in_argv(),
-        }
+        cli::adapter(harness).login_argv()
     }
 
     fn extract_claude_token(&self, output: &str) -> Option<String> {
@@ -960,18 +918,11 @@ impl TranscriptWatch for Watch {
             if !self.since.keep(&line) {
                 continue;
             }
-            let (observed, version) = match self.harness {
-                Harness::ClaudeCode => {
-                    if let Some(model) = claude::requested_model(&line) {
-                        self.requested = Some(model);
-                    }
-                    claude::observe_versioned(&line)
-                }
-                // A rollout's `session_meta` names its Codex CLI, which is not a Claude Code
-                // version (SPEC-503).
-                Harness::Codex => (codex::observe_line(&line), None),
-                Harness::Antigravity => (antigravity::observe_line(&line), None),
-            };
+            let cli = cli::adapter(self.harness);
+            if let Some(model) = cli.requested_model(&line) {
+                self.requested = Some(model);
+            }
+            let (observed, version) = cli.observe(&line);
             // Every record of the run's own thread names its Claude Code (SPEC-461 CCM-011).
             if let Some(version) = version {
                 self.acc.note_cli_version(&version);
@@ -1072,6 +1023,7 @@ impl TranscriptWatch for Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yulius_harness::recount;
 
     /// SPEC-505 AGY-005: a run whose SessionStart named nothing takes the CLI's last
     /// conversation of its worktree, only when its transcript was written since the run began.
