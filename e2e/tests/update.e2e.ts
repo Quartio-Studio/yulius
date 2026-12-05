@@ -329,6 +329,26 @@ test('an unsigned release warns while it installs, and a verified one says so qu
   expect(verified).not.toContain('hybrid-signed');
 });
 
+// Review round 1 of SPEC-700: an ended update's warning says what happened to that update.
+test('a rolled-back or refused update says so beside its signature warning', async ({ app, browser, screen }) => {
+  await app.open(mock('/admin/instance', '&update=fail&signature=unsigned'));
+  await screen.getByRole('button', 'Update now…').click();
+  await screen.getByRole('dialog', /to 9c1e7d3\?$/).getByRole('button', 'Update to 9c1e7d3').click();
+  await expect.poll(() => browser.evaluate(() => document.body.innerText), { timeout: 15000 }).toMatch(/The last update was rolled back/);
+  const rolledBack = await browser.evaluate(() => document.body.innerText);
+  expect(rolledBack).toContain('This release is not hybrid-signed. Not hybrid-signed: the ML-DSA-65 half is missing. This server does not require a verified signature yet.');
+  expect(rolledBack).not.toContain('installed anyway');
+  expect(rolledBack).not.toContain('goes on');
+
+  await app.open(mock('/admin/instance', '&update=1&signature=refused'));
+  await screen.getByRole('button', 'Update now…').click();
+  await screen.getByRole('dialog', /to 9c1e7d3\?$/).getByRole('button', 'Update to 9c1e7d3').click();
+  await expect.poll(() => browser.evaluate(() => document.body.innerText), { timeout: 15000 }).toMatch(/The last update failed/);
+  const refused = await browser.evaluate(() => document.body.innerText);
+  expect(refused).toContain('This release’s signature does not verify. The ML-DSA-65 half of the signature does not verify. This server requires a verified release signature, so the build was refused.');
+  expect(await axeViolations(browser)).toEqual([]);
+});
+
 test('members see no offer and no instance page', async ({ app, browser, screen }) => {
   await app.open(mock('/', '&update=1&role=member'));
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText('Sandboxes');

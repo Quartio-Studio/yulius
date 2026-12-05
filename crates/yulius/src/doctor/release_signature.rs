@@ -80,7 +80,15 @@ pub(super) fn line(running: Option<&str>, record: Record) -> Option<Check> {
         ));
     }
     Some(match signature.state {
-        SignatureState::Verified => check(NAME, Level::Ok, signature.reason),
+        SignatureState::Verified => check(
+            NAME,
+            Level::Ok,
+            format!(
+                "{} YULIUS_UPDATE_REQUIRE_SIGNATURE was {} at its build.",
+                signature.reason,
+                if signature.required { "on" } else { "off" }
+            ),
+        ),
         SignatureState::Unsigned | SignatureState::Invalid | SignatureState::Unchecked => check(
             NAME,
             Level::Warn,
@@ -135,7 +143,10 @@ mod tests {
             ),
         ));
         assert_eq!(level, Level::Ok);
-        assert_eq!(detail, "Signed with key k: both verify.");
+        assert_eq!(
+            detail,
+            "Signed with key k: both verify. YULIUS_UPDATE_REQUIRE_SIGNATURE was off at its build."
+        );
     }
 
     #[test]
