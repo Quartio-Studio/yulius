@@ -580,7 +580,7 @@ export function prLine(pr) {
 }
 
 /**
- * The task view's delivery line (UX2-18): the pull request with its checks, opening the delivery
+ * The task view's delivery line: the pull request with its checks, opening the delivery
  * details. Status only: the agent opens and merges it, and a person releases it.
  * `reload` reads the delivery again after the details close.
  */
@@ -634,7 +634,7 @@ export function actionLabel(action) {
 }
 
 /**
- * Delivery details of one task (DLV): stage, pull request and checks, spec, what comes
+ * Delivery details of one task: stage, pull request and checks, spec, what comes
  * next and what blocks it. Read-only: the agent delivers the task through its workflow.
  */
 export function openDeliveryDialog(ctx, task) {

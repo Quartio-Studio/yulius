@@ -438,7 +438,7 @@ const cutNote = (what) => h('p', { class: 'ss-cut ss-dim xs' }, `Cut here: the $
 
 /**
  * A long meta note as one faint line that opens to the text as recorded. A note the server cut
- *  is at least its size and says so where it ends.
+ * is at least its size and says so where it ends.
  */
 const foldedNote = (text, cut = false) => h('details', { class: 'ss-fold ss-note' },
   h('summary', null, tuiLine('⎿', `Context added (${cut ? 'at least ' : ''}${bytes(utf8.encode(text).length)})`, { kind: 'out', className: 'ss-out' })),

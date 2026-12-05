@@ -998,7 +998,7 @@ export function mountAccountsPage(ctx, route) {
 
 // ---------------------------------------------------------------- GitHub
 
-/** Superadmin: GitHub App connection via the manifest flow (J1 step 3). */
+/** Superadmin: GitHub App connection via the manifest flow. */
 export function mountGithubPage(ctx) {
   if (!ctx.isSuperadmin()) return forbidden(ctx, 'GitHub connection');
   const frame = pageFrame({ title: 'GitHub connection', sub: 'the GitHub organization or account this instance is bound to' });

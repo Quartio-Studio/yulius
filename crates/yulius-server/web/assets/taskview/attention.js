@@ -76,7 +76,7 @@ export function fitNeedsYou(bar) {
 /** The attention bar of a task view; `view` is its state (taskview.js). Returns {el, render()}. */
 export function createAttentionBar(ctx, sandbox, view) {
   const { owner, me, closeHistory, quickInput, typeAndSubmit, destroyers } = view;
-  // ---- attention bar (UX-03): what the agent needs from the user, with the way to do it. It
+  // ---- attention bar: what the agent needs from the user, with the way to do it. It
   // floats over the top of the terminal: coming and going with every turn, it must not resize
   // the terminal (each resize makes Claude Code redraw its whole screen).
   // It takes the keyboard (tabindex -1) only from a reply field closed under someone typing.

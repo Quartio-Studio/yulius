@@ -97,11 +97,11 @@ export function mountTaskView(ctx, sandbox, task) {
   const progressActive = h('div', { class: 'step-progress-active', hidden: true });
   const progress = h('div', { class: 'step-progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100 }, progressFill, progressActive);
   // The session's state in words, coloured by tone; announced when it changes. The mode stays
-  // beside it, in the strip's own colours; the subscription is not a property of the task (F
-  // 2026-10-10) and shows only in Task details.
+  // beside it, in the strip's own colours; the subscription is not a property of the task
+  // and shows only in Task details.
   const statusEl = h('span', { class: 'strip-status', role: 'status' });
   const extrasEl = h('span', { class: 'strip-extras' });
-  // The pull request, its checks and the next delivery step, beside the state (UX2-18).
+  // The pull request, its checks and the next delivery step, beside the state.
   const deliveryEl = h('span', { class: 'strip-delivery' });
   const toggleButton = h('button', { type: 'button', class: 'stepstrip-toggle', 'aria-expanded': String(stripOpen) }, icon('right', { size: 14 }), stripLabel);
   const kebab = iconButton('more', 'Task actions', () => openTaskMenu(ctx, kebab, current), { 'aria-haspopup': 'menu' });
@@ -521,7 +521,7 @@ export function mountTaskView(ctx, sandbox, task) {
   }
 
   let alive = true;
-  const reads = new AbortController(); // leaving the task cancels its reads in flight (PERF-13)
+  const reads = new AbortController(); // leaving the task cancels its reads in flight
   // Reads overlap (every status change reads again): an answer older than one already applied is
   // dropped, and only the latest read's answer sets the summary, so an older answer landing last
   // never brings back an older status. A newer read that fails leaves an older answer's details

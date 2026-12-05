@@ -493,7 +493,7 @@ const OPTION_LABELS = {
   expect: (v) => `Commit: ${v}`,
   release: (v) => `Release: ${v}`,
   part: (v) => `Part: ${v}`,
-  // Whose a secret asked for is (review of slice 10a, M2).
+  // Whose a secret asked for is.
   scope: (v) => (v === 'personal' ? 'Yours only (personal)' : 'This project’s (sandbox)'),
 };
 

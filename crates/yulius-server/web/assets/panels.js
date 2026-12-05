@@ -136,7 +136,7 @@ export function createPanelHost(ctx) {
   let globalAgent = null;
   const sharedGlobal = () => globalAgent || (globalAgent = createAgentView(ctx, null));
   // The Superagent tab in front in every sandbox of this page: the stored choice once, then whatever
-  // a sandbox's panel shows (review round 2).
+  // a sandbox's panel shows.
   let agentTab = chosenSuperagentTab();
 
   // ---- width (default 45 % of the work area, resizable, remembered per user in this browser). The
