@@ -330,6 +330,28 @@ pub fn newest_claude_session(
     Ok(best)
 }
 
+/// The sandbox's shared Codex sessions directory, `<sandbox>/codex/sessions`, from its home
+/// `<sandbox>/home` (SPEC-503 CDX-003).
+#[must_use]
+pub fn codex_sessions_of(sandbox_home: &Path) -> PathBuf {
+    sandbox_home
+        .parent()
+        .unwrap_or(sandbox_home)
+        .join("codex")
+        .join("sessions")
+}
+
+/// The sandbox's Antigravity conversations from its home: `<sandbox>/antigravity/shared/brain`,
+/// shared by its Antigravity homes (SPEC-505 AGY-003).
+pub fn antigravity_brain_of(sandbox_home: &Path) -> PathBuf {
+    sandbox_home
+        .parent()
+        .unwrap_or(sandbox_home)
+        .join("antigravity")
+        .join("shared")
+        .join("brain")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
