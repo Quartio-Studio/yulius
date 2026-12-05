@@ -26,7 +26,9 @@ its `::yulius-stage` lines.
 Bootstrap installs tools from locked crates.io
 packages into ignored `.tools/`, skips matching installed versions and can be rerun
 after failure. It does not change `rustup default`. `--install-rustup` installs rustup
-(no default toolchain, no profile edits) on a clean machine; unattended runs (`CI` set or no
+(no default toolchain, no profile edits) on a clean machine from the `rustup-init` pinned in
+`.config/tools.toml` `[rustup]` (version and SHA-256 per target, checked before it runs;
+`scripts/rustup_install.py`); unattended runs (`CI` set or no
 terminal on stdin, as in Yulius CI) do so without the flag. First installation can take
 several minutes and requires network access. Inspect the script before executing it.
 
