@@ -77,9 +77,9 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] Gap 7 documented in cryptography, operations and changes
 - [x] Independent review of the sshd kex check answered
 - [ ] Staging doctor shows the sshd kex line
-- [ ] bootstrap.py installs a pinned rustup-init checked by SHA-256
-- [ ] Toolchain archive pin of the update build decided and recorded
-- [ ] Gap 2 documented in cryptography and changes
+- [x] bootstrap.py installs a pinned rustup-init checked by SHA-256
+- [x] Toolchain archive pin of the update build decided and recorded
+- [x] Gap 2 documented in cryptography and changes
 - [ ] Independent review of the rustup pin answered
 - [ ] Antigravity CLI installed and its TLS group probed
 - [ ] Gap 9 recorded in cryptography
@@ -121,6 +121,15 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   names; a non-default port is out of scope and reported as nothing answering.
 - **Pin the rustup-init binary per target**, not `sh.rustup.rs`: that script fetches the latest
   binary itself, so pinning it pins nothing.
+
+## Not done
+
+- **RUP-002, the update build's toolchain archives pinned by SHA-256.** rustup verifies each
+  archive against the channel manifest's SHA-256; only the manifest rests on TLS. rustup cannot
+  pin a manifest digest, so a pin needs the update helper to download, check and serve the
+  manifest itself (`RUSTUP_DIST_SERVER`): a change to the update path (ADR-0485 item 4, the most
+  guarded) in files task #685 holds, where a wrong or stale pin would stop every later update.
+  Under brief rule 6 the step stops here; cryptography.md gap 2 says when to revisit.
 
 ## Evidence
 
