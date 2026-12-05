@@ -35,7 +35,7 @@ const MAX_HEAD_BYTES: usize = 64 * 1024;
 pub const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longest a held hook keeps the agent waiting before it fails open: longer than a weekly
 /// window, shorter than the CLI's own timeout for held events
-/// ([`crate::launch::CLAUDE_HELD_HOOK_TIMEOUT_SECONDS`]).
+/// ([`crate::launch::HELD_HOOK_TIMEOUT_SECONDS`]).
 pub const HOLD_MAX: Duration = Duration::from_secs(8 * 24 * 3600);
 /// Upper bound of the server's `Retry-After` between two requests of a held hook.
 const HOLD_RETRY_MAX: Duration = Duration::from_secs(60);
