@@ -39,7 +39,7 @@ handshakes probed in a Yulius sandbox on Ubuntu 26.04.1 (see [Re-checking](#re-c
 | GitHub HTTPS (API, Git, OAuth) | GitHub's servers | **No**: GitHub's HTTPS offers no hybrid group | High: source code, tokens | GitHub |
 | GitHub over SSH | GitHub's servers | Yes: `mlkem768x25519-sha256` negotiated | — | not used by Yulius today |
 | Host Git (libcurl-GnuTLS) | GnuTLS 3.8.12 | **No**: offers no hybrid group (key shares P-256 and X25519) | as GitHub HTTPS | distribution |
-| Updates and installs | TLS plus SHA-256/SHA-512 pins; no signatures checked | partly | None (public data); integrity rests on TLS | Yulius (gap) |
+| Updates and installs | TLS plus SHA-256/SHA-512 pins; each release's hybrid signature tag checked by the update helper (ADR-0488) | **Yes** for the release signature (Ed25519 + ML-DSA-65); TLS to GitHub classical | None (public data) | Yulius (`yulius-signing`, ADR-0488); signing waits for the owner |
 | Harness CLIs (Claude Code, Codex, Antigravity) | their own TLS | **Yes** (probed) | — | Anthropic, OpenAI, Google |
 | Sandbox browser (Chrome) | BoringSSL; CDP over a pipe | **Yes** (probed) | — | Google |
 | Docker engine (registry pulls) | Go `crypto/tls` | **Yes** (probed) | None (public images) | Docker |
@@ -193,13 +193,16 @@ Listed so nobody looks for public-key cryptography in them:
 
 ### Updates and releases
 
-There are no release artifacts or signatures: a push to `main` is the release, and every instance
-builds it from source ([operations §8](operations.md#8-upgrades),
-[ADR-0013](decisions/0013-updates-from-main.md)).
+There are no release artifacts: a push to `main` is the release, and every instance builds it
+from source ([operations §8](operations.md#8-upgrades),
+[ADR-0013](decisions/0013-updates-from-main.md)). Each promoted commit carries a hybrid
+signature tag that the update helper checks before compiling
+([ADR-0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)).
 
 | Step | How it is checked | Public-key cryptography |
 | --- | --- | --- |
 | "Update available" (`crates/yulius/src/wiring/release.rs:20`) | GitHub REST API | TLS to api.github.com: Yulius offers X25519MLKEM768 first, GitHub answers X25519 |
+| Release signature (`crates/yulius-signing`, `crates/yulius/src/update_helper/signature.rs`) | tag `yulius-signature/<commit>`: a manifest (repository, commit, tree, SHA-256 digest of the tree's content, key id) signed with **Ed25519 and ML-DSA-65**, both required, keys pinned in the binary (`release-keys/009674df0f8bdbe5.pub`); aws-lc-rs 1.18.1 | **hybrid**; switch `YULIUS_UPDATE_REQUIRE_SIGNATURE` off: unsigned warns ([operations](operations.md#release-signatures)) |
 | Fetch `main` (`crates/yulius/src/update_helper.rs:44,690`) | `git fetch` over HTTPS with an installation token; the commit must be on `main` and not older | host Git: libcurl-GnuTLS, **classical only** (probed); GitHub offers no hybrid group anyway |
 | Build: crates | `cargo build --locked`: `Cargo.lock` SHA-256 checksums | TLS to index.crates.io and static.crates.io: cargo offers X25519MLKEM768 (probed) |
 | Build: toolchain | rustup checks SHA-256 hashes from the channel manifest | rustup 1.29.3 offers X25519MLKEM768 **last**, with a key share for X25519 only (probed), so static.rust-lang.org negotiates X25519; the manifest's own signature is not checked |
@@ -213,12 +216,15 @@ builds it from source ([operations §8](operations.md#8-upgrades),
 | Docker's apt repository (`crates/yulius/src/host_setup.rs:233,953`) | OpenPGP, Docker's key, fetched by `yulius host setup` over TLS with curl | Docker's key; **not possible yet** |
 | Third-party apt sources a move carries (`crates/yulius/src/instance/migrate/profile.rs:164-168`, `migrate.rs:1413`) | OpenPGP, their vendors' key files, copied as they are | the vendors' keys |
 
-- No step verifies a signature by Yulius's own key, so nothing here has a key to migrate. The
-  authenticity of an update rests on TLS to GitHub plus the pins in the repository. Today that TLS
-  is classical (GitHub), and its WebPKI certificate is ECDSA P-256. A quantum attacker who can forge
-  that certificate live and sit on the path could serve a different `main` to an instance. The
-  remedy is a hybrid signature over released commits, checked with a key pinned in the running
-  binary ([gap 1](#gaps)).
+- TLS to GitHub is classical, and its WebPKI certificate is ECDSA P-256: a quantum attacker who
+  can forge it live and sit on the path could serve a different `main`. The release signature
+  (Ed25519 and ML-DSA-65 over the commit and a SHA-256 digest of its content, so not over SHA-1
+  alone) detects that from the release after the one that brings the check. While the switch is
+  off the attacker can drop the tag and the instance only warns; what is left is in
+  [gap 1](#gaps).
+- The signing key is Yulius's own: the production secret `RELEASE_SIGNING_KEY`, read only by
+  production CD after a promotion. Its public half is pinned in every release; rotation adds a key
+  beside the old one (ADR-0485 item 5).
 - HNDL: none. The code is public.
 
 ### Git and GitHub
@@ -282,11 +288,21 @@ the upstream leg uses Yulius's own rustls client (hybrid first, [above](#tls-cli
 Changes still needed that the first four tasks of the migration (this inventory, outbound TLS,
 inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as tasks take them.
 
-1. **Update authenticity.** An update is authenticated only by classical TLS to GitHub. Add a
-   hybrid signature (Ed25519 plus ML-DSA-65) over each `main` commit to install, checked by the
-   update helper with keys pinned in the running binary; an unsigned commit stays installable until
-   the owner decides otherwise. Risk to access: high (the update path): test install from the
-   current release and rollback to it.
+1. ~~**Update authenticity.**~~ The check is done by task #685 (SPEC-700, ADR-0488): the update
+   helper checks each commit's hybrid signature tag (Ed25519 and ML-DSA-65) with keys pinned in
+   the running binary, and reports the verdict in the update view and `yulius doctor`. Left:
+   - **Signing.** Production CD signs each promoted commit once the owner allows the secrets
+     `RELEASE_SIGNING_KEY` and the tag deploy key for production and adds that key on GitHub;
+     until then every instance warns "unsigned".
+   - **The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE` is off: an unsigned or badly signed commit is
+     installed with a warning. Turn it on per instance when
+     [operations](operations.md#release-signatures) says so; making it the default is the owner's
+     decision.
+   - **Tag protection.** Anyone with push access can delete or replace a signature tag (it then
+     reads "unsigned" or "invalid"). A GitHub tag ruleset that lets only the signing deploy key
+     write `yulius-signature/*` is the owner's, and a condition for turning the switch on
+     ([operations](operations.md#release-signatures)).
+   Risk to access: none while the switch is off.
 2. **rustup's TLS** in the update build lists X25519MLKEM768 last and sends no key share for it,
    so toolchain downloads negotiate X25519. The data is public; only integrity is at stake.
    - ~~The rustup installer that `scripts/bootstrap.py` runs~~: pinned by task #686 (SPEC-701),

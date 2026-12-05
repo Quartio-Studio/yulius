@@ -3,7 +3,7 @@
 // which Bob's window shares, as two browsers share the server's.
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { editorShown, failOnPageErrors, MONACO_LOAD_MS, mock } from './support.ts';
+import { editorShown, failOnPageErrors, MONACO_LOAD_MS, mock, bobClick, openBobWindow, openEditor } from './support.ts';
 
 failOnPageErrors();
 
@@ -64,32 +64,17 @@ const typeAt = (browser: Browser, who: Who, line: number, column: number, text: 
 async function openHere(app: { open(url: string): Promise<void> }, browser: Browser, screen: import('@e2e-dev/web').Screen) {
   await app.open(mock('/s/studio/t/12'));
   await inWindow(browser, 'me', `mock.repoFile('sb_studio', '${FILE}', ${JSON.stringify(ON_DISK)})`);
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', FILE).click();
   await editorShown(browser);
   await expect.poll(() => textOf(browser, 'me')).toBe(ON_DISK);
 }
 
-/** Clicks the first element matching `selector` (with `label`) in `who`'s window, once it is there. */
-async function clickIn(browser: Browser, who: Who, selector: string, label = '') {
-  await expect.poll(() => inWindow<boolean>(browser, who, `
-    const el = [...w.document.querySelectorAll(${JSON.stringify(selector)})].find((node) => !${JSON.stringify(label)} || (node.textContent ?? '').trim() === ${JSON.stringify(label)} || (node.getAttribute('aria-label') ?? '').startsWith(${JSON.stringify(label)}));
-    if (!el) return false;
-    el.click();
-    return true;`), { message: `click ${selector} ${label}` }).toBe(true);
-}
-
 /** Bob, in his own window, has `FILE` open in the Editor. */
 async function bobOpens(browser: Browser) {
-  await browser.evaluate(() => { (window as unknown as Win).__bob = window.open(`${location.origin}/?mock=1&as=bob#/s/studio/t/12`, 'bob', 'width=1280,height=900') as Window; });
-  await expect.poll(() => inWindow<boolean>(browser, 'bob', `
-    const buttons = [...w.document.querySelectorAll('button')];
-    const show = buttons.find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Show tools'));
-    if (show) show.click();
-    return Boolean(show) || buttons.some((b) => (b.getAttribute('aria-label') ?? '').startsWith('Hide tools'));`)).toBe(true);
-  await clickIn(browser, 'bob', '.rail button', 'Editor');
-  await clickIn(browser, 'bob', '.ed-tree [role="treeitem"]', FILE);
+  await openBobWindow(browser);
+  await bobClick(browser, '.rail button', 'Editor');
+  await bobClick(browser, '.ed-tree [role="treeitem"]', FILE);
   await expect.poll(() => inWindow<boolean>(browser, 'bob', `return w.document.querySelector('.ed-tab.active')?.getAttribute('data-path') === '${FILE}' && Boolean(w.monaco?.editor.getEditors()[0]?.getModel()?.getValue())`), { timeout: MONACO_LOAD_MS }).toBe(true);
 }
 
@@ -200,7 +185,7 @@ test('an agent’s write shows for both, and over unsaved text waits for Keep mi
   await expect.poll(() => textOf(browser, 'me')).toBe('his mine zero\nalpha\nbeta\ngamma\n');
   await write('disk wins\n');
   await expect.poll(() => statusOf(browser, 'bob'), { timeout: 10_000 }).toContain('Changed on disk');
-  await clickIn(browser, 'bob', '.ed-take-disk');
+  await bobClick(browser, '.ed-take-disk');
   await expect.poll(() => textOf(browser, 'me')).toBe('disk wins\n');
   await expect.poll(() => textOf(browser, 'bob')).toBe('disk wins\n');
   await expect.poll(() => statusOf(browser, 'me')).toContain('Saved');

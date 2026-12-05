@@ -2016,6 +2016,12 @@ impl App {
             RunState::Building | RunState::Installing => {}
         }
         let docker = status.as_ref().and_then(|s| s.host_check.clone());
+        let signature = (!restart)
+            .then(|| self.updates_helper().and_then(|h| h.signature()))
+            .flatten()
+            .filter(|s| {
+                s.id == request_id(run, HelperAction::Build) && s.commit == run.target_commit
+            });
         let ended_badly = matches!(run.state, RunState::Failed | RunState::RolledBack)
             || matches!(run.outcome, Some(RunState::Failed | RunState::RolledBack));
         let log_tail = if ended_badly {
@@ -2038,6 +2044,7 @@ impl App {
             error: run.error.clone(),
             log_tail,
             docker,
+            signature,
             requested_by: run.requested_by.clone(),
             started_at: rfc3339(run.created_at),
             state_since: rfc3339(run.state_since),

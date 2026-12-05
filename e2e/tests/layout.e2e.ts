@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, drag, failOnPageErrors, mock } from './support.ts';
+import { axeViolations, drag, failOnPageErrors, mock, openEditor } from './support.ts';
 
 failOnPageErrors();
 
@@ -47,8 +47,7 @@ test('the sidebar resizes by its edge and by keyboard, keeps its width after a r
 
 test('the editor explorer and the tool panel resize by their edges and keep their widths after a reload', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await expect(screen.getByRole('tree', 'Files')).toBeVisible();
   const explorer = await width(browser, '.ed-side');
   const panel = await width(browser, '.panel');
