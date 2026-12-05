@@ -2,6 +2,8 @@
 import hashlib
 import http.server
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -24,6 +26,7 @@ class Archive:
     """rustup's archive on loopback: serves STAND_IN at every path and records the paths."""
 
     def __init__(self):
+        self.real = urllib.request.urlopen  # kept: tests patch urllib.request.urlopen with opener
         paths = self.paths = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -44,7 +47,7 @@ class Archive:
     def opener(self, url, timeout):
         # The archive's URL is rustup's; the bytes come from here.
         self.asked = url
-        return urllib.request.urlopen(self.base + url.removeprefix(rustup_install.ARCHIVE), timeout=timeout)
+        return self.real(self.base + url.removeprefix(rustup_install.ARCHIVE), timeout=timeout)
 
     def close(self):
         self.server.shutdown()
@@ -55,7 +58,9 @@ class RustupInstall(unittest.TestCase):
     def setUp(self):
         self.archive = Archive()
         self.addCleanup(self.archive.close)
-        self.tmp = Path(tempfile.mkdtemp())
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
         self.record = self.tmp / "record"
         os.environ["RECORD"] = str(self.record)
         self.addCleanup(os.environ.pop, "RECORD", None)
@@ -90,11 +95,37 @@ class RustupInstall(unittest.TestCase):
                  ("Linux", "x86_64", ""): "x86_64-unknown-linux-musl",
                  ("Darwin", "arm64", ""): "aarch64-apple-darwin",
                  ("Darwin", "x86_64", ""): "x86_64-apple-darwin",
+                 ("Linux", "aarch64", ""): "aarch64-unknown-linux-musl",
+                 ("Linux", "x86_64", "musl"): "x86_64-unknown-linux-musl",
                  ("Linux", "riscv64", "glibc"): None,
                  ("Windows", "AMD64", ""): None}
         for args, want in cases.items():
             with self.subTest(args=args):
                 self.assertEqual(rustup_install.target(*args), want)
+
+    def test_the_host_is_read_from_the_platform_and_rosetta_gets_the_arm_installer(self):
+        from unittest.mock import patch
+        sysctl = subprocess.CompletedProcess([], 0, stdout="1\n")
+        with (patch("platform.system", return_value="Linux"), patch("platform.machine", return_value="x86_64"),
+              patch("platform.libc_ver", return_value=("glibc", "2.43"))):
+            self.assertEqual(rustup_install.host(), "x86_64-unknown-linux-gnu")
+        # An x86_64 Python under Rosetta on Apple Silicon: sh.rustup.rs chose aarch64 there too.
+        with (patch("platform.system", return_value="Darwin"), patch("platform.machine", return_value="x86_64"),
+              patch("subprocess.run", return_value=sysctl)):
+            self.assertEqual(rustup_install.host(), "aarch64-apple-darwin")
+        with (patch("platform.system", return_value="Darwin"), patch("platform.machine", return_value="x86_64"),
+              patch("subprocess.run", side_effect=OSError)):
+            self.assertEqual(rustup_install.host(), "x86_64-apple-darwin")
+        with (patch("platform.system", return_value="Linux"), patch("platform.machine", return_value="riscv64"),
+              patch("platform.libc_ver", return_value=("glibc", "2.43"))):
+            self.assertIsNone(rustup_install.host())
+
+    def test_the_release_builds_rustup_pin_agrees(self):
+        # deploy/build/Dockerfile installs the same rustup-init for its x86_64 Linux build.
+        pins = tomllib.loads((ROOT / ".config/tools.toml").read_text())["rustup"]
+        docker = (ROOT / "deploy/build/Dockerfile").read_text()
+        self.assertIn(f"ARG RUSTUP_VERSION={pins['version']}\n", docker)
+        self.assertIn(f"ARG RUSTUP_SHA256={pins['x86_64-unknown-linux-gnu']}\n", docker)
 
     def test_every_target_bootstrap_meets_is_pinned_with_a_sha256(self):
         pins = tomllib.loads((ROOT / ".config/tools.toml").read_text())["rustup"]
@@ -103,10 +134,41 @@ class RustupInstall(unittest.TestCase):
             with self.subTest(target=target):
                 self.assertRegex(pins.get(target, ""), r"^[0-9a-f]{64}$")
 
-    def test_bootstrap_no_longer_runs_the_unpinned_script(self):
-        text = (ROOT / "scripts/bootstrap.py").read_text()
-        self.assertNotIn("sh.rustup.rs", text)
-        self.assertIn("rustup_install", text)
+    def bootstrap(self, digest):
+        """scripts/bootstrap.py --install-rustup on a glibc x86_64 host without rustup, its archive
+        on loopback; returns how it stopped."""
+        import runpy
+        from unittest.mock import patch
+        tree = self.tmp / "tree"
+        (tree / "scripts").mkdir(parents=True)
+        for name in ("bootstrap.py", "rustup_install.py", "home_lock.py"):
+            shutil.copyfile(ROOT / "scripts" / name, tree / "scripts" / name)
+        (tree / ".config").mkdir()
+        (tree / ".config/tools.toml").write_text(
+            f'[tools]\n[rustup]\nversion = "1.29.3"\nx86_64-unknown-linux-gnu = "{digest}"\n')
+        (tree / "rust-toolchain.toml").write_text('[toolchain]\nchannel="1.0.0"\nprofile="minimal"\ncomponents=[]\n')
+        with (patch.dict(os.environ, HOME=str(tree)), patch.object(sys, "argv", ["bootstrap.py", "--install-rustup"]),
+              patch.object(sys, "path", list(sys.path)), patch("shutil.which", return_value=None),
+              patch("platform.system", return_value="Linux"), patch("platform.machine", return_value="x86_64"),
+              patch("platform.libc_ver", return_value=("glibc", "2.43")),
+              patch("urllib.request.urlopen", self.archive.opener)):
+            with self.assertRaises(SystemExit) as stop:
+                runpy.run_path(str(tree / "scripts/bootstrap.py"))
+        return str(stop.exception.code)
+
+    def test_bootstrap_runs_the_pinned_installer_of_this_host(self):
+        # The stand-in installs no rustup, so bootstrap stops after it, saying so.
+        said = self.bootstrap(self.good)
+        self.assertEqual(self.archive.asked,
+                         "https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init")
+        self.assertEqual(self.record.read_text(), "-y --default-toolchain none --no-modify-path\n")
+        self.assertIn("Install rustup", said)
+
+    def test_bootstrap_with_a_wrong_pin_runs_nothing(self):
+        said = self.bootstrap("0" * 64)
+        self.assertIn("nothing was installed", said)
+        self.assertFalse(self.record.exists())
+        self.assertNotIn("sh.rustup.rs", (ROOT / "scripts/bootstrap.py").read_text())
 
 
 if __name__ == "__main__":
