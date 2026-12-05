@@ -11,10 +11,8 @@ import { isPhone } from '../theme.js';
 
 // Waiting states in which a task that never started takes queued messages (SPEC-052).
 const WAITING = new Set(['queued', 'chained', 'prepared', 'waiting_capacity']);
-
 // An attached file the server serves as an image (`is_image` in yulius-domain).
 const IMAGE_PATH = /\.(png|jpe?g|gif|webp)$/i;
-
 // States only a task with a run is in.
 export const RAN = new Set(['running', 'switching', 'stopping']);
 
@@ -86,7 +84,7 @@ export function createQueueCard(ctx, sandbox, view) {
   // its number among the request's images), its name otherwise; a click reads the file from the
   // prompt endpoint (by its index among the request's files) and opens it.
   // One read per file at a time and one URL per file (the request only grows, so an index keeps
-  // naming its file); leaving the view stops the reads (`reads`, below) and revokes the URLs.
+  // naming its file); leaving the view stops the reads (`view.reads`) and revokes the URLs.
   const requestUrls = new Map(); // `index\npath` → object URL
   const requestReads = new Set();
   destroyers.push(() => {
