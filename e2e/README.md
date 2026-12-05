@@ -128,7 +128,6 @@ disable`); CI sets it.
 | `connection-health.e2e.ts` | Connection troubles (SPEC-361): a full proxy share shows a warning pill in the tab row ("Proxy share full: studio") whose title says whose connections fill it ("task #12’s run holds 120 of them") and that leads to the task; one notification per trouble, kept read when the troubles are read again, and not again after Clear and a reload; the pill leads to the task only with one trouble and goes when it ends, also after a lost event (`resync`); a full egress proxy and a full relay say what is full and name the busiest sandboxes ("another sandbox" for one the person cannot view) |
 | `sandbox-docker.e2e.ts` | Settings → Instance's Sandbox Docker card (SPEC-203): the verdict in `yulius doctor`'s words; Run smoke check shows each check as it ends, then passed or the failed check with its reason; a base being rebuilt with when it is ready, a sandbox on its own Docker with the way back and the last update's re-check problem; without isolation the reason and no smoke check; an update whose re-check finds a regression says so in its outcome, pointing to the card instead of repeating its items; a host check whose own "sandbox Docker" holds says sandboxes get Docker, its items and `sudo yulius host setup`, never "may have lost Docker", and its update outcome is one line, the card reading the host check again when an update ends on the page (SPEC-227, `docker=kept`); members never see it; no WCAG violations |
 | `consistency.e2e.ts` | One rule per state and one pattern per page (#147): Home's cards, the tabs and the sidebar count "needs you" alike, and a card's working + queued is the sidebar's Working count (#170); queued, starting, paused and chained have their own icons; empty lists use the one empty state; a failed load says what failed in place (`&fail=<path>`), never in a toast; missing pages, sandboxes, tasks and workflows have a heading and a way back; pages outside a sandbox have no sandbox navigation; the notification badge and the Origin pill are never cut off; the task overview fits 390 px; an archived task offers no Continue; a subscription's missing name is said at its field |
-| `agent.e2e.ts` | An agent reaches a goal written in plain English (needs a model, see below) |
 
 Every test also fails when the page reports an error: an uncaught exception, an unhandled
 rejection or `console.error` (`failOnPageErrors()` in `tests/support.ts`). In those files
@@ -162,12 +161,3 @@ test reads it with `expect.poll` until it holds, never once right after somethin
 `lateResizeObservers(browser)` (`tests/support.ts`, before `app.open`) makes every observer answer
 2 s late, so a test that measures once fails on every run instead of once in a full suite. Such a
 poll takes `timeout: LATE_OBSERVER_MS + 5_000`, so the delay does not eat its usual 5 s.
-
-## Agent steps
-
-`agent.act('…')` lets a model drive the UI towards a goal; `agent.assert('…')` lets it judge the
-screen. With `ANTHROPIC_API_KEY` set, agent tests run against Anthropic (`E2E_MODEL` picks the
-model); without it they are skipped. When a step passes and a later check confirms it, the
-runner records the actions under `replays/`, and later runs replay them without model calls
-until the UI changes. Commit `replays/` and review it like test data. CI gets no model key, so
-agent tests are skipped there; giving CI a key would hand it to every pull request's code.
