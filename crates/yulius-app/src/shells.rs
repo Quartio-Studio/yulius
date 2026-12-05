@@ -306,7 +306,8 @@ struct ShellSeed {
 }
 
 impl ShellRuntime {
-    /// A shell that has not run yet: no viewers since `now`, no writer, no Cockpit state.
+    /// A shell's runtime before it is attached: no viewers since `now`, no writer, no Cockpit
+    /// state.
     fn new(seed: ShellSeed, now: Timestamp) -> Self {
         Self {
             id: seed.id,
