@@ -38,8 +38,8 @@ provider of #675.
 
 - [x] F6: one helper ends a task's browser hand-off attention; one reconcile with a tab filter
 - [x] F6: yulius-app unit tests and the browser integration tests pass
-- [ ] F6: pull request reviewed in a fresh session
-- [ ] F7a: instance.rs secret guard, policy probe and input moved verbatim into their own files
+- [x] F6: pull request reviewed in a fresh session
+- [x] F7a: instance.rs secret guard, policy probe and input moved verbatim into their own files
 - [ ] F7a: browser crate tests pass; pull request reviewed in a fresh session
 - [ ] F7b: type_text split into preflight, record, type and postflight
 - [ ] F7b: one key-event and one mouse-event builder

@@ -234,9 +234,10 @@ title = "Unencoded URL path"
 reason = "endpoint() appends segments with url's PathSegmentsMut::extend, which percent-encodes / ? # and drops . and .. (http.rs tests)"
 
 [[ignore]]
-path = "crates/yulius-server/web/assets/taskview.js"
+path = "crates/yulius-server/web/assets/taskview/attention.js"
 title = "agent-supplied link rendered as href"
 reason = "needs_you accepts only links under the instance public_url (needs_you.rs; tests/cd.rs)"
+function = "openLink"
 
 [[ignore]]
 path = "crates/yulius-store/src/sessions.rs"
@@ -828,9 +829,10 @@ reason = "the server builds repo.url as https://github.com/{owner}/{name}, a fix
 # #701: needs_you refuses a link that is not public_url or a page below it, so no javascript: link
 # is stored. Pinned by cd.rs a_needs_you_request_reads_what_happened_problem_and_to_do.
 [[ignore]]
-path = "crates/yulius-server/web/assets/taskview.js"
+path = "crates/yulius-server/web/assets/taskview/attention.js"
 title = "Unvalidated external link in href"
 reason = "needs_you stores only links to this instance's public_url and below; javascript: and other origins are refused, tested in cd.rs (SPEC-399, #701)"
+function = "openLink"
 
 # #683: the server passes a SandboxId, which only SandboxId::parse makes ([A-Za-z0-9_-], at most
 # 64); below it, state_dir and sysroot join path_name(sandbox), which maps any name that is not a
