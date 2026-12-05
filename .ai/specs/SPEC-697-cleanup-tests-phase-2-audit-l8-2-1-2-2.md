@@ -1,6 +1,6 @@
 ---
 yulius-task: 71e2cb8e-7e46-4b18-b9f7-71f5ed904ea2
-status: in-progress
+status: done
 ---
 
 # SPEC-697: Cleanup: tests phase 2 (audit L8 §2.1, §2.2)
@@ -32,16 +32,16 @@ each delivered before the next starts.
 
 ## Plan
 
-- [ ] PR1: the Clock port's one timer (instant, sleep_until) replaces the parked-read pair
-- [ ] PR1: the merge train's head-poll gap waits on that timer; the stale-read train tests pass it
-- [ ] PR1: review findings answered
-- [ ] PR2: merge-train own-run decisions as an app-level table without CI processes
-- [ ] PR2: end-to-end merge-train tests cut to one per path
-- [ ] PR2: review findings answered
-- [ ] PR3: parked candidate decisions moved where their code is in these paths
-- [ ] PR3: review findings answered
-- [ ] Issues #1591 and #1712 checked against dev
-- [ ] The main test build measured with --timings and reported
+- [x] PR1: the Clock port's one timer (instant, sleep_until) replaces the parked-read pair
+- [x] PR1: the merge train's head-poll gap waits on that timer; the stale-read train tests pass it
+- [x] PR1: review findings answered
+- [x] PR2: merge-train own-run decisions measured as an app-level table without CI processes
+- [x] PR2: the table left out (no seconds saved, more lines); reasons recorded
+- [x] PR3: parked candidate cases profiled; their decisions and restart wait lie outside these paths
+- [x] Issues #1591 and #1712 checked against dev
+- [x] The main test build measured with --timings and reported
+- [x] Last PR: the review notes of #1894 and this spec's evidence
+- [x] Last PR: review findings answered
 
 ## Acceptance criteria
 
@@ -58,3 +58,51 @@ each delivered before the next starts.
 
 - A spec is written despite the charter's "no spec": without one, Yulius starts no CI run and
   nothing can merge. It holds only this plan and its evidence.
+- Step 2 (§2.2) lands no test change. Measured on the merge train: a table of its five own-run
+  tests, with every run ended through the store and no CI process, took 23.0 test-seconds against
+  23.8 s for the five end-to-end tests (two runs each, same host, nextest in parallel) and was 45
+  lines longer. Git setup (repositories, task worktrees, the candidate's build, about 2.8 s of 4 s
+  per case) is the cost, not CI processes or restarts: these tests already call the decisions at
+  the app level (`App::merge_armed` on the in-process harness). Under the charter (less code, same
+  behaviour) that is a loss, so it was not proposed. Its row for an own run failing during the
+  candidate also lacked the hold point of
+  `a_member_whose_own_run_fails_during_the_merges_is_not_merged`.
+- The parked candidate cases (`parking/candidate.rs`, `with_idle_candidate`): seeding 0.5 s,
+  restart 2.0 s, check 0.2 s. The restart waits for two rounds of the reattached session's
+  transcript watcher, which sleeps `WATCH_INTERVAL_MS` (1 s) on tokio's real clock in
+  `crates/yulius-app/src/supervisor/watch.rs`. The notice decisions themselves are in
+  `crates/yulius-app/src/pr_watch.rs`. Both files are outside this task's paths; routing that sleep
+  through `Clock::sleep_until` is the next lever, and it affects every live-session test.
+- Tokio's paused clock is not used for the harness tests: `SqliteStore::call` awaits its database
+  thread on a oneshot, so a paused runtime auto-advances to the next timer during a query (a
+  `timeout` or `eventually` would fire mid-query). That fix belongs to `crates/yulius-store`.
+
+## Evidence
+
+- PR1 merged into `dev` as #1894 (8c429ec5a) on green Yulius CI (run b5c20966, merge train run
+  59fd31dd). Product 4 files +14/−15. `a_merge_train_survives_a_restart` 21.1 s → 4.8 s,
+  `a_yulius_base_merge_keeps_the_merge_armed` 10.9 s → 2.8 s; with the gap back on
+  `tokio::time::sleep` the restart test fails. Clippy `-D warnings` clean, `yulius-app` lib 782
+  passed, `yulius::main` 2931 passed.
+- Issues #1591 (closed by #1865/#1866) and #1712 (closed by #1782) were already fixed on `dev`:
+  the #1712 test waits on its condition with `eventually`, the #1591 tests run on the held timer.
+  `parking::a_staging_outcome_reaches_its_task_once` and both
+  `agent_hooks::…classify_a_green_head_while_the_first_is_slow` passed 20 of 20 `--stress-count`
+  iterations (no added load).
+- The `main` test build, 128-CPU host, after touching `crates/yulius/tests/main.rs`, each a full
+  recompile of the crate:
+  - `scripts/cargo build -p yulius --tests --timings` (its cache session turns incremental
+    compilation off): 83.3 s for the one unit (`main`), 9.3 GB peak RSS.
+  - `-Z time-passes` (plain cargo, a cold incremental session; 108 s in all): borrow checking
+    36.3 s, type checking 29.5 s, coherence 8.0 s, macro expansion 2.5 s (frontend about 79 s,
+    73 %); codegen 28.3 s (monomorphization 13.4 s, LLVM IR 12.5 s), LLVM passes 10.9 s beside
+    it; link 1.9 s (2 %).
+  - A warm `CARGO_INCREMENTAL=1` edit, which reuses the checking of unchanged functions, was not
+    measured.
+  - The test executable is 593 MB and the product binary 356 MB; the tests are 232,672 lines in
+    147 modules.
+- For a full recompile the frontend, serial per crate, dominates and the link does not, so a split
+  into 3 or 4 binaries by area would shorten that loop roughly in proportion; each extra binary
+  links the product again (disk, ADR-0028). No split is made here: it needs a `yulius-testkit`
+  crate for `support/` first, a measurement of the warm incremental loop, and a decision on the
+  disk.
