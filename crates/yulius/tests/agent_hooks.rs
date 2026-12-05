@@ -72,16 +72,16 @@ async fn fixture_with_read_budget(
     agent: Agent,
     read_budget_ms: u64,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
-    fixture_with_read_clock(workflow, tweak, agent, read_budget_ms, None).await
+    fixture_with_timer(workflow, tweak, agent, read_budget_ms, None).await
 }
 
-/// [`fixture_with_read_budget`] whose parked reads run on `reads` (SPEC-687).
-async fn fixture_with_read_clock(
+/// [`fixture_with_read_budget`] whose parked reads wait on the held timer `reads`.
+async fn fixture_with_timer(
     workflow: Option<(&str, bool)>,
     tweak: impl FnOnce(&mut TaskRecord),
     agent: Agent,
     read_budget_ms: u64,
-    reads: Option<Arc<support::HeldReadClock>>,
+    reads: Option<Arc<support::HeldTimer>>,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
     let h = support::harness_with(support::HarnessOptions {
         git: Some(Arc::new(support::confined_git())),
@@ -107,7 +107,7 @@ async fn fixture_with_read_clock(
         configure: Some(Box::new(move |config| {
             config.parked_pr_read_ms = read_budget_ms
         })),
-        read_clock: reads,
+        timer: reads,
         ..Default::default()
     })?;
     let repo = tempfile::tempdir()?;
@@ -6221,7 +6221,7 @@ const HELD_LIST_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 /// first gives its own result, an error included.
 async fn past_the_held_read<T>(
     f: &Fixture,
-    reads: &support::HeldReadClock,
+    reads: &support::HeldTimer,
     list: impl std::future::Future<Output = T>,
 ) -> Result<T, Box<dyn std::error::Error>> {
     let pass = async {
@@ -6247,9 +6247,9 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let reads = support::HeldReadClock::new();
-    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone()))
-        .await?;
+    let reads = support::HeldTimer::new();
+    let f =
+        fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone())).await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -7251,9 +7251,8 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let reads = support::HeldReadClock::new();
-    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone()))
-        .await?;
+    let reads = support::HeldTimer::new();
+    let f = fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone())).await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;

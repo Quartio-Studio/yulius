@@ -90,6 +90,8 @@ struct Fixture {
     project: Project,
     /// When the test's waits give up ([`BUDGET`] from its start).
     deadline: tokio::time::Instant,
+    /// The product's timer, moved to each deadline as soon as it is waited on.
+    timer: Arc<support::HeldTimer>,
     alice: Creds,
     sandbox: SandboxId,
     origin: PathBuf,
@@ -112,7 +114,14 @@ async fn fixture_with(
     let root = dir.path().canonicalize()?;
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_yulius"));
     let _ = Command::new(&exe).arg("version").output();
+    // GitHub may lag behind a pushed head: the head polls' gaps pass as soon as they begin.
+    let timer = support::HeldTimer::new();
+    tokio::spawn({
+        let timer = timer.clone();
+        async move { timer.pass_every_wait().await }
+    });
     let h = harness_with(HarnessOptions {
+        timer: Some(timer.clone()),
         session_host: Some(Arc::new(PtySessionHost::new(exe))),
         git: Some(Arc::new(crate::support::confined_git())),
         dir: Some(dir),
@@ -221,6 +230,7 @@ async fn fixture_with(
         integration,
         project,
         deadline,
+        timer,
         alice,
         sandbox: sandbox.id,
         origin,
@@ -3389,6 +3399,11 @@ async fn a_merge_train_survives_a_restart() -> TestResult {
     })
     .await?;
     assert!(!f.merged(&second, 1).await?);
+    assert!(
+        f.timer.elapsed() >= Duration::from_secs(4),
+        "a round of head polls waits 4 gaps on the clock's timer: {:?}",
+        f.timer.elapsed()
+    );
     let moved = git(&worktrees[0], &["rev-parse", "HEAD"])?;
     assert_eq!(
         git(&f.origin, &["rev-parse", "feat/1-train"])?,
