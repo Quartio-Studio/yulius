@@ -4,7 +4,7 @@
 // New workflow, starting from a default or Blank. A card opens the workflow.
 
 import { enc } from '../api.js';
-import { h, toast, confirmDialog, errorToast, iconButton, iconBadge, itemCard, emptyState } from '../dom.js';
+import { h, confirmDialog, iconButton, iconBadge, itemCard, emptyState, act } from '../dom.js';
 import { navigate } from '../router.js';
 import { allows } from '../status.js';
 import { pageFrame, loader, createButton } from './common.js';
@@ -75,13 +75,7 @@ export function mountWorkflowsPage(ctx, sandbox) {
 
   async function remove(wf) {
     if (!(await confirmDialog({ title: `Delete workflow “${wf.name}”?`, message: 'Existing tasks keep their steps. New tasks can no longer select it.', confirmLabel: 'Delete', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/workflows/${enc(wf.id)}`);
-      toast('Workflow deleted.', { kind: 'ok' });
-      reload();
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete workflow');
-    }
+    if (await act(null, () => ctx.api.del(`/api/workflows/${enc(wf.id)}`), { ok: 'Workflow deleted.', fail: 'Couldn’t delete workflow' })) reload();
   }
 
   return { el: frame.el, key: `workflows:${sandbox.id}` };
