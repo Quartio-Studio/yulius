@@ -22,14 +22,12 @@ with exclusive(Path.home() / ".cache/yulius-tools/.rustup.lock"):
     rustup = shutil.which("rustup") or shutil.which("rustup", path=str(cargo_bin))
     unattended = bool(os.environ.get("CI")) or not sys.stdin.isatty()
     if not rustup and ("--install-rustup" in sys.argv[1:] or unattended):
-        # Clean machines (CI, which takes this script's command from the integration branch): official
-        # installer, no toolchain yet and no shell profile edits. An interactive terminal keeps the message.
-        with tempfile.TemporaryDirectory() as scratch:
-            installer = Path(scratch) / "rustup-init.sh"
-            with urllib.request.urlopen("https://sh.rustup.rs", timeout=60) as response:
-                installer.write_bytes(response.read())
-            subprocess.run(["sh", str(installer), "-y", "--default-toolchain", "none", "--no-modify-path"],
-                           check=True)
+        # Clean machines (CI, which takes this script's command from the integration branch): rustup's
+        # installer pinned by version and SHA-256 (.config/tools.toml [rustup], SPEC-701), no toolchain yet and
+        # no shell profile edits. An interactive terminal keeps the message.
+        from rustup_install import host as rustup_host, install as install_rustup
+        pins = tomllib.loads((root / ".config/tools.toml").read_text())["rustup"]
+        print(install_rustup(pins, rustup_host(), urllib.request.urlopen), flush=True)
         rustup = shutil.which("rustup", path=str(cargo_bin))
     if not rustup:
         sys.exit("Install rustup from https://rustup.rs first (or pass --install-rustup; unattended runs install it). "

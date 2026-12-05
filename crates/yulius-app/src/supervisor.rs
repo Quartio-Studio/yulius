@@ -94,6 +94,7 @@ enum EndIntent {
 }
 
 /// A task end the reader can hand to the competing loss recorder (SPEC-563).
+#[derive(Clone, Copy)]
 enum TakenRequest {
     Close,
     Cancel,

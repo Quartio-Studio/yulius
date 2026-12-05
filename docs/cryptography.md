@@ -135,8 +135,9 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 - **Signatures** (host keys, client keys): Ed25519, quantum-vulnerable, authentication only.
   **Not possible yet** to replace: OpenSSH has no post-quantum signature algorithm.
 - **Replacement**: put the hybrid algorithms first on the client, with the classical ones kept
-  after them. A move does so since SPEC-692; reporting when a move negotiates a classical one is
-  still open ([gap 7](#gaps)). The
+  after them. A move does so since SPEC-692, the staging CD since SPEC-701; `yulius doctor` says
+  whether the host's sshd offers a hybrid (SPEC-701); reporting when a move negotiates a classical
+  one is still open ([gap 7](#gaps)). The
   list must be built from `ssh -Q kex` of the local binary: an unknown name is fatal (`Bad SSH2
   KexAlgorithms`, exit 255, with the `^` prefix too, and `sshd -t` fails alike). So a fixed
   `mlkem768x25519-sha256,…` list stops `ssh` and `sshd` on OpenSSH below 9.9 (Ubuntu 24.04,
@@ -202,7 +203,8 @@ builds it from source ([operations §8](operations.md#8-upgrades),
 | Fetch `main` (`crates/yulius/src/update_helper.rs:44,690`) | `git fetch` over HTTPS with an installation token; the commit must be on `main` and not older | host Git: libcurl-GnuTLS, **classical only** (probed); GitHub offers no hybrid group anyway |
 | Build: crates | `cargo build --locked`: `Cargo.lock` SHA-256 checksums | TLS to index.crates.io and static.crates.io: cargo offers X25519MLKEM768 (probed) |
 | Build: toolchain | rustup checks SHA-256 hashes from the channel manifest | rustup 1.29.3 offers X25519MLKEM768 **last**, with a key share for X25519 only (probed), so static.rust-lang.org negotiates X25519; the manifest's own signature is not checked |
-| Bootstrap (`scripts/bootstrap.py:29`) | none: the rustup installer from sh.rustup.rs runs unpinned | TLS only (sh.rustup.rs negotiates the hybrid group) |
+| Bootstrap (`scripts/bootstrap.py`, `scripts/rustup_install.py`) | `rustup-init` 1.29.3 from static.rust-lang.org/rustup/archive, its SHA-256 per target pinned in `.config/tools.toml` `[rustup]` and checked before it runs (SPEC-701); sh.rustup.rs is no longer used here | the pin; Python's TLS is hybrid with OpenSSL 3.5+ (probed: Python 3.14, OpenSSL 3.5.5 sends X25519MLKEM768 and X25519 key shares), classical on older OpenSSL such as Ubuntu 24.04's |
+| Instance install ([README](../README.md), step 2a) | none: `curl https://sh.rustup.rs \| sh` runs the latest installer unpinned; that rustup later builds updates | TLS only |
 | Compile cache (`scripts/compile_cache.py:213`) | SHA-256 pinned in the repository | TLS to GitHub releases (classical, GitHub's) |
 | Claude Code (`crates/yulius/src/wiring/claude_cli.rs:43,457`) | SHA-512 against the npm registry's `integrity` | TLS to registry.npmjs.org: **classical** (the registry refused a hybrid-only handshake); npm's ECDSA registry signatures and provenance are not checked |
 | Codex, Antigravity (`crates/yulius/src/wiring/pinned_cli.rs:135,375`) | SHA-512 pinned in the source | Yulius's TLS (hybrid first) to npm or storage.googleapis.com (Google accepts the hybrid group) |
@@ -286,10 +288,22 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
    the owner decides otherwise. Risk to access: high (the update path): test install from the
    current release and rollback to it.
 2. **rustup's TLS** in the update build lists X25519MLKEM768 last and sends no key share for it,
-   so toolchain downloads negotiate X25519. The data is public; only integrity is at stake. The
-   change is upstream (preference, not support), or pin the toolchain archives' SHA-256 in the
-   repository. `scripts/bootstrap.py` also runs the rustup installer unpinned. Risk: medium (update
-   path).
+   so toolchain downloads negotiate X25519. The data is public; only integrity is at stake.
+   - ~~The rustup installer that `scripts/bootstrap.py` runs~~: pinned by task #686 (SPEC-701),
+     `rustup-init` 1.29.3 with its SHA-256 per target in `.config/tools.toml` `[rustup]`, the same
+     x86_64 pin as `deploy/build/Dockerfile`.
+   - Still open: the README's instance install runs `sh.rustup.rs` unpinned (a person's command,
+     once per host); it could name the pinned installer as bootstrap does.
+   - **Not done: the update build's toolchain archives.** rustup already checks each archive
+     against the SHA-256 in the channel manifest; only the manifest rests on classical TLS. A pin
+     of the manifest would have to live in the update helper (its `cargo` is rustup's proxy, which
+     installs the toolchain on first use): rustup has no option to pin a manifest's digest, so the
+     helper would need its own download, check and local mirror (`RUSTUP_DIST_SERVER`). That
+     changes the update path the migration protects most, in files task #685 holds for the
+     update signature, and a wrong or stale pin would stop every later update until a release
+     fixes it. Bootstrap's own `rustup toolchain install` rests on the same manifest over TLS.
+     Revisit with #685's signed update manifest (it could carry the toolchain
+     manifest's digest) or when rustup verifies manifest signatures. Risk: medium (update path).
 3. **Host Git over HTTPS** (libcurl-GnuTLS) offers no hybrid group, and GitHub's HTTPS accepts
    none. Nothing to gain until GitHub moves; then a Git built on OpenSSL ≥ 3.5 or a GnuTLS with a
    hybrid group. Risk: high (Git access) for any change.
@@ -307,9 +321,15 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
    [operations](operations.md#post-quantum-tls-and-ssh) gives the pin for a person's own `ssh`,
    the instance copy included (SPEC-692).
 7. **A check that says what is hybrid.** The proxy half is done: `yulius doctor --public-url`
-   reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). Still open: whether the
-   host's `sshd` offers a hybrid kex (its KEXINIT on port 22 names them in clear), and a move
-   saying when its connection agreed on a classical kex. Read-only. Risk: none.
+   reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). The sshd half is done by
+   task #686 (SPEC-701): every `yulius doctor` reads the KEXINIT of the sshd on 127.0.0.1:22
+   (`crates/yulius/src/doctor/ssh_kex.rs`, the names of `PQ_KEX`) and says `ok` with the hybrids
+   it offers, `warn` when it offers none of them (or hybrids only) or its answer cannot be read,
+   and an `ok` note when nothing listens there; never a failure. It sends only its version line;
+   sshd logs the run as a connection closed before authentication, and OpenSSH 9.8+ counts it
+   towards `PerSourcePenalties` for 127.0.0.1 ([operations](operations.md#post-quantum-tls-and-ssh)).
+   Still open: a move saying when its connection agreed on a classical kex. Risk: none for a run
+   now and then.
 8. ~~**Staging CD SSH.**~~ Done by task #686 (SPEC-701): `scripts/cd/lib.sh` names a hybrid-first
    `KexAlgorithms` built from the local `ssh -Q kex`, every default kept after it; a test against a
    real classical-only and a hybrid sshd proves both connect. `STAGING_VM_SSH_KEY` is Ed25519.

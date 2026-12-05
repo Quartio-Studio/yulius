@@ -70,17 +70,17 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] Real sshd proves the hybrid and the classical-only fallback for the CD
 - [x] STAGING_VM_SSH_KEY type recorded and logged by each CD run
 - [x] Gap 8 documented in cryptography, operations and changes
-- [ ] Independent review of the staging CD SSH change answered
-- [ ] Staging deploy and rollback drill pass with the hybrid kex list
-- [ ] sshd KEXINIT reader names the kex a server offers
-- [ ] yulius doctor reports the host sshd's hybrid kex without failing
-- [ ] Gap 7 documented in cryptography, operations and changes
-- [ ] Independent review of the sshd kex check answered
+- [x] Independent review of the staging CD SSH change answered
+- [x] Staging deploy and rollback drill pass with the hybrid kex list
+- [x] sshd KEXINIT reader names the kex a server offers
+- [x] yulius doctor reports the host sshd's hybrid kex without failing
+- [x] Gap 7 documented in cryptography, operations and changes
+- [x] Independent review of the sshd kex check answered
 - [ ] Staging doctor shows the sshd kex line
-- [ ] bootstrap.py installs a pinned rustup-init checked by SHA-256
-- [ ] Toolchain archive pin of the update build decided and recorded
-- [ ] Gap 2 documented in cryptography and changes
-- [ ] Independent review of the rustup pin answered
+- [x] bootstrap.py installs a pinned rustup-init checked by SHA-256
+- [x] Toolchain archive pin of the update build decided and recorded
+- [x] Gap 2 documented in cryptography and changes
+- [x] Independent review of the rustup pin answered
 - [ ] Antigravity CLI installed and its TLS group probed
 - [ ] Gap 9 recorded in cryptography
 - [ ] Independent review of the Antigravity record answered
@@ -105,8 +105,9 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   a classical-only and a hybrid `KexAlgorithms` and connects with the CD's own `ssh_vm`.
 - `doctor/ssh_kex.rs` unit tests: KEXINIT parsing (valid, truncated, oversized, not KEXINIT),
   verdicts, and a loopback fake server; one opt-in test against a real `sshd`.
-- `scripts/test_bootstrap.py`: a local HTTP server stands in for the archive; the right digest
-  installs, a wrong one does not; target mapping.
+- `scripts/test_rustup_install.py`: a local HTTP server stands in for the archive; the right
+  digest installs, a wrong one does not; target mapping and host detection (Rosetta); and
+  `scripts/bootstrap.py --install-rustup` itself, run without rustup on a patched glibc host.
 - Each touched test binary run in full; Yulius CI on each head.
 
 ## Decisions
@@ -121,3 +122,39 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   names; a non-default port is out of scope and reported as nothing answering.
 - **Pin the rustup-init binary per target**, not `sh.rustup.rs`: that script fetches the latest
   binary itself, so pinning it pins nothing.
+
+## Not done
+
+- **RUP-002, the update build's toolchain archives pinned by SHA-256.** rustup verifies each
+  archive against the channel manifest's SHA-256; only the manifest rests on TLS. rustup cannot
+  pin a manifest digest, so a pin needs the update helper to download, check and serve the
+  manifest itself (`RUSTUP_DIST_SERVER`): a change to the update path (ADR-0485 item 4, the most
+  guarded) in files task #685 holds, where a wrong or stale pin would stop every later update.
+  Under brief rule 6 the step stops here; cryptography.md gap 2 says when to revisit.
+
+## Evidence
+
+### PR 1, gap 8 (PR #1890, merged as a9baa66c1)
+
+- `python3 -m unittest scripts.test_cd scripts.test_cd_kex`: 50 tests OK. Against a real
+  OpenSSH 10.2 sshd, `curve25519-sha256` and `ecdh-sha2-nistp384,diffie-hellman-group14-sha256`
+  servers still accept the CD, and hybrid servers agree on `mlkem768x25519-sha256` or on
+  `sntrup761x25519-sha512@openssh.com`. Offering only the hybrids (a mutation) fails both
+  classical cases with "no matching key exchange method found". The reviewer's 6 `lib.sh`
+  mutations were all caught. Four parallel runs on a 12-port block passed (12/12).
+- `STAGING_VM_SSH_KEY`: loaded into a private agent without printing it; `ssh-add -l` gives
+  256 bits, ED25519, `SHA256:rTV57147ZCrszF9UXKCRUxO5yX+5P+4ilBFpsE6w9FI` (2026-12-05).
+- Staging: deploy run `e4722603` and rollback drill `777907ed` (to 4496b2c, then forward) passed
+  at 8c429ec, which contains a9baa66c1. Every connection logged `client key ED25519` and
+  `key exchange: mlkem768x25519-sha256 first, then the local ssh's defaults, none removed`.
+- Review: yulius-reviewer approved 198a1fe00 (3 minor, 3 nit, fixed in c5affbed1).
+
+### PR 3, gap 2 (PR #1904)
+
+- `python3 -m unittest scripts.test_rustup_install scripts.test_bootstrap`: 15 tests OK, the
+  review's surviving mutation (`libc_ver()[1]`) now fails 2 of them; 294 script tests OK.
+- Clean home (`HOME`, `CARGO_HOME`, `RUSTUP_HOME` in /tmp): the pinned
+  `x86_64-unknown-linux-gnu` rustup-init 1.29.3 downloaded, checked and run;
+  `rustup 1.29.3 (edbc831ce 2026-11-02)`, no toolchain, no profile edits.
+- The reviewer hashed all six pinned installers: each equals upstream's `.sha256` and the pin.
+

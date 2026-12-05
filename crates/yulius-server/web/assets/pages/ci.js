@@ -7,7 +7,7 @@
 
 import { gateNotices, mergeStopBanner } from '../gatenotices.js';
 import { enc } from '../api.js';
-import { h, badge, itemCard, emptyState, setChildren, keepFocus, placeholder, toast, errorToast, confirmDialog, pollPaused, icon, bar, drawShape } from '../dom.js';
+import { h, badge, itemCard, emptyState, setChildren, keepFocus, placeholder, toast, errorToast, confirmDialog, pollPaused, icon, bar, drawShape, act } from '../dom.js';
 import { relLong, dateTime, duration, plural, shortSha } from '../format.js';
 import { allows } from '../status.js';
 import { href } from '../router.js';
@@ -253,13 +253,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
 
   async function cancel(run, then) {
     if (!(await confirmDialog({ title: `Cancel the run of ${run.label}?`, message: 'Its jobs are stopped. Run it again later from its view.', confirmLabel: 'Cancel run', danger: true }))) return;
-    try {
-      await ctx.api.post(`${base}/ci/runs/${enc(run.id)}/cancel`);
-      toast(`Run of ${run.label} cancelled.`, { kind: 'ok' });
-      then();
-    } catch (error) {
-      errorToast(error, 'Couldn’t cancel the run');
-    }
+    if (await act(null, () => ctx.api.post(`${base}/ci/runs/${enc(run.id)}/cancel`), { ok: `Run of ${run.label} cancelled.`, fail: 'Couldn’t cancel the run' })) then();
   }
 
   /** Tests the run's commit again and opens the new run (SPEC-258 RRA-002); the button is off

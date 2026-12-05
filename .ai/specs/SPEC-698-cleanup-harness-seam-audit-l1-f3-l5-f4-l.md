@@ -34,10 +34,10 @@ not change, and lists any conflict.
 - [x] PR 1a: hook table and hook entry helpers for the three CLIs, shared constants renamed
 - [x] PR 1a: Yulius MCP entry and session-mode helpers
 - [x] PR 1a: plan_cockpit built from plan_claude's helpers (credential, settings, model, environment)
-- [ ] PR 1a: launch tests, quick checks, review approved, merge armed
-- [ ] PR 1b: LaunchMode, ForkSession, PlannedFile and LaunchPlan in yulius-domain, used by harness and app
+- [x] PR 1a: launch tests, quick checks, review approved, merge armed
+- [x] PR 1b: SessionMode, SessionFork and PlannedFile in yulius-domain, used by harness and app; LaunchPlan stays two types (Not done)
 - [ ] PR 1b: field-by-field copies in wiring removed; tests, review approved, merge armed
-- [ ] PR 2a: one default model per harness and one transcript path
+- [x] PR 2a: one default model per harness and one transcript path
 - [ ] PR 2a: tests, quick checks, review approved, merge armed
 - [ ] PR 2b: one refreshed-credential port method and one write-back routine
 - [ ] PR 2b: tests, quick checks, review approved, merge armed

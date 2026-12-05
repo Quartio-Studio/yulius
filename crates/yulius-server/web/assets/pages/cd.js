@@ -11,7 +11,7 @@
 // "Set up CD with an agent" starts an Infra bootstrap task, so CD is configured through the harness.
 
 import { enc } from '../api.js';
-import { h, badge, itemCard, emptyState, setChildren, placeholder, openModal, toast, errorToast, confirmDialog, pollPaused, icon, bar, drawShape } from '../dom.js';
+import { h, badge, itemCard, emptyState, setChildren, placeholder, openModal, toast, errorToast, confirmDialog, pollPaused, icon, bar, drawShape, act } from '../dom.js';
 import { relLong, dateTime, shortSha } from '../format.js';
 import { allows } from '../status.js';
 import { replaceQuietly, href } from '../router.js';
@@ -533,13 +533,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
 
   async function cancel(run) {
     if (!(await confirmDialog({ title: 'Cancel this deploy?', message: 'Its commands are stopped where they are; the environment may be half deployed until the next deploy.', confirmLabel: 'Cancel deploy', danger: true }))) return;
-    try {
-      await ctx.api.post(`${base}/cd/runs/${enc(run.run_id)}/cancel`);
-      toast('Deploy cancelled.', { kind: 'ok' });
-      reload({ quiet: true });
-    } catch (error) {
-      errorToast(error, 'Couldn’t cancel the deploy');
-    }
+    if (await act(null, () => ctx.api.post(`${base}/cd/runs/${enc(run.run_id)}/cancel`), { ok: 'Deploy cancelled.', fail: 'Couldn’t cancel the deploy' })) reload({ quiet: true });
   }
 
   /** A run, from its card or a toast: its own address, which Back and Forward come back to. */
