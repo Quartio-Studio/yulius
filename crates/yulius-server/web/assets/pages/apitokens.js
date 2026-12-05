@@ -4,7 +4,7 @@
 // scope and last use, and Revoke ends it at once.
 
 import { enc } from '../api.js';
-import { h, icon, badge, toast, confirmDialog, errorToast, setChildren, field } from '../dom.js';
+import { h, icon, badge, toast, confirmDialog, setChildren, field, act } from '../dom.js';
 import { relLong } from '../format.js';
 import { copyButton } from './secrets.js';
 import { BRAND } from '../brand.js';
@@ -72,14 +72,9 @@ export function agentTokensBody(ctx) {
       danger: true,
     });
     if (!ok) return;
-    try {
-      await ctx.api.del(`/api/me/tokens/${enc(token.id)}`);
-      toast(`Revoked “${token.label}”.`, { kind: 'ok' });
-      setChildren(created);
-      await load();
-    } catch (error) {
-      errorToast(error, 'Couldn’t revoke the token');
-    }
+    if (!(await act(null, () => ctx.api.del(`/api/me/tokens/${enc(token.id)}`), { ok: `Revoked “${token.label}”.`, fail: 'Couldn’t revoke the token' }))) return;
+    setChildren(created);
+    await load();
   };
 
   const form = h('form', { class: 'agent-token-form', onSubmit: async (event) => {
@@ -89,8 +84,7 @@ export function agentTokensBody(ctx) {
       toast('Name the token first, e.g. where it is used.', { kind: 'warn' });
       return;
     }
-    createButton.disabled = true;
-    try {
+    await act(createButton, async () => {
       const made = await ctx.api.post('/api/me/tokens', { label: label.value.trim(), scope: scope.value });
       label.value = '';
       setChildren(created, h('div', { class: 'agent-created-box', role: 'status' },
@@ -101,11 +95,7 @@ export function agentTokensBody(ctx) {
         h('p', { class: 'small' }, 'Or sign the yulius CLI in, then paste the token when it asks:'),
         commandBox('CLI command', made.cli_command)));
       await load();
-    } catch (error) {
-      errorToast(error, 'Couldn’t create the token');
-    } finally {
-      createButton.disabled = false;
-    }
+    }, { fail: 'Couldn’t create the token' });
   } },
   field('Token name', label),
   h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Scope'), scope, scopeHint),
