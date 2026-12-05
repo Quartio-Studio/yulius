@@ -1175,8 +1175,14 @@ impl HarnessPort for RecordingHarness {
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
         self.inner.antigravity_sign_in_credential(token_file)
     }
-    fn antigravity_refreshed_credential(&self, fresh: &[u8], stored: &[u8]) -> Option<Vec<u8>> {
-        self.inner.antigravity_refreshed_credential(fresh, stored)
+    fn refreshed_credential(
+        &self,
+        harness: yulius_domain::harness::Harness,
+        fresh: &[u8],
+        held: &[u8],
+        now: Timestamp,
+    ) -> Option<Vec<u8>> {
+        self.inner.refreshed_credential(harness, fresh, held, now)
     }
     fn antigravity_transcript(&self, brain: &Path, session: &str) -> PathBuf {
         self.inner.antigravity_transcript(brain, session)
@@ -1200,9 +1206,6 @@ impl HarnessPort for RecordingHarness {
     }
     fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>> {
         self.inner.codex_api_key_auth(api_key)
-    }
-    fn codex_auth_replaces(&self, fresh: &[u8], stored: &[u8], now: Timestamp) -> bool {
-        self.inner.codex_auth_replaces(fresh, stored, now)
     }
     fn codex_login_config(&self) -> Vec<u8> {
         self.inner.codex_login_config()
