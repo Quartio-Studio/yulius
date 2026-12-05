@@ -82,7 +82,7 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] Independent review of the rustup pin answered
 - [x] Antigravity CLI installed and its TLS group probed
 - [x] Gap 9 recorded in cryptography
-- [ ] Independent review of the Antigravity record answered
+- [x] Independent review of the Antigravity record answered
 - [ ] Staging doctor shows the sshd kex line
 
 ## Acceptance criteria
