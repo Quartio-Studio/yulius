@@ -28,6 +28,27 @@ pub(crate) const MAX_IN_FLIGHT: usize = 2;
 /// merged into the newest.
 const MAX_PENDING: usize = 4;
 
+/// `Input.dispatchMouseEvent` parameters, in CSS pixels of the viewport.
+pub(crate) fn mouse_event(
+    kind: &str,
+    x: f64,
+    y: f64,
+    button: &str,
+    buttons: u32,
+    click_count: u32,
+    modifiers: u8,
+) -> serde_json::Value {
+    json!({
+        "type": kind,
+        "x": x,
+        "y": y,
+        "button": button,
+        "buttons": buttons,
+        "clickCount": click_count,
+        "modifiers": modifiers,
+    })
+}
+
 /// One wheel event for a CDP target session, in CSS pixels.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WheelEvent {
@@ -145,17 +166,17 @@ impl WheelDispatcher {
     async fn run(self, first: WheelEvent) {
         let mut next = Some(first);
         while let Some(event) = next {
-            let params = json!({
-                "type": "mouseWheel",
-                "x": event.x,
-                "y": event.y,
-                "deltaX": event.dx,
-                "deltaY": event.dy,
-                "button": "none",
-                "buttons": event.buttons,
-                "clickCount": 0,
-                "modifiers": event.modifiers & 0x0F,
-            });
+            let mut params = mouse_event(
+                "mouseWheel",
+                event.x,
+                event.y,
+                "none",
+                event.buttons,
+                0,
+                event.modifiers & 0x0F,
+            );
+            params["deltaX"] = event.dx.into();
+            params["deltaY"] = event.dy.into();
             if let Err(error) = self
                 .cdp
                 .call_session(&event.session, "Input.dispatchMouseEvent", params)

@@ -9,7 +9,7 @@
 // minutes), and every reveal is audited.
 
 import { enc } from '../api.js';
-import { h, icon, badge, iconBadge, itemCard, toast, confirmDialog, errorToast, setChildren, iconButton, emptyState, openModal, field, invalid, toggle, keepFocus } from '../dom.js';
+import { h, icon, badge, iconBadge, itemCard, toast, confirmDialog, errorToast, setChildren, iconButton, emptyState, openModal, field, invalid, toggle, keepFocus, act } from '../dom.js';
 import { replaceQuietly } from '../router.js';
 import { allows } from '../status.js';
 import { relLong } from '../format.js';
@@ -152,13 +152,7 @@ export function copyButton(label, text, what) {
   };
   const button = h('button', { type: 'button', class: 'btn-icon secret-copy', 'aria-label': label, title: label, onClick: async () => {
     clearTimeout(timer);
-    try {
-      await copyValue(text, what);
-    } catch (error) {
-      draw(false);
-      errorToast(error, 'Couldn’t copy');
-      return;
-    }
+    if (!(await act(null, () => copyValue(text, what), { fail: 'Couldn’t copy' }))) { draw(false); return; }
     draw(true);
     timer = setTimeout(() => draw(false), COPIED_MS);
   } }, namedIcon('copy'));
@@ -372,12 +366,9 @@ function mountTeam(ctx, sandbox, host, actions) {
 
   async function remove(secret) {
     if (!(await confirmDialog({ title: `Delete “${secret.title}”?`, message: 'Everyone loses access to it here. Rotate it at its service if it might have been shared elsewhere.', confirmLabel: 'Delete', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/team-secrets/${enc(secret.id)}`);
-      toast('Deleted.', { kind: 'ok' });
-      reload();
-      reloadActivity();
-    } catch (error) { errorToast(error, 'Couldn’t delete'); }
+    if (!(await act(null, () => ctx.api.del(`/api/team-secrets/${enc(secret.id)}`), { ok: 'Deleted.', fail: 'Couldn’t delete' }))) return;
+    reload();
+    reloadActivity();
   }
 }
 
@@ -598,20 +589,19 @@ function agentProductionOnly(secret) {
  * copy asked for is not the one this page showed before (a live update): its Allow copy stays off
  * for a moment, as a host request's Allow does, so a click meant for the earlier one sends nothing.
  */
-function agentCopyRequest(ctx, sandbox, secret, act, changed) {
+function agentCopyRequest(ctx, sandbox, secret, whileAnswering, changed) {
   const copy = secret.copy_request;
   if (!copy) return [];
   const shown = { name: copy.name, hosts: [...copy.hosts] };
   let settling = changed;
-  const answer = (allow) => !settling && act(async () => {
+  const answer = (allow) => !settling && whileAnswering(async () => {
     buttons.forEach((b) => { b.disabled = true; });
-    try {
-      const body = { allow, ...shown };
-      const send = () => ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/agent-secrets/${enc(secret.id)}/copy`, body);
-      const saved = allow ? await withReauth(ctx, send) : await send();
-      // `null`: the person closed the code dialog; the request still waits.
-      if (saved) toast(allow ? `Copied. Agents can use ${shown.name} on ${shown.hosts.join(', ')}.` : 'Dismissed.', { kind: 'ok' });
-    } catch (error) { errorToast(error, allow ? 'Couldn’t copy' : 'Couldn’t dismiss'); }
+    const send = () => ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/agent-secrets/${enc(secret.id)}/copy`, { allow, ...shown });
+    // `null`: the person closed the code dialog; the request still waits.
+    await act(null, () => (allow ? withReauth(ctx, send) : send()), {
+      ok: (saved) => saved && (allow ? `Copied. Agents can use ${shown.name} on ${shown.hosts.join(', ')}.` : 'Dismissed.'),
+      fail: allow ? 'Couldn’t copy' : 'Couldn’t dismiss',
+    });
   });
   const buttons = copy.can_answer ? [
     smallButton('Allow copy', `Copy ${secret.name} for agents as ${shown.name}`, () => answer(true), { class: 'btn-primary' }),
@@ -647,7 +637,7 @@ const ALLOW_SETTLE_MS = 1000;
  * Where a secret goes: its bound hosts, or that it goes nowhere yet; and what an agent asks for.
  * `changed`: the waiting hosts are not those this page showed before (a live update, SPEC-209).
  */
-function agentHosts(ctx, secret, act, changed) {
+function agentHosts(ctx, secret, whileAnswering, changed) {
   const parts = [];
   if (secret.hosts.length) parts.push(h('div', { class: 'chips' }, secret.hosts.map((name) => iconBadge('globe', name, '', 'Bound host'))));
   else if (!secret.requested_hosts.length) parts.push(h('span', { class: 'muted small' }, secret.auto_allow && !(secret.rules || []).length ? 'Not sent anywhere yet: agents bind its hosts when they need them.' : 'Not sent anywhere yet: agents ask for its hosts and you allow them here.'));
@@ -658,15 +648,15 @@ function agentHosts(ctx, secret, act, changed) {
     // meanwhile, so nothing is allowed unseen (SPEC-121).
     const shown = [...secret.requested_hosts];
     let settling = changed;
-    const answer = (allow) => !settling && act(async () => {
+    const answer = (allow) => !settling && whileAnswering(async () => {
       buttons.forEach((b) => { b.disabled = true; });
-      try {
-        // Allowing sends the value somewhere new: for a secret allowed use by use the server asks
-        // for the two-factor code first (ADR-0317). `null`: the person closed the code dialog.
-        const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/request`, { allow, hosts: shown });
-        const saved = allow ? await withReauth(ctx, send) : await send();
-        if (saved) toast(allow ? `Allowed. Agents can use ${saved.name} on ${shown.join(', ')}.` : 'Dismissed.', { kind: 'ok' });
-      } catch (error) { errorToast(error, allow ? 'Couldn’t allow' : 'Couldn’t dismiss'); }
+      // Allowing sends the value somewhere new: for a secret allowed use by use the server asks
+      // for the two-factor code first (ADR-0317). `null`: the person closed the code dialog.
+      const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/request`, { allow, hosts: shown });
+      await act(null, () => (allow ? withReauth(ctx, send) : send()), {
+        ok: (saved) => saved && (allow ? `Allowed. Agents can use ${saved.name} on ${shown.join(', ')}.` : 'Dismissed.'),
+        fail: allow ? 'Couldn’t allow' : 'Couldn’t dismiss',
+      });
     });
     const asked = shown.join(', ');
     const buttons = secret.can_manage ? [
@@ -694,17 +684,17 @@ function agentHosts(ctx, secret, act, changed) {
 }
 
 /** Whether agents may copy a secret into the project's git-ignored .env files (SPEC-129). */
-function agentEnvFiles(ctx, secret, act) {
+function agentEnvFiles(ctx, secret, whileAnswering) {
   if (secret.env_files !== 'asked' && secret.env_files !== 'allowed') return [];
-  const answer = (allow) => act(async () => {
+  const answer = (allow) => whileAnswering(async () => {
     buttons.forEach((b) => { b.disabled = true; });
-    try {
-      // The answer names what is shown here: the server refuses it if it changed meanwhile.
-      const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/env`, { allow, env_files: secret.env_files, env_requested_by: secret.env_requested_by });
-      // Agents read what a `.env` file holds: as a host request's Allow (ADR-0317).
-      const saved = allow ? await withReauth(ctx, send) : await send();
-      if (saved) toast(allow ? `Allowed. Agents can copy ${secret.name} into .env files.` : (secret.env_files === 'allowed' ? 'Revoked. Copies already written stay until someone removes them or rotates the value.' : 'Dismissed.'), { kind: 'ok' });
-    } catch (error) { errorToast(error, allow ? 'Couldn’t allow' : 'Couldn’t change it'); }
+    // The answer names what is shown here: the server refuses it if it changed meanwhile.
+    const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/env`, { allow, env_files: secret.env_files, env_requested_by: secret.env_requested_by });
+    // Agents read what a `.env` file holds: as a host request's Allow (ADR-0317).
+    await act(null, () => (allow ? withReauth(ctx, send) : send()), {
+      ok: (saved) => saved && (allow ? `Allowed. Agents can copy ${secret.name} into .env files.` : (secret.env_files === 'allowed' ? 'Revoked. Copies already written stay until someone removes them or rotates the value.' : 'Dismissed.')),
+      fail: allow ? 'Couldn’t allow' : 'Couldn’t change it',
+    });
   });
   const asked = secret.env_files === 'asked';
   const buttons = !secret.can_manage ? [] : asked ? [
@@ -726,7 +716,7 @@ function agentEnvFiles(ctx, secret, act) {
  * Whether production CD runs get the secret (SPEC-134): an allowance of its own, apart from .env
  * copies (which any agent of the project could then use). Only people who manage it change it.
  */
-function agentCdProd(ctx, secret, act) {
+function agentCdProd(ctx, secret, whileAnswering) {
   // A deploy belongs to no person: production never gets a personal secret (SPEC-245 RES-005).
   if (secret.scope === 'personal') return [];
   // Agents set it up: production gets it, nothing to allow here (SPEC-216 SSA-006).
@@ -742,15 +732,15 @@ function agentCdProd(ctx, secret, act) {
       iconBadge('upload', 'Not for production', '', 'Not for production deploys'),
       h('span', { class: 'muted small' }, 'Production deploys never get a secret agents use (its hosts or .env copies). To use this value in production, remove its hosts and .env copies, or add a separate secret for production and allow that one here.'))];
   }
-  const answer = (allow) => act(async () => {
+  const answer = (allow) => whileAnswering(async () => {
     button.disabled = true;
-    try {
-      // Production deploys run the repository's command with the value: allowing it asks for
-      // the two-factor code (ADR-0317). `null`: the person closed the code dialog.
-      const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/cd-prod`, { allow });
-      const saved = allow ? await withReauth(ctx, send) : await send();
-      if (saved) toast(allow ? `Allowed. Production deploys get ${secret.name}.` : `Revoked. Production deploys no longer get ${secret.name}.`, { kind: 'ok' });
-    } catch (error) { errorToast(error, 'Couldn’t change it'); }
+    // Production deploys run the repository's command with the value: allowing it asks for
+    // the two-factor code (ADR-0317). `null`: the person closed the code dialog.
+    const send = () => ctx.api.post(`/api/agent-secrets/${enc(secret.id)}/cd-prod`, { allow });
+    await act(null, () => (allow ? withReauth(ctx, send) : send()), {
+      ok: (saved) => saved && (allow ? `Allowed. Production deploys get ${secret.name}.` : `Revoked. Production deploys no longer get ${secret.name}.`),
+      fail: 'Couldn’t change it',
+    });
   });
   const button = !secret.can_manage ? null : secret.cd_prod
     ? smallButton('Revoke', `Stop production deploys getting ${secret.name}`, () => answer(false))
@@ -792,20 +782,18 @@ function canAdd(ctx, sandbox, scope) {
  * The switch of a global or personal secret for this project (SPEC-245 MAN-004), and why a
  * secret switched on is not used: another scope's secret of its name wins (MAN-005).
  */
-function agentSwitch(ctx, sandbox, secret, act) {
+function agentSwitch(ctx, sandbox, secret, whileAnswering) {
   const parts = [];
   if (secret.scope !== 'sandbox') {
     const may = secret.scope === 'instance' ? ctx.isInstanceAdmin() : allows(sandbox.access, 'write');
     const label = `${secret.name} on for ${sandbox.name}`;
-    const control = toggle({ checked: Boolean(secret.enabled), label, disabled: !may, onChange: (on, input) => act(async () => {
+    const control = toggle({ checked: Boolean(secret.enabled), label, disabled: !may, onChange: (on, input) => whileAnswering(async () => {
       input.disabled = true;
-      try {
-        await ctx.api.put(`/api/sandboxes/${enc(sandbox.id)}/agent-secrets/${enc(secret.id)}/enabled`, { enabled: on });
-        toast(on ? `${secret.name} is on for ${sandbox.name}. New agent sessions get its placeholder.` : `${secret.name} is off for ${sandbox.name}.`, { kind: 'ok' });
-      } catch (error) {
-        input.checked = !on;
-        errorToast(error, 'Couldn’t switch it');
-      }
+      const switched = await act(null, () => ctx.api.put(`/api/sandboxes/${enc(sandbox.id)}/agent-secrets/${enc(secret.id)}/enabled`, { enabled: on }), {
+        ok: on ? `${secret.name} is on for ${sandbox.name}. New agent sessions get its placeholder.` : `${secret.name} is off for ${sandbox.name}.`,
+        fail: 'Couldn’t switch it',
+      });
+      if (!switched) input.checked = !on;
     }) });
     parts.push(h('div', { class: 'row-wrap' }, control,
       h('span', { class: 'small' }, secret.enabled ? 'On for this project' : 'Off for this project'),
@@ -881,12 +869,12 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
         // rewritten, since the spaces cannot all be told from the key's own.
         secret.flattened ? h('span', { class: 'small' }, 'Its line breaks were lost when it was saved, so it no longer works as a key file. Edit it and paste the key again: they are kept now.') : null,
         secret.interpreter_name ? h('span', { class: 'small' }, `This name sets an interpreter setting in runs that receive its placeholder. Use Edit to rename it to APP_${secret.name} and update its references.`) : null,
-        ...agentSwitch(ctx, sandbox, secret, act),
-        ...agentHosts(ctx, secret, act, changedRequest(secret)),
-        ...agentEnvFiles(ctx, secret, act),
+        ...agentSwitch(ctx, sandbox, secret, whileAnswering),
+        ...agentHosts(ctx, secret, whileAnswering, changedRequest(secret)),
+        ...agentEnvFiles(ctx, secret, whileAnswering),
         ...agentProductionOnly(secret),
-        ...agentCopyRequest(ctx, sandbox, secret, act, changedCopy(secret)),
-        ...agentCdProd(ctx, secret, act),
+        ...agentCopyRequest(ctx, sandbox, secret, whileAnswering, changedCopy(secret)),
+        ...agentCdProd(ctx, secret, whileAnswering),
         h('span', { class: 'muted small' }, [secret.injection !== 'none' ? secret.injection_text : null, secret.last_used_at ? `used ${relLong(secret.last_used_at)}` : 'not used yet', `changed ${relLong(secret.value_updated_at)}`].filter(Boolean).join(' · '))),
       controls: [
         secret.can_manage ? smallButton('Show', `Show ${secret.name}`, async () => {
@@ -905,7 +893,7 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
   // An answer on its way holds live updates back: they would bring its buttons back for a request
   // about to be gone. The read after the answer catches up.
   let answering = 0;
-  async function act(run) {
+  async function whileAnswering(run) {
     answering += 1;
     try { await run(); } finally {
       answering -= 1;
@@ -945,11 +933,7 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
 
   async function remove(secret) {
     if (!(await confirmDialog({ title: `Delete ${secret.name}?`, message: 'Agents can no longer use it; requests to its hosts go out without it.', confirmLabel: 'Delete', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/agent-secrets/${enc(secret.id)}`);
-      toast('Deleted.', { kind: 'ok' });
-      reload();
-    } catch (error) { errorToast(error, 'Couldn’t delete'); }
+    if (await act(null, () => ctx.api.del(`/api/agent-secrets/${enc(secret.id)}`), { ok: 'Deleted.', fail: 'Couldn’t delete' })) reload();
   }
 
   return () => offs.forEach((off) => off());
@@ -1024,11 +1008,7 @@ function mountVariables(ctx, sandbox, host, actions) {
 
   async function remove(variable) {
     if (!(await confirmDialog({ title: `Delete ${variable.name}?`, message: 'New task sessions no longer get it.', confirmLabel: 'Delete', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/sandboxes/${enc(sandbox.id)}/variables/${enc(variable.name)}`);
-      toast('Deleted.', { kind: 'ok' });
-      reload();
-    } catch (error) { errorToast(error, 'Couldn’t delete'); }
+    if (await act(null, () => ctx.api.del(`/api/sandboxes/${enc(sandbox.id)}/variables/${enc(variable.name)}`), { ok: 'Deleted.', fail: 'Couldn’t delete' })) reload();
   }
 
   return () => offs.forEach((off) => off());
@@ -1120,15 +1100,14 @@ function mountCommands(ctx, sandbox, host, actions) {
     if (settling || answering) return;
     answering += 1;
     buttons.forEach((b) => { b.disabled = true; });
-    try {
-      await ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/command-runs/${enc(run.id)}`, { approve });
-      toast(approve ? `Approved: task #${run.task_number}'s run of ${run.command} starts.` : 'Rejected: it runs nothing.', { kind: 'ok' });
-    } catch (error) { errorToast(error, 'Couldn’t answer'); } finally {
-      answering -= 1;
-      // The answered button is off and its run leaves the list: the keyboard stays here.
-      if (buttons.includes(document.activeElement) || document.activeElement === document.body) runsBox.focus({ preventScroll: true });
-      reloadRuns();
-    }
+    await act(null, () => ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/command-runs/${enc(run.id)}`, { approve }), {
+      ok: approve ? `Approved: task #${run.task_number}'s run of ${run.command} starts.` : 'Rejected: it runs nothing.',
+      fail: 'Couldn’t answer',
+    });
+    answering -= 1;
+    // The answered button is off and its run leaves the list: the keyboard stays here.
+    if (buttons.includes(document.activeElement) || document.activeElement === document.body) runsBox.focus({ preventScroll: true });
+    reloadRuns();
   }
 
   function renderRuns(data) {
@@ -1256,11 +1235,7 @@ function mountCommands(ctx, sandbox, host, actions) {
 
   async function remove(command) {
     if (!(await confirmDialog({ title: `Delete ${command.name}?`, message: 'Agents can no longer run it.', confirmLabel: 'Delete', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/sandboxes/${enc(sandbox.id)}/commands/${enc(command.id)}`);
-      toast('Deleted.', { kind: 'ok' });
-      reload();
-    } catch (error) { errorToast(error, 'Couldn’t delete'); }
+    if (await act(null, () => ctx.api.del(`/api/sandboxes/${enc(sandbox.id)}/commands/${enc(command.id)}`), { ok: 'Deleted.', fail: 'Couldn’t delete' })) reload();
   }
 
   return () => { clearTimeout(settleTimer); offs.forEach((off) => off()); };

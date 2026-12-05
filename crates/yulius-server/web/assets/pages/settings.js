@@ -2,7 +2,7 @@
 // account, this browser's preferences and the way into instance administration. It gathers what
 // exists; the administration pages themselves are unchanged.
 
-import { h, icon, toggle, openMenu, toast, errorToast } from '../dom.js';
+import { h, icon, toggle, openMenu, toast, act } from '../dom.js';
 import { href } from '../router.js';
 import { readJson, writeJson } from '../store.js';
 import { initials } from '../layout.js';
@@ -106,15 +106,13 @@ export function mountSettingsPage(ctx) {
     checked: user.control_ask_first === true,
     label: 'Ask me before taking control of my tasks',
     onChange: async (checked, input) => {
-      try {
+      const changed = await act(null, async () => {
         const saved = await ctx.api.put('/api/me/control', { ask_first: checked });
         user.control_ask_first = saved.ask_first;
         input.checked = saved.ask_first;
-        toast(saved.ask_first ? 'Teammates now ask you for control of your tasks.' : 'Teammates now take control of your tasks at once.', { kind: 'ok' });
-      } catch (err) {
-        input.checked = !checked;
-        errorToast(err, 'Could not save it');
-      }
+        return saved.ask_first;
+      }, { ok: (askFirst) => (askFirst ? 'Teammates now ask you for control of your tasks.' : 'Teammates now take control of your tasks at once.'), fail: 'Could not save it' });
+      if (!changed) input.checked = !checked;
     },
   });
 

@@ -6,6 +6,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 mod release_signature;
+pub mod ssh_kex;
 pub mod tls_groups;
 
 /// Deadline for one external `--version` call.
@@ -865,6 +866,8 @@ pub fn doctor(
     }
     checks.extend(proxy_secret_file.map(proxy_secret_check));
     checks.extend(public_url.and_then(tls_groups::public_tls_check));
+    // Read-only, never a failure (SPEC-701 DOC-001): whether the host's sshd offers a hybrid kex.
+    checks.push(ssh_kex::host_sshd_check());
     checks.extend(release_signature::release_signature_check(update_state));
     for c in &checks {
         let tag = match c.level {

@@ -10,11 +10,11 @@
 //! argv. `Debug` output of plans redacts both.
 
 use std::fmt;
-use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 use yulius_domain::harness::Harness;
+pub use yulius_domain::launch::{PlannedFile, SessionFork, SessionMode};
 
 use crate::json::{toml_string, toml_string_array};
 use crate::paths::valid_session_id;
@@ -123,41 +123,6 @@ pub const HELD_HOOK_EVENTS: [&str; 2] = ["Stop", "UserPromptSubmit"];
 /// open, and far below the 24.8 days at which a Node.js timer would overflow and fire at once.
 pub const HELD_HOOK_TIMEOUT_SECONDS: u64 = 8 * 24 * 3600 + 3600;
 
-/// How the session starts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LaunchMode {
-    /// A new session.
-    New {
-        /// Session id to assign (`--session-id`).
-        session_id: Option<String>,
-        /// Initial prompt.
-        prompt: Option<String>,
-    },
-    /// Native resume of an existing session.
-    Resume {
-        /// Provider session id to resume.
-        session_id: String,
-        /// Continuation prompt.
-        prompt: Option<String>,
-        /// Continue the turn the transcript left unfinished (SPEC-034): Claude Code resubmits an
-        /// unanswered prompt or goes on after a tool result by itself
-        /// ([`RESUME_INTERRUPTED_TURN_ENV`]); the prompt is not sent. The caller steps the
-        /// transcript back over a usage limit first ([`crate::step_back`]).
-        continue_interrupted: bool,
-        /// Continue a copy of the session under a new id instead (SPEC-628 FRK-006): Claude Code
-        /// `--fork-session`, Codex `fork`; the Antigravity CLI cannot.
-        fork: Option<ForkSession>,
-    },
-}
-
-/// A forked resume (SPEC-628): the session continues as a copy, and the original is untouched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForkSession {
-    /// The new session's id where the CLI lets Yulius name it (Claude Code `--session-id`);
-    /// `None` lets the CLI name it (Codex), learnt from its hook or rollout.
-    pub session_id: Option<String>,
-}
-
 /// Claude Code 2.1.292 continues an interrupted turn on `--resume` when this is set: an
 /// unanswered prompt at the end of the transcript is submitted again, and a turn cut after a tool
 /// result or a task notification goes on with a hidden "Continue from where you left off."
@@ -215,7 +180,7 @@ pub struct LaunchRequest {
     /// Harness to run.
     pub harness: Harness,
     /// New session or resume.
-    pub mode: LaunchMode,
+    pub mode: SessionMode,
     /// Task worktree (working directory of the run).
     pub worktree: PathBuf,
     /// Sandbox home; Claude's config dir is `<sandbox_home>/.claude`.
@@ -254,67 +219,6 @@ pub struct LaunchRequest {
     /// MEM-002, MEM-006): the run settings name it as `autoMemoryDirectory` and deny edits there,
     /// to `CLAUDE.md` and to `rules` in the configuration folder. `None`: neither.
     pub claude_memory_dir: Option<PathBuf>,
-}
-
-/// A config file the supervisor writes before spawning.
-#[derive(Clone, PartialEq, Eq)]
-pub struct PlannedFile {
-    /// Absolute path.
-    pub path: PathBuf,
-    /// Contents (may be secret; never printed by `Debug`).
-    pub contents: Vec<u8>,
-    /// Unix permission bits.
-    pub mode: u32,
-}
-
-impl fmt::Debug for PlannedFile {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PlannedFile")
-            .field("path", &self.path)
-            .field("bytes", &self.contents.len())
-            .field("mode", &format_args!("{:o}", self.mode))
-            .finish()
-    }
-}
-
-impl PlannedFile {
-    /// Writes the file crash-safely: a temporary file in the same directory created with
-    /// [`Self::mode`], fsync, rename over the target, fsync of the directory. The parent
-    /// directory must exist.
-    ///
-    /// # Errors
-    /// Any I/O error; the temporary file is removed on failure.
-    pub fn write(&self) -> io::Result<()> {
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
-        let name = self
-            .path
-            .file_name()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-        let mut tmp_name = name.to_os_string();
-        tmp_name.push(format!(".tmp-{}", std::process::id()));
-        let tmp = parent.join(tmp_name);
-        let result = (|| {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(self.mode);
-            }
-            let mut file = options.open(&tmp)?;
-            file.write_all(&self.contents)?;
-            file.sync_all()?;
-            std::fs::rename(&tmp, &self.path)?;
-            std::fs::File::open(parent)?.sync_all()
-        })();
-        if result.is_err() {
-            let _ignored = std::fs::remove_file(&tmp);
-        }
-        result
-    }
 }
 
 /// The argv, environment and files of one run.
@@ -448,8 +352,8 @@ fn shell_quote(text: &str) -> String {
 
 fn validate(request: &LaunchRequest) -> Result<(), LaunchError> {
     let (session_id, prompt) = match &request.mode {
-        LaunchMode::New { session_id, prompt } => (session_id.as_deref(), prompt.as_deref()),
-        LaunchMode::Resume {
+        SessionMode::New { session_id, prompt } => (session_id.as_deref(), prompt.as_deref()),
+        SessionMode::Resume {
             session_id,
             prompt,
             fork,
@@ -646,9 +550,8 @@ fn mcp_servers<'a>(
 
 /// Adds the words that resume or fork the session of a Codex or Antigravity launch to `argv`
 /// (`resume` or `fork_word`, then the session id; `fork_word` `None`: the CLI cannot fork at
-/// launch), and
-/// gives the session id the run will have and the prompt to send. Neither CLI continues a cut turn
-/// by itself, so it is sent [`CONTINUE_PROMPT`].
+/// launch), and gives the session id the run will have and the prompt to send. Neither CLI
+/// continues a cut turn by itself, so it is sent [`CONTINUE_PROMPT`].
 fn session_args(
     request: &LaunchRequest,
     argv: &mut Vec<String>,
@@ -656,8 +559,8 @@ fn session_args(
     fork_word: Option<&str>,
 ) -> Result<(Option<String>, Option<String>), LaunchError> {
     let (session_id, prompt, continue_interrupted, forked) = match &request.mode {
-        LaunchMode::New { prompt, .. } => return Ok((None, prompt.clone())),
-        LaunchMode::Resume {
+        SessionMode::New { prompt, .. } => return Ok((None, prompt.clone())),
+        SessionMode::Resume {
             session_id,
             prompt,
             continue_interrupted,
@@ -1016,13 +919,13 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
 
     let mut argv = vec![CLAUDE_PROGRAM.to_owned()];
     let (session_id, prompt, continue_interrupted) = match &request.mode {
-        LaunchMode::New { session_id, prompt } => {
+        SessionMode::New { session_id, prompt } => {
             if let Some(id) = session_id {
                 argv.extend(["--session-id".into(), id.clone()]);
             }
             (session_id.clone(), prompt.as_deref(), false)
         }
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id,
             prompt,
             continue_interrupted,
@@ -1036,7 +939,7 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
         // A fork continues a copy of the session under the id Yulius names, so the lineage holds
         // the fork's session from the spawn (SPEC-628 FRK-006; `--session-id` with `--resume`
         // needs `--fork-session`, Claude Code 2.1.330).
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id,
             prompt,
             fork: Some(fork),
@@ -1314,7 +1217,7 @@ fn antigravity_settings(worktree: &str, api_key: bool) -> Value {
     Value::Object(settings)
 }
 
-/// A sandbox MCP server in the Antigravity CLI's `mcp_config.json`: a stdio server inherits the
+/// An MCP server in the Antigravity CLI's `mcp_config.json`: a stdio server inherits the
 /// run's environment, so one with renamed variables is started through the same `sh` wrapper as
 /// Codex's; an HTTP server that needs a bearer token is left out, since the CLI expands no
 /// variable in a header (1.5.10) and its value would be written to the file.

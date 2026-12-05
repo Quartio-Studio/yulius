@@ -8,7 +8,7 @@
 // whether sandboxes get Docker (SPEC-203), the leftovers on the disk (SPEC-215), and the Jev and
 // Vidoc keys.
 
-import { h, icon, setChildren, toast, errorToast, confirmDialog, badge, skeleton } from '../dom.js';
+import { h, icon, setChildren, errorToast, confirmDialog, badge, skeleton, act } from '../dom.js';
 import { relLong, dateTime, shortSha } from '../format.js';
 import { BRAND } from '../brand.js';
 import { pageFrame } from './common.js';
@@ -290,13 +290,7 @@ export function mountInstancePage(ctx) {
       confirmLabel: 'Restart',
     });
     if (!ok) return;
-    try {
-      await ctx.api.post('/api/admin/restart', { confirm: true });
-      toast('Restarting. Tasks pause and continue right after.', { kind: 'ok' });
-      await ctx.updates.refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t restart');
-    }
+    if (await act(null, () => ctx.api.post('/api/admin/restart', { confirm: true }), { ok: 'Restarting. Tasks pause and continue right after.', fail: 'Couldn’t restart' })) await ctx.updates.refresh();
   }
 
   async function proceed() {
@@ -307,12 +301,7 @@ export function mountInstancePage(ctx) {
       danger: true,
     });
     if (!ok) return;
-    try {
-      await ctx.api.post('/api/admin/update/proceed', {});
-      await ctx.updates.refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t continue the update');
-    }
+    if (await act(null, () => ctx.api.post('/api/admin/update/proceed', {}), { fail: 'Couldn’t continue the update' })) await ctx.updates.refresh();
   }
 
   const off = ctx.updates ? ctx.updates.onChange(render) : () => {};

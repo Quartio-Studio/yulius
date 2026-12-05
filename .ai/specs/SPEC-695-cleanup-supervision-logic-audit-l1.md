@@ -34,12 +34,12 @@ part into one supervisor `turn_boundary`. Less code doing the same thing; behavi
 
 ## Plan
 
-- [ ] PR1: dead legacy goal-run recovery branch and its test removed (F6)
-- [ ] PR1: hypothetical ServerLost fallbacks dropped; status predicate copies in tasks.rs use domain helpers (F6, F7)
-- [ ] PR1: touched test binaries green and independent review approved
-- [ ] PR2: mark_lost/finalize_attempt divergences pinned by tests
-- [ ] PR2: one end-of-run recorder and one loss dispatch (F2)
-- [ ] PR2: start/resume/switch set-up duplicates folded (F9)
+- [x] PR1: dead legacy goal-run recovery branch and its test removed (F6)
+- [x] PR1: hypothetical ServerLost fallbacks dropped; status predicate copies in tasks.rs use domain helpers (F6, F7)
+- [x] PR1: touched test binaries green and independent review approved
+- [x] PR2: mark_lost/finalize_attempt divergences pinned by tests
+- [x] PR2: one end-of-run recorder and one loss dispatch (F2)
+- [x] PR2: start/resume/switch set-up duplicates folded (F9)
 - [ ] PR2: touched test binaries green and independent review approved
 - [ ] PR3: task creation pass-throughs and prompt check folded (F10)
 - [ ] PR3: independent review approved
@@ -72,3 +72,30 @@ Existing tests stay unchanged and pass. F2 first adds tests that pin how `mark_l
 - F6's metrics recount (`metrics_recount.rs`, `background.rs`) and F7's domain helpers, the
   unreachable arms of `AttentionFacts::group` and the store's repeated status SQL are outside
   this task's paths: not done here.
+- F2 keeps two recorders. `mark_lost` and `finalize_attempt` differ on purpose: a loss honours a
+  close or stop only once the run's reader took it, takes a switch timeout's intent as its reason,
+  never reads the exit, metrics or Claude Code's version move, and clears the run slot without
+  checking its attempt; the exit recorder does each of these the other way. One recorder would
+  branch on almost every step and move race points (`LossRecorded`, `RunEndTaken`). What both do
+  the same is shared: the settle dispatch (`settle_run_end`), the end of an unheld run with its
+  loss reason (`end_unheld_run`, also for `reconcile_lost`) and the rest after a restart
+  (`rest_as_server_lost`). The existing tests that pin each divergence were checked by mutating
+  it (see Evidence).
+- Since `reconcile_lost` ends an unheld run through `end_unheld_run`, its terminate branch passes
+  the `LostRunTermination` race point too; race points do nothing outside tests.
+
+## Evidence
+
+- PR1 (#1889, merged into dev at 0293a397c, CI run ba0f9808): `scripts/cargo clippy -p yulius-app
+  -p yulius --all-targets -- -D warnings` clean; `nextest -p yulius-app --lib` 782 passed;
+  `nextest -p yulius --test main` 2930 passed, 26 skipped.
+- PR2 pins, on 0293a397c with `end.rs` mutated by hand (21 selected tests, baseline 21 passed):
+  M1 `mark_lost` honours a live Close/Cancel → `parking::host_loss_before_the_reader_takes_close_keeps_the_loss_outcome`,
+  `…_takes_cancel_keeps_the_loss_outcome`, `host_loss_with_a_newer_cancel_uses_the_live_intent_slot` fail;
+  M2 it ignores a live Park → `parking::a_session_deaf_to_the_park_is_parked_by_the_escalation` fails;
+  M3 it does not take the loss as the switch's → `task_done::a_switch_whose_old_run_had_to_be_killed_starts_no_new_run`,
+  `task_done::a_run_its_switch_gave_up_is_that_switchs_loss_whoever_sees_it_first` fail;
+  M4 `finalize_attempt` settles a switch timeout's exit as a crash →
+  `task_done::a_run_that_exits_as_its_switch_gives_it_up_rests_the_task` fails.
+- PR2 after the change: the same 21 tests pass unchanged; clippy clean; `nextest -p yulius-app
+  --lib` 782 passed; `nextest -p yulius --test main` 2930 passed, 26 skipped.
