@@ -311,9 +311,12 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
    reports whether it takes X25519MLKEM768 and still X25519 (SPEC-692). The sshd half is done by
    task #686 (SPEC-701): every `yulius doctor` reads the KEXINIT of the sshd on 127.0.0.1:22
    (`crates/yulius/src/doctor/ssh_kex.rs`, the names of `PQ_KEX`) and says `ok` with the hybrids
-   it offers, `warn` when it offers classical ones only (or hybrids only), and an `ok` note when
-   nothing listens there; never a failure. Still open: a move saying when its connection agreed
-   on a classical kex. Read-only. Risk: none.
+   it offers, `warn` when it offers none of them (or hybrids only) or its answer cannot be read,
+   and an `ok` note when nothing listens there; never a failure. It sends only its version line;
+   sshd logs the run as a connection closed before authentication, and OpenSSH 9.8+ counts it
+   towards `PerSourcePenalties` for 127.0.0.1 ([operations](operations.md#post-quantum-tls-and-ssh)).
+   Still open: a move saying when its connection agreed on a classical kex. Risk: none for a run
+   now and then.
 8. ~~**Staging CD SSH.**~~ Done by task #686 (SPEC-701): `scripts/cd/lib.sh` names a hybrid-first
    `KexAlgorithms` built from the local `ssh -Q kex`, every default kept after it; a test against a
    real classical-only and a hybrid sshd proves both connect. `STAGING_VM_SSH_KEY` is Ed25519.
