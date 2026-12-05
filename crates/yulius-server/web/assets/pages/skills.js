@@ -1,8 +1,8 @@
-// Skills page (SKL-005, SKL-006): two groups instead of filters. Included: the small curated set
+// Skills page: two groups instead of filters. Included: the small curated set
 // that ships with the server (read-only, with its source and a thank-you to Open Mercato, whose
 // skills it adapts); each can be switched off for this sandbox. Custom: this repository's skills
 // (.agents/skills, .claude/skills; always on, edited in place) and the instance's. A skill opens in
-// its editor (pages/skilledit.js, UI-033); New skill opens pages/skillnew.js (UI-035).
+// its editor (pages/skilledit.js); New skill opens pages/skillnew.js.
 
 import { enc } from '../api.js';
 import { h, toggle, iconBadge, itemCard, emptyState, act } from '../dom.js';
