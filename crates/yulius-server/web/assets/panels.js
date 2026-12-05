@@ -7,7 +7,7 @@
 // over the center.
 
 import { enc } from './api.js';
-import { DRAG_TAB_HINT, h, icon, iconButton, openMenu, setChildren, errorToast, singleFlight, closableTabKeys } from './dom.js';
+import { DRAG_TAB_HINT, h, icon, iconButton, openMenu, setChildren, errorToast, singleFlight, closableTabKeys, act } from './dom.js';
 import { createTerminalView } from './terminal.js';
 import { attachTerminalDrop, shellAttachments } from './filedrop.js';
 import { createBrowserPanel } from './browser.js';
@@ -570,13 +570,11 @@ function createShellView(ctx, sandbox, getTask) {
         const previous = shell.name;
         shell.name = name;
         renderTabs();
-        try {
+        const renamed = await act(null, async () => {
           const updated = await ctx.api.patch(`/api/sandboxes/${enc(sandbox.id)}/shells/${enc(shell.id)}`, { name });
           if (updated && updated.name) shell.name = updated.name;
-        } catch (error) {
-          shell.name = previous;
-          errorToast(error, 'Couldn’t rename the terminal');
-        }
+        }, { fail: 'Couldn’t rename the terminal' });
+        if (!renamed) shell.name = previous;
       }
       renderTabs();
       document.getElementById(`term-tab-${shell.id}`)?.focus();

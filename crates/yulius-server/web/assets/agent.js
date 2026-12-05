@@ -7,7 +7,7 @@
 
 import { enc } from './api.js';
 import { BRAND } from './brand.js';
-import { DRAG_TAB_HINT, h, icon, openMenu, setChildren, emptyState, loadError, skeleton, toast, errorToast } from './dom.js';
+import { DRAG_TAB_HINT, h, icon, openMenu, setChildren, emptyState, loadError, skeleton, toast, errorToast, act } from './dom.js';
 import { createTerminalView } from './terminal.js';
 import { allows } from './status.js';
 import { href } from './router.js';
@@ -449,16 +449,11 @@ function createLink(ctx, sandbox, restart) {
     async function run() {
       if (busy) return;
       busy = true;
-      button.disabled = true;
-      try {
+      await act(button, async () => {
         await restart();
         load();
-      } catch (err) {
-        errorToast(err, 'Couldn’t restart the Superagent');
-      } finally {
-        busy = false;
-        button.disabled = false;
-      }
+      }, { fail: 'Couldn’t restart the Superagent' });
+      busy = false;
     }
     setChildren(el, h('div', { class: `banner ${state === 'lost' ? 'banner-warn' : 'banner-info'} small agent-link-banner`, role: 'status', 'aria-label': 'Superagent connection' },
       icon('warn', { size: 16 }),
