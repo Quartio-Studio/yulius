@@ -1,6 +1,6 @@
-// Workflows page (AUT-004, AUT-006): reusable task recipes — initial steps, instructions, gates.
+// Workflows page: reusable task recipes — initial steps, instructions, gates.
 // The defaults ship with the server (catalog/workflows/*.md), come first, are read-only and kept
-// current by it; Duplicate starts a custom copy in the builder (workflowedit.js, UI-034), as does
+// current by it; Duplicate starts a custom copy in the builder (workflowedit.js), as does
 // New workflow, starting from a default or Blank. A card opens the workflow.
 
 import { enc } from '../api.js';

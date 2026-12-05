@@ -1,4 +1,4 @@
-// Settings (SPEC-001 ACC-010 as changed by F 2026-10-08 UI): one page for the signed-in user's
+// Settings: one page for the signed-in user's
 // account, this browser's preferences and the way into instance administration. It gathers what
 // exists; the administration pages themselves are unchanged.
 
@@ -100,7 +100,7 @@ export function mountSettingsPage(ctx) {
     },
   });
 
-  // Whether teammates take control of the user's tasks or ask first (SPEC-510 TKC-003): kept on
+  // Whether teammates take control of the user's tasks or ask first: kept on
   // the server, since it is what other people's pages offer. A guest has no say in it.
   const askFirstToggle = toggle({
     checked: user.control_ask_first === true,
@@ -138,7 +138,7 @@ export function mountSettingsPage(ctx) {
     section('bell', 'Notifications', null,
       row('bell', 'Desktop notifications', h('span', null, desktopNote, ' · kept in this browser'), desktopToggle),
       row('clock', 'Notification history', h('span', null, notifCount, ' · kept in this browser'), clearButton),
-      // The personal Telegram channel (SPEC-498 TGC-010): sent by the server, so no tab is needed.
+      // The personal Telegram channel: sent by the server, so no tab is needed.
       h('div', { class: 'settings-row telegram-row' },
         h('span', { class: 'settings-row-icon' }, icon('bell', { size: 16 })),
         h('div', { class: 'settings-row-text' }, h('div', null, 'Telegram'), h('div', { class: 'muted xs' }, 'Sent by this server to your own chat'), telegramLink(ctx)))),
@@ -163,11 +163,11 @@ export function mountSettingsPage(ctx) {
         superadmin ? tile('download', 'Instance', 'Version, updates, the Jev and Vidoc keys', '/admin/instance') : null,
         tile('plug', 'MCP for every sandbox', 'Tool servers attached in every sandbox', slug ? `/s/${slug}/mcp?scope=instance` : null),
         tile('book', 'Skills for every sandbox', 'Skills available in every sandbox', slug ? `/s/${slug}/skills?source=instance` : null))),
-      // The instance's Telegram bot (SPEC-498 TGC-001).
+      // The instance's Telegram bot.
       telegramBotCard(ctx),
-      // The end-of-day digest (SPEC-512 DIG-001).
+      // The end-of-day digest.
       digestSettingCard(ctx),
-      // Tasks hand work to another sandbox (SPEC-512 HOF-001).
+      // Tasks hand work to another sandbox.
       handoffSettingCard(ctx));
   }
 

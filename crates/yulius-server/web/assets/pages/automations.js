@@ -1,8 +1,8 @@
-// Automations page (AUT-001..005): cron schedules with UTC offset, run history, Run now. An
-// automation opens in its builder (automationedit.js, UI-039); so does New automation. As on the
-// Workflows page, the automations Yulius ships come first as Defaults (SPEC-197 AUT-032..036): the
+// Automations page: cron schedules with UTC offset, run history, Run now. An
+// automation opens in its builder (automationedit.js); so does New automation. As on the
+// Workflows page, the automations Yulius ships come first as Defaults: the
 // project's automation of a shipped one's name, or the shipped one switched off until its switch
-// enables it (SPEC-042 AUT-008); then the project's other automations, Custom.
+// enables it; then the project's other automations, Custom.
 
 import { enc } from '../api.js';
 import { h, badge, iconBadge, itemCard, iconButton, openModal, toast, confirmDialog, toggle, setChildren, placeholder, emptyState, act } from '../dom.js';
@@ -16,7 +16,7 @@ import { BRAND } from '../brand.js';
 const RUN_TONE = { scheduled: 'warn', task_created: 'ok', skipped_previous_active: '', skipped_disabled: '', failed: 'danger' };
 const RUN_LABEL = { scheduled: 'Scheduled', task_created: 'Task created', skipped_previous_active: 'Skipped: previous task still active', skipped_disabled: 'Skipped: disabled', failed: 'Failed' };
 
-/** What Delete says; deleting a default resets it (SPEC-197 AUT-035), here and in the builder. */
+/** What Delete says; deleting a default resets it, here and in the builder. */
 export function deleteMessage(isDefault) {
   return isDefault
     ? 'Future runs are cancelled. Tasks it already created stay. It stays among the defaults, off: switching it on again starts from the version shipped then, and changes made here are lost.'
@@ -132,7 +132,7 @@ export function mountAutomationsPage(ctx, sandbox) {
   }
 
   function editable(a) {
-    // A PUT replaces every field: the start choice and the agent go along (SPEC-078, SPEC-514).
+    // A PUT replaces every field: the start choice and the agent go along.
     return { name: a.name, cron: a.cron, utc_offset_minutes: a.utc_offset_minutes, prompt: a.prompt, workflow_id: a.workflow_id || null, harness: a.harness, enabled: a.enabled, supertask: Boolean(a.supertask), after_task_id: a.after_task_id || null, start_rule: a.start_rule || null, prepared: Boolean(a.prepared) };
   }
 

@@ -1,9 +1,9 @@
-// CI tab of the CI/CD page (SPEC-001 DLV-006/007, SPEC-002 ADR-21, SPEC-151): Yulius is the
+// CI tab of the CI/CD page: Yulius is the
 // projects' only CI. The jobs in force and where they come from, the runs of pull request heads and
 // of the integration and production branches with each job's log, Cancel and Run again, and
 // repository hygiene (stale branches and worktrees). A run opens in place of the list at
-// `?run=<id>`, the link of the `yulius/ci` commit status (SPEC-238: a view, not a dialog); Run
-// again lives there, not on every card (SPEC-258).
+// `?run=<id>`, the link of the `yulius/ci` commit status (a view, not a dialog); Run
+// again lives there, not on every card.
 
 import { gateNotices, mergeStopBanner } from '../gatenotices.js';
 import { enc } from '../api.js';
@@ -25,7 +25,7 @@ const STATE = {
   failed: { label: 'Failed', tone: 'danger', icon: 'x' },
   error: { label: 'Error', tone: 'danger', icon: 'warn' },
   cancelled: { label: 'Cancelled', tone: '', icon: 'x' },
-  // SPEC-162: the job exited with $YULIUS_CI_SKIP_CODE: it checked nothing and blocks nothing.
+  // The job exited with $YULIUS_CI_SKIP_CODE: it checked nothing and blocks nothing.
   skipped: { label: 'Skipped', tone: 'warn', icon: 'forward' },
 };
 export const ACTIVE = new Set(['queued', 'running']);
@@ -56,7 +56,7 @@ export function jobsLine(jobs) {
   return parts.join(' · ');
 }
 
-/** SPEC-435 JTL-004: how long an ended job waited before it started and ran, apart:
+/** How long an ended job waited before it started and ran, apart:
  * "\n[waited 39 min, ran 44 min]"; its run time alone when it did not wait a second. */
 export function jobTook(job) {
   if (job.duration_ms === null || job.duration_ms === undefined) return '';
@@ -65,10 +65,10 @@ export function jobTook(job) {
 }
 
 // The run whose view was left last, per sandbox: the list it goes back to puts the keyboard on its
-// card (SPEC-238 review round 1).
+// card.
 const leftRun = new Map();
 
-// Per sandbox (its API base), across remounts of the tab (SPEC-269 review rounds 1 and 2): the
+// Per sandbox (its API base), across remounts of the tab: the
 // hygiene action running now ({ kind, count, since, done }), the last report an action answered
 // with ({ report, at }), which a read started before that answer must not draw over, and what the
 // last failed action said.
@@ -105,7 +105,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
   host.append(overviewSection, hygieneHost);
 
   let last = { runs: [] };
-  // SPEC-359 VSB-004: the Security scan card is read with the runs and drawn under the jobs it
+  // The Security scan card is read with the runs and drawn under the jobs it
   // decides, so nothing moves when it lands. Its view costs Git reads on the server and changes
   // only with a switch or the integration branch: it is read again after a change, when its read
   // failed, and at the idle rate, not with every refresh while a run is active (review round 4).
@@ -143,7 +143,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
     return drawn;
   }, { shape: loadingLayout });
 
-  /** The runs while they load (SPEC-120): the configuration card, the Runs heading, run cards. */
+  /** The runs while they load: the configuration card, the Runs heading, run cards. */
   function loadingLayout() {
     return h('div', { class: 'stack' },
       h('div', { class: 'card card-pad stack-sm' }, h('div', { class: 'card-title' }, bar('xl')), bar(70), bar(50)),
@@ -176,7 +176,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
       parts.push(h('div', { class: 'banner banner-warn', role: 'status' }, icon('warn', { size: 16 }),
         h('span', { class: 'banner-text' }, `GitHub Actions workflows are still on the integration branch (${workflows.join(', ')}). ${BRAND.name} is the only CI: onboarding moves their checks into [[ci.jobs]] in yulius.toml and deletes them.`)));
     }
-    // SPEC-504 CFG-006: an invalid yulius.toml on the integration branch never turns CI off
+    // An invalid yulius.toml on the integration branch never turns CI off
     // while an earlier one was valid: its gate runs until a fix merges.
     if (overview.gate_problem) parts.push(h('div', { class: 'banner banner-warn', role: 'status' }, icon('warn', { size: 16 }), h('span', { class: 'banner-text' }, overview.gate_fallback
       ? `yulius.toml on the integration branch is invalid: ${overview.gate_problem}. CI runs the gate of its last valid yulius.toml (${shortSha(overview.gate_fallback)}) until a fix merges; a pull request that does not fix it fails its run.`
@@ -215,7 +215,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
       run.requested_by && run.requested_by !== 'yulius' ? ` · by ${run.requested_by}` : null,
       run.status && run.status !== 'published' && run.status !== 'pending' ? h('span', { class: 'muted' }, ` · GitHub status ${run.status}`) : null,
     ];
-    // SPEC-258: only Cancel, which is urgent; Run again is in the run's view.
+    // Only Cancel, which is urgent; Run again is in the run's view.
     const controls = write && ACTIVE.has(run.state) ? [cancelButton(run, () => reload({ quiet: true }))] : [];
     return itemCard({
       iconEl: h('span', { class: ['ci-state', `ci-${run.state}`] }, icon(st.icon, { size: 18, label: st.label })),
@@ -256,7 +256,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
     if (await act(null, () => ctx.api.post(`${base}/ci/runs/${enc(run.id)}/cancel`), { ok: `Run of ${run.label} cancelled.`, fail: 'Couldn’t cancel the run' })) then();
   }
 
-  /** Tests the run's commit again and opens the new run (SPEC-258 RRA-002); the button is off
+  /** Tests the run's commit again and opens the new run; the button is off
    * while the request is out, so a second click sends nothing. */
   async function rerun(run, button) {
     button.disabled = true;
@@ -271,10 +271,9 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
   }
 
   /**
-   * A run while it loads (SPEC-120, #449): its head line, the job tabs and the output box. The head
+   * A run while it loads: its head line, the job tabs and the output box. The head
    * is a run's without a reason (state, name, commit) and has the loaded head's buttons (Run again
-   * or Cancel for writers, then In Pipeline), so on a phone it wraps as the loaded one does
-   * (SPEC-259).
+   * or Cancel for writers, then In Pipeline), so on a phone it wraps as the loaded one does.
    */
   function runLoading() {
     const buttons = (write ? [0, 1] : [0]).map(() => h('span', { class: 'skeleton-button skeleton-button-sm' }));
@@ -285,14 +284,14 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
       h('div', { class: 'code-view run-output' }, bar(60), bar(40), bar(52)));
   }
 
-  /** The run's jobs and logs in place of the list, refreshed while it runs (SPEC-238). */
+  /** The run's jobs and logs in place of the list, refreshed while it runs. */
   function showRun(id) {
     let selected = 0;
     const view = runView({ name: 'CI run', list: page });
     const tabs = h('div', { class: 'ci-tabs', role: 'tablist', 'aria-label': 'Jobs' });
     const head = view.head;
     const output = h('pre', { class: 'code-view run-output', 'aria-live': 'polite', tabindex: '0' }, '');
-    // Its stages (SPEC-137): queue, preparation, jobs and what their output names, as a waterfall.
+    // Its stages: queue, preparation, jobs and what their output names, as a waterfall.
     const stages = h('div', { class: 'run-stages' });
     const pipeline = h('a', { class: 'btn btn-sm', href: href(pipelineHref(sandbox, `ci_run:${id}`)), dataset: { route: pipelineHref(sandbox, `ci_run:${id}`) } }, icon('clock', { size: 14 }), 'In Pipeline');
     view.loading(placeholder('Loading the CI run…', 'loading', runLoading));
@@ -315,7 +314,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
         }
         drawHead(run);
         render(run);
-        // The summary (SPEC-238 CRV-003): how long, the stages running now and the jobs; drawn
+        // The summary: how long, the stages running now and the jobs; drawn
         // before the stages load, so it keeps its height, and again with what runs now.
         const summarize = (now) => view.summarize({
           running: ACTIVE.has(run.state) && Boolean(run.started_at), startedAt: run.started_at, took: run.duration_ms ?? NaN,
@@ -334,7 +333,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
     };
     // The head: what the run is, then its controls and In Pipeline. A job's tab leaves it alone,
     // and a control is replaced only when the run's state calls for another one, so the keyboard
-    // stays on it across refreshes and goes to its successor (review round 1 of SPEC-258).
+    // stays on it across refreshes and goes to its successor.
     const spacer = h('span', { class: 'spacer' });
     let lead = [];
     let controls = [];
@@ -368,7 +367,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
       output.textContent = (job.output || (ACTIVE.has(job.state) ? 'Waiting for output…' : 'No output.')) + exit + jobTook(job);
       if (atBottom || ACTIVE.has(job.state)) output.scrollTop = output.scrollHeight;
     };
-    // SPEC-258 RRA-002/003: Cancel while it runs, Run again once it ended, for writers only.
+    // Cancel while it runs, Run again once it ended, for writers only.
     const runControls = (run) => {
       if (!write) return [];
       if (ACTIVE.has(run.state)) return [cancelButton(run, () => { if (destroyed) return; clearTimeout(poll); load(); })];
@@ -380,7 +379,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
   }
 
   // ---- hygiene
-  // SPEC-269: Yulius removes the safe items itself every 6 hours; Clean up does it now. The card
+  // Yulius removes the safe items itself every 6 hours; Clean up does it now. The card
   // is drawn once per load and filled again by its actions, so its status line stays the same live
   // region, read when what it says changes: what is running, then the result. The seconds so far
   // sit beside it, outside the live region.
@@ -394,7 +393,7 @@ export function mountCiSection(ctx, sandbox, route, host, actions) {
     return answered && answered.at > asked ? answered.report : report;
   }, renderHygiene, { shape: hygieneLoading });
 
-  /** The hygiene card while it loads (SPEC-120, #449): its head line with the buttons' room, what it is for, its list. */
+  /** The hygiene card while it loads: its head line with the buttons' room, what it is for, its list. */
   function hygieneLoading() {
     return h('div', { class: 'card card-pad stack-sm' },
       h('div', { class: 'row-wrap' }, h('div', { class: 'card-title' }, bar('xl')), h('span', { class: 'spacer' }), h('span', { class: 'small' }, bar('md')),

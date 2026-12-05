@@ -1,4 +1,4 @@
-// Leftovers (superadmin, Settings → Instance; SPEC-215 LFT-011, ADR-0170): what is on the server's
+// Leftovers (superadmin, Settings → Instance): what is on the server's
 // disk that no record owns or that its owner no longer needs. Each item has its path, kind, size,
 // owner and why it is a leftover, and whether Yulius deletes it by itself. The card shows the
 // disk's usage and the reclaimable total. Refresh rescans. Delete takes the selected items, and
@@ -55,7 +55,7 @@ function diskLine(view) {
   return h('div', { class: 'leftovers-disk small' }, parts);
 }
 
-/** What the last automatic round did (SPEC-276 RDA-009), or null before the first one. */
+/** What the last automatic round did, or null before the first one. */
 export function lastAutoText(last) {
   if (!last || !last.ended_at) return null;
   const failed = (last.failed || []).length;
@@ -83,7 +83,7 @@ function jobLine(job) {
 }
 
 /**
- * Kept files of removed sandboxes (SPEC-276 RDA-012): each with its removal and the size of
+ * Kept files of removed sandboxes: each with its removal and the size of
  * everything of it, and Delete files, which asks first and then deletes them once nothing of it runs.
  */
 function keptSection(kept, remove) {

@@ -1,4 +1,4 @@
-// Sandbox Docker (superadmin, Settings → Instance; SPEC-203 HST-014, HST-015): whether isolated
+// Sandbox Docker (superadmin, Settings → Instance): whether isolated
 // sandboxes get Docker on this server, why not and the fix in `yulius doctor`'s words, the base
 // being rebuilt to pick up `dockerd` and when it will be ready, sandboxes running Docker installed
 // in them instead of their base's, the last update's re-check, and the smoke test run from here
@@ -39,7 +39,7 @@ export function hostCheckProblems(report) {
 }
 
 /** Whether a failed host check still found that sandboxes get Docker: its own "sandbox Docker"
- * verdict (SPEC-203 HST-013) holds and nothing kept it from checking (#674). */
+ * verdict holds and nothing kept it from checking. */
 export function hostCheckKeptDocker(report) {
   const verdicts = (report.lines || []).filter((l) => l.name === 'sandbox Docker');
   return !report.error && verdicts.length > 0 && verdicts.every((l) => l.outcome === 'ok');
