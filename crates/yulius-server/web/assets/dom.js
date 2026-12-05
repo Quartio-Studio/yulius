@@ -1060,6 +1060,28 @@ export function singleFlight(fn) {
 }
 
 /**
+ * Runs a request a control asked for: `controls` (an element, a list of them, or null) are
+ * disabled until it ends; on success `ok` shows as a toast (a function gets what `work` returned
+ * and may give nothing), on failure the error shows after `fail`. True when it went through, so
+ * the caller reloads or rolls back.
+ */
+export async function act(controls, work, { ok, fail } = {}) {
+  const list = [controls].flat().filter(Boolean);
+  for (const control of list) control.disabled = true;
+  try {
+    const result = await work();
+    const message = typeof ok === 'function' ? ok(result) : ok;
+    if (message) toast(message, { kind: 'ok' });
+    return true;
+  } catch (error) {
+    errorToast(error, fail);
+    return false;
+  } finally {
+    for (const control of list) control.disabled = false;
+  }
+}
+
+/**
  * The one empty state (Primer blankslate): an icon, a title, one line of what this is for, and the
  * action that fills it. Used wherever a list is empty, so every empty page looks and reads alike.
  */
