@@ -530,8 +530,9 @@ running sshd on 127.0.0.1:22 offers (its KEXINIT, before any sign-in): `ok  sshd
 … offers mlkem768x25519-sha256 …`; `warn` when it offers none of the hybrids (or only hybrids), or
 when its answer cannot be read, with what sshd said; never a failure. sshd logs each run as
 `Connection closed by 127.0.0.1 … [preauth]`, and OpenSSH 9.8+ counts it as one connection
-without authentication (`PerSourcePenalties`): about 17 runs in a row make sshd refuse
-127.0.0.1 for a few seconds, which matters only where people reach sshd through a local tunnel. sshd knows sntrup761 from OpenSSH
+without authentication (`PerSourcePenalties`): about 17 runs in a row made OpenSSH 10.2
+refuse 127.0.0.1 for 16 s, which matters only where people reach sshd through a local
+tunnel. sshd knows sntrup761 from OpenSSH
 8.5 and offers it by default from 8.9, ML-KEM from 9.9. OpenSSH 8.2
 (Ubuntu 20.04) has neither, and only an OS upgrade adds them. A hardening line may have removed
 them. **Keep a root session open** while you change it, until a new session has signed in after

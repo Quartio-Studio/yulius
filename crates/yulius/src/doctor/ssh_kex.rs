@@ -198,7 +198,7 @@ pub fn ask(addr: SocketAddr, wait: Duration) -> Asked {
             Parsed::Kex(names) => return Asked::Kex(names),
             Parsed::Bad(why) => return Asked::Failed(why),
             Parsed::More if bytes.len() >= MAX_READ => {
-                return Asked::Failed(format!("no KEXINIT in its first {MAX_READ} bytes"));
+                return Asked::Failed(format!("no KEXINIT in its first {} bytes", bytes.len()));
             }
             Parsed::More => {}
         }
@@ -223,7 +223,7 @@ pub fn host_sshd_check() -> Check {
 }
 
 /// The line for what the sshd answered: `ok` with the hybrids it offers, `warn` when it offers
-/// classical ones only (or only hybrids, which refuses older clients), an `ok` note when nothing
+/// none of them (or only hybrids, which refuses older clients), an `ok` note when nothing
 /// listens. Never a failure: the host's `sshd_config` is the operator's.
 #[must_use]
 pub fn verdict(asked: &Asked) -> Check {
@@ -263,7 +263,7 @@ pub fn verdict(asked: &Asked) -> Check {
             Level::Ok,
             format!(
                 "sshd offers {} (hybrid post-quantum) and {} others (for older clients)",
-                hybrid.join(", "),
+                listed(&hybrid),
                 others.len()
             ),
         ),
@@ -283,7 +283,7 @@ pub fn verdict(asked: &Asked) -> Check {
             format!(
                 "sshd offers only {}: clients without a hybrid kex are refused; put the \
                  classical ones back ({HOW})",
-                hybrid.join(", ")
+                listed(&hybrid)
             ),
         ),
         (true, true) => check(NAME, Level::Warn, "sshd offers no key exchange at all"),
@@ -420,7 +420,6 @@ mod tests {
         }
     }
 
-    /// A fake server on loopback: what it sends, and the version line it got.
     /// RFC 4251 §6: names are 1 to 64 printable US-ASCII characters; anything else (a terminal
     /// escape, a line break, a long string) is refused, never printed.
     #[test]
@@ -499,6 +498,8 @@ mod tests {
         Holds(Vec<u8>, std::sync::mpsc::Receiver<()>),
         /// Sends `bytes` and closes, as sshd does when it refuses.
         Closes(Vec<u8>),
+        /// Sends `block` again and again, until the probe goes away.
+        Floods(Vec<u8>),
         /// Sends `head`, then `byte` every `every`, until the probe goes away.
         Trickles(Vec<u8>, u8, Duration),
     }
@@ -522,6 +523,7 @@ mod tests {
                     let _ = release.recv();
                 }
                 Peer::Closes(bytes) => s.write_all(&bytes)?,
+                Peer::Floods(block) => while s.write_all(&block).is_ok() {},
                 Peer::Trickles(head, byte, every) => {
                     s.write_all(&head)?;
                     while s.write_all(&[byte]).is_ok() {
@@ -581,7 +583,8 @@ mod tests {
         assert_eq!(asked, Asked::Failed("no KEXINIT within 0.3 s".into()));
         joined(server)?;
         // Short lines without end: at most MAX_READ bytes are read.
-        let (addr, server) = serve(Peer::Trickles(Vec::new(), b'\n', Duration::ZERO))?;
+        // In 8 KiB blocks, so a read past the cap would show in the count.
+        let (addr, server) = serve(Peer::Floods(b"x\n".repeat(4096)))?;
         assert_eq!(
             ask(addr, WAIT),
             Asked::Failed(format!("no KEXINIT in its first {MAX_READ} bytes"))
