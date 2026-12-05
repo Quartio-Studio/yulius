@@ -346,7 +346,7 @@ const DOUBLE_CTRL_C: Duration = Duration::from_secs(2);
 /// The user line Claude Code 2.1.292 writes when the person interrupts a turn.
 const INTERRUPT_LINE: &str = "[Request interrupted by user]";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Mode {
     Echo,
     Flood,
@@ -357,372 +357,202 @@ enum Mode {
 }
 
 /// The goal evaluator's last verdict in a goal turn (`--goal-verdict`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum GoalVerdict {
     Met,
     Failed,
     None,
 }
 
-#[derive(Debug)]
-struct Options {
-    mode: Mode,
-    bytes: u64,
-    code: i32,
-    seconds: u64,
-    ignore_term: bool,
-    session_id: Option<String>,
-    transcript: Option<PathBuf>,
-    limit_after: Option<u64>,
-    report_env: Vec<String>,
-    tui: bool,
-    hooks: Option<PathBuf>,
-    goal_background: Option<u64>,
-    goal_agent: Option<u64>,
-    goal_agent_interim: Option<u64>,
-    goal_monitor: Option<u64>,
-    goal_monitor_ends: bool,
-    goal_verdict: GoalVerdict,
-    goal_continue_ms: Option<u64>,
-    goal_continue_verdict: bool,
-    goal_continue_dies: bool,
-    goal_api_errors: u32,
-    goal_retry_ms: u64,
-    goal_check_errors: bool,
-    goal_cleared_on_retry: bool,
-    paused_wake_file: Option<PathBuf>,
-    paused_wake_dies: bool,
-    paused_wake_hidden: bool,
-    pause_hold_file: Option<PathBuf>,
-    no_response_line: bool,
-    goal_delay_ms: u64,
-    goal_met_on_wake_ms: Option<u64>,
-    wake_stop_lost: bool,
-    wake_prompt_lost: bool,
-    wake_delay_ms: u64,
-    opening_turn_ms: Option<u64>,
-    echo_turn_ms: u64,
-    session_start: bool,
-    drop_lines: u32,
-    interrupts: bool,
-    rate_limits_file: Option<PathBuf>,
-    cli_version_file: Option<PathBuf>,
-    exit_at_start_file: Option<PathBuf>,
-    stuck_at_start_file: Option<PathBuf>,
-    turn_hold_file: Option<PathBuf>,
-    queue_prompts: bool,
-    stop_tool: bool,
-    queue_record_file: Option<PathBuf>,
-    queue_handover_file: Option<PathBuf>,
-    queue_turn_file: Option<PathBuf>,
-    resume: bool,
-    forget_goal: bool,
-    resume_record: bool,
-    fork_from: Option<PathBuf>,
-    context_full_after: Option<u64>,
-    compact_fails: bool,
-    compact_hangs: bool,
-    prompt: Option<String>,
-    limit_continues_ms: Option<u64>,
-    limit_continues_answer_only: bool,
-    access_lost: bool,
-    credits_out: bool,
-    credits_reset_s: Option<i64>,
-    idle_compact_ms: Option<u64>,
-    trust_prompt: bool,
-    workflow_limit: bool,
-    workflow_limit_model: Option<String>,
-    /// Transcripts and hooks shaped like Codex's (`--transcript-kind codex`).
-    codex: bool,
-    /// Transcripts and hooks shaped like the Antigravity CLI's (`--transcript-kind antigravity`,
-    /// SPEC-505).
-    antigravity: bool,
+/// Whose transcripts and hooks the fake writes (`--transcript-kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum TranscriptKind {
+    Claude,
+    Codex,
+    /// The Antigravity CLI's (SPEC-505).
+    Antigravity,
 }
 
-fn parse_number<T: std::str::FromStr>(flag: &str, value: Option<String>) -> Result<T, String> {
+/// A number given for a bound, kept at most `MAX`.
+fn at_most<const MAX: u64>(value: &str) -> Result<u64, String> {
     value
-        .ok_or_else(|| format!("{flag} needs a value"))?
-        .parse()
-        .map_err(|_| format!("{flag} needs a number"))
+        .parse::<u64>()
+        .map(|value| value.min(MAX))
+        .map_err(|_| "needs a number".to_owned())
 }
 
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
-    let mut options = Options {
-        mode: Mode::Echo,
-        bytes: 0,
-        code: 0,
-        seconds: 600,
-        ignore_term: false,
-        session_id: None,
-        transcript: None,
-        limit_after: None,
-        report_env: Vec::new(),
-        tui: false,
-        hooks: None,
-        goal_background: None,
-        goal_agent: None,
-        goal_agent_interim: None,
-        goal_monitor: None,
-        goal_monitor_ends: false,
-        goal_verdict: GoalVerdict::Met,
-        goal_continue_ms: None,
-        goal_continue_verdict: false,
-        goal_continue_dies: false,
-        goal_api_errors: 0,
-        goal_retry_ms: 2_000,
-        goal_check_errors: false,
-        goal_cleared_on_retry: false,
-        paused_wake_file: None,
-        paused_wake_dies: false,
-        paused_wake_hidden: false,
-        pause_hold_file: None,
-        no_response_line: false,
-        goal_delay_ms: 0,
-        goal_met_on_wake_ms: None,
-        wake_stop_lost: false,
-        wake_prompt_lost: false,
-        wake_delay_ms: 0,
-        opening_turn_ms: None,
-        echo_turn_ms: 0,
-        session_start: false,
-        drop_lines: 0,
-        interrupts: false,
-        rate_limits_file: None,
-        cli_version_file: None,
-        exit_at_start_file: None,
-        stuck_at_start_file: None,
-        turn_hold_file: None,
-        queue_prompts: false,
-        stop_tool: false,
-        queue_record_file: None,
-        queue_handover_file: None,
-        queue_turn_file: None,
-        resume: false,
-        forget_goal: false,
-        resume_record: false,
-        fork_from: None,
-        context_full_after: None,
-        compact_fails: false,
-        compact_hangs: false,
-        prompt: None,
-        limit_continues_ms: None,
-        limit_continues_answer_only: false,
-        access_lost: false,
-        credits_out: false,
-        credits_reset_s: None,
-        idle_compact_ms: None,
-        trust_prompt: false,
-        workflow_limit: false,
-        workflow_limit_model: None,
-        codex: false,
-        antigravity: false,
-    };
-    while let Some(flag) = args.next() {
-        match flag.as_str() {
-            "--mode" => {
-                options.mode = match args.next().as_deref() {
-                    Some("echo") => Mode::Echo,
-                    Some("flood") => Mode::Flood,
-                    Some("ignore-term") => Mode::IgnoreTerm,
-                    Some("fork-child") => Mode::ForkChild,
-                    Some("exit-early") => Mode::ExitEarly,
-                    Some("sleep") => Mode::Sleep,
-                    _ => return Err("unknown --mode".into()),
-                }
-            }
-            "--bytes" => options.bytes = parse_number(&flag, args.next())?,
-            "--code" => options.code = parse_number(&flag, args.next())?,
-            "--seconds" => options.seconds = parse_number(&flag, args.next())?,
-            "--limit-after" => options.limit_after = Some(parse_number(&flag, args.next())?),
-            "--ignore-term" => options.ignore_term = true,
-            "--tui" => options.tui = true,
-            "--session-id" => {
-                options.session_id = Some(args.next().ok_or("--session-id needs a value")?);
-            }
-            "--transcript" => {
-                options.transcript = Some(args.next().ok_or("--transcript needs a path")?.into());
-            }
-            "--transcript-kind" => {
-                (options.codex, options.antigravity) = match args.next().as_deref() {
-                    Some("claude") => (false, false),
-                    Some("codex") => (true, false),
-                    Some("antigravity") => (false, true),
-                    _ => {
-                        return Err("--transcript-kind must be claude, codex or antigravity".into());
-                    }
-                };
-            }
-            "--report-env" => {
-                options
-                    .report_env
-                    .push(args.next().ok_or("--report-env needs a name")?);
-            }
-            "--hooks" => {
-                options.hooks = Some(args.next().ok_or("--hooks needs a path")?.into());
-            }
-            "--goal-background" => {
-                let seconds: u64 = parse_number(&flag, args.next())?;
-                options.goal_background = Some(seconds.min(MAX_SLEEP_SECONDS));
-            }
-            "--goal-agent" => {
-                let seconds: u64 = parse_number(&flag, args.next())?;
-                options.goal_agent = Some(seconds.min(MAX_SLEEP_SECONDS));
-            }
-            "--goal-agent-interim" => {
-                let seconds: u64 = parse_number(&flag, args.next())?;
-                options.goal_agent_interim = Some(seconds.min(MAX_SLEEP_SECONDS));
-            }
-            "--goal-monitor" => {
-                let seconds: u64 = parse_number(&flag, args.next())?;
-                options.goal_monitor = Some(seconds.min(MAX_SLEEP_SECONDS));
-            }
-            "--goal-monitor-ends" => options.goal_monitor_ends = true,
-            "--goal-verdict" => {
-                options.goal_verdict = match args.next().as_deref() {
-                    Some("met") => GoalVerdict::Met,
-                    Some("failed") => GoalVerdict::Failed,
-                    Some("none") => GoalVerdict::None,
-                    _ => return Err("--goal-verdict must be met, failed or none".into()),
-                }
-            }
-            "--goal-continue-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.goal_continue_ms = Some(ms.min(MAX_GOAL_DELAY_MS));
-            }
-            "--goal-continue-verdict" => options.goal_continue_verdict = true,
-            "--idle-compact-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.idle_compact_ms = Some(ms.min(MAX_GOAL_DELAY_MS));
-            }
-            "--goal-continue-dies" => options.goal_continue_dies = true,
-            "--goal-api-errors" => options.goal_api_errors = parse_number(&flag, args.next())?,
-            "--goal-check-errors" => options.goal_check_errors = true,
-            "--goal-cleared-on-retry" => options.goal_cleared_on_retry = true,
-            "--paused-wake-file" => {
-                options.paused_wake_file =
-                    Some(args.next().ok_or("--paused-wake-file needs a path")?.into());
-            }
-            "--paused-wake-dies" => options.paused_wake_dies = true,
-            "--paused-wake-hidden" => options.paused_wake_hidden = true,
-            "--pause-hold-file" => {
-                options.pause_hold_file =
-                    Some(args.next().ok_or("--pause-hold-file needs a path")?.into());
-            }
-            "--no-response-line" => options.no_response_line = true,
-            "--goal-retry-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.goal_retry_ms = ms.min(MAX_GOAL_DELAY_MS);
-            }
-            "--goal-met-on-wake-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.goal_met_on_wake_ms = Some(ms.min(MAX_GOAL_DELAY_MS));
-            }
-            "--wake-stop-lost" => options.wake_stop_lost = true,
-            "--wake-prompt-lost" => options.wake_prompt_lost = true,
-            "--wake-delay-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.wake_delay_ms = ms.min(MAX_GOAL_DELAY_MS);
-            }
-            "--goal-delay-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.goal_delay_ms = ms.min(MAX_GOAL_DELAY_MS);
-            }
-            "--drop-lines" => options.drop_lines = parse_number(&flag, args.next())?,
-            "--interrupts" => options.interrupts = true,
-            "--session-start" => options.session_start = true,
-            "--trust-prompt" => options.trust_prompt = true,
-            "--echo-turn-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.echo_turn_ms = ms.min(MAX_WORK_MS);
-            }
-            "--opening-turn-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.opening_turn_ms = Some(ms.min(MAX_WORK_MS));
-            }
-            "--rate-limits-file" => {
-                options.rate_limits_file =
-                    Some(args.next().ok_or("--rate-limits-file needs a path")?.into());
-            }
-            "--cli-version-file" => {
-                options.cli_version_file =
-                    Some(args.next().ok_or("--cli-version-file needs a path")?.into());
-            }
-            "--exit-at-start-file" => {
-                options.exit_at_start_file = Some(
-                    args.next()
-                        .ok_or("--exit-at-start-file needs a path")?
-                        .into(),
-                );
-            }
-            "--stuck-at-start-file" => {
-                options.stuck_at_start_file = Some(
-                    args.next()
-                        .ok_or("--stuck-at-start-file needs a path")?
-                        .into(),
-                );
-            }
-            "--turn-hold-file" => {
-                options.turn_hold_file =
-                    Some(args.next().ok_or("--turn-hold-file needs a path")?.into());
-            }
-            "--queue-prompts" => options.queue_prompts = true,
-            "--stop-tool" => options.stop_tool = true,
-            "--queue-record-file" => {
-                options.queue_record_file = Some(
-                    args.next()
-                        .ok_or("--queue-record-file needs a path")?
-                        .into(),
-                );
-            }
-            "--queue-handover-file" => {
-                options.queue_handover_file = Some(
-                    args.next()
-                        .ok_or("--queue-handover-file needs a path")?
-                        .into(),
-                );
-            }
-            "--queue-turn-file" => {
-                options.queue_turn_file =
-                    Some(args.next().ok_or("--queue-turn-file needs a path")?.into());
-            }
-            "--resume" => options.resume = true,
-            "--forget-goal" => options.forget_goal = true,
-            "--resume-record" => options.resume_record = true,
-            "--fork-from" => {
-                options.fork_from = Some(args.next().ok_or("--fork-from needs a path")?.into());
-            }
-            "--context-full-after" => {
-                options.context_full_after = Some(parse_number(&flag, args.next())?);
-            }
-            "--compact-fails" => options.compact_fails = true,
-            "--compact-hangs" => options.compact_hangs = true,
-            "--limit-continues-ms" => {
-                let ms: u64 = parse_number(&flag, args.next())?;
-                options.limit_continues_ms = Some(ms.min(MAX_WORK_MS));
-            }
-            "--limit-continues-answer-only" => options.limit_continues_answer_only = true,
-            "--access-lost" => options.access_lost = true,
-            "--credits-out" => options.credits_out = true,
-            "--credits-reset-s" => {
-                let seconds: i64 = parse_number(&flag, args.next())?;
-                options.credits_reset_s = Some(seconds.clamp(1, 10 * 365 * 24 * 3600));
-            }
-            "--prompt" => options.prompt = Some(args.next().ok_or("--prompt needs a text")?),
-            "--workflow-limit" => options.workflow_limit = true,
-            "--workflow-limit-model" => {
-                options.workflow_limit_model =
-                    Some(args.next().ok_or("--workflow-limit-model needs a model")?);
-            }
-            other => return Err(format!("unknown argument {other:?}")),
-        }
+/// The scenario, one flag per field; a flag given twice keeps its last value.
+#[derive(Debug, clap::Parser)]
+#[command(
+    name = "fake-agent",
+    disable_help_flag = true,
+    args_override_self = true,
+    allow_negative_numbers = true
+)]
+struct Options {
+    #[arg(long, value_enum, default_value_t = Mode::Echo)]
+    mode: Mode,
+    #[arg(long, default_value_t = 0)]
+    bytes: u64,
+    #[arg(long, default_value_t = 0)]
+    code: i32,
+    #[arg(long, default_value_t = 600, value_parser = at_most::<MAX_SLEEP_SECONDS>)]
+    seconds: u64,
+    #[arg(long)]
+    ignore_term: bool,
+    #[arg(long, allow_hyphen_values = true)]
+    session_id: Option<String>,
+    #[arg(long)]
+    transcript: Option<PathBuf>,
+    #[arg(long)]
+    limit_after: Option<u64>,
+    #[arg(long, allow_hyphen_values = true)]
+    report_env: Vec<String>,
+    #[arg(long)]
+    tui: bool,
+    #[arg(long)]
+    hooks: Option<PathBuf>,
+    #[arg(long, value_parser = at_most::<MAX_SLEEP_SECONDS>)]
+    goal_background: Option<u64>,
+    #[arg(long, value_parser = at_most::<MAX_SLEEP_SECONDS>)]
+    goal_agent: Option<u64>,
+    #[arg(long, value_parser = at_most::<MAX_SLEEP_SECONDS>)]
+    goal_agent_interim: Option<u64>,
+    #[arg(long, value_parser = at_most::<MAX_SLEEP_SECONDS>)]
+    goal_monitor: Option<u64>,
+    #[arg(long)]
+    goal_monitor_ends: bool,
+    #[arg(long, value_enum, default_value_t = GoalVerdict::Met)]
+    goal_verdict: GoalVerdict,
+    #[arg(long, value_parser = at_most::<MAX_GOAL_DELAY_MS>)]
+    goal_continue_ms: Option<u64>,
+    #[arg(long)]
+    goal_continue_verdict: bool,
+    #[arg(long)]
+    goal_continue_dies: bool,
+    #[arg(long, default_value_t = 0)]
+    goal_api_errors: u32,
+    #[arg(long, default_value_t = 2_000, value_parser = at_most::<MAX_GOAL_DELAY_MS>)]
+    goal_retry_ms: u64,
+    #[arg(long)]
+    goal_check_errors: bool,
+    #[arg(long)]
+    goal_cleared_on_retry: bool,
+    #[arg(long)]
+    paused_wake_file: Option<PathBuf>,
+    #[arg(long, conflicts_with = "paused_wake_hidden")]
+    paused_wake_dies: bool,
+    #[arg(long)]
+    paused_wake_hidden: bool,
+    #[arg(long)]
+    pause_hold_file: Option<PathBuf>,
+    #[arg(long)]
+    no_response_line: bool,
+    #[arg(long, default_value_t = 0, value_parser = at_most::<MAX_GOAL_DELAY_MS>)]
+    goal_delay_ms: u64,
+    #[arg(long, value_parser = at_most::<MAX_GOAL_DELAY_MS>)]
+    goal_met_on_wake_ms: Option<u64>,
+    #[arg(long)]
+    wake_stop_lost: bool,
+    #[arg(long)]
+    wake_prompt_lost: bool,
+    #[arg(long, default_value_t = 0, value_parser = at_most::<MAX_GOAL_DELAY_MS>)]
+    wake_delay_ms: u64,
+    #[arg(long, value_parser = at_most::<MAX_WORK_MS>)]
+    opening_turn_ms: Option<u64>,
+    #[arg(long, default_value_t = 0, value_parser = at_most::<MAX_WORK_MS>)]
+    echo_turn_ms: u64,
+    #[arg(long)]
+    session_start: bool,
+    #[arg(long, default_value_t = 0)]
+    drop_lines: u32,
+    #[arg(long)]
+    interrupts: bool,
+    #[arg(long)]
+    rate_limits_file: Option<PathBuf>,
+    #[arg(long)]
+    cli_version_file: Option<PathBuf>,
+    #[arg(long)]
+    exit_at_start_file: Option<PathBuf>,
+    #[arg(long)]
+    stuck_at_start_file: Option<PathBuf>,
+    #[arg(long)]
+    turn_hold_file: Option<PathBuf>,
+    #[arg(long)]
+    queue_prompts: bool,
+    #[arg(long)]
+    stop_tool: bool,
+    #[arg(long)]
+    queue_record_file: Option<PathBuf>,
+    #[arg(long)]
+    queue_handover_file: Option<PathBuf>,
+    #[arg(long)]
+    queue_turn_file: Option<PathBuf>,
+    #[arg(long)]
+    resume: bool,
+    #[arg(long)]
+    forget_goal: bool,
+    #[arg(long)]
+    resume_record: bool,
+    #[arg(long)]
+    fork_from: Option<PathBuf>,
+    #[arg(long)]
+    context_full_after: Option<u64>,
+    #[arg(long)]
+    compact_fails: bool,
+    #[arg(long)]
+    compact_hangs: bool,
+    #[arg(long, allow_hyphen_values = true)]
+    prompt: Option<String>,
+    #[arg(long, value_parser = at_most::<MAX_WORK_MS>)]
+    limit_continues_ms: Option<u64>,
+    #[arg(long)]
+    limit_continues_answer_only: bool,
+    #[arg(long)]
+    access_lost: bool,
+    #[arg(long)]
+    credits_out: bool,
+    #[arg(long, value_parser = credits_reset)]
+    credits_reset_s: Option<i64>,
+    #[arg(long, value_parser = at_most::<MAX_GOAL_DELAY_MS>)]
+    idle_compact_ms: Option<u64>,
+    #[arg(long)]
+    trust_prompt: bool,
+    #[arg(long)]
+    workflow_limit: bool,
+    #[arg(long, allow_hyphen_values = true)]
+    workflow_limit_model: Option<String>,
+    #[arg(long, value_enum, default_value_t = TranscriptKind::Claude)]
+    transcript_kind: TranscriptKind,
+}
+
+/// `--credits-reset-s`: seconds until the credits come back, from one second to ten years.
+fn credits_reset(value: &str) -> Result<i64, String> {
+    value
+        .parse::<i64>()
+        .map(|seconds| seconds.clamp(1, 10 * 365 * 24 * 3600))
+        .map_err(|_| "needs a number".to_owned())
+}
+
+impl Options {
+    /// Transcripts and hooks shaped like Codex's.
+    fn codex(&self) -> bool {
+        self.transcript_kind == TranscriptKind::Codex
     }
+
+    /// Transcripts and hooks shaped like the Antigravity CLI's.
+    fn antigravity(&self) -> bool {
+        self.transcript_kind == TranscriptKind::Antigravity
+    }
+}
+
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
+    use clap::Parser as _;
+    let mut options = Options::try_parse_from(std::iter::once("fake-agent".to_owned()).chain(args))
+        .map_err(|error| error.to_string())?;
     if options.bytes > MAX_FLOOD_BYTES {
         return Err("--bytes exceeds 1 GiB".into());
     }
-    if options.paused_wake_dies && options.paused_wake_hidden {
-        return Err("--paused-wake-dies and --paused-wake-hidden exclude each other".into());
-    }
-    options.seconds = options.seconds.min(MAX_SLEEP_SECONDS);
     if options.mode == Mode::IgnoreTerm {
         options.ignore_term = true;
     }
@@ -3038,11 +2868,11 @@ fn echo_loop(options: &Options, session_id: &str) -> io::Result<i32> {
         let _ = CLI_VERSION.set(version);
     }
     let transcript = match &options.transcript {
-        Some(path) if options.codex => Some(Arc::new(Mutex::new(Transcript::open_codex(
+        Some(path) if options.codex() => Some(Arc::new(Mutex::new(Transcript::open_codex(
             path.clone(),
             session_id,
         )?))),
-        Some(path) if options.antigravity => Some(Arc::new(Mutex::new(
+        Some(path) if options.antigravity() => Some(Arc::new(Mutex::new(
             Transcript::open_antigravity(path.clone(), session_id)?,
         ))),
         Some(path) => {
@@ -3063,9 +2893,9 @@ fn echo_loop(options: &Options, session_id: &str) -> io::Result<i32> {
     let mut hooks = options.hooks.as_ref().map(|exe| Hooks {
         exe: exe.clone(),
         session_id: session_id.to_owned(),
-        harness: if options.codex {
+        harness: if options.codex() {
             "codex"
-        } else if options.antigravity {
+        } else if options.antigravity() {
             "antigravity"
         } else {
             "claude"
@@ -3089,7 +2919,7 @@ fn echo_loop(options: &Options, session_id: &str) -> io::Result<i32> {
         limited: options.credits_out && options.limit_after == Some(0),
         ..EchoState::default()
     };
-    if let (true, false, Some(hooks)) = (options.session_start, options.codex, &hooks) {
+    if let (true, false, Some(hooks)) = (options.session_start, options.codex(), &hooks) {
         hooks.session_start();
     }
     if let Some(ms) = options.opening_turn_ms {
@@ -3171,7 +3001,7 @@ fn echo_loop(options: &Options, session_id: &str) -> io::Result<i32> {
             }
             // Antigravity: a typed turn whose model API fails for good, as agy 1.5.10 ends one:
             // an error step per attempt, then its Stop with `terminationReason: ERROR`.
-            "/apierror" if options.antigravity => {
+            "/apierror" if options.antigravity() => {
                 if let Some(hooks) = &hooks {
                     let _ = hooks.prompt(&line);
                 }
@@ -3522,7 +3352,7 @@ impl Keys {
             interrupt: Arc::new(AtomicBool::new(false)),
         };
         let watch = keys.clone();
-        let codex_session = options.session_id.clone().filter(|_| options.codex);
+        let codex_session = options.session_id.clone().filter(|_| options.codex());
         std::thread::spawn(move || {
             let mut armed: Option<std::time::Instant> = None;
             loop {
@@ -3676,8 +3506,8 @@ fn run(options: &Options) -> io::Result<i32> {
     // The forked conversation is in place before the agent says it is ready, as Claude Code
     // reads it before it draws anything (`--fork-from`).
     if let (Some(source), Some(path)) = (&options.fork_from, &options.transcript)
-        && !options.codex
-        && !options.antigravity
+        && !options.codex()
+        && !options.antigravity()
     {
         fork_transcript(source, path, &session_id)?;
     }
