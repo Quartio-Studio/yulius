@@ -436,7 +436,7 @@ impl App {
         // message, and its turns end it as a prompt-mode task's do (SPEC-503).
         // Antigravity has its own `/goal`, never given by Yulius: an Antigravity task gets its
         // request as its first message, as a Codex task does (SPEC-505).
-        let first_message_only = matches!(harness, Harness::Codex | Harness::Antigravity);
+        let first_message_only = !harness.follows_goal();
         let goal_mode = task.follows_goal();
         // A prompt-mode first message with attached images is typed into the TUI, not given on
         // the command line: Claude Code attaches only a pasted image natively (SPEC-030).
@@ -845,18 +845,18 @@ impl App {
         let earlier = store.attempts(&task.id).await?;
         let seq = u32::try_from(earlier.len() + 1).unwrap_or(u32::MAX);
         // Its own model, else its agent's default (SPEC-511 CXD-002, SPEC-505 AGY-002), which
-        // its launch plan passes too; only a Claude model falls back.
+        // its launch plan passes too.
         let own = task.model.as_deref().unwrap_or(harness.default_model());
-        let model = match harness {
-            Harness::ClaudeCode => fallback.unwrap_or(own),
-            Harness::Codex | Harness::Antigravity => own,
+        let model = if harness.has_model_fallback() {
+            fallback.unwrap_or(own)
+        } else {
+            own
         };
         // Said once per change of the model (SPEC-482 FBK-008): at the launch that falls back,
-        // and at the first one that runs the task's own model again. Only Claude models fall
-        // back.
+        // and at the first one that runs the task's own model again.
         let before = earlier.last().and_then(|run| run.model.as_deref());
         if let Some(said) =
-            model_change_notice(own, before, model).filter(|_| harness == Harness::ClaudeCode)
+            model_change_notice(own, before, model).filter(|_| harness.has_model_fallback())
         {
             self.runtime(&task.id).hub.notice(said);
         }

@@ -250,6 +250,28 @@ impl Harness {
         }
     }
 
+    /// Whether a goal task of this harness runs under the CLI's own goal evaluator, which Yulius
+    /// launches and follows (Claude Code's `/goal`). Codex and Antigravity get the request as
+    /// their first message instead (SPEC-503, SPEC-505).
+    #[must_use]
+    pub fn follows_goal(self) -> bool {
+        self == Self::ClaudeCode
+    }
+
+    /// Whether a restarted goal session of this harness gets its goal typed again. Codex reopens
+    /// at its prompt in both task modes (SPEC-611 CQS-001).
+    #[must_use]
+    pub fn retypes_goal_on_restart(self) -> bool {
+        self != Self::Codex
+    }
+
+    /// Whether a run of this harness falls back to another model when its own is unavailable
+    /// (SPEC-482); Codex and Antigravity run their own model or none.
+    #[must_use]
+    pub fn has_model_fallback(self) -> bool {
+        self == Self::ClaudeCode
+    }
+
     /// Stable wire name (`claude`, `codex` or `antigravity`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -411,6 +433,20 @@ mod tests {
         );
         for harness in Harness::ALL {
             assert_eq!(Harness::implied_by(harness.default_model()), harness);
+        }
+    }
+
+    #[test]
+    fn only_claude_code_follows_goals_and_falls_back_and_only_codex_reopens_at_its_prompt() {
+        for harness in Harness::ALL {
+            let claude = harness == Harness::ClaudeCode;
+            assert_eq!(harness.follows_goal(), claude, "{harness:?}");
+            assert_eq!(harness.has_model_fallback(), claude, "{harness:?}");
+            assert_eq!(
+                harness.retypes_goal_on_restart(),
+                harness != Harness::Codex,
+                "{harness:?}"
+            );
         }
     }
 

@@ -17,7 +17,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use yulius_domain::agent_cli::{IdleFacts, kept_idle};
-use yulius_domain::harness::Harness;
 use yulius_domain::ids::{AccountId, TaskId};
 use yulius_domain::notice::{NoticeKey, NoticeTone};
 use yulius_domain::notify::NoticeKind;
@@ -323,7 +322,7 @@ impl App {
     /// a session with an unfinished workflow or a cut-off reviewer is told to resume it; `None`
     /// when it opens at its prompt with nothing typed.
     async fn restart_starts_a_turn(&self, task: &TaskRecord) -> Option<&'static str> {
-        if task.mode != TaskMode::Prompt && task.harness != Harness::Codex {
+        if task.mode != TaskMode::Prompt && task.harness.retypes_goal_on_restart() {
             return Some("a restart would type its goal again");
         }
         let runtime = self.runtime(&task.id);
