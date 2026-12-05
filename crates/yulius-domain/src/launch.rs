@@ -22,12 +22,13 @@ pub enum SessionMode {
         prompt: Option<String>,
         /// Continue the turn the transcript left unfinished (SPEC-034): Claude Code resubmits an
         /// unanswered prompt or goes on after a tool result by itself, and the prompt is not sent;
-        /// Codex and Antigravity are sent "Continue from where you left off.". The caller steps
-        /// the transcript back over a usage limit first.
+        /// Codex and Antigravity are sent "Continue from where you left off." (the harness's
+        /// `RESUME_INTERRUPTED_TURN_ENV` and `CONTINUE_PROMPT`). The caller steps the transcript
+        /// back over a usage limit first (`yulius_harness::step_back`).
         continue_interrupted: bool,
         /// Continue a copy of the session under a new id instead (SPEC-628 FRK-006): Claude Code
-        /// `--fork-session`, Codex `fork`; the Antigravity CLI cannot. The original session is
-        /// never written.
+        /// `--fork-session`, Codex `fork`; the Antigravity CLI cannot. A forked task's first
+        /// launch; the original session is never written.
         fork: Option<SessionFork>,
     },
 }
