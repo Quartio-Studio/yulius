@@ -1,6 +1,6 @@
 ---
 yulius-task: 8fecfef2-a7bf-4cb3-a778-ce2fc2e7d7e7
-status: in-progress
+status: done
 ---
 
 # SPEC-701 PQC migration 6: small gaps: rustup pin, sshd kex check, staging CD SSH, Antigravity probe
@@ -83,7 +83,7 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
 - [x] Antigravity CLI installed and its TLS group probed
 - [x] Gap 9 recorded in cryptography
 - [x] Independent review of the Antigravity record answered
-- [ ] Staging doctor shows the sshd kex line
+- [x] Staging doctor shows the sshd kex line
 
 ## Acceptance criteria
 
@@ -149,7 +149,16 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   `key exchange: mlkem768x25519-sha256 first, then the local ssh's defaults, none removed`.
 - Review: yulius-reviewer approved 198a1fe00 (3 minor, 3 nit, fixed in c5affbed1).
 
-### PR 3, gap 2 (PR #1904)
+### PR 2, gap 7 (PR #1896, merged as 6ed9dc7cf)
+
+- `cargo test -p yulius --lib doctor::ssh_kex`: 10 tests OK (rerun 2026-12-05 at 9b7d183b3),
+  among them a real OpenSSH 10.2p1 sshd on loopback told apart by the kex it offers (hybrid,
+  classical-only), fake peers that say nothing, hold the line, close with a refusal, flood or
+  trickle, and every malformed KEXINIT and kex name refused with why. Each mutation of the parser
+  bounds and of the verdict was caught before review; the check never fails, only warns.
+- Review: yulius-reviewer approved after its 2 minor findings and nits were fixed test-first.
+
+### PR 3, gap 2 (PR #1904, merged as 56a5153b4)
 
 - `python3 -m unittest scripts.test_rustup_install scripts.test_bootstrap`: 15 tests OK, the
   review's surviving mutation (`libc_ver()[1]`) now fails 2 of them; 294 script tests OK.
@@ -177,3 +186,10 @@ classical algorithm is removed, and nothing may lock out a person, CD or Yulius.
   generativelanguage.googleapis.com and cloudcode-pa.googleapis.com.
 - `docs/changes.md` gets no line: the probe changes nothing a user notices (its rule).
 
+### The whole delivery on staging (PR #1908, merged as cb204b41b)
+
+- Staging request `8327a4e9` for cb204b41b: full gate (CI run `7321b9f1`), then CD run
+  `2ad61113` deployed and verified. Its connection logged `client key ED25519` and
+  `key exchange: mlkem768x25519-sha256 first`, and the contained doctor on the VM printed
+  `ok    sshd key exchange      sshd offers mlkem768x25519-sha256, sntrup761x25519-sha512,
+  sntrup761x25519-sha512@openssh.com (hybrid post-quantum) and 5 others (for older clients)`.
