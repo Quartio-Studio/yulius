@@ -241,5 +241,13 @@ PR 1 (the check), head after merging `origin/dev` at 5dfe2d666:
   `yulius-cd-target` held artifacts of another tree newer than this worktree's file mtimes, so
   cargo reused them; from a `git archive | tar -m` copy it builds. CD's own runs were not shown to
   be affected.
+- After review round 1 (exact tag fetch, install guard), the cross-version proof ran again at
+  c96d38fa3: all four parts pass the same way (release before built in 245 s, built this change
+  in 236 s and installed it; refused with the switch on; `invalid` built; rolled back; installed;
+  doctor `warn`, "Installed anyway: YULIUS_UPDATE_REQUIRE_SIGNATURE was off."). Round 1's own
+  tests: a junk blob under `yulius-signature/junk-1` never reaches the checkout; a tag named for
+  the commit but of another is `invalid` unfetched; a tag deleted since the last build reads
+  `unsigned`; a failed `ls-remote` is `unchecked` with git's control characters removed; with the
+  switch on, a build staged unverified is not installed.
 - Not proven with real binaries: a `verified` verdict (it needs the production key, which this
   task never uses); the unit tests prove it with a test key trusted through the test-only field.
