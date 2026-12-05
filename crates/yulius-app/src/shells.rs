@@ -288,7 +288,73 @@ struct ShellFile {
     token: String,
 }
 
+/// What sets one shell apart from another when it is built; the rest of a [`ShellRuntime`]
+/// starts empty.
+struct ShellSeed {
+    id: String,
+    kind: ShellKind,
+    global: bool,
+    sandbox: SandboxId,
+    creator: UserId,
+    task: Option<TaskId>,
+    folder: PathBuf,
+    name: String,
+    created_at: Timestamp,
+    seq: u64,
+    run_dir: PathBuf,
+    token: [u8; 32],
+}
+
 impl ShellRuntime {
+    /// A shell that has not run yet: no viewers since `now`, no writer, no Cockpit state.
+    fn new(seed: ShellSeed, now: Timestamp) -> Self {
+        Self {
+            id: seed.id,
+            kind: seed.kind,
+            resumed: OnceLock::new(),
+            redoes: AtomicBool::new(false),
+            account: OnceLock::new(),
+            model: OnceLock::new(),
+            switching: AtomicBool::new(false),
+            limit_handled_ms: AtomicI64::new(0),
+            launch: OnceLock::new(),
+            refresh: AtomicU8::new(crate::cockpit::REFRESH_NONE),
+            global: seed.global,
+            sandbox: seed.sandbox,
+            creator: seed.creator,
+            task: seed.task,
+            folder: seed.folder,
+            name: Mutex::new(seed.name),
+            created_at: seed.created_at,
+            seq: seed.seq,
+            run_dir: seed.run_dir,
+            token: seed.token,
+            hub: Hub::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1),
+            scrub: crate::vault::TerminalScrub::default(),
+            writer: tokio::sync::Mutex::new(None),
+            ended: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+            ended_tx: watch::channel(false).0,
+            idle_since_ms: AtomicI64::new(now.0),
+            key_seq: AtomicU64::new(0),
+            typed_seq: AtomicU64::new(0),
+            typed_ms: AtomicI64::new(0),
+            emptied_seq: AtomicU64::new(0),
+            key_state: Mutex::new(crate::cockpit::KeyState::default()),
+            last_key_ms: AtomicI64::new(0),
+            draft_saved_ms: AtomicI64::new(0),
+            check_typed_ms: AtomicI64::new(0),
+            let_go: AtomicBool::new(false),
+            pump: Mutex::new(None),
+            watch: Mutex::new(None),
+            child_pid: AtomicU32::new(0),
+            strays_seen: Mutex::new(HashMap::new()),
+            link: AtomicU8::new(crate::cockpit::LINK_UNKNOWN),
+            link_lost_ms: AtomicI64::new(0),
+            link_failures: AtomicU32::new(0),
+        }
+    }
+
     /// The first sighting the Cockpit kept for this process identity (SPEC-355).
     #[cfg(feature = "test-support")]
     #[must_use]
@@ -931,51 +997,23 @@ impl App {
         name: String,
         global: bool,
     ) -> Arc<ShellRuntime> {
-        Arc::new(ShellRuntime {
-            id: id.to_owned(),
-            kind,
-            resumed: OnceLock::new(),
-            redoes: AtomicBool::new(false),
-            account: OnceLock::new(),
-            model: OnceLock::new(),
-            switching: AtomicBool::new(false),
-            limit_handled_ms: AtomicI64::new(0),
-            launch: OnceLock::new(),
-            refresh: AtomicU8::new(crate::cockpit::REFRESH_NONE),
-            global,
-            sandbox: sandbox.clone(),
-            creator: creator.clone(),
-            task,
-            folder: named_folder(&self.sandbox_dir(sandbox), cwd),
-            name: Mutex::new(name),
-            created_at: self.now(),
-            seq: self.shells.next_seq.fetch_add(1, Ordering::SeqCst),
-            run_dir: shell_dir_root(&self.config.data_dir).join(id),
-            token: self.deps.crypto.random_bytes(),
-            hub: Hub::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1),
-            scrub: crate::vault::TerminalScrub::default(),
-            writer: tokio::sync::Mutex::new(None),
-            ended: AtomicBool::new(false),
-            closing: AtomicBool::new(false),
-            ended_tx: watch::channel(false).0,
-            idle_since_ms: AtomicI64::new(self.now().0),
-            key_seq: AtomicU64::new(0),
-            typed_seq: AtomicU64::new(0),
-            typed_ms: AtomicI64::new(0),
-            emptied_seq: AtomicU64::new(0),
-            key_state: Mutex::new(crate::cockpit::KeyState::default()),
-            last_key_ms: AtomicI64::new(0),
-            draft_saved_ms: AtomicI64::new(0),
-            check_typed_ms: AtomicI64::new(0),
-            let_go: AtomicBool::new(false),
-            pump: Mutex::new(None),
-            watch: Mutex::new(None),
-            child_pid: AtomicU32::new(0),
-            strays_seen: Mutex::new(HashMap::new()),
-            link: AtomicU8::new(crate::cockpit::LINK_UNKNOWN),
-            link_lost_ms: AtomicI64::new(0),
-            link_failures: AtomicU32::new(0),
-        })
+        Arc::new(ShellRuntime::new(
+            ShellSeed {
+                id: id.to_owned(),
+                kind,
+                global,
+                sandbox: sandbox.clone(),
+                creator: creator.clone(),
+                task,
+                folder: named_folder(&self.sandbox_dir(sandbox), cwd),
+                name,
+                created_at: self.now(),
+                seq: self.shells.next_seq.fetch_add(1, Ordering::SeqCst),
+                run_dir: shell_dir_root(&self.config.data_dir).join(id),
+                token: self.deps.crypto.random_bytes(),
+            },
+            self.now(),
+        ))
     }
 
     /// Registers a started shell (a Cockpit; terminals register under the creation check).
@@ -1558,15 +1596,6 @@ impl App {
         } else {
             self.shell_folder(&sandbox, task.as_ref()).await
         };
-        let account = OnceLock::new();
-        if let Some(id) = file
-            .account
-            .as_deref()
-            .and_then(|a| AccountId::parse(a).ok())
-        {
-            let _ = account.set(id);
-        }
-        let launch = OnceLock::new();
         // A Cockpit started with another launch than this Yulius serves (an update, or a record
         // from before the digest) starts again once idle (SPEC-186 SAV-006).
         let refresh = if file.kind == ShellKind::Cockpit
@@ -1576,55 +1605,46 @@ impl App {
         } else {
             crate::cockpit::REFRESH_NONE
         };
-        if let Some(digest) = file.launch.clone() {
-            let _ = launch.set(digest);
+        let mut runtime = ShellRuntime::new(
+            ShellSeed {
+                id: file.id.clone(),
+                kind: file.kind,
+                global,
+                sandbox,
+                creator,
+                task,
+                folder,
+                name: clean_name(&file.name).unwrap_or_else(|_| "Terminal".into()),
+                created_at: Timestamp(file.created_at),
+                seq: file.seq,
+                run_dir: run_dir.to_path_buf(),
+                token,
+            },
+            self.now(),
+        );
+        if let Some(id) = file
+            .account
+            .as_deref()
+            .and_then(|a| AccountId::parse(a).ok())
+        {
+            let _ = runtime.account.set(id);
         }
-        let runtime = Arc::new(ShellRuntime {
-            id: file.id.clone(),
-            kind: file.kind,
-            resumed: OnceLock::new(),
-            redoes: AtomicBool::new(file.redoes),
-            account,
-            model: file.model.clone().map(OnceLock::from).unwrap_or_default(),
-            switching: AtomicBool::new(false),
-            limit_handled_ms: AtomicI64::new(file.limit_handled_at.unwrap_or(0)),
-            launch,
-            refresh: AtomicU8::new(refresh),
-            global,
-            sandbox,
-            creator,
-            task,
-            folder,
-            name: Mutex::new(clean_name(&file.name).unwrap_or_else(|_| "Terminal".into())),
-            created_at: Timestamp(file.created_at),
-            seq: file.seq,
-            run_dir: run_dir.to_path_buf(),
-            token,
-            hub: Hub::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1),
-            scrub: crate::vault::TerminalScrub::default(),
-            writer: tokio::sync::Mutex::new(None),
-            ended: AtomicBool::new(false),
-            closing: AtomicBool::new(false),
-            ended_tx: watch::channel(false).0,
-            idle_since_ms: AtomicI64::new(self.now().0),
-            // A draft kept with its record (review of slice 9a, F1).
-            key_seq: AtomicU64::new(u64::from(file.draft_typed_at.is_some())),
-            typed_seq: AtomicU64::new(u64::from(file.draft_typed_at.is_some())),
-            typed_ms: AtomicI64::new(file.draft_typed_at.unwrap_or(0)),
-            emptied_seq: AtomicU64::new(0),
-            key_state: Mutex::new(crate::cockpit::KeyState::default()),
-            last_key_ms: AtomicI64::new(0),
-            draft_saved_ms: AtomicI64::new(0),
-            check_typed_ms: AtomicI64::new(0),
-            let_go: AtomicBool::new(false),
-            pump: Mutex::new(None),
-            watch: Mutex::new(None),
-            child_pid: AtomicU32::new(0),
-            strays_seen: Mutex::new(HashMap::new()),
-            link: AtomicU8::new(crate::cockpit::LINK_UNKNOWN),
-            link_lost_ms: AtomicI64::new(0),
-            link_failures: AtomicU32::new(0),
-        });
+        if let Some(model) = file.model.clone() {
+            let _ = runtime.model.set(model);
+        }
+        if let Some(digest) = file.launch.clone() {
+            let _ = runtime.launch.set(digest);
+        }
+        *runtime.redoes.get_mut() = file.redoes;
+        *runtime.limit_handled_ms.get_mut() = file.limit_handled_at.unwrap_or(0);
+        *runtime.refresh.get_mut() = refresh;
+        // A draft kept with its record.
+        if let Some(typed_at) = file.draft_typed_at {
+            *runtime.key_seq.get_mut() = 1;
+            *runtime.typed_seq.get_mut() = 1;
+            *runtime.typed_ms.get_mut() = typed_at;
+        }
+        let runtime = Arc::new(runtime);
         let reader = self.attach_shell(&runtime).await?;
         self.shells
             .next_seq
