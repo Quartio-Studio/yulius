@@ -22,8 +22,10 @@
 //!   outside it, on the host's read-only system with its own root, so nothing an agent installed
 //!   in the sandbox runs with production's secrets;
 //! - a run's environment has no task token, provider credential or GitHub token; it has the
-//!   real values of the secrets its table names that a person allowed for that environment (dev:
-//!   outside the proxy, ADR-0105; production: for production deploys, an allowance of its own);
+//!   real values of the secrets its table and its `[cd_optional_secrets]` line name that a person
+//!   allowed for that environment (dev: outside the proxy, ADR-0105; production: for production
+//!   deploys, an allowance of its own); a required one that is not allowed refuses the run, an
+//!   optional one is left out with a line;
 //! - stored output is redacted of every agent secret of the sandbox;
 //! - one running run per environment; an update waits for running runs before it restarts the
 //!   server and refuses new ones until it installed (SPEC-342); a run left running by another
@@ -73,8 +75,9 @@ pub const CD_KEEP_RUNS: u32 = 50;
 /// Runs older than this are deleted (each environment's newest passed run stays).
 pub const CD_RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
-// A deploy's launch carries exactly its table's secrets and nothing else, so every table the
-// parser takes must fit the session host's bound on a run's secret names (SPEC-694 CDS-003).
+// A deploy's launch carries exactly its table's secrets and its optional ones (at most
+// MAX_CD_SECRETS together, the parser's bound) and nothing else, so every table the parser takes
+// must fit the session host's bound on a run's secret names (SPEC-694 CDS-003).
 const _: () = assert!(
     yulius_domain::cd::MAX_CD_SECRETS <= yulius_contracts::ptyhost::MAX_SECRET_NAMES,
     "a [cd.*] table may name more secrets than a run can take"
@@ -3053,10 +3056,14 @@ fn optional_left_out(target: &CdTarget, given: &[(String, String)]) -> Option<St
             "[yulius] optional secrets left out of this run: {} (not an agent secret of this \
              project, or not allowed for {} deploys); it runs without them\n",
             left.join(", "),
-            target.stage.as_str()
+            match target.stage {
+                yulius_domain::cd::CdStage::Prod => "production",
+                yulius_domain::cd::CdStage::Dev => "dev",
+            }
         )
     })
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

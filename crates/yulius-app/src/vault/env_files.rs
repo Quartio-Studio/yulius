@@ -1022,6 +1022,8 @@ impl App {
             };
             let production = record.cd_prod && stage == yulius_domain::cd::CdStage::Dev;
             if !production && allowed_for(record, stage) {
+                // An allowed secret that does not decrypt is a damaged vault, not a secret
+                // nobody allowed: it refuses the run rather than leave it out unnoticed.
                 let payload: AgentPayload = self.open_payload(record)?;
                 values.push((record.name.clone(), payload.value.clone()));
             }

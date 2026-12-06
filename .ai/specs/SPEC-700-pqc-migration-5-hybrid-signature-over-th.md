@@ -164,7 +164,10 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   and one that does not exist, a production deploy promotes and verifies, its output names both as
   left out, and the verify sees neither; once a person allows the first, the next deploy's verify
   gets it (value redacted). The same secret in `[cd.prod] secrets` still refuses the run before it
-  promotes. Yulius's own `yulius.toml` names the two signing secrets there and no other.
+  promotes. Each stage keeps its own allowance (dev never gets one allowed for production deploys
+  only, production never one agents use); the audit entry marks each optional secret given or
+  "(left out)"; drills and rollbacks get them as deploys do. Yulius's own `yulius.toml` names the
+  two signing secrets there and no other.
 
 ## Test plan
 
@@ -336,6 +339,14 @@ PR 1 (the check), head after merging `origin/dev` at 5dfe2d666:
   tests, yulius-app 783, the CD, rollback, optional-secret and staging integration tests 148, all
   pass; `cargo fmt --all --check` and clippy (`-D warnings`, domain, app, yulius, all targets)
   clean.
+- After review round 1 of PR 3: two more tests in `cd_optional_secrets.rs` (each stage's own
+  allowance; a drill and a rollback with the secret) and audit assertions in the first, 5 tests
+  in all. The reviewer's three one-line changes (the stage check widened to either allowance, the
+  audit mark inverted, rollback and drill passing no optional names) each fail them now
+  (`target/relsig-evidence/pr3-mut/mutate.log`); before, all 64 CD tests passed under each. A
+  combined bound over 64 now says "[cd.dev] and [cd_optional_secrets] name 65 secrets for dev
+  together"; the left-out line says "production deploys". yulius-domain 682, yulius-app 783, CD,
+  rollback, optional-secret and staging integration tests 150, fmt and clippy pass.
 - Review round 2's nit: `RELEASE_SIGNATURE_STEP_TIMEOUT` that is not digits warns and connects
   nowhere (test fails with the check removed); the script tests pass 26 of 26 with the fake and
   the real signer.
