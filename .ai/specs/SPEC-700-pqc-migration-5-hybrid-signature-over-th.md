@@ -1,6 +1,6 @@
 ---
 yulius-task: 9462c4fd-79cd-4d3f-a2bd-463d291925a9
-status: in-progress
+status: done
 ---
 
 # SPEC-700 PQC migration 5: hybrid signature over the commits an update installs
@@ -132,7 +132,7 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
 - [x] PR 2 review findings fixed: verify-only `[cd.prod]`, bounded connections, read-back and guard tests
 - [x] Review of the signing (PR 2) approved
 - [x] CD tables name optional secrets (`[cd_optional_secrets]`): given when allowed, left out with a line otherwise; `prod` names the two signing secrets
-- [ ] Review of the optional secrets (PR 3) approved
+- [x] Review of the optional secrets (PR 3) approved
 
 ## Acceptance criteria
 
@@ -339,3 +339,7 @@ PR 1 (the check), head after merging `origin/dev` at 5dfe2d666:
 - Review round 2's nit: `RELEASE_SIGNATURE_STEP_TIMEOUT` that is not digits warns and connects
   nowhere (test fails with the check removed); the script tests pass 26 of 26 with the fake and
   the real signer.
+- After the merge (not part of this file's review): staging deploys the merged revision with its
+  deploy and rollback drill (`cd_deploy` dev), and the owner gets one request: allow
+  `RELEASE_SIGNING_KEY` and `RELEASE_TAG_DEPLOY_KEY` for production deploys and add the deploy
+  key on GitHub with write access. Nothing waits on that request.
