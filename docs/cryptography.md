@@ -295,9 +295,10 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
    the running binary, and reports the verdict in the update view and `yulius doctor`. Left:
    - **Signing.** Production CD's `verify` signs each promoted commit and pushes the tag over SSH
      to GitHub's pinned host keys (`scripts/cd/release_signature.sh`), best effort: it never
-     stops a release, and an unsigned one only warns. Left: production runs get the secrets
-     `RELEASE_SIGNING_KEY` and `RELEASE_TAG_DEPLOY_KEY` (the owner allows them for production and
-     adds the deploy key on GitHub with write access); until then every instance warns "unsigned".
+     stops a release, and an unsigned one only warns. Its secrets `RELEASE_SIGNING_KEY` and
+     `RELEASE_TAG_DEPLOY_KEY` are optional for production runs (`[cd_optional_secrets]`). Left: the
+     owner allows both for production deploys and adds the deploy key on GitHub with write access;
+     until then every instance warns "unsigned".
    - **The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE` is off: an unsigned or badly signed commit is
      installed with a warning. Turn it on per instance when
      [operations](operations.md#release-signatures) says so; making it the default is the owner's

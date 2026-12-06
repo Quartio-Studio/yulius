@@ -28,6 +28,7 @@ mod brokered_commands;
 mod browser;
 mod browser_network;
 mod cd;
+mod cd_optional_secrets;
 mod cd_rollback;
 mod ci_setup;
 mod claude_code_admin;

@@ -137,12 +137,19 @@ secrets = "STAGING_VM_SSH_KEY"
 # Nothing in it fails a run: without its secrets, or when any step fails, the release stays
 # unsigned with a warning. It is the verify, not a deploy: a production deploy command would bring
 # the rollback drill gate and a rollback command, and production has nothing to roll back
-# (ADR-0264). The table names no secret: a named secret that is not allowed refuses the whole run
-# before it promotes (docs/operations.md, "Release signatures").
+# (ADR-0264). Its secrets are optional ([cd_optional_secrets] below), not `secrets`: a named
+# secret that is not allowed refuses the whole run before it promotes (docs/operations.md,
+# "Release signatures").
 [cd.prod]
 about = "A push to main is the release: each instance installs it on Update now (Settings, Instance) and checks the signature tag this verify pushes. Rollback (ADR-0264): a new build that fails to start restores the previous binary and database by itself; otherwise revert on dev and promote again"
 promote = true
 verify = "scripts/cd/release_signature.sh sign"
+
+# Secrets a run gets when they exist and are allowed for its stage, left out with a line otherwise
+# (docs/api.md). A table of its own, not a key of [cd.prod]: a release that does not know it
+# ignores it, where an unknown [cd.*] key would refuse the whole file.
+[cd_optional_secrets]
+prod = "RELEASE_SIGNING_KEY RELEASE_TAG_DEPLOY_KEY"
 
 # Build caches beyond the recognised ones (SPEC-008): pruned for tasks that do not work.
 [disk]
