@@ -470,6 +470,13 @@ class ReleaseSignature(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("not a full commit id", p.stderr)
         self.assert_unconfirmed(self.script(YULIUS_CD_CACHE=""), "YULIUS_CD_CACHE")
+        # The connection bound goes into a shell command: only a number of seconds passes.
+        self.cache_tool()
+        marker = self.tmp / "injected"
+        p = self.script(RELEASE_SIGNATURE_STEP_TIMEOUT=f"2 true; touch {marker};")
+        self.assert_unconfirmed(p, "RELEASE_SIGNATURE_STEP_TIMEOUT is not a number of seconds")
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.ssh_log.exists(), "nothing connects")
 
     def test_the_secrets_reach_only_the_signer(self) -> None:
         # The fake ssh and docker refuse to run with either secret in their environment.

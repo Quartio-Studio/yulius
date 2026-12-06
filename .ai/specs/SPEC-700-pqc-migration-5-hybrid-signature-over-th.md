@@ -160,6 +160,11 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   signer and `ssh-add`.
 - AC-7 (SIG-010): no private key is in the repository, in a log or in the transcript; the
   pinned public key's id matches the vault secret's (the tool prints only ids).
+- AC-8 (SIG-012): with `[cd_optional_secrets] prod` naming a secret nobody allowed for production
+  and one that does not exist, a production deploy promotes and verifies, its output names both as
+  left out, and the verify sees neither; once a person allows the first, the next deploy's verify
+  gets it (value redacted). The same secret in `[cd.prod] secrets` still refuses the run before it
+  promotes. Yulius's own `yulius.toml` names the two signing secrets there and no other.
 
 ## Test plan
 
@@ -176,6 +181,9 @@ Facts, read from the code on 2026-12-05 (`dev` d3a254fd8):
   then checks a signed and an unsigned next commit.
 - Builds: `scripts/dev macos`; the CD Docker build of `yulius` and of the signer.
 - `scripts/test_release_signature.py` for the CD script (local origin, fake `ssh` and `docker`).
+- `[cd_optional_secrets]`: domain parse tests (unknown environment, a name also required, the
+  combined bound) and `crates/yulius/tests/cd_optional_secrets.rs` end to end with the CD fixture
+  (production in Yulius's own shape, promote and verify only; a required secret; dev).
 - `yulius doctor` unit tests for the line; the instance page's e2e spec for the warning.
 
 ## Decisions
@@ -314,3 +322,20 @@ PR 1 (the check), head after merging `origin/dev` at 5dfe2d666:
   grants) and a run in the production holder (its Docker engine, egress to port 22, a cold signer
   build within 20 minutes); production runs get the secrets only after PR 3 and the owner's
   request.
+
+### PR 3: optional CD secrets
+
+- `crates/yulius/tests/cd_optional_secrets.rs` (3 tests, CD fixture with a real repository,
+  ptyhost and vault): production in Yulius's own shape (`promote = true`, verify only) promotes and
+  passes with `DEV_TOKEN` (not allowed for production) and `NOT_A_SECRET` (absent) left out and
+  named; after a person allows `DEV_TOKEN` for production, the next promotion's verify gets it
+  (redacted in the output); `secrets = "DEV_TOKEN"` in `[cd.prod]` still refuses with 409 and
+  nothing promoted; dev gets an optional secret once allowed outside the proxy.
+- `the_repositorys_own_cd_is_defined` failed first (`optional_secrets` empty), then passes with
+  `[cd_optional_secrets] prod = "RELEASE_SIGNING_KEY RELEASE_TAG_DEPLOY_KEY"`; yulius-domain 682
+  tests, yulius-app 783, the CD, rollback, optional-secret and staging integration tests 148, all
+  pass; `cargo fmt --all --check` and clippy (`-D warnings`, domain, app, yulius, all targets)
+  clean.
+- Review round 2's nit: `RELEASE_SIGNATURE_STEP_TIMEOUT` that is not digits warns and connects
+  nowhere (test fails with the check removed); the script tests pass 26 of 26 with the fake and
+  the real signer.

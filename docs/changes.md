@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-06
+
+- A new top-level table of `yulius.toml`, `[cd_optional_secrets]`, names per environment the agent secrets its CD runs get only when they exist and are allowed for that stage (`prod = "A B"`). A secret that is not allowed is left out without refusing the run, and the run's output says which ("[yulius] optional secrets left out of this run: …; it runs without them"); a secret in `[cd.<name>]`'s `secrets` still refuses the run as before. Yulius's own production names the two release-signing secrets there, so signing starts once a person allows them for production deploys, and nothing waits until then.
+
 ## 2026-12-05
 
 - Yulius's own production deploy (`[cd.prod]`) signs the release it promotes, best effort: right after the promotion its verify pushes the hybrid signature tag `yulius-signature/<commit>` (Ed25519 and ML-DSA-65) to GitHub over SSH, with GitHub's host keys pinned, then reads the tag back and checks it with the keys that release pins. Signing never stops a release: without its two production secrets, or when anything fails, the run prints "WARNING: release … has no confirmed signature" and passes. Production still has no deploy or rollback command, so nothing else about promoting changes.

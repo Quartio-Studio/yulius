@@ -51,7 +51,10 @@ the release before reads the helper's status.
    stands). Best effort: signing never fails the run; whatever stops it leaves the release unsigned
    with a warning, as instances warn, so no release waits on signing. The private key is the
    production secret `RELEASE_SIGNING_KEY` (one line, two seeds), which only production CD may read
-   once the owner allows it. Nothing in dev or staging, where agents run, can read it.
+   once the owner allows it. Nothing in dev or staging, where agents run, can read it. Both secrets
+   are named in a new top-level table, `[cd_optional_secrets]`: a run gets them when they are
+   allowed and is told it runs without them otherwise, where a secret in `[cd.prod]`'s `secrets`
+   that is not allowed would refuse the run before it promotes.
 6. **What is trusted.** The public keys compiled into the binary (`crates/yulius-signing/release-keys/`,
    key `009674df0f8bdbe5`, generated in the sandbox without being printed). A new key is added
    beside the old one; the old leaves only once every release is signed with the new one and every
@@ -88,8 +91,10 @@ the release before reads the helper's status.
 - The release that brings the check installs unchecked; the check applies from the next release.
   Instances that skip releases are fine: each build is checked by the binary that runs.
 - Until production runs get the two secrets and the deploy key is on GitHub, no commit is signed
-  and every instance warns "unsigned"; promotions go on meanwhile. `[cd.prod]` names no secret,
-  because a named one that is not allowed refuses the whole run before it promotes.
+  and every instance warns "unsigned"; promotions go on meanwhile, each with a line that the
+  optional secrets were left out.
+- A release older than `[cd_optional_secrets]` ignores the table, so the instance's production
+  runs get the secrets only once the instance runs a release that knows it.
 - While the switch is off, an attacker who can serve a different `main` can also drop the tag; the
   instance then warns but installs. The switch closes that once releases are reliably signed.
 - Anyone with push access (agents' tokens included) can create, delete or replace a signature

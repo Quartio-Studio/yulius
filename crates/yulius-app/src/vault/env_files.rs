@@ -904,16 +904,21 @@ impl App {
     /// (SPEC-134 CDR-002): each must be an agent secret of the project allowed for `stage`
     /// ([`allowed_for`]). Otherwise nothing is returned: for dev, a secret that exists is asked for
     /// when an agent (`asker`) wants the run (as `secret_copy_to_env` does); the refusal says what
-    /// a person must do, in the environment's own table (SPEC-314).
+    /// a person must do, in the environment's own table (SPEC-314). Each of `optional`
+    /// (`[cd_optional_secrets]`, SPEC-700 SIG-012) is added only when it exists and is allowed for
+    /// `stage` (dev: never a production secret); any other is left out without asking anyone, and
+    /// the run says so.
     ///
     /// # Errors
     /// `Conflict` naming the missing or not-allowed secrets; store or decryption failures.
+    #[allow(clippy::too_many_arguments)] // One run's secrets and who asks for them.
     pub(crate) async fn cd_secret_values(
         &self,
         sandbox: &crate::model::SandboxRecord,
         environment: &str,
         stage: yulius_domain::cd::CdStage,
         names: &[String],
+        optional: &[String],
         asker: Option<&AgentContext>,
         why: &str,
     ) -> AppResult<Vec<(String, String)>> {
@@ -1010,6 +1015,16 @@ impl App {
         for record in records {
             let payload: AgentPayload = self.open_payload(record)?;
             values.push((record.name.clone(), payload.value.clone()));
+        }
+        for name in optional {
+            let Some(record) = all.iter().find(|r| &r.name == name) else {
+                continue;
+            };
+            let production = record.cd_prod && stage == yulius_domain::cd::CdStage::Dev;
+            if !production && allowed_for(record, stage) {
+                let payload: AgentPayload = self.open_payload(record)?;
+                values.push((record.name.clone(), payload.value.clone()));
+            }
         }
         Ok(values)
     }

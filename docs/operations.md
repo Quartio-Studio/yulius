@@ -1826,8 +1826,11 @@ GitHub. A tag that already verifies is kept; any other tag of that name is repla
   confirmed signature (…)` after the reason and passes: the promotion stands, and instances
   install the release with their own "unsigned" warning. The bound stops every process the
   signing started (git, ssh, the agent holding the deploy key, docker's client).
-- `[cd.prod]` names no secret, because a named secret that is not allowed refuses the whole run
-  before it promotes. Until production runs get the two secrets, every release is unsigned.
+- The two secrets are optional (`[cd_optional_secrets]`, [API](api.md)), not `[cd.prod]`'s
+  `secrets`: a named secret that is not allowed refuses the whole run before it promotes, while an
+  optional one is left out with a line ("optional secrets left out of this run: …"). A release
+  that does not know the table ignores it. Until the owner allows both for production deploys (on
+  **Secrets**, each one's **Allow for production deploys**), every release is unsigned.
 - A release left unsigned is signed by a later production deploy of the same head (with nothing to
   promote, it runs the verify again); a newer release is signed on its own. The Delivery page's
   **Promote** promotes without running CD, so without signing.
