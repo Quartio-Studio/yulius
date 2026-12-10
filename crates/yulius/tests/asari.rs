@@ -674,7 +674,8 @@ fn a_claude_task_set_to_asari_is_switched_onto_it() -> TestResult {
 }
 
 /// SPEC-704 ASR-005, review round 1: a task waiting for Claude capacity that its person sets to
-/// Asari AI's model starts on Asari, though no subscription has room: it no longer waits for one.
+/// Asari AI's model starts on Asari at once, though no subscription has room: the model change
+/// wakes the capacity loop, and the task no longer waits for a subscription.
 #[test]
 fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
     use crate::support::live::pool::{HOUR, refresh, usage};
@@ -707,12 +708,22 @@ fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
         })
         .await?;
         assert!(app.deps.store.attempts(&id).await?.is_empty());
-        // Still no room on the subscription: a pass of the capacity loop leaves it waiting.
-        let _ = app.resume_round().await;
-        assert!(app.deps.store.attempts(&id).await?.is_empty());
+        // The capacity loop's first pass sees the task and leaves it waiting (no room on the
+        // subscription); it then sleeps for minutes, so only the model change's wake-up starts
+        // the task within the bound below.
+        let observed = Arc::new(tokio::sync::Notify::new());
+        {
+            let observed = observed.clone();
+            yulius_app::race::on(
+                yulius_app::race::Point::CapacityPauseObserved,
+                std::path::Path::new(id.as_str()),
+                move || observed.notify_one(),
+            );
+        }
+        app.start_capacity_loop();
+        tokio::time::timeout(Duration::from_secs(30), observed.notified()).await?;
         app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
             .await?;
-        let _ = app.resume_round().await;
         eventually("the answer on Asari", Duration::from_secs(30), || {
             let (app, id) = (app.clone(), id.clone());
             async move { screen(&app, &id).contains("ECHO: Say hello") }
@@ -727,7 +738,7 @@ fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
     })
 }
 
-/// SPEC-704 ASR-003, review round 1: on an instance with no Claude subscription, a prepared Asari
+/// SPEC-704 ASR-004, review round 1: on an instance with no Claude subscription, a prepared Asari
 /// task's "Start now" is refused with `asari_key_required` until the project's key is bound,
 /// then starts on Asari, and a stopped one is continued there too, each run on no subscription.
 #[test]
