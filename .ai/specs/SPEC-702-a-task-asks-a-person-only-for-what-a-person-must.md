@@ -110,7 +110,7 @@ Pull request 2, zero unnecessary cards:
 - [x] Read the product context and related work, then write and validate the spec
 - [x] A repeated identical needs_you request keeps the open one and notifies nobody again
 - [x] A child task of a task or Superagent is briefed short with its acceptance criterion
-- [ ] Thirty task and thirty Superagent synthetic brief cases keep the boundaries
+- [x] Thirty task and thirty Superagent synthetic brief cases keep the boundaries
 - [ ] Docs, tool descriptions and the changes log describe the brief rules
 - [ ] Independent review of the brief rules, findings fixed test-first
 - [ ] needs_you and person_ask name the human-only action, so a reversible choice raises no card
