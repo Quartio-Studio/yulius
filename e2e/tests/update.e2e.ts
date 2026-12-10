@@ -6,7 +6,7 @@ failOnPageErrors();
 
 // Instance updates and the Jev key (SPEC-001 OPS-006..OPS-009, ADM-001, ADM-002; SPEC-002 ADR-18;
 // SPEC-160 OPS-014).
-// The mock walks an update through its phases in about six seconds (mock.js UPDATE_STEP_MS).
+// The mock walks an update through its phases in about six seconds (mock/routes/update.js UPDATE_STEP_MS).
 
 test('an update on offer is announced to the superadmin and runs to the end', async ({ app, browser, screen }) => {
   await app.open(mock('/', '&update=1'));

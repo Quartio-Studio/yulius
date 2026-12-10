@@ -4,7 +4,7 @@ import { axeViolations, failOnPageErrors, firstShown, mock } from './support.ts'
 
 failOnPageErrors();
 
-// Synthetic mock values (assets/mock.js, "secrets vault"); not real credentials.
+// Synthetic mock values (assets/mock/routes/secrets.js, "secrets vault"); not real credentials.
 const TEAM_VALUE = 'mock-not-a-real-password';
 const AGENT_VALUE = 'mock-agent-value-1';
 const MOCK_CODE = '123456';

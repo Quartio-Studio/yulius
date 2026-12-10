@@ -9,7 +9,7 @@ type WithMock = Window & { __yuliusMock: { browsers: Map<string, MockBrowser> } 
 type WithLock = Window & { __yuliusMock: { browserLockMessage?: string; browserRestartFails?: boolean } };
 
 // The browser panel (SPEC-002 ADR-15): the sandbox Chrome — the agents' browser — streamed onto a
-// canvas (in mock mode a page drawn by assets/mock.js, sent as video where the browser's
+// canvas (in mock mode a page drawn by assets/mock/terminals.js, sent as video where the browser's
 // WebCodecs can encode it, as JPEG frames otherwise), its tabs in the strip, the address bar;
 // clicks and keys reach the page; the tab an agent asks the user to act in is marked and its
 // sign-in is done right in the panel.

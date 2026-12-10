@@ -8,7 +8,8 @@
 //!   to a real route of the public router with the method the UI uses: an unauthenticated probe must reach the handler (401, or for the few public
 //!   endpoints anything but 404/405) instead of the API fallback (404 `not_found`) or a
 //!   405 for a wrong method;
-//! - the `?mock=1` backend (`assets/mock.js`) only fakes routes the server has;
+//! - the `?mock=1` backend (`assets/mock.js` and its parts in `assets/mock/`) only fakes routes
+//!   the server has;
 //! - the embedded assets are served with the right content types, every module the UI
 //!   imports is embedded (but the mock, which a real instance does not ship), and UI routes
 //!   fall back to the SPA shell while unknown `/api/` paths and missing assets stay 404.
@@ -92,6 +93,31 @@ fn js_sources() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
         return Err(format!("expected the UI sources under {}", root.display()).into());
     }
     Ok(out)
+}
+
+/// Whether `file` is part of the `?mock=1` backend: the entry `assets/mock.js` or a module
+/// under `assets/mock/`.
+fn is_mock(file: &str) -> bool {
+    file == "assets/mock.js" || file.starts_with("assets/mock/")
+}
+
+/// The mock backend's sources, (file, source), the entry first.
+fn mock_sources() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
+    let mut out: Vec<(String, String)> = js_sources()?
+        .into_iter()
+        .filter(|(file, _)| is_mock(file))
+        .collect();
+    out.sort_by_key(|(file, _)| file != "assets/mock.js");
+    Ok(out)
+}
+
+/// The mock backend's whole text, for the tests that look for one of its rules.
+fn mock_text() -> Result<String, Box<dyn std::error::Error>> {
+    Ok(mock_sources()?
+        .into_iter()
+        .map(|(_, source)| source)
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 /// Reads the string or template literal whose opening delimiter is at `start`. Template
@@ -201,7 +227,7 @@ fn calls_in(file: &str, source: &str) -> Vec<Call> {
 }
 
 /// Routes the mock backend defines: `route('METHOD', '<path>' | `<path with ${ID}>`, …)`.
-fn mock_routes(source: &str) -> Vec<Call> {
+fn mock_routes(file: &str, source: &str) -> Vec<Call> {
     let src = source.as_bytes();
     let mut out = Vec::new();
     let needle = b"route('";
@@ -225,7 +251,7 @@ fn mock_routes(source: &str) -> Vec<Call> {
             out.push(Call {
                 method,
                 path,
-                origin: format!("assets/mock.js:{}", line_of(src, start)),
+                origin: format!("{file}:{}", line_of(src, start)),
             });
         }
     }
@@ -316,7 +342,7 @@ async fn every_api_call_of_the_ui_exists_in_the_router() -> TestResult {
     let h = harness()?;
     let mut calls = BTreeSet::new();
     for (file, source) in js_sources()? {
-        if file == "assets/mock.js" {
+        if is_mock(&file) {
             continue;
         }
         for call in calls_in(&file, &source) {
@@ -367,8 +393,10 @@ async fn every_api_call_of_the_ui_exists_in_the_router() -> TestResult {
 #[tokio::test]
 async fn mock_backend_only_fakes_real_routes() -> TestResult {
     let h = harness()?;
-    let source = std::fs::read_to_string(web_dir().join("assets/mock.js"))?;
-    let routes: BTreeSet<Call> = mock_routes(&source).into_iter().collect();
+    let routes: BTreeSet<Call> = mock_sources()?
+        .iter()
+        .flat_map(|(file, source)| mock_routes(file, source))
+        .collect();
     assert!(
         routes.len() > 60,
         "expected the mock route table, found {}",
@@ -491,7 +519,7 @@ async fn ui_routes_serve_the_shell_and_unknown_api_paths_stay_json_404() -> Test
 /// Relative module specifiers of `import … from './x.js'` and `import('./x.js')`.
 fn imports_of(source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for marker in ["from '", "import('"] {
+    for marker in ["from '", "import('", "import '"] {
         for (pos, _) in source.match_indices(marker) {
             let rest = source.get(pos + marker.len()..).unwrap_or_default();
             if let Some((spec, _)) = rest.split_once('\'')
@@ -556,16 +584,19 @@ fn the_composer_offers_antigravity_on_its_default_model() -> TestResult {
         "the menu's description says high"
     );
     assert!(google.contains("high effort by default"));
-    let mock = std::fs::read_to_string(web_dir().join("assets/mock.js"))?;
+    let mock = mock_text()?;
     assert!(
         mock.contains(&format!(
             "harness === 'antigravity' ? '{DEFAULT_ANTIGRAVITY_MODEL}'"
         )),
         "the mock creates an Antigravity task without a model on another default"
     );
+    let uses_default_effort = mock_sources()?.iter().any(|(_, source)| {
+        source.contains("import { DEFAULT_EFFORT } from '../../models.js';")
+            && source.contains("const effort = options.effort || DEFAULT_EFFORT;")
+    });
     assert!(
-        mock.contains("import { DEFAULT_EFFORT } from './models.js';")
-            && mock.contains("const effort = options.effort || DEFAULT_EFFORT;")
+        uses_default_effort
             && models.contains(&format!(
                 "export const DEFAULT_EFFORT = '{DEFAULT_ANTIGRAVITY_EFFORT}';"
             )),
@@ -615,7 +646,7 @@ fn the_composer_says_codex_runs_its_default_model() -> TestResult {
         "the menu says GPT-6.2 Astra"
     );
     assert_eq!(codex_effort(None), "high");
-    let mock = std::fs::read_to_string(web_dir().join("assets/mock.js"))?;
+    let mock = mock_text()?;
     assert!(
         mock.contains(&format!("harness === 'codex' ? '{DEFAULT_CODEX_MODEL}'")),
         "the mock creates a Codex task without a model on another default"
@@ -700,7 +731,7 @@ fn the_ui_describes_default_as_the_model_and_effort_a_launch_uses() -> TestResul
         models.contains(&format!("{name} at {DEFAULT_CLAUDE_EFFORT} effort")),
         "the module comment names another default"
     );
-    let composer = std::fs::read_to_string(web_dir().join("assets/taskview.js"))?;
+    let composer = std::fs::read_to_string(web_dir().join("assets/composer.js"))?;
     assert!(
         composer.contains(&format!("'Agent: drawn for each task, {random}'")),
         "the composer's model chip names another default"
@@ -747,23 +778,27 @@ async fn embedded_assets_serve_with_content_types_and_every_import_resolves() ->
         referenced.contains("/assets/mock.js")
             && referenced.contains("/assets/vendor/xterm/xterm.mjs")
     );
-    // The mock is the e2e suite's backend and the brand lab a design aid of mock mode, both
-    // served from the source tree; a real instance ships neither (the lab styles the page from
-    // its address, which made an approval one blind click).
+    // The mock (its entry and its parts in `assets/mock/`) is the e2e suite's backend and the
+    // brand lab a design aid of mock mode, both served from the source tree; a real instance ships
+    // neither (the lab styles the page from its address, which made an approval one blind click).
     let unshipped = [
         "/assets/mock.js",
         "/assets/lab.js",
         "/assets/lab-proposals.js",
     ];
+    let is_unshipped = |path: &str| unshipped.contains(&path) || path.starts_with("/assets/mock/");
     for path in unshipped {
         assert!(referenced.contains(path), "{path} is imported by the UI");
+    }
+    // `mock/routes/git.js` is reached only by a bare `import './…';`.
+    for part in ["/assets/mock/base.js", "/assets/mock/routes/git.js"] {
+        assert!(referenced.contains(part), "{part} is imported by the mock");
+    }
+    for path in referenced.iter().filter(|path| is_unshipped(path)) {
         let response = probe(&h.router, "GET", path).await?;
         assert_eq!(response.status, StatusCode::NOT_FOUND, "GET {path}");
     }
-    for path in referenced
-        .iter()
-        .filter(|path| !unshipped.contains(&path.as_str()))
-    {
+    for path in referenced.iter().filter(|path| !is_unshipped(path)) {
         let response = probe(&h.router, "GET", path).await?;
         assert_eq!(
             response.status,
@@ -899,9 +934,13 @@ fn literal_scanner_handles_templates_methods_and_partial_segments() -> TestResul
         "/api/tasks/probe-id/stop"
     );
     assert!(probe_path("/api/tasks/x{}").is_err());
+    assert_eq!(
+        imports_of("import './a.js';\nimport { b } from '../b.js';\nimport('./c.js');"),
+        vec!["../b.js", "./c.js", "./a.js"]
+    );
     let mock =
         "route('GET', `/api/sandboxes/${ID}/git`, () => 1);\nroute('POST', '/api/setup', h);";
-    let routes: Vec<(String, String)> = mock_routes(mock)
+    let routes: Vec<(String, String)> = mock_routes("m.js", mock)
         .into_iter()
         .map(|c| (c.method, c.path))
         .collect();

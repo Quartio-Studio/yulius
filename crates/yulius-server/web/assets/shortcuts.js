@@ -1,6 +1,6 @@
 // Keyboard shortcuts (SPEC-001 UI-029): the platform's key names and one sheet that lists every
 // shortcut, opened with ⌘/ (Ctrl+/) or from Settings. Keep the sheet in step with the handlers in
-// app.js (new task, home, F6, this sheet), taskview.js (composer), pages/tasks.js (single keys), dom.js
+// app.js (new task, home, F6, this sheet), composer.js (composer), pages/tasks.js (single keys), dom.js
 // (menus), editorview.js (save, word wrap) and splitter.js (column edges).
 
 import { h, openModal } from './dom.js';
