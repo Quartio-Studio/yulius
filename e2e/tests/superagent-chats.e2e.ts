@@ -116,6 +116,18 @@ test('after a reload the chat in front comes back with its history', async ({ ap
   await bar(screen).getByRole('button', /^Chat: /).click();
   await browser.locator('.menu [role="menuitemradio"][aria-checked="false"]').click();
   await expect(terminal(browser)).toHaveText(other);
+
+  // Another device opens the other chat later: this browser still shows the chat it had in front
+  // (CHT-010), not the one opened last.
+  await browser.evaluate((said) => {
+    const db = (window as unknown as { __yuliusMock: { chats: { said: string; opened_at: string }[] } }).__yuliusMock;
+    for (const chat of db.chats) if (!new RegExp(said).test(chat.said)) chat.opened_at = '2999-01-01T00:00:00.000Z';
+    sessionStorage.setItem('yulius.mock.chats', JSON.stringify(db.chats));
+  }, other.source);
+  await browser.reload();
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/resumed your last/);
+  await expect(terminal(browser)).toHaveText(other);
 });
 
 test('an archived chat leaves the list, its session ends, and it comes back restored', async ({ app, browser, screen }) => {
