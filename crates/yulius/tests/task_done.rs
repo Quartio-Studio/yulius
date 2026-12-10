@@ -5831,16 +5831,22 @@ fn a_refused_sign_in_during_a_provider_wait_asks_a_person() -> TestResult {
     Ok(())
 }
 
-/// SPEC-712 AC-5 (PWT-004): a person's message during the wait moves the session: the wait ends
-/// and no wake follows the provider's recovery.
+/// SPEC-712 AC-5 (PWT-004): a person's message during the wait moves the session: the prompt
+/// alone ends the wait (its turn is held with no work of the agent yet), and no wake follows the
+/// provider's recovery.
 #[test]
 fn a_message_during_a_provider_wait_ends_it_without_a_wake() -> TestResult {
     let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
     let (_dir, data) = data_dir()?;
     let rt = runtime()?;
     rt.block_on(async {
+        let hold = data.join("turn-hold");
+        let agent = FakeAgentOptions {
+            turn_hold_file: Some(hold.clone()),
+            ..pausing_agent()
+        };
         let provider = Arc::new(SwitchedProvider::default());
-        let (app, _) = start_with_provider(&data, &fake, pausing_agent(), &provider, 0).await?;
+        let (app, _) = start_with_provider(&data, &fake, agent, &provider, 0).await?;
         let (sandbox, user) = seed(&app, &data).await?;
         let id = goal_task(&app, &sandbox, &user, "Merge on green").await?;
         waits_for_the_provider(&app, &data, &id, &provider).await?;
@@ -5849,18 +5855,16 @@ fn a_message_during_a_provider_wait_ends_it_without_a_wake() -> TestResult {
             shown_wait(&app, &id).await.is_none()
         })
         .await?;
+        let transcript = session_transcript(&app, &data, &id).await?;
+        let (_, after) = transcript
+            .rsplit_once("keep going")
+            .ok_or("the person's prompt is not in the transcript")?;
+        assert!(
+            !after.contains("\"type\":\"assistant\""),
+            "the prompt alone ended the wait: its turn is held"
+        );
         let asked = provider.asked();
         provider.recover();
-        eventually(
-            "the person's turn read",
-            Duration::from_secs(30),
-            || async {
-                session_transcript(&app, &data, &id)
-                    .await
-                    .is_ok_and(|t| t.contains("keep going"))
-            },
-        )
-        .await?;
         let rounds = app.runtime(&id).transcript_rounds();
         eventually("a question time later", Duration::from_secs(10), || async {
             app.runtime(&id).transcript_rounds() > rounds + 3
@@ -5872,6 +5876,7 @@ fn a_message_during_a_provider_wait_ends_it_without_a_wake() -> TestResult {
             "nothing asked after the wait ended"
         );
         assert_eq!(provider_wakes_typed(&app, &data, &id).await?, 0, "no wake");
+        std::fs::write(&hold, b"")?;
         stop(&app, &id).await
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));
