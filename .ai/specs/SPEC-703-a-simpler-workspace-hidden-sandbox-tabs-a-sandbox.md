@@ -66,7 +66,8 @@ saved across a reload and that the tools under More are still reachable.
 - **BKL-003** `DELETE /api/sandboxes/{sid}/backlog/{id}` (write) removes one (204; 404 for an
   unknown id or another sandbox's).
 - **BKL-004** Each change publishes `backlog.changed {sandbox_id}` to the sandbox's viewers; an
-  open Backlog panel reloads on it. Removing a sandbox removes its items.
+  open Backlog panel reloads on it. A removed sandbox's items go with it: unreachable once it is
+  removed (removal is soft, like its notes) and deleted with its row (`ON DELETE CASCADE`).
 - **BKL-005** The Backlog panel: a field (Enter or **Add** saves), the items with their author and
   age, **Start task** (opens the composer in a new draft holding the item's text; the item stays
   until someone removes it) and **Remove**. Readers see the list without the field and actions.
@@ -74,13 +75,13 @@ saved across a reload and that the tools under More are still reachable.
 
 ## Plan
 
-- [ ] Read the product context and related work, then write and validate the spec
-- [ ] Sandboxes hide from the tab row and come back from its Hidden list
-- [ ] Editor, Shell and Notes move under More at the foot of the tools rail
-- [ ] Tab row and rail: docs, changes log, independent review approved
-- [ ] Backlog items stored per sandbox behind an API, with integration tests
-- [ ] Backlog panel in the tools rail: add, list, start as a task, remove
-- [ ] Browser test: the Backlog keeps its items across a reload, tools under More open
+- [x] Read the product context and related work, then write and validate the spec
+- [x] Sandboxes hide from the tab row and come back from its Hidden list
+- [x] Editor, Shell and Notes move under More at the foot of the tools rail
+- [x] Tab row and rail: docs, changes log, independent review approved
+- [x] Backlog items stored per sandbox behind an API, with integration tests
+- [x] Backlog panel in the tools rail: add, list, start as a task, remove
+- [x] Browser test: the Backlog keeps its items across a reload, tools under More open
 - [ ] Independent review in a fresh session, findings fixed test-first
 - [ ] Every gate green, docs and the changes log updated
 
