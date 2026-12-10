@@ -500,7 +500,7 @@ export function mountTaskView(ctx, sandbox, task) {
     }
     setChildren(stepList,
       steps.map((step) => h('div', { class: ['step-item', `st-${step.status}`] },
-        h('span', { class: 'step-mark', role: 'img', 'aria-label': STEP_LABEL[step.status] || step.status }, STEP_MARK[step.status] || '·'),
+        h('span', { class: 'step-mark', role: 'img', 'aria-label': step.decided ? 'Blocked, left undone by a decision' : STEP_LABEL[step.status] || step.status, title: step.decided ? 'A person decided to leave this step undone: nobody is asked again.' : null }, STEP_MARK[step.status] || '·'),
         h('span', { class: 'step-title' }, step.title),
         h('span', { class: 'step-audit', title: dateTime(step.updated_at) }, [step.updated_by, step.updated_at ? relLong(step.updated_at) : null].filter(Boolean).join(' · ')),
         step.note ? h('span', { class: 'step-note' }, step.note) : null)),

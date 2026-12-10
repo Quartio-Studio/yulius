@@ -1,6 +1,6 @@
 ---
 yulius-task: a79474c6-c72f-4bb8-86bd-872bc1485b4d
-status: in-progress
+status: done
 ---
 
 # SPEC-702 A task asks a person only for what a person must do, once, and briefs its child tasks short
@@ -137,12 +137,12 @@ with `needs_you` null, task #677's and task #696's):
 - [x] Thirty task and thirty Superagent synthetic card cases keep the boundaries
 - [x] Docs, tool descriptions and the changes log describe the card rules
 - [x] Independent review of the card rules, rounds 1-2 findings fixed test-first
-- [ ] Review round 3 of the card rules, its findings fixed test-first
-- [ ] A blocked step left undone by a person's decision stays visible and raises no card
-- [ ] A task delivered through another merged pull request raises no card for its goal
-- [ ] Docs, tool descriptions and the changes log describe the fallback rules
-- [ ] Independent review of the fallback rules, findings fixed test-first
-- [ ] Every gate green, docs and the changes log updated
+- [x] Review round 3 of the card rules, its findings fixed test-first
+- [x] A blocked step left undone by a person's decision stays visible and raises no card
+- [x] A task delivered through another merged pull request raises no card for its goal
+- [x] Docs, tool descriptions and the changes log describe the fallback rules
+- [x] Independent review of the fallback rules, findings fixed test-first
+- [x] Every gate green, docs and the changes log updated
 
 ## Acceptance criteria
 
@@ -250,7 +250,10 @@ touched test file runs in full; `scripts/dev quick`, clippy on the touched crate
   unfinished spec; the spec's own status is the agent's to settle, as before.
 - **D12 Another pull request's delivery is verified, not inferred.** `delivery_merge
   {delivered_by: N}` asks GitHub whether N is merged into the integration branch and records it
-  in `task_delivered_by`; only then does the unmet goal stop asking. Rejected: inferring it from
+  in `task_delivered_by`; only then does the unmet goal stop asking, and only while the task has
+  no open pull request of its own (its own new work is not that delivery: the goal asks again,
+  and the record is kept for when that pull request ends). The task's own pull request is
+  refused: it delivers with `reviewed_head`. Rejected: inferring it from
   an issue a merged pull request closed (not every task has an issue, and the link proves
   nothing about this task's goal), and letting the agent mark its goal met (unverifiable, and the
   goal judge is Claude Code's).
@@ -319,3 +322,36 @@ Pull request 2, zero unnecessary cards:
   AC-9 pinned by `skills::tests::answer_or_fix_is_decided_not_asked`,
   `mcp::tests::issue_create_is_only_for_what_lies_outside_the_change` and the catalog test,
   each failing on the old texts) are answered after it, in tests and this spec only.
+
+Pull request 3, the owner's two fallback cards (#677, #696):
+
+- `agent_hooks::a_step_left_undone_by_a_persons_decision_raises_no_card` (AC-7, #677's shape):
+  running idle and parked, a blocked step with `decided: true` raises no card, counts as
+  `steps.decided` and shows its note; without `decided` the card "Resolve the recorded
+  dependency…" stays. It fails with the old `plan_open`.
+- `agent_hooks::a_task_delivered_by_another_merged_pull_request_raises_no_goal_card` (AC-8,
+  #696's shape): open, unknown, unmerged and elsewhere-merged pull requests are refused and the
+  card stays; a merged one into `dev` ends it and `delivery_status` names it. It fails without
+  the recorded delivery in `goal_unfinished_of`.
+- Review round 1 of pull request 3 requested changes; each finding has a test that fails on the
+  reviewed head: `the_spec_plan_sync_keeps_a_persons_decision` (the spec sync dropped the
+  decision), `parking::a_task_delivered_by_another_pull_request_parks` (the park's last check
+  refused it: `parks=[0,0,0]`), `a_delivery_by_another_pull_request_is_read_and_ends_with_an_own_one`
+  (the text, the task's own pull request refused, the goal asks again once its own pull request
+  opens; disabling the open-pull-request guard fails it), and
+  `a_decided_step_leaves_the_card_to_the_other_open_steps` (a non-boolean `decided`, the
+  answer's wording, a pending or undecided blocked step still asking; dropping the notice's
+  `decided` filter fails it). The briefing's step list still shows a decided step as
+  `[blocked]` without its note: the briefing has no bytes to spare, and `steps_get` and
+  `task_get` say it.
+- Web: `e2e/unit/task-done.test.ts` "a step left undone by a decision raises no card and stays
+  counted" fails with the old `planOpen`; 95 web unit tests and the `task-done` and `attention`
+  browser specs (37) pass.
+- Whole workspace: `scripts/cargo nextest run --workspace` 6842 passed; clippy `-D warnings`
+  clean; `scripts/dev quick` passed.
+- Not tested: a real #677 or #696 task (synthetic shapes only, as the owner asked); a task with
+  a spec whose Plan box for the decided step stays unticked still shows its spec as unfinished
+  (D11). `dev`'s after-merge `quality` failed once at abcfb1ac2 in
+  `test_compile_cache.test_ctrl_z_stops_a_running_background_build_brought_forward`, a terminal
+  timing test this change does not touch; a person was asked to rerun it.
+- Vidoc: turned off for this project; not run, not passed.

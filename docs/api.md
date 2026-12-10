@@ -505,7 +505,7 @@ TaskDetail = TaskSummary + {
   "model": "claude-fable-5-2", "model_default": false, "fallback_model?": "claude-opus-5-5", "effort?": "high", "effort_default": false,
   "cli_version?": "2.1.311", "cli_moves_to?": "2.1.322", "cli_moves_stopped": false
 }
-Step = {"id","ordinal","title","status":"pending|in_progress|done|skipped|blocked","note","updated_by","updated_at","effort":1}
+Step = {"id","ordinal","title","status":"pending|in_progress|done|skipped|blocked","note","updated_by","updated_at","effort":1,"decided?":true}
 Metrics = {"wall_ms","active_ms|null","input_tokens|null","output_tokens|null","cache_read_tokens|null","cache_write_tokens|null","models":["…"],"switches":0,"turns|null"}
 ```
 
@@ -745,7 +745,6 @@ ChecksAccess = {"repo":"owner/name", "missing":["Checks","Commit statuses"],
   "read_from":["check runs","commit statuses","Actions runs"], "message":"…",
   "settings_url":"https://github.com/…/settings/apps/<slug>/permissions|null"}
 Delivery = {"evidence"?:MergeEvidence,"stage":"none|pr_open|merged_integration|env_done|promoted|production_done",
-  "delivered_by":{"pr":1951,"merged_sha":"…|null"}|null,
   "environment":"dev-vm|null", "pr":PR|null, "spec_path":"docs/specs/…|null",
   "spec_valid":bool, "spec_problems":["…"], "steps_open":0,
   "next_actions":["open_pr|merge|run_env:<name>|confirm_env:<name>|promote"],
@@ -845,9 +844,12 @@ Behavior (SPEC-001 GIT-001/002, DLV-001..005, DSC-002/007/008; SPEC-002 §6.7, �
   live merge train holds the task) it refuses with the reason (SPEC-425).
   When another task's pull request already merged this task's result, `delivery_merge
   {delivered_by: N}` (no `reviewed_head`) checks with GitHub that N is merged into the
-  integration branch, records it (audited `task.delivered_by`) and `delivery_status` names it;
-  the task's unmet goal then raises no Needs you. An open, unknown or elsewhere-merged pull
-  request is refused, as is a task whose own pull request is still open (SPEC-702 FB-002). Agents never promote:
+  integration branch, records it (audited `task.delivered_by`) and the `delivery_status` tool
+  names it (`"delivered_by": {"pr", "merged_sha"}`, and "Delivered by pull request #N" in its
+  text); the task's unmet goal then raises no Needs you and the task may park. An open, unknown
+  or elsewhere-merged pull request, or the task's own, is refused, as is a call while the task's
+  own pull request is open; once its own pull request opens, the record no longer answers its
+  goal (SPEC-702 FB-002). Agents never promote:
   production is always a person's (ADR-0110; there is no `delivery_promote` any more), and they
   deploy with CD (below). `issue_create`
   opens a GitHub issue only when it meets the Definition of Ready (one `type:`, one `priority:`,
