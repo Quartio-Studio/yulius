@@ -117,6 +117,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
 | --- | --- | --- | --- |
 | Instance migration (`yulius instance migrate`, the move helper); the old host's `ssh` connects | `crates/yulius/src/instance/migrate/remote.rs`: `Ssh::args` and `Ssh::kex` (options), `Ssh::key` (key) | one-time **Ed25519** client key (`ssh-keygen -t ed25519`); host key trusted on first use (`StrictHostKeyChecking=accept-new`); key exchange: the hybrids the old host's `ssh -Q kex` knows first, then everything its `ssh` offers anyway; a `KexAlgorithms` root's or the system's ssh configuration sets for the host is kept as it is (SPEC-692) | Yulius (key, options); host OpenSSH (kex) |
 | Staging CD (`scripts/cd`) | `scripts/cd/lib.sh` (`kex_list`, `ssh_vm`), `scripts/cd/known_hosts` | pinned **Ed25519** host key; client key `STAGING_VM_SSH_KEY`: **Ed25519** (an agent secret, `SHA256:rTV57147ZCrszF9UXKCRUxO5yX+5P+4ilBFpsE6w9FI`, read on 2026-12-05; each run logs its type); kex: `KexAlgorithms` names the hybrids the local `ssh -Q kex` knows first (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com`), then every default of the local `ssh`, none removed (SPEC-701) | Yulius; host OpenSSH |
+| Production CD's release signature tag (`[cd.prod]` verify, SPEC-700) | `scripts/cd/release_signature.sh`, `scripts/cd/github_known_hosts` | `git@github.com`: GitHub's **Ed25519, ECDSA P-256 and RSA** host keys pinned (`StrictHostKeyChecking=yes`, no other known-hosts file); client key `RELEASE_TAG_DEPLOY_KEY`: **Ed25519** deploy key with write access (a production secret, `SHA256:JtaOotKNt0bX5P9ueXGx0OnCkR1FarNKkFLhEjmZaKc`), held by an ssh-agent of the run's own; kex: `kex_list`, hybrids first (`mlkem768x25519-sha256` negotiated with github.com on 2026-12-05) | Yulius (keys, options); GitHub (host keys, kex) |
 | Instance copy (`yulius instance export --move \| ssh root@new-vm yulius instance import`) | [operations, Copy or move the whole instance](operations.md#copy-or-move-the-whole-instance) | the operator's `ssh` and the new host's `sshd`; carries `master.key` | host operator; the guidance is ours |
 | Host setup and operators' own SSH to a host | outside Yulius (`yulius host setup` runs on the host itself) | the host's `sshd` | host operator |
 | Agents' SSH (CD runs, sandboxes) | a run's own `ssh` | the sandbox's OpenSSH (from the host's `/usr`) | project, host |
@@ -131,7 +132,7 @@ live previews use Caddy's on-demand TLS with Yulius's `ask` endpoint
   fixes that without a host upgrade.
 - **HNDL**: very high for the migration: the copy carries the whole data directory, `master.key`
   included, which opens the vault forever. Low for the staging CD (a build of public code and the
-  staging store).
+  staging store) and for production CD's signature tag (public code and a public tag).
 - **Signatures** (host keys, client keys): Ed25519, quantum-vulnerable, authentication only.
   **Not possible yet** to replace: OpenSSH has no post-quantum signature algorithm.
 - **Replacement**: put the hybrid algorithms first on the client, with the classical ones kept
@@ -211,7 +212,7 @@ signature tag that the update helper checks before compiling
 | Compile cache (`scripts/compile_cache.py:213`) | SHA-256 pinned in the repository | TLS to GitHub releases (classical, GitHub's) |
 | Claude Code (`crates/yulius/src/wiring/claude_cli.rs:43,457`) | SHA-512 against the npm registry's `integrity` | TLS to registry.npmjs.org: **classical** (the registry refused a hybrid-only handshake); npm's ECDSA registry signatures and provenance are not checked |
 | Codex, Antigravity (`crates/yulius/src/wiring/pinned_cli.rs:135,375`) | SHA-512 pinned in the source | Yulius's TLS (hybrid first) to npm or storage.googleapis.com (Google accepts the hybrid group) |
-| Build image, zig (`deploy/build/Dockerfile:8,20`, `scripts/zig_install.py:38`) | SHA-256 digests pinned in the repository | TLS only |
+| Build image, zig (`deploy/build/Dockerfile:9,21`, `scripts/zig_install.py:38`) | SHA-256 digests pinned in the repository | TLS only |
 | Sandbox and host packages (apt) | OpenPGP signatures of the distribution (Ubuntu archive keys: RSA-4096) | dictated by Ubuntu or Debian; **not possible yet** |
 | Docker's apt repository (`crates/yulius/src/host_setup.rs:233,953`) | OpenPGP, Docker's key, fetched by `yulius host setup` over TLS with curl | Docker's key; **not possible yet** |
 | Third-party apt sources a move carries (`crates/yulius/src/instance/migrate/profile.rs:164-168`, `migrate.rs:1413`) | OpenPGP, their vendors' key files, copied as they are | the vendors' keys |
@@ -236,7 +237,8 @@ signature tag that the update helper checks before compiling
   `github.com`, `api.github.com` and `codeload.github.com` refused a hybrid-only handshake
   (2026-12-04); `objects.githubusercontent.com` accepted it.
 - **GitHub's SSH** (`git@github.com`) negotiated `mlkem768x25519-sha256` with an Ed25519 host key.
-  Installation tokens do not work over SSH, so Yulius cannot use it for App-authorized Git.
+  Installation tokens do not work over SSH, so Yulius cannot use it for App-authorized Git. Only
+  production CD uses it, with a deploy key, to push release signature tags (SSH table above).
 - **GitHub OAuth sign-in** runs in the person's browser against github.com (classical, GitHub's).
 - **Webhooks** reach the instance through its proxy; GitHub's client stack is GitHub's.
 - HNDL: high (private source code, tokens of limited life). **Not possible yet**: GitHub's HTTPS
@@ -256,7 +258,7 @@ the probe. Yulius sets no policy that disables it.
 - The sandbox's Docker engine (dockerd 29.10, Go 1.27) offered and negotiated X25519MLKEM768 to a
   registry in the probe. `registry-1.docker.io` and `auth.docker.io` accepted the hybrid group;
   the layer CDN `production.cloudflare.docker.com` refused it. Images are pinned by SHA-256 digest
-  where Yulius builds (`deploy/build/Dockerfile:8`); no image signatures (Notary, cosign) are
+  where Yulius builds (`deploy/build/Dockerfile:9`); no image signatures (Notary, cosign) are
   checked. HNDL: none (public images).
 - The Docker CLI talks to the engine over a Unix socket. Its own TLS (remote `tcp://` engines,
   unused by Yulius) offered classical groups only.
@@ -291,8 +293,11 @@ inbound TLS and SSH, keys Yulius makes) do not cover. Keep this list current as 
 1. ~~**Update authenticity.**~~ The check is done by task #685 (SPEC-700, ADR-0488): the update
    helper checks each commit's hybrid signature tag (Ed25519 and ML-DSA-65) with keys pinned in
    the running binary, and reports the verdict in the update view and `yulius doctor`. Left:
-   - **Signing.** Production CD signs each promoted commit once the owner allows the secrets
-     `RELEASE_SIGNING_KEY` and the tag deploy key for production and adds that key on GitHub;
+   - **Signing.** Production CD's `verify` signs each promoted commit and pushes the tag over SSH
+     to GitHub's pinned host keys (`scripts/cd/release_signature.sh`), best effort: it never
+     stops a release, and an unsigned one only warns. Its secrets `RELEASE_SIGNING_KEY` and
+     `RELEASE_TAG_DEPLOY_KEY` are optional for production runs (`[cd_optional_secrets]`). Left: the
+     owner allows both for production deploys and adds the deploy key on GitHub with write access;
      until then every instance warns "unsigned".
    - **The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE` is off: an unsigned or badly signed commit is
      installed with a warning. Turn it on per instance when

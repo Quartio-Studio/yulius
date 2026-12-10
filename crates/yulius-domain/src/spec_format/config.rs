@@ -7,8 +7,8 @@
 //! Known tables:
 //!
 //! - `[docs]`, `[commands]`, `[delivery]`, `[disk]`, `[branch_policy]`, `[resources.env]`,
-//!   `[review]`, `[merge_queue]`, `[cd.<name>]` tables, `[[delivery.environments]]` and
-//!   `[[ci.jobs]]` entries.
+//!   `[review]`, `[merge_queue]`, `[cd.<name>]` tables, `[cd_optional_secrets]`,
+//!   `[[delivery.environments]]` and `[[ci.jobs]]` entries.
 //!
 //! Their keys are strict (unknown keys are errors, catching typos), and their values are what
 //! the checks read: strings, `true`/`false`, whole numbers of at least 0 and arrays of strings;
@@ -100,6 +100,10 @@
 //! migrations = "none: stateless"
 //! serve_every_minutes = 60               # SPEC-650: Yulius asks for the head after 60 minutes
 //! serve_after_merges = 5                 # behind it, or 5 merges ahead (defaults; 0 turns off)
+//!
+//! [cd_optional_secrets]                 # SPEC-700: secrets a run gets only when allowed for its
+//! prod = "SIGNING_KEY"                   # stage, left out (with a line) otherwise; a table of its
+//!                                        # own, so a release that does not know it ignores it
 //!
 //! [local]                              # the task-local deployment (SPEC-575 MFS-010): it deploys
 //! deploy = "scripts/cd/deploy.sh local"  # and tests the project in the task's own sandbox only
@@ -274,6 +278,28 @@ pub enum ConfigProblem {
         "[{0}]: 'drill = \"{1}\"' names no dev-stage table of yulius.toml; name a [cd.<name>] whose stage is \"dev\""
     )]
     UnknownDrill(String, String),
+    /// `[cd_optional_secrets]` naming an environment no `[cd.<name>]` table defines (SPEC-700).
+    #[error("[cd_optional_secrets] names '{0}', which no [cd.{0}] table of yulius.toml defines")]
+    OptionalSecretsOfUnknownEnvironment(String),
+    /// An environment's `secrets` and `[cd_optional_secrets]` line naming more than
+    /// [`MAX_CD_SECRETS`] together (SPEC-700): a run takes them all.
+    #[error("[cd.{env}] and [cd_optional_secrets] name {count} secrets for {env} together, Yulius takes at most {max} per environment", max = MAX_CD_SECRETS)]
+    TooManyCdSecretsInAll {
+        /// The environment's name.
+        env: String,
+        /// How many names the two lines hold, as written.
+        count: usize,
+    },
+    /// A secret both required (`secrets`) and optional for one environment (SPEC-700).
+    #[error(
+        "[cd_optional_secrets] names {name} for '{env}', which [cd.{env}] secrets already requires: name it in one of them"
+    )]
+    OptionalSecretAlsoRequired {
+        /// The environment's name.
+        env: String,
+        /// The secret's name.
+        name: String,
+    },
     /// A merge-first environment without its deploy, verify or rollback (SPEC-575 MFS-001).
     #[error(
         "[{0}] has 'merge_first = true': it needs 'deploy', 'verify' and 'rollback', since staging changes only to a verified revision and goes back to its last verified release after a failed deploy"
@@ -333,6 +359,10 @@ struct Document {
     resources_env: Option<Table>,
     /// `[cd.<name>]` tables in file order.
     cd: Vec<(String, Table)>,
+    /// `[cd_optional_secrets]`: per environment, the secrets its runs get only when allowed
+    /// (SPEC-700 SIG-012). A table of its own, not a key of `[cd.<name>]`: older releases refuse
+    /// unknown keys there but ignore unknown tables, so naming them never breaks their reading.
+    cd_optional: Option<Table>,
 }
 
 const DOCS_KEYS: &str = "product, architecture, decisions, specs_dir, changes, agents";
@@ -572,6 +602,9 @@ fn parse_document(text: &str) -> Result<Document, FormatError> {
                     let at = line_at(text, key.span().start);
                     document.resources_env = Some(single_table(text, "resources.env", env, at)?);
                 }
+            }
+            "cd_optional_secrets" => {
+                document.cd_optional = Some(single_table(text, name, value, line)?);
             }
             "cd" => {
                 let TomlValue::Table(cd) = value.get_ref() else {
@@ -1086,30 +1119,7 @@ fn cd_target(env: &str, table: &Table) -> Result<CdTarget, FormatError> {
             "stage" => {}
             "deploy" => target.deploy = Some(command(entry)?),
             "verify" => target.verify = Some(command(entry)?),
-            "secrets" => {
-                let text = string_value(entry)?;
-                let names: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
-                if names.len() > MAX_CD_SECRETS {
-                    return Err(err(
-                        entry.line,
-                        ConfigProblem::TooManyCdSecrets {
-                            env: env.to_owned(),
-                            count: names.len(),
-                        },
-                    ));
-                }
-                for secret in &names {
-                    if !valid_secret_name(secret) {
-                        return Err(invalid(entry, secret, CD_SECRETS));
-                    }
-                }
-                target.secrets = Vec::new();
-                for secret in names {
-                    if !target.secrets.contains(&secret) {
-                        target.secrets.push(secret);
-                    }
-                }
-            }
+            "secrets" => target.secrets = secret_names(entry, env, None)?,
             "states" => {
                 target.states = names_of(entry, MAX_CD_STATES, CD_STATES, valid_secret_name)?;
             }
@@ -1180,6 +1190,38 @@ fn cd_target(env: &str, table: &Table) -> Result<CdTarget, FormatError> {
     Ok(target)
 }
 
+/// The secret names of `env`'s `secrets` line, or of its `[cd_optional_secrets]` line when
+/// `required` holds how many its `secrets` names (space-separated, first one kept of a repeat):
+/// with those, at most [`MAX_CD_SECRETS`].
+fn secret_names(
+    entry: &Entry,
+    env: &str,
+    required: Option<usize>,
+) -> Result<Vec<String>, FormatError> {
+    let text = string_value(entry)?;
+    let names: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+    let count = names.len() + required.unwrap_or(0);
+    if count > MAX_CD_SECRETS {
+        let env = env.to_owned();
+        let problem = if required.is_some() {
+            ConfigProblem::TooManyCdSecretsInAll { env, count }
+        } else {
+            ConfigProblem::TooManyCdSecrets { env, count }
+        };
+        return Err(err(entry.line, problem));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for secret in names {
+        if !valid_secret_name(&secret) {
+            return Err(invalid(entry, &secret, CD_SECRETS));
+        }
+        if !out.contains(&secret) {
+            out.push(secret);
+        }
+    }
+    Ok(out)
+}
+
 /// The names an entry lists, as an array or a space-separated string: at most `max`, each one
 /// `valid` accepts, duplicates dropped.
 fn names_of(
@@ -1209,7 +1251,7 @@ fn names_of(
 }
 
 fn cd_of(document: &Document) -> Result<CdConfig, FormatError> {
-    let config = CdConfig {
+    let mut config = CdConfig {
         environments: document
             .cd
             .iter()
@@ -1228,6 +1270,30 @@ fn cd_of(document: &Document) -> Result<CdConfig, FormatError> {
             table.line,
             ConfigProblem::SecondMergeFirst(format!("cd.{}", second.name)),
         ));
+    }
+    // Optional secrets: of a table of the file, never one it already requires (SPEC-700).
+    for entry in document.cd_optional.iter().flat_map(|t| &t.entries) {
+        let Some(target) = config
+            .environments
+            .iter_mut()
+            .find(|target| target.name == entry.key)
+        else {
+            return Err(err(
+                entry.line,
+                ConfigProblem::OptionalSecretsOfUnknownEnvironment(entry.key.clone()),
+            ));
+        };
+        let names = secret_names(entry, &entry.key, Some(target.secrets.len()))?;
+        if let Some(name) = names.iter().find(|name| target.secrets.contains(name)) {
+            return Err(err(
+                entry.line,
+                ConfigProblem::OptionalSecretAlsoRequired {
+                    env: entry.key.clone(),
+                    name: name.clone(),
+                },
+            ));
+        }
+        target.optional_secrets = names;
     }
     // A named drill environment is a dev-stage table of the same file (review of SPEC-415).
     for ((_, table), target) in document.cd.iter().zip(&config.environments) {
@@ -1882,7 +1948,22 @@ mod tests {
         );
         assert_eq!(parse_yulius_toml_local(raw)?, None);
         let prod = cd.target("prod").ok_or("prod")?;
+        // SPEC-700: production's verify signs the release it just promoted, best effort. No
+        // deploy (no drill gate) and no named secret (one not allowed would refuse the run).
         assert!(prod.promote && prod.deploy.is_none());
+        assert_eq!(
+            prod.verify.as_deref(),
+            Some("scripts/cd/release_signature.sh sign")
+        );
+        assert!(prod.secrets.is_empty(), "{:?}", prod.secrets);
+        // The signing secrets are optional: given once a person allows them for production,
+        // left out (and the release unsigned) until then.
+        assert_eq!(
+            prod.optional_secrets,
+            ["RELEASE_SIGNING_KEY", "RELEASE_TAG_DEPLOY_KEY"]
+        );
+        assert!(dev.optional_secrets.is_empty());
+        assert_eq!(cd.state("prod", CdStage::Prod), CdState::Ready);
         // SPEC-418 AC4: no rollback command (nothing to redeploy); the line says how Yulius
         // rolls back instead.
         assert!(prod.rollback.is_none());
@@ -2025,6 +2106,70 @@ mod tests {
         assert!(parse_yulius_toml_cd(&text).is_err_and(|e| e.to_string().contains("names 65")));
         let text = format!("[cd.dev]\nabout = \"{}\"\n", "a".repeat(301));
         assert!(parse_yulius_toml_cd(&text).is_err_and(|e| e.to_string().contains("'about'")));
+    }
+
+    /// SPEC-700 SIG-012: `[cd_optional_secrets]` names, per environment, secrets its runs get
+    /// only when allowed; it is a table of its own, so it never changes a `[cd.*]` table's keys.
+    #[test]
+    fn optional_cd_secrets_are_a_table_of_their_own() -> TestResult {
+        let cd = parse_yulius_toml_cd(
+            "[cd_optional_secrets]\nprod = \"SIGNING_KEY  DEPLOY_KEY SIGNING_KEY\"\n\n\
+             [cd.dev]\nsecrets = \"DEV_KEY\"\n\n[cd.prod]\npromote = true\n",
+        )?;
+        let prod = cd.target("prod").ok_or("prod")?;
+        assert_eq!(prod.optional_secrets, ["SIGNING_KEY", "DEPLOY_KEY"]);
+        assert!(prod.secrets.is_empty());
+        let dev = cd.target("dev").ok_or("dev")?;
+        assert!(dev.optional_secrets.is_empty());
+        assert_eq!(dev.secrets, ["DEV_KEY"]);
+        let cases: [(&str, usize, &str); 5] = [
+            (
+                "[cd.dev]\n[cd_optional_secrets]\nprod = \"KEY\"\n",
+                3,
+                "names 'prod', which no [cd.prod] table",
+            ),
+            (
+                "[cd.prod]\nsecrets = \"KEY\"\n[cd_optional_secrets]\nprod = \"OTHER KEY\"\n",
+                4,
+                "names KEY for 'prod', which [cd.prod] secrets already requires",
+            ),
+            (
+                "[cd.prod]\n[cd_optional_secrets]\nprod = \"lower\"\n",
+                3,
+                "'prod' is 'lower'; expected one of: at most 64",
+            ),
+            (
+                "[cd.prod]\n[cd_optional_secrets]\nprod = true\n",
+                3,
+                "'prod'",
+            ),
+            (
+                "[cd.prod]\ncd_optional_secrets = \"KEY\"\n",
+                2,
+                "unknown key",
+            ),
+        ];
+        for (text, line, message) in cases {
+            let error = parse_yulius_toml_cd(text).err();
+            assert_eq!(error.as_ref().map(|e| e.line), Some(line), "{text}");
+            let shown = error.map(|e| e.to_string()).unwrap_or_default();
+            assert!(shown.contains(message), "{text}: {shown}");
+        }
+        // Required and optional together stay within what a run can take.
+        let required: Vec<String> = (0..60).map(|n| format!("KEY_{n}")).collect();
+        let optional: Vec<String> = (60..65).map(|n| format!("KEY_{n}")).collect();
+        let text = format!(
+            "[cd.dev]\nsecrets = \"{}\"\n[cd_optional_secrets]\ndev = \"{}\"\n",
+            required.join(" "),
+            optional.join(" ")
+        );
+        assert!(parse_yulius_toml_cd(&text).is_err_and(|e| {
+            e.to_string().contains(
+                "[cd.dev] and [cd_optional_secrets] name 65 secrets for dev together, Yulius \
+                 takes at most 64 per environment",
+            )
+        }));
+        Ok(())
     }
 
     #[test]

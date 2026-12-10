@@ -480,7 +480,7 @@ impl TaskRecord {
     /// shared Stop gate for unfinished declared work (SPEC-589).
     #[must_use]
     pub fn follows_goal(&self) -> bool {
-        self.mode == TaskMode::Goal && self.harness == yulius_domain::harness::Harness::ClaudeCode
+        self.mode == TaskMode::Goal && self.harness.has_goal_mode()
     }
 }
 

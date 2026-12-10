@@ -14,6 +14,7 @@ pub mod claude;
 pub mod claude_config;
 pub mod claude_plugins;
 mod cleanup_permission;
+pub mod cli;
 pub mod codex;
 pub mod codex_children;
 pub mod guard_client;
@@ -32,5 +33,6 @@ pub mod step_back;
 pub mod subagents;
 pub mod tail;
 pub mod time;
+pub mod workflow_agents;
 
 mod json;

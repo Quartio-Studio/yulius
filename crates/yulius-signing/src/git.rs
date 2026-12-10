@@ -350,7 +350,10 @@ fn run_reporting(
 fn clean(text: &str) -> String {
     text.chars()
         .map(|c| {
-            let format = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+            let format = matches!(
+                c,
+                '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
+            );
             if c.is_control() || format { ' ' } else { c }
         })
         .take(300)
