@@ -804,7 +804,8 @@ def ui_errors():
         js, label = path.read_text(), str(path.relative_to(ROOT))
         errors.extend(copy_errors(js, label))
         errors.extend(inline_style_errors(js, label))
-        if path.name not in ("brand.js", "mock.js"):
+        mock = path.name == "mock.js" or path.relative_to((ROOT / STYLESHEET).parent).parts[0] == "mock"
+        if path.name != "brand.js" and not mock:
             errors.extend(brand_name_errors(js, name, label))
     errors.extend(contrast_errors((ROOT / TOKENS).read_text()))
     errors.extend(brand_errors((ROOT / INDEX).read_text(), (ROOT / BRAND).read_text(), (ROOT / TOKENS).read_text()))

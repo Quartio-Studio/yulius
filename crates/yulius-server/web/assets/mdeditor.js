@@ -240,6 +240,7 @@ export function createMarkdownEditor({ markdown = '', readOnly = false, frontmat
     if (type === 'hr') {
       block.append(h('hr'));
       if (!readOnly) block.tabIndex = 0;
+      else block.setAttribute('role', 'separator'); // read, a label needs a role (axe: aria-prohibited-attr)
       block.setAttribute('aria-label', 'Divider');
       return block;
     }
@@ -249,6 +250,8 @@ export function createMarkdownEditor({ markdown = '', readOnly = false, frontmat
       return block;
     }
     const text = h('div', { class: 'md-text', contenteditable: readOnly ? 'false' : 'true', dataset: { placeholder: PLACEHOLDER[type] || '' } });
+    // Read, a heading is one for assistive technology too, at its Markdown level (`###` is 3).
+    if (readOnly && /^h[1-3]$/.test(type)) { text.setAttribute('role', 'heading'); text.setAttribute('aria-level', String(model.depth || Number(type[1]))); }
     text.append(...inlineNodes(model.text || ''));
     if (type === 'todo') {
       block.append(h('input', { type: 'checkbox', class: 'md-check', checked: Boolean(model.checked), disabled: readOnly, 'aria-label': 'Done', onChange: () => { block.classList.toggle('md-done', block.querySelector('.md-check').checked); changed(); } }), text);

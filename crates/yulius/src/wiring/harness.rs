@@ -226,7 +226,12 @@ impl HarnessPort for HarnessAdapter {
 
     fn plan(&self, l: &HarnessLaunch) -> AppResult<HarnessPlan> {
         let (mcp_servers, extra_secrets) = mcp_specs(&l.mcp);
-        let credential = cli::adapter(l.harness).credential(l.credential.expose());
+        // A run without an account's credential is an Asari model's, keyed by the project's vault
+        // secret (SPEC-704 ASR-002); `plan_launch` refuses any other pairing.
+        let credential = match &l.credential {
+            Some(secret) => cli::adapter(l.harness).credential(secret.expose()),
+            None => Credential::AsariKey,
+        };
         let request = LaunchRequest {
             harness: l.harness,
             mode: l.mode.clone(),
@@ -278,6 +283,21 @@ impl HarnessPort for HarnessAdapter {
             .map_err(|e| {
                 AppError::Upstream(format!("cannot prepare the Claude Code config: {e}"))
             })?;
+            // An API key the run names (an Asari run's placeholder) is approved beforehand, so
+            // Claude Code does not stop at its question whether to use it (SPEC-704 ASR-003).
+            if let Some((_, key)) = plan
+                .env
+                .iter()
+                .find(|(name, _)| name == "ANTHROPIC_API_KEY")
+            {
+                yulius_harness::claude_config::approve_custom_api_key(
+                    &l.sandbox_home.join(".claude"),
+                    key,
+                )
+                .map_err(|e| {
+                    AppError::Upstream(format!("cannot prepare the Claude Code config: {e}"))
+                })?;
+            }
         }
         let mut secret_env = plan.secret_env;
         secret_env.extend(extra_secrets);
@@ -1880,7 +1900,7 @@ mod tests {
             effort: None,
             contained: false,
             mcp: Vec::new(),
-            credential: Secret::new("token".into()),
+            credential: Some(Secret::new("token".into())),
             codex_home: None,
             codex_program: None,
             antigravity_home: None,
@@ -2024,7 +2044,7 @@ mod tests {
             effort: None,
             contained: false,
             mcp: Vec::new(),
-            credential: Secret::new("token".into()),
+            credential: Some(Secret::new("token".into())),
             codex_home: None,
             codex_program: None,
             antigravity_home: None,
@@ -2049,6 +2069,60 @@ mod tests {
             memory_base: PathBuf::from("/data/sandboxes/s1/repo"),
         })?;
         assert_eq!(style(&config)?, "Concise");
+        Ok(())
+    }
+
+    /// SPEC-704 ASR-002/003: a run without an account's credential on an Asari model is planned
+    /// with Asari's key placeholder, which the agent's Claude config approves, so Claude Code never
+    /// asks whether to use it; an account's credential never goes to Asari, and a run of another
+    /// model needs one.
+    #[test]
+    fn an_asari_run_is_planned_without_an_account_and_its_key_is_approved()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use yulius_app::model::Secret;
+        let dir = tempfile::tempdir()?;
+        let adapter = HarnessAdapter::new(PathBuf::from("/bin/yulius"), "http://127.0.0.1:1");
+        let home = dir.path().join("home");
+        let launch = |model: &str, credential: Option<Secret>| HarnessLaunch {
+            harness: Harness::ClaudeCode,
+            mode: launch::SessionMode::New {
+                session_id: None,
+                prompt: Some("Say hello".into()),
+            },
+            worktree: dir.path().to_path_buf(),
+            sandbox_home: home.clone(),
+            run_dir: dir.path().join("run"),
+            model: Some(model.into()),
+            effort: None,
+            contained: false,
+            mcp: Vec::new(),
+            credential,
+            codex_home: None,
+            codex_program: None,
+            antigravity_home: None,
+            antigravity_program: None,
+        };
+        let planned = adapter.plan(&launch("deepseek-v4.1-flash-1017", None))?;
+        assert!(planned.plan.env.contains(&(
+            "ANTHROPIC_API_KEY".to_owned(),
+            "yulius-secret-ASARI_API_KEY".to_owned()
+        )));
+        assert!(planned.plan.secret_env.is_empty());
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+            home.join(".claude").join(".claude.json"),
+        )?)?;
+        assert_eq!(
+            config["customApiKeyResponses"]["approved"],
+            serde_json::json!(["secret-ASARI_API_KEY"])
+        );
+        let token = || Some(Secret::new("token".into()));
+        assert!(
+            adapter
+                .plan(&launch("deepseek-v4.1-flash-1017", token()))
+                .is_err()
+        );
+        assert!(adapter.plan(&launch("claude-opus-5-5", None)).is_err());
+        assert!(adapter.plan(&launch("claude-opus-5-5", token())).is_ok());
         Ok(())
     }
 

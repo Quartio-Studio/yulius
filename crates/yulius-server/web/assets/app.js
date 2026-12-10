@@ -3,7 +3,7 @@
 //
 // Module map: api.js (HTTP client), router.js (routes), store.js (state + event stream),
 // termsocket.js (WebSocket protocols), terminal.js (xterm view, loaded on demand), layout.js (tab row,
-// sidebar, status), panels.js + browser.js (right rail), taskview.js (task + composer),
+// sidebar, status), panels.js + browser.js (right rail), taskview.js (task), composer.js (new task),
 // actions.js (task actions, dialogs), pages/*.js (pages), mock.js (?mock=1 backend).
 
 import { createApi, realTransport, enc } from './api.js';
@@ -16,7 +16,8 @@ import { ACCOUNT_REQUIRED, connectAction } from './claude.js';
 import { notFound } from './pages/common.js';
 import { createTabRow, createSidebar, githubWaitText } from './layout.js';
 import { createPanelHost } from './panels.js';
-import { mountTaskView, mountComposer } from './taskview.js';
+import { mountTaskView } from './taskview.js';
+import { mountComposer } from './composer.js';
 import { mountSetup, mountSignIn, mountJoin, signInProblem } from './pages/auth.js';
 import { mountTasksPage, mountArchivedPage, mountDevicePage } from './pages/tasks.js';
 import { mountGitPage } from './pages/git.js';

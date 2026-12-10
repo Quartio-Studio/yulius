@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { editorShown, failOnPageErrors, firstShown, LATE_OBSERVER_MS, lateResizeObservers, mock, terminalShown, touchTask } from './support.ts';
+import { editorShown, failOnPageErrors, firstShown, LATE_OBSERVER_MS, lateResizeObservers, mock, terminalShown, touchTask, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -1045,7 +1045,7 @@ test('an independent shell keeps its full-screen wheel navigation', async ({ app
   await app.open(mock('/s/studio/t/12', '&still=1'));
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   const shell = '.term-views .term-slot:not([hidden])';
   const output = browser.locator(`${shell} .xterm-rows`);
   await expect(output).toHaveText(/Contained sandbox shell/);
@@ -1309,6 +1309,22 @@ test('file paths in the task terminal open the editor at the file and line', asy
   await expect
     .poll(() => browser.evaluate(() => (window as unknown as { monaco?: Monaco }).monaco?.editor.getEditors()[0]?.getPosition() ?? null))
     .toEqual({ lineNumber: 2, column: 5 });
+
+  // A Markdown file shown formatted (SPEC-705 R4): a link to one of its lines shows its source there.
+  await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
+  await expect(screen.getByRole('region', 'Markdown preview')).toBeVisible();
+  const toggle = screen.getByRole('button', 'Markdown preview');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // The panel closed, the whole terminal shows again; the Editor keeps the file in its preview.
+  await screen.getByRole('button', 'Close panel').click();
+  await hoverLink(browser, 'README.md#L3');
+  await press(browser);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(browser.locator('.ed-host')).toBeVisible();
+  await expect(screen.getByRole('region', 'Markdown preview')).toBeHidden();
+  await expect
+    .poll(() => browser.evaluate(() => (window as unknown as { monaco?: Monaco }).monaco?.editor.getEditors()[0]?.getPosition() ?? null))
+    .toEqual({ lineNumber: 3, column: 1 });
 });
 
 test('file names a shell prints open the editor', async ({ app, browser, screen }) => {
@@ -1316,7 +1332,7 @@ test('file names a shell prints open the editor', async ({ app, browser, screen 
   // Task #12's page first: a Shell opened before the page has its sandbox waits for it (SPEC-450).
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   const shell = '.term-views .term-slot:not([hidden])';
   await expect(browser.locator(`${shell} .xterm-rows`)).toHaveText(/Contained sandbox shell/);
   await expect(browser.locator(`${shell} .xterm-helper-textarea`)).toBeFocused();

@@ -13,6 +13,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use yulius_domain::asari;
 use yulius_domain::harness::Harness;
 pub use yulius_domain::launch::{PlannedFile, SessionFork, SessionMode};
 
@@ -177,6 +178,10 @@ pub enum Credential {
     /// An Antigravity credential, as [`crate::login::antigravity_api_key_credential`] or
     /// [`crate::login::antigravity_sign_in_credential`] made it (SPEC-505 AGY-008).
     Antigravity(Secret<Vec<u8>>),
+    /// The project's Asari AI key for a Claude Code run of an Asari model (SPEC-704 ASR-002). It
+    /// holds no value: the run names the vault secret's placeholder, which the egress proxy
+    /// replaces in requests to Asari's host only.
+    AsariKey,
 }
 
 /// Everything needed to plan one run.
@@ -648,18 +653,24 @@ fn plugins_off(plugins: &[String]) -> Option<Value> {
 /// 2.1.325 runs a subagent of such a definition on its `model` and `effort`, whatever the
 /// session runs, and a definition given at the launch outranks one of the same name in the
 /// agent's home (measured with the real CLI, SPEC-493 Context).
-fn reviewer_agents() -> Value {
+///
+/// An Asari run's reviewers run on its own Asari model, as Asari serves no Claude model
+/// (SPEC-704 ASR-002).
+fn reviewer_agents(asari: Option<&asari::Model>) -> Value {
     use yulius_domain::review::{REVIEWER_EFFORT, REVIEWER_MODELS, REVIEWER_PROMPT};
     let mut agents = Map::new();
     for (name, model) in REVIEWER_MODELS {
+        let (model, model_name) = match asari {
+            Some(asari) => (asari.id, asari.name.to_owned()),
+            None => (model, yulius_domain::harness::claude_model_name(model)),
+        };
         agents.insert(
             name.to_owned(),
             json!({
                 "description": format!(
                     "Independent code review of a change (a diff range and its spec), read-only, \
-                     on {}. Yulius picks the round's model: start every review with \
-                     yulius-reviewer.",
-                    yulius_domain::harness::claude_model_name(model)
+                     on {model_name}. Yulius picks the round's model: start every review with \
+                     yulius-reviewer."
                 ),
                 "prompt": REVIEWER_PROMPT,
                 "model": model,
@@ -792,6 +803,53 @@ fn claude_token(credential: &Credential) -> Result<&str, LaunchError> {
     Ok(token)
 }
 
+/// How a Claude Code task run reaches its model: a subscription's token, or Asari's key for an
+/// Asari model (SPEC-704 ASR-002). Neither goes where the other belongs.
+enum ClaudeAuth<'a> {
+    Subscription(&'a str),
+    Asari(&'static asari::Model),
+}
+
+fn claude_auth(request: &LaunchRequest) -> Result<ClaudeAuth<'_>, LaunchError> {
+    match (
+        &request.credential,
+        request.model.as_deref().and_then(asari::model),
+    ) {
+        (Credential::AsariKey, Some(model)) => Ok(ClaudeAuth::Asari(model)),
+        (Credential::AsariKey, None) | (_, Some(_)) => {
+            Err(LaunchError::CredentialMismatch(Harness::ClaudeCode))
+        }
+        (credential, None) => claude_token(credential).map(ClaudeAuth::Subscription),
+    }
+}
+
+/// The environment that sends a Claude Code run to Asari (Asari's Claude Code integration): its
+/// Anthropic route, the key's placeholder, and the model for the session, for every alias Claude
+/// Code 2.1.337 knows (its Agent tool offers sonnet, opus, haiku and fable) and, forced, for every
+/// subagent, even one whose definition names a full Claude id: Asari serves no Claude model
+/// (measured against a stub of the route, SPEC-704 review round 2).
+fn asari_env(env: &mut Vec<(String, String)>, model: &asari::Model) {
+    env.extend([
+        (
+            "ANTHROPIC_BASE_URL".into(),
+            asari::ANTHROPIC_BASE_URL.into(),
+        ),
+        ("ANTHROPIC_API_KEY".into(), asari::key_placeholder()),
+    ]);
+    env.extend(
+        [
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_FABLE_MODEL",
+            "CLAUDE_CODE_SUBAGENT_MODEL",
+        ]
+        .map(|name| (name.to_owned(), model.id.to_owned())),
+    );
+    env.push(("CLAUDE_CODE_SUBAGENT_MODEL_FORCE".into(), "1".into()));
+}
+
 /// The run settings a task run and a Cockpit share: the plugins switched off and, with a memory
 /// folder, its guard; `guard_exe` is the `yulius` of the hooks that say why a write was refused
 /// (`None`: no such hooks).
@@ -817,7 +875,8 @@ fn claude_settings(
     Ok(())
 }
 
-/// `--model`, the `--effort` Yulius gives the model, and the approval bypass.
+/// `--model`, the `--effort` Yulius gives the model (none for an Asari model, SPEC-704), and the
+/// approval bypass.
 fn claude_model_args(
     argv: &mut Vec<String>,
     model: &str,
@@ -825,7 +884,9 @@ fn claude_model_args(
     skip_permissions: bool,
 ) {
     argv.extend(["--model".into(), model.to_owned()]);
-    if let Some(effort) = yulius_domain::harness::claude_effort(model, effort) {
+    let effort = yulius_domain::harness::claude_effort(model, effort)
+        .filter(|_| asari::model(model).is_none());
+    if let Some(effort) = effort {
         argv.extend(["--effort".into(), effort.to_owned()]);
     }
     if skip_permissions {
@@ -852,7 +913,11 @@ fn claude_env(
 }
 
 fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
-    let token = claude_token(&request.credential)?;
+    let auth = claude_auth(request)?;
+    let asari = match auth {
+        ClaudeAuth::Asari(model) => Some(model),
+        ClaudeAuth::Subscription(_) => None,
+    };
     let exe = &request.yulius_exe;
     let settings_path = request.run_dir.join(CLAUDE_SETTINGS_FILE);
     let mcp_path = request.run_dir.join(CLAUDE_MCP_FILE);
@@ -972,9 +1037,14 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
         // Yulius's reviewer agents, defined here out of the agent's reach (its home's agents
         // folder is its own): their model and effort are this launch's (SPEC-493 REV-001).
         "--agents".into(),
-        reviewer_agents().to_string(),
+        reviewer_agents(asari).to_string(),
     ]);
-    let model = request.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL);
+    let model = asari.map_or_else(
+        || request.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL),
+        |model| model.id,
+    );
+    // Asari documents no reasoning effort for its models: Yulius passes no `--effort`, so the
+    // task's effort does not apply and Claude Code sends its own default (`high` on 2.1.337).
     claude_model_args(
         &mut argv,
         model,
@@ -997,12 +1067,21 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
     if continue_interrupted {
         env.push(var(RESUME_INTERRUPTED_TURN_ENV));
     }
+    let secret_env = match auth {
+        ClaudeAuth::Subscription(token) => {
+            vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), token.to_owned())]
+        }
+        ClaudeAuth::Asari(model) => {
+            asari_env(&mut env, model);
+            Vec::new()
+        }
+    };
 
     Ok(LaunchPlan {
         argv,
         cwd: request.worktree.clone(),
         env,
-        secret_env: vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), token.to_owned())],
+        secret_env,
         files: vec![
             private_file(settings_path, pretty(&Value::Object(settings))),
             private_file(mcp_path, pretty(&mcp)),

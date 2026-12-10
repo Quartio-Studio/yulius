@@ -1,6 +1,6 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, firstShown, mock, openSuperagent } from './support.ts';
+import { axeViolations, failOnPageErrors, firstShown, mock, openSuperagent, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -163,7 +163,7 @@ test('the Superagent opens from the rail and keeps its session across tools', as
   await expect(terminal).toHaveText(/Good question/);
 
   // Another tool in the panel: the button is released; back to the Superagent, the same session.
-  await rail.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect(rail.getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'false');
   await rail.getByRole('button', 'Superagent').click();
   await expect(terminal).toHaveText(/Good question/);
@@ -246,8 +246,8 @@ test('a tool picked from the rail after a Superagent link keeps the rail', async
   await app.open(mock('/s/studio/agent'));
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   const rail = screen.getByRole('navigation', 'Tools');
-  await rail.getByRole('button', 'Shell').click();
-  await rail.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
   await expect(rail).toBeVisible();
 });
@@ -410,7 +410,7 @@ test('a hidden Superagent or Shell terminal keeps its session’s size', async (
     w.__yuliusHoldShell = new Promise<void>((done) => { w.__releaseShell = done; });
     return true;
   });
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect.poll(() => browser.evaluate(() => {
     type Shells = { __yuliusMock: { shells: Map<string, { cockpit?: boolean; session?: object }> } };
     return [...(window as unknown as Shells).__yuliusMock.shells.values()].some((s) => !s.cockpit && s.session);

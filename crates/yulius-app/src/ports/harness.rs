@@ -59,8 +59,10 @@ pub struct HarnessLaunch {
     pub contained: bool,
     /// Extra MCP servers.
     pub mcp: Vec<McpAttachment>,
-    /// Provider credential (the Claude OAuth token, or the Codex `auth.json` text).
-    pub credential: Secret,
+    /// The account's provider credential (the Claude OAuth token, or the Codex `auth.json` text);
+    /// `None` for a run without an account, of an Asari model, whose key is the project's vault
+    /// secret (SPEC-704 ASR-002).
+    pub credential: Option<Secret>,
     /// Codex home of the (sandbox, account) pair; required for Codex (SPEC-503 CDX-003).
     pub codex_home: Option<PathBuf>,
     /// The Codex CLI Yulius provides, started by its absolute path (SPEC-503 CLI-002); `None`:

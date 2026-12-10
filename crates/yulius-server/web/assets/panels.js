@@ -1,5 +1,5 @@
-// Right rail (Agent, Browser, Editor, Shell, Notes) and its resizable panel; each tool keeps the width
-// its user gave it. The whole rail is hidden by default and shown with the
+// Right rail (Agent, Browser; Editor, Shell and Notes under More at its foot) and its resizable
+// panel; each tool keeps the width its user gave it. The whole rail is hidden by default and shown with the
 // top-bar Tools toggle, remembered per browser; opening a panel from a link shows it.
 // Sandbox-scoped panels stay alive while hidden so the browser stream, editor and shell sessions
 // are not torn down on every toggle, nor on a switch to another sandbox and back: each
@@ -26,6 +26,10 @@ const RAIL_KEY = 'yulius.railVisible';
 const PANEL_MIN = 300;
 const CENTER_MIN = 360;
 const MAX_KEY = 'yulius.panelMaximized';
+/** Whether the rail's More group is open, the person's choice in this browser (SPEC-703 MOR-002). */
+const MORE_OPEN_KEY = 'yulius.railMoreOpen';
+/** The tools under More at the rail's foot (SPEC-703 MOR-001): used less than those above. */
+const MORE_KINDS = new Set(['editor', 'shell', 'notes']);
 /** Default panel width per kind (share of the work area); the editor needs room. */
 const DEFAULT_FRACTION = { editor: 0.62 };
 const KINDS = [
@@ -52,6 +56,18 @@ export function createPanelHost(ctx) {
   const buttons = new Map();
   const badges = new Map();
   const rail = h('nav', { class: 'rail', 'aria-label': 'Tools' });
+  // Editor, Shell and Notes in a group shown above More, at the rail's foot, as the sidebar's
+  // More (SPEC-029): open by the person's kept choice, or while one of its tools is open.
+  const moreGroup = h('div', { class: 'rail-more', id: 'rail-more' });
+  const moreToggle = h('button', { type: 'button', class: 'btn-icon rail-btn rail-more-toggle', 'aria-controls': 'rail-more', 'aria-label': 'More tools', title: 'More tools: Editor, Shell, Notes', onClick: () => {
+    moreOpen = !(moreOpen || moreShown);
+    moreShown = false;
+    writeJson(MORE_OPEN_KEY, moreOpen);
+    paintMore();
+  } }, icon('more', { size: 20 }), h('span', { class: 'rail-label' }, 'More'));
+  let moreOpen = readJson(MORE_OPEN_KEY, false) === true;
+  let moreShown = false; // shown for the open tool of the group only, never kept
+  let moreHeld = null; // the group's tool last pressed, so it shows the group once per opening
   for (const [kind, iconName, label] of KINDS) {
     // Named, not icon-only, so a newcomer sees what each tool is (phones show icons only).
     const button = h('button', { type: 'button', class: 'btn-icon rail-btn', dataset: { kind }, 'aria-label': label, title: label, 'aria-pressed': 'false', onClick: () => railClick(kind) }, icon(iconName, { size: 20 }), h('span', { class: 'rail-label' }, label));
@@ -59,7 +75,21 @@ export function createPanelHost(ctx) {
     button.append(dot);
     buttons.set(kind, button);
     badges.set(kind, dot);
-    rail.append(button);
+    (MORE_KINDS.has(kind) ? moreGroup : rail).append(button);
+  }
+  rail.append(h('div', { class: 'rail-foot' }, moreGroup, moreToggle));
+  paintMore();
+
+  function paintMore() {
+    const open = moreOpen || moreShown;
+    // Focus in a group about to hide goes to More rather than to the top of the page.
+    if (!open && moreGroup.contains(document.activeElement)) moreToggle.focus();
+    moreGroup.hidden = !open;
+    moreToggle.setAttribute('aria-expanded', String(open));
+    // Closed while one of its tools is open, More marks it, also for screen readers.
+    const holds = !open && Boolean(moreHeld);
+    moreToggle.classList.toggle('active', holds);
+    if (holds) moreToggle.setAttribute('aria-current', 'true'); else moreToggle.removeAttribute('aria-current');
   }
 
   const title = h('span', { class: 'panel-title' });
@@ -244,6 +274,14 @@ export function createPanelHost(ctx) {
       button.classList.toggle('active', name === pressed);
       button.setAttribute('aria-pressed', String(name === pressed));
     }
+    // A tool of the group opened (from a link, or back with its sandbox) shows the group while it is
+    // open; the person's own choice stays as it was (MOR-002).
+    const held = MORE_KINDS.has(pressed) ? pressed : null;
+    if (held !== moreHeld) {
+      moreHeld = held;
+      moreShown = Boolean(held);
+    }
+    paintMore();
   }
 
   /**
