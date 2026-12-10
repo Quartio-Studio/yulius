@@ -95,8 +95,15 @@ test('tasks asking for the same access change share one card and one entry (SPEC
   await expect(browser.locator('.sidebar .task-group.group-needs .task-link[data-route="/s/studio/t/7"]')).toHaveCount(1);
   // One entry per change in the notification center, none per task.
   await expect.poll(async () => (await entries(browser)).sort()).toEqual([`needs-you:sb_studio:${infra}`, 'needs-you:sb_studio:access:fedcba9876543210'].sort());
-  // Answered: the card goes.
+  // Answered: the card goes, and its entry goes a day later; the change #7 still asks keeps its.
   await touchTask(browser, 'sb_studio', 12, { needs_you: null });
   await touchTask(browser, 'sb_studio', 4, { needs_you: null });
   await expect(browser.locator(CARD)).toHaveCount(0);
+  const expiresIn = (key: string) => browser.evaluate((wanted) => {
+    const name = Object.keys(localStorage).find((k) => k.startsWith('yulius.notifications.') && k !== 'yulius.notifications.filter') || '';
+    const entry = JSON.parse(localStorage.getItem(name) || '[]').find((e: { key: string }) => e.key === wanted);
+    return entry ? (entry.expires === null ? null : Math.round((Date.parse(entry.expires) - Date.now()) / 3600000)) : 'gone';
+  }, key);
+  await expect.poll(() => expiresIn(`needs-you:sb_studio:${infra}`)).toBe(24);
+  expect(await expiresIn('needs-you:sb_studio:access:fedcba9876543210')).toBe(null);
 });

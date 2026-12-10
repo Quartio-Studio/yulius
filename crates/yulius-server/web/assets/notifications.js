@@ -355,7 +355,7 @@ export function createNotificationCenter(ctx) {
     if (Array.isArray(listed)) {
       const prefix = `needs-you:${task.sandbox_id}:`;
       const asked = new Set(listed.map((t) => t.needs_you && t.needs_you.cause).filter(Boolean));
-      settle((n) => n.key.startsWith(prefix) && n.expires === null && !asked.has(n.key.slice(prefix.length)));
+      settle((n) => typeof n.key === 'string' && n.key.startsWith(prefix) && n.expires === null && !asked.has(n.key.slice(prefix.length)));
     }
     if (sameState || !(info.tone in TASK_TONES) || watching(task.id)) return;
     const sandbox = sandboxOf(task.sandbox_id);

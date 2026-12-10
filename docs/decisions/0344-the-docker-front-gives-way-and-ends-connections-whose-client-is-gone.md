@@ -67,7 +67,12 @@ whether the client half-closed or hung up entirely.
   `docker_restart` ends the requests asked before it, audited, and their tasks are told. Anyone
   who may write to one of those tasks answers them all: the problem is the sandbox's, not one
   owner's. The agent names the cause: Yulius cannot tell from free text that requests are the
-  same.
+  same. Refined by SPEC-702 (ZC-003): a request for an access change (`kind: access`) gets a
+  cause Yulius derives itself, `access:` and a digest of the task's owner and the action's words
+  with case and spacing aside. Only one owner's tasks asking the very same change share it, so
+  whoever may answer one of them may answer each; a differently worded request stays its own
+  card, which is safe, and unrelated requests never merge. The others are told as for Docker,
+  and a parked one is resumed with the answer.
 
 - **A front from an earlier build is replaced when quiet** (SPEC-494 slice 5). The upkeep compares
   the file a front process runs (`/proc/<pid>/exe`) with the server's executable; when they differ
@@ -104,7 +109,8 @@ whether the client half-closed or hung up entirely.
 - **Waiting for a moment with no container running at all**: a sandbox's long-lived dev
   containers would hold the repair off for good while every Docker call fails.
 - **Recognising a shared problem from the request's words**: wordings differ by task and would
-  merge unrelated requests; a named cause is exact, and an unknown one is refused.
+  merge unrelated requests; a named cause is exact, and an unknown one is refused. (SPEC-702
+  matches only identical access requests of one owner, which merges nothing unrelated.)
 - **Recording the build in the front's record**: fronts started before the change have none,
   and the incident's front was one of them; the executable's file tells every front apart.
 - **Loading `br_netfilter` on the host**: every bridged frame of the host would go through

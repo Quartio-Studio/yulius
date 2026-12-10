@@ -892,6 +892,31 @@ fn names_button(text: &str, label: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// SPEC-702 ZC-001: a kind is read trimmed; a missing or unknown one is refused, naming it.
+    #[test]
+    fn a_kind_is_one_of_the_human_only_actions() {
+        assert_eq!(human_kind(Some(" access ")).ok(), Some("access"));
+        for kind in HUMAN_KINDS {
+            assert_eq!(human_kind(Some(kind)).ok(), Some(*kind));
+        }
+        let missing = human_kind(None)
+            .err()
+            .map(|e| e.public_message())
+            .unwrap_or_default();
+        assert!(
+            missing.contains("give kind") && !missing.contains(", not"),
+            "{missing}"
+        );
+        let other = human_kind(Some("tests"))
+            .err()
+            .map(|e| e.public_message())
+            .unwrap_or_default();
+        assert!(
+            other.contains(", not \"tests\"") && other.contains("decide it"),
+            "{other}"
+        );
+    }
+
     /// SPEC-702 ONC-001 (review round 1): the same people in another order are the same request.
     #[test]
     fn the_same_people_in_any_order_are_the_same() {

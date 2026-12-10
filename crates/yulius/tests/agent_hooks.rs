@@ -3464,6 +3464,11 @@ async fn needs_you_for_a_reversible_choice_raises_no_card() -> TestResult {
             json!({"action": "Decide where the parser test file goes", "decision": true, "kind": "architecture"}),
             "kind",
         ),
+        // A kind given with Yulius's own cause is checked too.
+        (
+            json!({"action": "Restart the sandbox's Docker", "cause": "docker", "kind": "nonsense"}),
+            "kind",
+        ),
     ] {
         let refused = support::mcp_tool(&f.h, TOKEN, "needs_you", args.clone()).await?;
         assert_eq!(refused["isError"], true, "{args}: {refused}");

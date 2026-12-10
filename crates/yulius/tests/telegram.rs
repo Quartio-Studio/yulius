@@ -1473,6 +1473,16 @@ async fn three_tasks_asking_one_access_change_send_one_message() -> TestResult {
         seed_task(&w.h, task, "s1", &alice, TaskStatus::Running, None).await?;
         support::seed_live_attempt(&w.h, task, token).await?;
     }
+    // A reversible choice is refused: nothing is sent for it (SPEC-702 AC-5); the count of
+    // messages below would hold one more.
+    let refused = support::mcp_tool(
+        &w.h,
+        "k1",
+        "needs_you",
+        json!({"action": "Choose: crate A or crate B for the parser", "decision": true}),
+    )
+    .await?;
+    assert_eq!(refused["isError"], true, "{refused}");
     let action = "Give the deploy bot write access to acme/infra";
     for (token, said) in [
         ("k1", action.to_owned()),

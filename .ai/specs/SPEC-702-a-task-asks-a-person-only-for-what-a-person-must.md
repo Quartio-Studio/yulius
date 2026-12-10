@@ -130,7 +130,7 @@ with `needs_you` null, task #677's and task #696's):
 - [x] Independent review of the brief rules, findings fixed test-first
 - [x] needs_you and person_ask name the human-only action, so a reversible choice raises no card
 - [x] The same owner-only access change from several tasks is one shared request
-- [ ] The web UI shows the shared access request as one card
+- [x] The web UI shows the shared access request as one card
 - [x] Thirty task and thirty Superagent synthetic card cases keep the boundaries
 - [x] Docs, tool descriptions and the changes log describe the card rules
 - [ ] Independent review in a fresh session, findings fixed test-first
@@ -254,3 +254,29 @@ Pull request 1 (#1943), briefs and once:
   (the cycled refusals in `manage_tools` accept either reason) is left: `cross_sandbox` pins each.
 - Measurements for task #690: D5.
 - Vidoc: turned off for this project; not run, not passed.
+
+Pull request 2, zero unnecessary cards:
+
+- `agent_hooks::needs_you_for_a_reversible_choice_raises_no_card` and
+  `cross_sandbox::a_reversible_question_is_refused_without_asking` fail when either `human_kind`
+  check (needs_you, person_ask, person_ask's amend) is removed (three mutations, each caught).
+- `owner_intent::thirty_task_and_thirty_superagent_card_cases`: 60 reversible choices (30 by a
+  task's agent, 30 by a Superagent) are refused with zero cards, zero waiting requests and zero
+  `task.needs_you` audit entries; the 60 human-only actions with their kind raise one each; a
+  card sending the owner to a disabled Deploy button is still refused (SPEC-650), and
+  `cause: docker` keeps its contract.
+- `telegram::three_tasks_asking_one_access_change_send_one_message`: three tasks asking one
+  access change (case and spacing aside) store one key holding no words, send one message and
+  show one episode; another change is its own message; a refused request sends nothing. It
+  fails without the derived cause.
+- `shared_access::a_persons_answer_to_one_access_request_answers_all` (live, fake agent): the
+  owner's answer to one ends the others' requests, audited with the key only; the running
+  ones hear it once, the parked one is resumed; another change stays open. It fails when the
+  others are not told.
+- e2e `shared-needs-you.e2e.ts`: the access card names the change and both tasks, one entry
+  per change, the answered one's entry expires a day later while the other keeps waiting; the
+  test fails against the web code before this change.
+- Review round 1 requested changes: an ADR contradicted (ADR-0344, refined in place; the key
+  is now scoped to the task's owner), the others not told (fixed above), and the research
+  workflow and `issue_create` telling agents to ask about a reversible choice (they now start
+  a Fix task); its minors and nits are fixed.
