@@ -528,7 +528,11 @@ async fn an_archive_closes_the_bearer_of_a_session_still_running() -> TestResult
     opened(&f, &f.alice, &chat).await?;
     let alice = UserId::parse("u-alice")?;
     let token = f.h.app.chat_mcp_token(&alice, &chat).ok_or("bearer")?;
-    let served = |reply: &Value| reply["result"]["tools"].to_string().contains("projects_list");
+    let served = |reply: &Value| {
+        reply["result"]["tools"]
+            .to_string()
+            .contains("projects_list")
+    };
     assert!(served(&mcp(&f, &token, "tools/list", json!({})).await?));
 
     // Archived in the store only: its session runs on.
@@ -539,7 +543,10 @@ async fn an_archive_closes_the_bearer_of_a_session_still_running() -> TestResult
     f.h.store
         .update_superagent_chat(&alice, &chat, &archive(Some(Timestamp(1))), MAX_OPEN_CHATS)
         .await?;
-    assert!(f.h.app.chat_mcp_token(&alice, &chat).is_some(), "still running");
+    assert!(
+        f.h.app.chat_mcp_token(&alice, &chat).is_some(),
+        "still running"
+    );
     let refused = mcp(&f, &token, "tools/list", json!({})).await?;
     assert_eq!(refused["error"]["code"], -32001, "{refused}");
 
@@ -574,7 +581,10 @@ async fn a_chat_archived_while_it_starts_does_not_keep_running() -> TestResult {
             f.gate.release_spawn();
             TestResult::Ok(())
         };
-        let (archived, stored) = tokio::join!(patch(&f, &f.alice, &chat, json!({"archived": true})), stored);
+        let (archived, stored) = tokio::join!(
+            patch(&f, &f.alice, &chat, json!({"archived": true})),
+            stored
+        );
         stored.map(|()| archived)
     });
     let _ = started?;
@@ -620,7 +630,10 @@ async fn a_chat_moving_past_a_limit_keeps_three_running_for_an_open_meanwhile() 
 
     // Three's move to another subscription is held at its new process's spawn.
     f.gate.arm_spawn();
-    std::fs::write(dir.join("conv-1.jsonl"), limited_conversation(1_791_400_000))?;
+    std::fs::write(
+        dir.join("conv-1.jsonl"),
+        limited_conversation(1_791_400_000),
+    )?;
     f.gate.spawn_reached().await;
     tick(&f);
     let (four, ()) = tokio::join!(opened(&f, &f.alice, &chats_[3]), async {

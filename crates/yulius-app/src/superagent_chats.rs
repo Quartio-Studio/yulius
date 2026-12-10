@@ -468,7 +468,10 @@ impl App {
             .into_iter()
             .filter(|shell| shell.chat.as_deref() != Some(chat))
             .collect();
-        let Some(over) = (others.len() + 1).checked_sub(MAX_LIVE_CHATS).filter(|n| *n > 0) else {
+        let Some(over) = (others.len() + 1)
+            .checked_sub(MAX_LIVE_CHATS)
+            .filter(|n| *n > 0)
+        else {
             return Ok(());
         };
         let opened: std::collections::HashMap<String, i64> = self

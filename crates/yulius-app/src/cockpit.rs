@@ -1437,7 +1437,10 @@ impl App {
     /// For a chat's session, its person's chat room lock (SPEC-708 CHT-004), taken after its own
     /// start lock as every start takes them: its restart replaces it while no other chat starts
     /// or makes room, so the bound of live chats holds.
-    async fn chat_room_of(&self, runtime: &ShellRuntime) -> AppResult<Option<CockpitStartSlot<'_>>> {
+    async fn chat_room_of(
+        &self,
+        runtime: &ShellRuntime,
+    ) -> AppResult<Option<CockpitStartSlot<'_>>> {
         if runtime.chat.is_none() {
             return Ok(None);
         }
