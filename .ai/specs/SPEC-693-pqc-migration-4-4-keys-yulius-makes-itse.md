@@ -271,7 +271,11 @@ update left it as it was (`9174dafa3f810d6c`). A client round is labelled by the
 
 Every request the endpoint answered carried the injected secret; no request failed (each switch
 took about 110 ms between the old proxy's stop and the new one serving), and `span-summary.py`,
-which excuses only a refused connection inside a switch, counts 0 failures. The first run
+which excuses only a connection refused or cut in flight inside a switch and never a certificate
+error, counts 0 failures not excused. Review round 2 (approved `52c03244a`) found a short-phase
+rerun where a stop cut four requests in flight (Python `EOF occurred`, git `GnuTLS recv error
+(-110)`), which the first narrowing counted; they are now excused as cut, and a certificate
+error inside a window still counts (synthetic check). The first run
 (`run2`, before the fixes) gave the same leaves; its only failure was one Python request refused
 in a switch, and one round that straddled the rollback's end got its leaf from the next proxy.
 Review round 1 (fresh session, approved `18edae343`) added two negative controls: a sandbox

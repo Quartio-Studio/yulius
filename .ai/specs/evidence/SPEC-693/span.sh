@@ -7,7 +7,9 @@
 #   $1 old proxy binary (1d8eb8c), $2 new proxy binary (625179d), $3 a new or empty work directory.
 #   PHASE seconds per phase (default 30). Writes $3/phases.log, $3/{A,B}/*.log, $3/state.
 set -euo pipefail
-old=$(realpath "$1") new=$(realpath "$2") phase=${PHASE:-30}
+old=$(realpath -e "$1")
+new=$(realpath -e "$2")
+phase=${PHASE:-30}
 mkdir -p "$3"; w=$(realpath "$3")
 [ -z "$(ls -A "$w")" ] || { echo "$w is not empty" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
