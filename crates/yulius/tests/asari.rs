@@ -803,3 +803,76 @@ fn an_asari_task_starts_now_and_continues_with_no_claude_subscription() -> TestR
         Ok(())
     })
 }
+
+/// SPEC-704 ASR-005, review round 2: a task held at its turn's end for Claude capacity, its
+/// session alive, that its person sets to Asari AI's model is not moved by the capacity loop
+/// (which would take a prompt waiting in Claude Code's queue with the process) nor released onto
+/// the full subscription: it stays held until its person's Switch moves it onto Asari.
+#[test]
+fn a_held_run_set_to_asari_moves_at_its_persons_switch() -> TestResult {
+    use crate::support::live::pool::{HOUR, refresh, usage};
+    use yulius_contracts::api::tasks::ContinueTask;
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let probe = Arc::new(ScriptedUsage::default());
+        let agent = FakeAgentOptions {
+            transcript: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, probe.clone(), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let claude = CreateTask {
+            model: None,
+            ..asari_task("Hold")
+        };
+        let created = app.create_task(&ctx, sandbox.as_str(), &claude).await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the run", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("FAKE-AGENT READY") }
+        })
+        .await?;
+        probe.set("a-only", usage(98.5, HOUR, 40.0, 100));
+        refresh(&app, &user, "a-only").await?;
+        app.send_input(&id, b"first turn\r").await?;
+        eventually(
+            "the hold at the turn's end",
+            Duration::from_secs(30),
+            || async {
+                task(&app, &id)
+                    .await
+                    .is_ok_and(|t| t.status == TaskStatus::WaitingCapacity)
+            },
+        )
+        .await?;
+        let held = app.deps.store.live_attempt(&id).await?.ok_or("held run")?;
+        assert_eq!(held.account_id.as_ref().map(|a| a.as_str()), Some("a-only"));
+        app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await?;
+        let _ = app.resume_round().await;
+        assert_eq!(task(&app, &id).await?.status, TaskStatus::WaitingCapacity);
+        let attempts = app.deps.store.attempts(&id).await?;
+        assert_eq!(attempts.len(), 1, "{attempts:?}");
+        assert_eq!(
+            app.deps.store.live_attempt(&id).await?.map(|a| a.id),
+            Some(held.id)
+        );
+        app.switch_task(&ctx, id.as_str(), &ContinueTask::default())
+            .await?;
+        eventually("the run on Asari", Duration::from_secs(30), || async {
+            app.deps.store.live_attempt(&id).await.is_ok_and(|run| {
+                run.is_some_and(|run| {
+                    run.account_id.is_none() && run.model.as_deref() == Some(ASARI_MODEL)
+                })
+            })
+        })
+        .await
+        .map_err(|err| format!("{err}\n{}", screen(&app, &id)))?;
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
