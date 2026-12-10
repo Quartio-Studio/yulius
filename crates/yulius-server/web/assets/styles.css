@@ -570,6 +570,12 @@ button.task-group-head:hover { color: var(--text); }
 .rail-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .rail-btn.active, .rail-btn.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--text); }
 .rail-btn.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: var(--radius-full); background: var(--accent); }
+/* The sandboxes hidden from the tab row, shown again from this list (SPEC-703). */
+.tab-hidden { align-self: center; flex: none; margin-left: 4px; }
+/* Editor, Shell and Notes under More at the rail's foot (SPEC-703). */
+.rail-foot { display: flex; flex-direction: column; gap: 4px; margin-top: auto; }
+.rail-more { display: flex; flex-direction: column; gap: 4px; }
+.rail-more[hidden] { display: none; }
 .rail-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 500; white-space: nowrap; }
 .rail-btn.active .rail-label { font-weight: 600; }
 /* The attention dot sits on its icon (tools toggle); in the named rail it ends the row. */
@@ -2380,6 +2386,10 @@ a.dl-task:hover { text-decoration: underline; }
   .rail-btn { width: var(--control-lg); height: var(--control-lg); justify-content: center; padding: 0; }
   .rail-btn.active::before { top: auto; bottom: 2px; left: 8px; right: 8px; width: auto; height: 3px; }
   .rail-label { display: none; }
+  .rail-foot, .rail-more { flex-direction: row; gap: 0; margin-top: 0; }
+  /* The top bar has no room for every tool: in a sandbox the open More group takes the place of
+     the tools above it, except the one open and one with a request for the person (SPEC-703). */
+  .app:not(.no-sandbox) .rail:has(.rail-more:not([hidden])) > .rail-btn:not(.active):not(:has(> .rail-dot:not([hidden]))) { display: none; }
   .rail .rail-dot { position: absolute; top: 4px; right: 4px; margin: 0; box-shadow: 0 0 0 2px var(--bg); }
 
   .sidebar {
