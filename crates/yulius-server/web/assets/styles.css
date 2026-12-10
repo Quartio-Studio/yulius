@@ -570,6 +570,19 @@ button.task-group-head:hover { color: var(--text); }
 .rail-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .rail-btn.active, .rail-btn.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--text); }
 .rail-btn.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: var(--radius-full); background: var(--accent); }
+/* A sandbox's Backlog in the tools rail (SPEC-703). */
+.backlog { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; }
+.backlog-intro, .backlog-note { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.backlog-note { display: flex; align-items: center; gap: 6px; }
+.backlog-form { display: flex; gap: 8px; }
+.backlog-input { flex: 1; min-width: 0; }
+.backlog-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.backlog-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
+.backlog-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.backlog-meta { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.backlog-meta > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backlog-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.backlog-empty { color: var(--text-2); }
 /* The sandboxes hidden from the tab row, shown again from this list (SPEC-703). */
 .tab-hidden { align-self: center; flex: none; margin-left: 4px; }
 /* Editor, Shell and Notes under More at the rail's foot (SPEC-703). */

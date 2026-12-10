@@ -52,10 +52,10 @@ test('the tools rail keeps its items inside it, with one open tool', async ({ ap
   await expect(rail).toBeVisible();
 
   // SPEC-028 (MSR-005): there are no Messages; SPEC-035 (AGT-001): the Superagent (SPEC-074) comes first; then
-  // Browser; Editor, Shell and Notes (SPEC-041) sit under More at the rail's foot (SPEC-703).
-  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  // Browser and the Backlog; Editor, Shell and Notes (SPEC-041) sit under More at the rail's foot (SPEC-703).
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Backlog', 'More tools']);
   await rail.getByRole('button', 'More tools').click();
-  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Editor', 'Shell', 'Notes', 'More tools']);
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Backlog', 'Editor', 'Shell', 'Notes', 'More tools']);
   await rail.getByRole('button', 'Editor').click();
   await expect(rail.getByRole('button', 'Editor')).toHaveAttribute('aria-pressed', 'true');
   expect(await railLayout(browser)).toEqual({ outside: [], pressed: ['Editor'], railInWindow: true, pageScrollsSideways: false });
@@ -183,10 +183,10 @@ test('Editor, Shell and Notes sit under More at the rail’s foot, which stays a
   await expect(rail.getByRole('button', 'More tools')).toHaveAttribute('aria-expanded', 'true');
   await expect(rail.getByRole('button', 'Shell')).toBeVisible();
   await rail.getByRole('button', 'More tools').click();
-  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Backlog', 'More tools']);
   await browser.reload();
   await expect(rail.getByRole('button', 'More tools')).toHaveAttribute('aria-expanded', 'false');
-  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Backlog', 'More tools']);
 });
 
 test('a tool of the closed More group brought back with its sandbox shows the group while it is open', async ({ app, browser, screen }) => {
@@ -200,7 +200,7 @@ test('a tool of the closed More group brought back with its sandbox shows the gr
   // Closed by the person with Notes open: the group hides and More says it holds the open tool.
   await more.click();
   await expect(more).toHaveAttribute('aria-expanded', 'false');
-  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Backlog', 'More tools']);
   await expect(more).toHaveAttribute('aria-current', 'true');
 
   // Another sandbox and back: Notes comes back with studio, and the group shows it.
@@ -215,7 +215,7 @@ test('a tool of the closed More group brought back with its sandbox shows the gr
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   // Closed again: the group goes back to the person's choice, closed.
   await screen.getByRole('button', 'Close panel').click();
-  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Backlog', 'More tools']);
   await browser.reload();
   await expect(rail.getByRole('button', 'More tools')).toHaveAttribute('aria-expanded', 'false');
 });

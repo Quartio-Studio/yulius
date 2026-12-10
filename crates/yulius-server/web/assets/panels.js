@@ -1,4 +1,4 @@
-// Right rail (Agent, Browser; Editor, Shell and Notes under More at its foot) and its resizable
+// Right rail (Agent, Browser, Backlog; Editor, Shell and Notes under More at its foot) and its resizable
 // panel; each tool keeps the width its user gave it. The whole rail is hidden by default and shown with the
 // top-bar Tools toggle, remembered per browser; opening a panel from a link shows it.
 // Sandbox-scoped panels stay alive while hidden so the browser stream, editor and shell sessions
@@ -14,6 +14,7 @@ import { createBrowserPanel } from './browser.js';
 import { createEditorView } from './editorview.js';
 import { chosenSuperagentTab, createAgentView, createSuperagentPanel } from './agent.js';
 import { createNotesView } from './notes.js';
+import { createBacklogView } from './backlog.js';
 import { allows } from './status.js';
 import { readJson, writeJson } from './store.js';
 import { createSplitter, layoutPrefs } from './splitter.js';
@@ -36,6 +37,8 @@ const KINDS = [
   // The user's own Claude Code session for quick work: first, the tool used most.
   ['agent', 'spark', 'Superagent'],
   ['browser', 'globe', 'Browser'],
+  // Things to do later, written down without starting a task (SPEC-703).
+  ['backlog', 'tasks', 'Backlog'],
   ['editor', 'code', 'Editor'],
   ['shell', 'terminal', 'Shell'],
   // Auto-saved notepads for this sandbox and the team.
@@ -225,6 +228,7 @@ export function createPanelHost(ctx) {
     if (k === 'editor') return createEditorView(ctx, sandbox, taskHere);
     if (k === 'shell') return createShellView(ctx, sandbox, taskHere);
     if (k === 'notes') return createNotesView(ctx, sandbox);
+    if (k === 'backlog') return createBacklogView(ctx, sandbox);
     return simpleView(h('div'));
   }
 
@@ -366,8 +370,8 @@ export function createPanelHost(ctx) {
       // Outside a sandbox only the Superagent, the Global one, is there; the
       // tools of a sandbox whose page loads can be chosen already.
       button.disabled = !sandbox && !arriving.size && k !== 'agent';
-      // Readers still edit the team's notes.
-      button.classList.toggle('readonly', Boolean(sandbox) && !write && k !== 'notes');
+      // Readers still edit the team's notes and read the Backlog.
+      button.classList.toggle('readonly', Boolean(sandbox) && !write && k !== 'notes' && k !== 'backlog');
     }
   }
 
