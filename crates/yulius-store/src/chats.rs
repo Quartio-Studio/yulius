@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use yulius_app::error::{AppError, AppResult};
-use yulius_app::ports::store_ext::SuperagentChatStore;
+use yulius_app::ports::store_ext::{CHATS_LISTED, SuperagentChatStore};
 use yulius_app::superagent_chats::{ChatChange, ChatRecord};
 use yulius_domain::ids::{SandboxId, UserId};
 use yulius_domain::time::Timestamp;
@@ -65,7 +65,7 @@ impl SuperagentChatStore for SqliteStore {
         self.call(move |c| {
             let filter = if archived { "IS NOT NULL" } else { "IS NULL" };
             let mut stmt = c.prepare(&format!(
-                "SELECT {COLS} FROM superagent_chats WHERE user_id = ?1 AND archived_at {filter} {ORDER}"
+                "SELECT {COLS} FROM superagent_chats WHERE user_id = ?1 AND archived_at {filter} {ORDER} LIMIT {CHATS_LISTED}"
             ))?;
             let rows = stmt.query_map([user], from_row)?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -183,6 +183,23 @@ impl SuperagentChatStore for SqliteStore {
             )?;
             tx.commit()?;
             Ok(Some(chat))
+        })
+        .await
+    }
+
+    async fn superagent_chat_in(
+        &self,
+        user: &UserId,
+        folder: &str,
+    ) -> AppResult<Option<ChatRecord>> {
+        let (user, folder) = (user.as_str().to_owned(), folder.to_owned());
+        self.call(move |c| {
+            Ok(c.query_row(
+                &format!("SELECT {COLS} FROM superagent_chats WHERE user_id = ?1 AND folder = ?2"),
+                [user, folder],
+                from_row,
+            )
+            .optional()?)
         })
         .await
     }

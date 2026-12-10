@@ -491,6 +491,8 @@ pub(crate) enum Seat {
     Sandbox(SandboxId),
     /// The chat of this id.
     Chat(String),
+    /// A person's chats as a whole, while one makes room and starts (SPEC-708 CHT-004).
+    ChatRoom,
 }
 
 /// The model a Cockpit was launched with: the default one, Opus 5.5 (SPEC-023, SPEC-493), or
@@ -981,7 +983,9 @@ impl App {
                 Ok(observations) => observations,
                 Err(err) => {
                     tracing::debug!(error = %err, shell = %runtime.id(), "cockpit conversation poll failed");
-                    // Whether a turn is open cannot be told: a due check waits, and says so.
+                    // Whether a turn is open cannot be told: a due check waits, and says so, and
+                    // a chat is not ended to make room (SPEC-708 CHT-004).
+                    runtime.turn_open.store(true, Ordering::SeqCst);
                     self.note_check_wait(&runtime, Some(CheckWait::Unreadable));
                     continue;
                 }
@@ -1288,6 +1292,9 @@ impl App {
         else {
             return Refresh::Failed;
         };
+        let Ok(_room) = self.chat_room_of(runtime).await else {
+            return Refresh::Failed;
+        };
         if !runtime.is_live() {
             return Refresh::Ended;
         }
@@ -1364,6 +1371,9 @@ impl App {
         else {
             return false;
         };
+        let Ok(_room) = self.chat_room_of(runtime).await else {
+            return false;
+        };
         if !runtime.is_live() {
             return true;
         }
@@ -1422,6 +1432,16 @@ impl App {
             }
         }
         true
+    }
+
+    /// For a chat's session, its person's chat room lock (SPEC-708 CHT-004), taken after its own
+    /// start lock as every start takes them: its restart replaces it while no other chat starts
+    /// or makes room, so the bound of live chats holds.
+    async fn chat_room_of(&self, runtime: &ShellRuntime) -> AppResult<Option<CockpitStartSlot<'_>>> {
+        if runtime.chat.is_none() {
+            return Ok(None);
+        }
+        self.chat_room_slot(runtime.creator()).await.map(Some)
     }
 
     /// The sandbox a running Cockpit starts again in for `owner`: its own, while they may work

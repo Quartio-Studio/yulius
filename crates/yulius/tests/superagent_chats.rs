@@ -4,8 +4,8 @@
 
 use crate::support;
 use crate::support::cockpit::{
-    Fixture, answer_record, attach, carry_chats, conversation, fixture, fixture_with, mcp, printed,
-    prompt_record, read_until,
+    Fixture, answer_record, attach, carry_chats, conversation, fixture, fixture_with,
+    insert_account, limited_conversation, mcp, printed, project_of, prompt_record, read_until,
 };
 use crate::support::eventually;
 use std::future::ready;
@@ -14,7 +14,10 @@ use std::path::PathBuf;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use support::{Creds, Resp, TestResult, call, seed_github_user, serve};
+use yulius_app::ports::store_ext::SuperagentChatStore;
+use yulius_app::superagent_chats::{ChatChange, MAX_OPEN_CHATS};
 use yulius_domain::ids::UserId;
+use yulius_domain::time::Timestamp;
 
 async fn chats(
     f: &Fixture,
@@ -260,6 +263,8 @@ async fn a_fourth_chat_ends_the_idle_one_opened_least_recently() -> TestResult {
         chats_.push(new_chat(&f, &f.alice, title).await?);
     }
     for chat in &chats_[..3] {
+        // One opened before Two before Three: their order does not hang on a tie.
+        tick(&f);
         shells.push(opened(&f, &f.alice, chat).await?);
     }
     let turn = |shell: &str| f.h.app.cockpit_turn_open(shell);
@@ -511,5 +516,158 @@ async fn the_superagent_link_starts_one_new_chat() -> TestResult {
         assert_eq!(resp.status, StatusCode::CONFLICT, "{:?}", resp.body);
     }
     f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 1 (CHT-005): an archive its session outlives (it could not be ended yet) still
+/// closes that session's bearer at once; restored, the bearer is served again.
+#[tokio::test]
+async fn an_archive_closes_the_bearer_of_a_session_still_running() -> TestResult {
+    let f = fixture().await?;
+    let chat = new_chat(&f, &f.alice, "Outlived").await?;
+    opened(&f, &f.alice, &chat).await?;
+    let alice = UserId::parse("u-alice")?;
+    let token = f.h.app.chat_mcp_token(&alice, &chat).ok_or("bearer")?;
+    let served = |reply: &Value| reply["result"]["tools"].to_string().contains("projects_list");
+    assert!(served(&mcp(&f, &token, "tools/list", json!({})).await?));
+
+    // Archived in the store only: its session runs on.
+    let archive = |at: Option<Timestamp>| ChatChange {
+        archived_at: Some(at),
+        ..ChatChange::default()
+    };
+    f.h.store
+        .update_superagent_chat(&alice, &chat, &archive(Some(Timestamp(1))), MAX_OPEN_CHATS)
+        .await?;
+    assert!(f.h.app.chat_mcp_token(&alice, &chat).is_some(), "still running");
+    let refused = mcp(&f, &token, "tools/list", json!({})).await?;
+    assert_eq!(refused["error"]["code"], -32001, "{refused}");
+
+    f.h.store
+        .update_superagent_chat(&alice, &chat, &archive(None), MAX_OPEN_CHATS)
+        .await?;
+    assert!(served(&mcp(&f, &token, "tools/list", json!({})).await?));
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 1 (CHT-005): a chat archived while its session starts does not keep that
+/// session running once the start registers it.
+#[tokio::test]
+async fn a_chat_archived_while_it_starts_does_not_keep_running() -> TestResult {
+    let f = fixture().await?;
+    let chat = new_chat(&f, &f.alice, "Racing").await?;
+    let alice = UserId::parse("u-alice")?;
+    f.gate.arm_spawn();
+    let (started, archived) = tokio::join!(open(&f, &f.alice, &chat), async {
+        f.gate.spawn_reached().await;
+        let stored = async {
+            eventually("the archive stored", support::cockpit::WAIT, || async {
+                f.h.store
+                    .superagent_chat(&alice, &chat)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|c| c.archived_at.is_some())
+            })
+            .await?;
+            f.gate.release_spawn();
+            TestResult::Ok(())
+        };
+        let (archived, stored) = tokio::join!(patch(&f, &f.alice, &chat, json!({"archived": true})), stored);
+        stored.map(|()| archived)
+    });
+    let _ = started?;
+    let archived = archived??;
+    assert_eq!(archived.status, StatusCode::OK, "{:?}", archived.body);
+    assert_eq!(archived.body["running"], false, "{:?}", archived.body);
+    assert!(
+        f.h.app.chat_mcp_token(&alice, &chat).is_none(),
+        "no session of the archived chat"
+    );
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 1 (CHT-004): a chat restarting past a usage limit holds its person's room, so
+/// a chat opened meanwhile makes room after it and no more than three run.
+#[tokio::test]
+async fn a_chat_moving_past_a_limit_keeps_three_running_for_an_open_meanwhile() -> TestResult {
+    let f = fixture_with(false, None).await?;
+    insert_account(&f.h, "acc-a", "token-a", 5.0).await?;
+    insert_account(&f.h, "acc-b", "token-b", 60.0).await?;
+    let served = serve(f.h.router.clone()).await?;
+    let alice = UserId::parse("u-alice")?;
+    let mut chats_ = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        chats_.push(new_chat(&f, &f.alice, title).await?);
+    }
+    let mut shells = Vec::new();
+    for chat in &chats_[..3] {
+        tick(&f);
+        shells.push(opened(&f, &f.alice, chat).await?);
+    }
+    let turn = |shell: &str| f.h.app.cockpit_turn_open(shell);
+    eventually("the three read as idle", support::cockpit::WAIT, || {
+        ready(shells.iter().all(|s| turn(s) == Some(false)))
+    })
+    .await?;
+    let mut socket = attach(served.addr, &shells[2], &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    let dir = project_of(&screen)?;
+    std::fs::create_dir_all(&dir)?;
+
+    // Three's move to another subscription is held at its new process's spawn.
+    f.gate.arm_spawn();
+    std::fs::write(dir.join("conv-1.jsonl"), limited_conversation(1_791_400_000))?;
+    f.gate.spawn_reached().await;
+    tick(&f);
+    let (four, ()) = tokio::join!(opened(&f, &f.alice, &chats_[3]), async {
+        // Four's open waits for the room the move holds, or (without it) has started.
+        let _ = eventually("Four waiting or started", support::cockpit::WAIT, || {
+            ready(
+                f.h.app.chat_room_holders(&alice) >= 2
+                    || f.h.app.chat_mcp_token(&alice, &chats_[3]).is_some(),
+            )
+        })
+        .await;
+        f.gate.release_spawn();
+    });
+    four?;
+    let running: Vec<String> = chats_
+        .iter()
+        .filter(|chat| f.h.app.chat_mcp_token(&alice, chat).is_some())
+        .cloned()
+        .collect();
+    assert_eq!(running, chats_[1..].to_vec(), "One made room");
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 1: a running chat archived meanwhile is not adopted after a restart.
+#[tokio::test]
+async fn an_archived_chat_is_not_adopted_after_a_restart() -> TestResult {
+    let f = fixture().await?;
+    let chat = new_chat(&f, &f.alice, "Archived").await?;
+    opened(&f, &f.alice, &chat).await?;
+    let alice = UserId::parse("u-alice")?;
+    f.h.store
+        .update_superagent_chat(
+            &alice,
+            &chat,
+            &ChatChange {
+                archived_at: Some(Some(Timestamp(1))),
+                ..ChatChange::default()
+            },
+            MAX_OPEN_CHATS,
+        )
+        .await?;
+    f.h.app.stop_workspace_services().await;
+
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    carry_chats(&f, &g).await?;
+    assert_eq!(g.h.app.adopt_shells().await, (0, 1));
+    g.h.app.end_all_shells().await;
     Ok(())
 }

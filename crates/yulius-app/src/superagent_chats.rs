@@ -9,6 +9,7 @@
 //!   and resumes on its next open (CHT-003); at most [`MAX_LIVE_CHATS`] run per person (CHT-004);
 //! - archiving ends its session, so its bearer is refused from then on (CHT-005).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -101,7 +102,9 @@ pub fn chat_folder(id: &str) -> String {
 const ALL_WORKING: &str =
     "Three chats are working: wait for one to finish its turn, or archive one";
 /// What opening an archived chat says (CHT-002).
-const ARCHIVED: &str = "Restore this chat first";
+pub(crate) const ARCHIVED: &str = "Restore this chat first";
+/// What an open says when the session that would make room could not be ended (CHT-004).
+const NOT_ENDED: &str = "Another chat could not be ended to make room: try again";
 
 /// One chat as the API shows it (CHT-002).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -246,17 +249,7 @@ impl App {
                 .insert_superagent_chat(&chat, MAX_OPEN_CHATS, Some(GLOBAL_SOURCE))
                 .await?;
         }
-        for archived in [false, true] {
-            if let Some(chat) = store
-                .superagent_chats(user, archived)
-                .await?
-                .into_iter()
-                .find(|chat| chat.folder == GLOBAL_CHAT_FOLDER)
-            {
-                return Ok(Some(chat));
-            }
-        }
-        Ok(None)
+        store.superagent_chat_in(user, GLOBAL_CHAT_FOLDER).await
     }
 
     /// The caller as a person who may have chats: they must be able to work in some sandbox,
@@ -267,7 +260,8 @@ impl App {
         Ok(())
     }
 
-    fn chat_view(&self, chat: &ChatRecord) -> ChatView {
+    /// `chat` as the API shows it; `running` names the chats of its person with a session.
+    fn chat_view(chat: &ChatRecord, running: &HashSet<String>) -> ChatView {
         ChatView {
             id: chat.id.clone(),
             title: chat.title.clone(),
@@ -276,7 +270,7 @@ impl App {
             created_at: rfc3339(chat.created_at),
             opened_at: rfc3339(chat.opened_at),
             archived_at: chat.archived_at.map(rfc3339),
-            running: self.running_chat(&chat.user, &chat.id).is_some(),
+            running: running.contains(&chat.id),
         }
     }
 
@@ -291,7 +285,11 @@ impl App {
             .store
             .superagent_chats(&ctx.user.id, archived)
             .await?;
-        Ok(chats.iter().map(|chat| self.chat_view(chat)).collect())
+        let running = self.running_chat_ids(&ctx.user.id);
+        Ok(chats
+            .iter()
+            .map(|chat| Self::chat_view(chat, &running))
+            .collect())
     }
 
     /// `POST /api/superagent/chats {title?}`: a new chat, not started yet (CHT-002).
@@ -302,7 +300,8 @@ impl App {
     pub async fn chat_create(&self, ctx: &AuthContext, title: Option<&str>) -> AppResult<ChatView> {
         let title = title.map(clean_title).transpose()?;
         self.chat_person(ctx).await?;
-        Ok(self.chat_view(&self.new_chat(&ctx.user.id, title).await?))
+        let chat = self.new_chat(&ctx.user.id, title).await?;
+        Ok(Self::chat_view(&chat, &HashSet::new()))
     }
 
     async fn new_chat(&self, user: &UserId, title: Option<String>) -> AppResult<ChatRecord> {
@@ -339,7 +338,7 @@ impl App {
     /// `NotFound` for a chat not theirs, `Invalid` for a bad title, `Conflict` without a
     /// sandbox they can work in or when a restore passes [`MAX_OPEN_CHATS`].
     pub async fn chat_update(
-        &self,
+        self: &Arc<Self>,
         ctx: &AuthContext,
         id: &str,
         patch: &ChatPatch,
@@ -367,14 +366,34 @@ impl App {
             .update_superagent_chat(&ctx.user.id, id, &change, MAX_OPEN_CHATS)
             .await?
             .ok_or(AppError::NotFound)?;
-        if chat.archived_at.is_some()
-            && let Some(running) = self.running_chat(&ctx.user.id, id)
+        if chat.archived_at.is_some() {
+            // Detached, so a request dropped now still ends it.
+            let app = Arc::clone(self);
+            let (user, id) = (ctx.user.id.clone(), id.to_owned());
+            Self::run_detached(async move {
+                app.end_archived_chat(&user, &id).await;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(Self::chat_view(&chat, &self.running_chat_ids(&ctx.user.id)))
+    }
+
+    /// Ends the session of `user`'s archived chat `id`, after a start of it under way: a start
+    /// reads its chat again under the same lock, so none registers after this (CHT-005).
+    async fn end_archived_chat(&self, user: &UserId, id: &str) {
+        let Ok(_starting) = self
+            .cockpit_start_slot(user, Seat::Chat(id.to_owned()))
+            .await
+        else {
+            return;
+        };
+        if let Some(running) = self.running_chat(user, id)
             && !self.end_shells(std::slice::from_ref(&running)).await
         {
-            // Its bearer is refused anyway: its chat is archived (CHT-005).
+            // Its bearer is refused anyway: its chat is archived.
             tracing::warn!(shell = %running.id(), chat = %id, "an archived chat's session could not be ended yet");
         }
-        Ok(self.chat_view(&chat))
     }
 
     /// `POST /api/superagent/chats/{id}/open`: the caller's chat's running session, or a new
@@ -438,19 +457,20 @@ impl App {
     }
 
     /// Makes room for `user`'s chat `chat` to start (CHT-004): with [`MAX_LIVE_CHATS`] others
-    /// running, the one opened least recently whose turn is not open ends.
+    /// running, the one opened least recently whose turn is not open ends (as many as it takes,
+    /// should more run). The caller holds [`Self::chat_room_slot`].
     ///
     /// # Errors
-    /// `Conflict` when every one is in a turn, or the one chosen could not be ended.
+    /// `Conflict` when too many are in a turn, or one chosen could not be ended.
     pub(crate) async fn make_room_for_chat(&self, user: &UserId, chat: &str) -> AppResult<()> {
         let others: Vec<Arc<ShellRuntime>> = self
             .running_chats(user)
             .into_iter()
             .filter(|shell| shell.chat.as_deref() != Some(chat))
             .collect();
-        if others.len() < MAX_LIVE_CHATS {
+        let Some(over) = (others.len() + 1).checked_sub(MAX_LIVE_CHATS).filter(|n| *n > 0) else {
             return Ok(());
-        }
+        };
         let opened: std::collections::HashMap<String, i64> = self
             .deps
             .store
@@ -463,20 +483,27 @@ impl App {
             .into_iter()
             .filter(|shell| !shell.turn_open.load(Ordering::SeqCst))
             .collect();
-        // Archived or gone chats first (0), then by when they were opened.
+        // Archived or gone chats first (0), then by when they were opened, then started; a
+        // total order, so ties never fall to the map's.
         idle.sort_by_key(|shell| {
-            shell
-                .chat
-                .as_ref()
-                .and_then(|id| opened.get(id).copied())
-                .unwrap_or(0)
+            (
+                shell
+                    .chat
+                    .as_ref()
+                    .and_then(|id| opened.get(id).copied())
+                    .unwrap_or(0),
+                shell.started_ms(),
+                shell.id().to_owned(),
+            )
         });
-        let Some(oldest) = idle.first() else {
+        if idle.len() < over {
             return Err(AppError::Conflict(ALL_WORKING.into()));
-        };
-        tracing::info!(shell = %oldest.id(), user = %user, "a Superagent chat ends to make room for another");
-        if !self.end_shells(std::slice::from_ref(oldest)).await {
-            return Err(AppError::Conflict(ALL_WORKING.into()));
+        }
+        for oldest in &idle[..over] {
+            tracing::info!(shell = %oldest.id(), user = %user, "a Superagent chat ends to make room for another");
+            if !self.end_shells(std::slice::from_ref(oldest)).await {
+                return Err(AppError::Conflict(NOT_ENDED.into()));
+            }
         }
         Ok(())
     }
@@ -489,14 +516,33 @@ impl App {
             .map(|runtime| runtime.turn_open.load(Ordering::SeqCst))
     }
 
+    /// The ids of `user`'s chats with a running session.
+    fn running_chat_ids(&self, user: &UserId) -> HashSet<String> {
+        self.running_chats(user)
+            .into_iter()
+            .filter_map(|shell| shell.chat.clone())
+            .collect()
+    }
+
+    /// How many hold or wait for `user`'s chats' room lock (tests, diagnostics).
+    #[must_use]
+    pub fn chat_room_holders(&self, user: &UserId) -> usize {
+        let key = (user.clone(), Seat::ChatRoom);
+        self.shells
+            .cockpit_start
+            .lock()
+            .ok()
+            .and_then(|starts| starts.get(&key).map(|lock| Arc::strong_count(lock) - 1))
+            .unwrap_or(0)
+    }
+
     /// The start lock of `user`'s chats as a whole, held while one makes room and starts
     /// (CHT-004), so two opens at once cannot pass the bound.
     pub(crate) async fn chat_room_slot(
         &self,
         user: &UserId,
     ) -> AppResult<crate::cockpit::CockpitStartSlot<'_>> {
-        self.cockpit_start_slot(user, Seat::Chat(String::new()))
-            .await
+        self.cockpit_start_slot(user, Seat::ChatRoom).await
     }
 }
 

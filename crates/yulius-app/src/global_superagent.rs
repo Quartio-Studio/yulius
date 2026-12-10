@@ -219,7 +219,8 @@ impl App {
 
     /// Starts `user`'s session of `chat` unless another open of it just did; a session whose
     /// host is no longer a sandbox they can work in ends there and starts under another,
-    /// resuming its conversation (GSA-005). The caller made room for it (CHT-004).
+    /// resuming its conversation (GSA-005). Room is made for it here (CHT-004), and its chat is
+    /// read again under its start lock: one archived meanwhile does not start (CHT-005).
     pub(crate) async fn start_requested_chat(
         self: &Arc<Self>,
         user: &UserRecord,
@@ -228,6 +229,15 @@ impl App {
         let _starting = self
             .cockpit_start_slot(&user.id, Seat::Chat(chat.id.clone()))
             .await?;
+        let chat = &self
+            .deps
+            .store
+            .superagent_chat(&user.id, &chat.id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if chat.archived_at.is_some() {
+            return Err(AppError::Conflict(crate::superagent_chats::ARCHIVED.into()));
+        }
         if let Some(running) = self.running_chat(&user.id, &chat.id) {
             match self.require(user, running.sandbox(), Action::Work).await {
                 Ok(_) => return Ok(running.info()),

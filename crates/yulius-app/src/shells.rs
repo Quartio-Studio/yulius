@@ -400,7 +400,7 @@ impl ShellRuntime {
         self.kind == ShellKind::Cockpit && self.global
     }
 
-    /// Where a Cockpit sits: its sandbox, or its person's global seat (SPEC-427).
+    /// Where a Cockpit sits: its sandbox, or its chat (SPEC-708).
     pub(crate) fn seat(&self) -> Seat {
         if let Some(chat) = &self.chat {
             Seat::Chat(chat.clone())

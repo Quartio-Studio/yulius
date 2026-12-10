@@ -1727,14 +1727,23 @@ pub trait NoteStore: Send + Sync {
     ) -> AppResult<Option<NoteRecord>>;
 }
 
+/// The most chats one list of a person's holds: their archived ones are not bounded.
+pub const CHATS_LISTED: usize = 200;
+
 /// A person's Superagent chats (SPEC-708, table `superagent_chats`).
 #[async_trait]
 pub trait SuperagentChatStore: Send + Sync {
     /// `user`'s chats: those not archived, or (`archived`) only the archived ones; pinned first,
-    /// then by last opened, newest first.
+    /// then by last opened, newest first; at most [`CHATS_LISTED`].
     async fn superagent_chats(&self, user: &UserId, archived: bool) -> AppResult<Vec<ChatRecord>>;
     /// `user`'s chat `id`.
     async fn superagent_chat(&self, user: &UserId, id: &str) -> AppResult<Option<ChatRecord>>;
+    /// `user`'s chat in `folder`, archived or not.
+    async fn superagent_chat_in(
+        &self,
+        user: &UserId,
+        folder: &str,
+    ) -> AppResult<Option<ChatRecord>>;
     /// Stores a new chat unless its person already has `max_open` chats not archived (`false`);
     /// with `source`, only when nothing was brought over from that source for its person yet,
     /// marking it in the same transaction (`false` otherwise).
