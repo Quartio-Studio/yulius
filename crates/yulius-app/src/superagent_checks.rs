@@ -16,7 +16,7 @@
 //!   it missed, and tells its person once when it is overdue by more than its interval
 //!   (SPEC-688 SCF-005, SCF-006).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -140,6 +140,79 @@ struct Check {
     /// Its person was told that it is overdue, for the stretch it is overdue now (SCF-006).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     overdue_told: bool,
+    /// What it waits for besides its interval (SPEC-706 SAW-001); none: it is typed every
+    /// interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    on: Option<CheckOn>,
+    /// A task-change check's view of its project's tasks: the states it last typed, or found
+    /// when it was set (task number → state).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<BTreeMap<u32, String>>,
+    /// A change a task-change check found and has not typed yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change: Option<TaskChange>,
+}
+
+/// What a check waits for besides its interval (SPEC-706 SAW-001).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CheckOn {
+    /// A change of a task of its project: its status, where the task list shows it, or its
+    /// pull request's stage.
+    TaskChanges,
+}
+
+/// A change of its project's tasks that a task-change check found and has not typed yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct TaskChange {
+    /// The states found, the check's view once the change is typed.
+    states: BTreeMap<u32, String>,
+    /// One line per task that changed.
+    lines: Vec<String>,
+}
+
+/// The most changed tasks a check lists; the rest are counted.
+const MAX_CHANGE_LINES: usize = 40;
+
+/// What changed from `seen` to `now`, one line per task (`titles`: number → title).
+fn change_lines(
+    seen: &BTreeMap<u32, String>,
+    now: &BTreeMap<u32, String>,
+    titles: &BTreeMap<u32, String>,
+) -> Vec<String> {
+    let title = |number: &u32| {
+        titles
+            .get(number)
+            .map_or(String::new(), |t| format!(" {t}"))
+    };
+    let mut lines: Vec<String> = now
+        .iter()
+        .filter_map(|(number, state)| match seen.get(number) {
+            None => Some(format!("#{number}{}: new, {state}", title(number))),
+            Some(was) if was != state => {
+                Some(format!("#{number}{}: {was} → {state}", title(number)))
+            }
+            Some(_) => None,
+        })
+        .chain(
+            seen.iter()
+                .filter(|(number, _)| !now.contains_key(number))
+                .map(|(number, was)| format!("#{number}: {was} → archived or deleted")),
+        )
+        .collect();
+    if lines.len() > MAX_CHANGE_LINES {
+        let more = lines.len() - MAX_CHANGE_LINES;
+        lines.truncate(MAX_CHANGE_LINES);
+        lines.push(format!("… and {more} more (tasks_list shows them)"));
+    }
+    lines
+}
+
+/// Whether `check` is due at `now_ms`: its time came and, for a task-change check, a change
+/// was found (SPEC-706 SAW-001). One rule for typing it, starting a Superagent for it and
+/// telling its person it is overdue.
+fn due(check: &Check, now_ms: i64) -> bool {
+    check.next_at <= now_ms && (check.on.is_none() || check.change.is_some())
 }
 
 #[expect(
@@ -231,6 +304,8 @@ struct SetArgs {
     name: String,
     every_minutes: u32,
     prompt: String,
+    #[serde(default)]
+    on: Option<CheckOn>,
 }
 
 /// What `superagent_check_delete` takes.
@@ -298,9 +373,27 @@ fn every_ms(check: &Check) -> i64 {
 
 /// What is typed for a check: one bracketed paste of its label and prompt.
 fn check_paste(check: &Check) -> Vec<u8> {
+    let (when, changed) = match (check.on, &check.change) {
+        (None, _) => (
+            format!("every {} minutes", check.every_minutes),
+            String::new(),
+        ),
+        (Some(CheckOn::TaskChanges), change) => (
+            format!(
+                "on a change of this project's tasks, looked at every {} minutes",
+                check.every_minutes
+            ),
+            change.as_ref().map_or_else(String::new, |change| {
+                format!(
+                    "\n\nWhat changed since the last one:\n{}",
+                    change.lines.join("\n")
+                )
+            }),
+        ),
+    };
     format!(
-        "\x1b[200~Yulius check \"{}\" (every {} minutes, set by you with superagent_check_set):\n\n{}\x1b[201~",
-        check.name, check.every_minutes, check.prompt
+        "\x1b[200~Yulius check \"{}\" ({when}, set by you with superagent_check_set):\n\n{}{changed}\x1b[201~",
+        check.name, check.prompt
     )
     .into_bytes()
 }
@@ -312,7 +405,7 @@ fn overdue_runs(check: &Check, now_ms: i64) -> u64 {
 
 /// Whether `check` is overdue by more than its interval at `now_ms` (SPEC-688 SCF-006).
 fn overdue(check: &Check, now_ms: i64) -> bool {
-    now_ms.saturating_sub(check.next_at) > every_ms(check)
+    due(check, now_ms) && now_ms.saturating_sub(check.next_at) > every_ms(check)
 }
 
 /// The key of the notice that says `name` is overdue.
@@ -324,7 +417,7 @@ fn overdue_key(name: &str) -> NoticeKey {
 /// and not run, since when and what it waits for (`waiting`), and the runs it missed with the
 /// ones it is missing now.
 fn view(check: &Check, now_ms: i64, waiting: &str) -> Value {
-    let due = check.next_at <= now_ms;
+    let due = due(check, now_ms);
     let missed =
         check
             .missed_runs
@@ -337,6 +430,12 @@ fn view(check: &Check, now_ms: i64, waiting: &str) -> Value {
         "last_run_at": check.last_run_at.map(|at| rfc3339(Timestamp(at))),
         "missed_runs": missed,
     });
+    if let Some(on) = check.on {
+        shown["on"] = json!(on);
+    }
+    if let Some(change) = &check.change {
+        shown["changes"] = json!(change.lines);
+    }
     if due {
         shown["due_since"] = json!(rfc3339(Timestamp(check.next_at)));
         shown["waiting_for"] = json!(waiting);
@@ -556,6 +655,11 @@ impl App {
                 "the prompt is 1 to {MAX_CHECK_PROMPT_BYTES} bytes"
             )));
         }
+        // A task-change check starts from the tasks as they are now (SPEC-706 SAW-001).
+        let seen = match asked.on {
+            Some(CheckOn::TaskChanges) => Some(self.task_states(&caller.sandbox).await?.0),
+            None => None,
+        };
         let now = self.now().0;
         let every_ms = i64::from(asked.every_minutes) * 60_000;
         let was_told = {
@@ -568,6 +672,13 @@ impl App {
                 existing.next_at = now.saturating_add(every_ms);
                 // Set again, it counts afresh (SPEC-688 SCF-005).
                 existing.missed_runs = 0;
+                // A task-change check set again keeps what it saw and found: no change is
+                // lost or told twice.
+                if !(existing.on == Some(CheckOn::TaskChanges) && seen.is_some()) {
+                    existing.seen = seen;
+                    existing.change = None;
+                }
+                existing.on = asked.on;
                 std::mem::take(&mut existing.overdue_told)
             } else {
                 if checks.iter().filter(|c| mine(c)).count() >= MAX_CHECKS {
@@ -586,6 +697,9 @@ impl App {
                     last_run_at: None,
                     missed_runs: 0,
                     overdue_told: false,
+                    on: asked.on,
+                    seen,
+                    change: None,
                 });
                 false
             }
@@ -599,7 +713,10 @@ impl App {
         Ok(json!({
             "check": name,
             "next_at": rfc3339(Timestamp(now.saturating_add(every_ms))),
-            "note": "Kept by Yulius: it is typed into this session when due and no turn of it is open, also after a restart; a Superagent that is not running is started for it. superagent_checks says when one is due and what it waits for.",
+            "note": match asked.on {
+                None => "Kept by Yulius: it is typed into this session when due and no turn of it is open, also after a restart; a Superagent that is not running is started for it. superagent_checks says when one is due and what it waits for.",
+                Some(CheckOn::TaskChanges) => "Kept by Yulius: every interval Yulius compares this project's tasks (status, where the task list shows them, pull request stage) with what this check last told; only when one changed is it typed into this session, with what changed, and nothing while nothing changed. Kept across restarts; a Superagent that is not running is started for a change.",
+            },
         }))
     }
 
@@ -694,7 +811,7 @@ impl App {
                 // A clock set back does not push a check past one interval (F7).
                 check.next_at = check.next_at.min(now.saturating_add(every_ms(check)));
             }
-            checks.iter().any(|c| mine(c) && c.next_at <= now)
+            checks.iter().any(|c| mine(c) && due(c, now))
         };
         if !is_due {
             self.note_check_wait(runtime, None);
@@ -716,10 +833,14 @@ impl App {
         // The check as it was before this run, to put back if it cannot be typed.
         let (due, before) = {
             let mut checks = self.superagent_checks.lock();
-            let Some(check) = checks.iter_mut().find(|c| mine(c) && c.next_at <= now) else {
+            let Some(check) = checks.iter_mut().find(|c| mine(c) && due(c, now)) else {
                 return;
             };
             let before = check.clone();
+            // Typed, the change is what the check has seen (SPEC-706 SAW-001).
+            if let Some(change) = check.change.take() {
+                check.seen = Some(change.states);
+            }
             check.missed_runs = check.missed_runs.saturating_add(overdue_runs(check, now));
             check.overdue_told = false;
             check.last_run_at = Some(now);
@@ -729,7 +850,7 @@ impl App {
         self.save_superagent_checks();
         runtime.check_typed_ms.store(now, Ordering::SeqCst);
         let (typed, cut) =
-            type_within(writer.as_deref_mut(), &check_paste(&due), TYPING_WAIT).await;
+            type_within(writer.as_deref_mut(), &check_paste(&before), TYPING_WAIT).await;
         if cut {
             // Nothing more goes to this connection: dropped, its write side closes, and the
             // shell's pump connects anew without counting it as a lost one.
@@ -769,6 +890,103 @@ impl App {
             self.forget_overdue(&due.user, &due.sandbox, &due.name)
                 .await;
         }
+    }
+
+    /// The states of `sandbox`'s tasks not archived, by number, as a task-change check compares
+    /// them (SPEC-706 SAW-001): where the task list shows each, its status and its pull
+    /// request's stage; and their titles.
+    async fn task_states(
+        &self,
+        sandbox: &SandboxId,
+    ) -> AppResult<(BTreeMap<u32, String>, BTreeMap<u32, String>)> {
+        use yulius_domain::task::TaskGroup;
+        let requested = self.browser_requests(sandbox).await;
+        let mut states = BTreeMap::new();
+        let mut titles = BTreeMap::new();
+        for task in self.deps.store.tasks(sandbox, false).await? {
+            let group = match self.task_group(&task, &requested).await? {
+                TaskGroup::NeedsYou => "needs you",
+                TaskGroup::Working => "working",
+                TaskGroup::Queued => "queued",
+                TaskGroup::Done => "done",
+                TaskGroup::Ended => "ended",
+            };
+            let mut state = format!("{group} ({})", task.status.as_str());
+            if let Some(delivery) = self.deps.store.delivery(&task.id).await? {
+                state.push_str(&format!(", pull request {}", delivery.stage.encode()));
+            }
+            states.insert(task.number, state);
+            let title: String = task.title.chars().filter(|c| !c.is_control()).collect();
+            titles.insert(task.number, title);
+        }
+        Ok((states, titles))
+    }
+
+    /// Looks at each task-change check whose interval has come and that holds no change yet
+    /// (SPEC-706 SAW-001): its project's tasks as they are now against what it saw. Unchanged:
+    /// the next interval counts from now, typing nothing and missing no run. Changed: the
+    /// change is kept with the check and makes it due from now, to be typed once. Kept in
+    /// [`CHECKS_FILE`], so a restart repeats and loses none. Part of the minute's tick; returns
+    /// how many changes it found (public for tests).
+    pub async fn settle_task_change_checks(&self) -> usize {
+        let now = self.now().0;
+        let mut sandboxes: Vec<String> = self
+            .superagent_checks
+            .lock()
+            .iter()
+            .filter(|c| c.on == Some(CheckOn::TaskChanges) && c.change.is_none())
+            .filter(|c| c.next_at <= now)
+            .map(|c| c.sandbox.clone())
+            .collect();
+        sandboxes.sort();
+        sandboxes.dedup();
+        let mut found = HashMap::new();
+        for sandbox in sandboxes {
+            let Ok(id) = SandboxId::parse(&sandbox) else {
+                continue;
+            };
+            match self.task_states(&id).await {
+                Ok(states) => {
+                    found.insert(sandbox, states);
+                }
+                // Looked at again at the next tick.
+                Err(err) => {
+                    tracing::warn!(error = %err, sandbox = %sandbox, "a task-change check could not read its tasks");
+                }
+            }
+        }
+        if found.is_empty() {
+            return 0;
+        }
+        let mut changed = 0;
+        {
+            let mut checks = self.superagent_checks.lock();
+            for check in checks.iter_mut().filter(|c| {
+                c.on == Some(CheckOn::TaskChanges) && c.change.is_none() && c.next_at <= now
+            }) {
+                let Some((states, titles)) = found.get(&check.sandbox) else {
+                    continue;
+                };
+                match &check.seen {
+                    Some(seen) if seen != states => {
+                        check.change = Some(TaskChange {
+                            lines: change_lines(seen, states, titles),
+                            states: states.clone(),
+                        });
+                        check.next_at = now;
+                        changed += 1;
+                    }
+                    Some(_) => check.next_at = now.saturating_add(every_ms(check)),
+                    // Read without a view (a hand-edited file): it starts from now.
+                    None => {
+                        check.seen = Some(states.clone());
+                        check.next_at = now.saturating_add(every_ms(check));
+                    }
+                }
+            }
+        }
+        self.save_superagent_checks();
+        changed
     }
 
     /// Tells each person once of a check of theirs that is overdue by more than its interval
@@ -858,6 +1076,7 @@ impl App {
     /// Superagent this tick starts for it is up. One still overdue a minute later is told.
     pub async fn tend_superagent_checks(self: &Arc<Self>) -> usize {
         self.revive_cockpit_watches();
+        self.settle_task_change_checks().await;
         let started = self.start_superagents_for_due_checks().await;
         let ticked = &self.superagent_checks.ticked;
         if ticked.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -876,7 +1095,7 @@ impl App {
             .superagent_checks
             .lock()
             .iter()
-            .filter(|c| c.next_at <= now)
+            .filter(|c| due(c, now))
             .map(|c| (c.user.clone(), c.sandbox.clone()))
             .collect();
         wanted.sort();
@@ -1024,8 +1243,11 @@ mod tests {
         START_BACKOFF_MAX_MS, SUBMIT_DELAY, Typed, backing_off, backoff_wait, may_type_check,
         not_ready_for_check, overdue, overdue_runs, sound, type_within, view,
     };
+    use super::{MAX_CHANGE_LINES, TaskChange, change_lines, check_paste, due};
     use crate::error::AppResult;
     use crate::ports::session::{RunSignal, RunWriter};
+    use serde_json::json;
+    use std::collections::BTreeMap;
     use std::time::Duration;
 
     /// A terminal whose paste and whose Enter each take a time, or never end.
@@ -1166,6 +1388,9 @@ mod tests {
             last_run_at: None,
             missed_runs: 0,
             overdue_told: false,
+            on: None,
+            seen: None,
+            change: None,
         };
         assert!(sound(&check(5, "disk", "p")));
         assert!(!sound(&check(0, "disk", "p")), "every tick");
@@ -1239,6 +1464,70 @@ mod tests {
 
     /// SPEC-487 CHK-003: a check is typed only into a prompt box nobody holds: no draft, and no
     /// keystroke in the last minute.
+    /// SPEC-706 SAW-001: a task-change check is due only with a change, and says each task's
+    /// change in one line: new, moved, gone; a long list is cut and counted.
+    #[test]
+    fn a_task_change_check_is_due_only_with_a_change_it_lists() {
+        let states = |pairs: &[(u32, &str)]| -> BTreeMap<u32, String> {
+            pairs.iter().map(|(n, s)| (*n, (*s).to_owned())).collect()
+        };
+        let mut check: Check = serde_json::from_value(json!({
+            "user": "u", "sandbox": "s", "name": "tasks", "every_minutes": 30,
+            "prompt": "Tell me.", "created_at": 0, "next_at": 0, "on": "task_changes",
+            "seen": {"1": "queued (queued)"},
+        }))
+        .expect("a kept task-change check");
+        assert!(!due(&check, 10), "nothing found yet");
+        assert!(
+            !overdue(&check, i64::MAX / 2),
+            "never overdue without a change"
+        );
+        let titles = states(&[(1, "Fix login"), (2, "Docs")]);
+        let seen = check.seen.clone().expect("seen");
+        let lines = change_lines(
+            &seen,
+            &states(&[(1, "working (running)"), (2, "queued (queued)")]),
+            &titles,
+        );
+        assert_eq!(
+            lines,
+            [
+                "#1 Fix login: queued (queued) → working (running)",
+                "#2 Docs: new, queued (queued)"
+            ]
+        );
+        assert_eq!(
+            change_lines(&seen, &BTreeMap::new(), &titles),
+            ["#1: queued (queued) → archived or deleted"]
+        );
+        let many: BTreeMap<u32, String> = (1..=50).map(|n| (n, "done (closed)".into())).collect();
+        let cut = change_lines(&BTreeMap::new(), &many, &BTreeMap::new());
+        assert_eq!(cut.len(), MAX_CHANGE_LINES + 1);
+        assert_eq!(
+            cut[MAX_CHANGE_LINES],
+            "… and 10 more (tasks_list shows them)"
+        );
+        check.change = Some(TaskChange {
+            states: many,
+            lines: vec!["#1: a → b".into()],
+        });
+        assert!(due(&check, 10));
+        let paste = String::from_utf8(check_paste(&check)).expect("utf-8");
+        assert!(
+            paste.contains("on a change of this project's tasks, looked at every 30 minutes")
+                && paste
+                    .ends_with("Tell me.\n\nWhat changed since the last one:\n#1: a → b\x1b[201~"),
+            "{paste}"
+        );
+        let mut timed = check.clone();
+        timed.on = None;
+        assert!(
+            String::from_utf8(check_paste(&timed))
+                .expect("utf-8")
+                .contains("(every 30 minutes,")
+        );
+    }
+
     #[test]
     fn a_check_waits_for_a_quiet_prompt_box() {
         assert!(may_type_check(false, 0, 10));

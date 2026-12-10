@@ -8776,6 +8776,193 @@ async fn a_check_fires_across_an_idle_session_and_restarts() -> TestResult {
     Ok(())
 }
 
+/// Alice's task #1 of the sandbox, queued.
+async fn alice_task(f: &Fixture) -> Result<yulius_domain::ids::TaskId, Box<dyn std::error::Error>> {
+    use yulius_app::ports::store::TaskStore as _;
+    let id = yulius_domain::ids::TaskId::parse("t-watched")?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let now = f.h.app.now();
+    f.h.store
+        .insert_task(&yulius_app::model::TaskRecord {
+            resume_attempt_id: None,
+            id: id.clone(),
+            sandbox_id: sid(),
+            number: 1,
+            title: "Fix the login page".into(),
+            prompt: "Fix it".into(),
+            harness: yulius_domain::harness::Harness::ClaudeCode,
+            model: None,
+            effort: None,
+            workflow_id: None,
+            status: yulius_domain::task::TaskStatus::Queued,
+            activity: None,
+            branch: None,
+            worktree_path: None,
+            spec_path: None,
+            origin: yulius_app::model::TaskOrigin::Ui,
+            automation_run: None,
+            created_by: alice.clone(),
+            owner: alice,
+            created_at: now,
+            updated_at: now,
+            closed_at: None,
+            archived_at: None,
+            queued_at: Some(now),
+            gate_blocks: 0,
+            wake_enabled: true,
+            mode: yulius_app::model::TaskMode::Goal,
+            supertask: false,
+        })
+        .await?;
+    Ok(id)
+}
+
+/// Moves task `id` to `status`.
+async fn task_to(
+    f: &Fixture,
+    id: &yulius_domain::ids::TaskId,
+    status: yulius_domain::task::TaskStatus,
+) -> TestResult {
+    use yulius_app::ports::store::TaskStore as _;
+    let moved =
+        f.h.store
+            .transition_task(id, None, status, None, f.h.app.now())
+            .await?;
+    assert!(moved);
+    Ok(())
+}
+
+/// SPEC-706 SAW-001: a check on task changes is looked at every interval but typed only when a
+/// task of the project changed, with what changed, once; a change found and not typed yet, and
+/// the states told, are kept across a restart of Yulius, so nothing is repeated or lost.
+#[tokio::test]
+async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() -> TestResult {
+    use yulius_domain::task::TaskStatus;
+    let f = fixture().await?;
+    let task = alice_task(&f).await?;
+    let id = cockpit_id(&f, &f.alice).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let token = f.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    let served = serve(f.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &id, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    let (set, is_error) = cockpit_tool(
+        &f,
+        &token,
+        "superagent_check_set",
+        json!({"name": "tasks", "every_minutes": 30, "prompt": "Tell me what changed.",
+               "on": "task_changes"}),
+    )
+    .await?;
+    assert!(!is_error, "{set}");
+    assert!(
+        set["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("only when")),
+        "{set}"
+    );
+
+    // Nothing changed: hours of intervals type nothing and miss nothing.
+    for _ in 0..3 {
+        f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+        f.h.app.tend_superagent_checks().await;
+        let check = shown_check(&f, &token).await?;
+        assert!(check["last_run_at"].is_null(), "{check}");
+        assert!(check.get("due_since").is_none(), "{check}");
+        assert_eq!(check["missed_runs"], 0, "{check}");
+        assert_eq!(check["on"], "task_changes", "{check}");
+    }
+
+    // The task starts: the next look finds it, and it is typed once, with what changed.
+    task_to(&f, &task, TaskStatus::Running).await?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    f.h.app.tend_superagent_checks().await;
+    read_until(
+        &mut socket,
+        &mut screen,
+        "#1 Fix the login page: queued (queued) → working (running)",
+    )
+    .await?;
+    assert_eq!(screen.matches("Yulius check").count(), 1, "{screen}");
+    eventually("the run recorded", WAIT, || async {
+        shown_check(&f, &token)
+            .await
+            .is_ok_and(|check| check["last_run_at"].is_string())
+    })
+    .await?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    f.h.app.tend_superagent_checks().await;
+    assert!(shown_check(&f, &token).await?.get("due_since").is_none());
+
+    // The task ends while the Superagent is not running, and Yulius restarts before it is typed.
+    f.h.app.end_all_shells().await;
+    task_to(
+        &f,
+        &task,
+        TaskStatus::Stopped(yulius_domain::task::StopReason::Cancelled),
+    )
+    .await?;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    assert_eq!(f.h.app.settle_task_change_checks().await, 1);
+    f.h.app.stop_workspace_services().await;
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    g.h.clock
+        .0
+        .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+    g.h.app.restore_superagent_checks();
+    // The fixture's store is its own: the task as Yulius kept it.
+    let task = alice_task(&g).await?;
+    task_to(
+        &g,
+        &task,
+        TaskStatus::Stopped(yulius_domain::task::StopReason::Cancelled),
+    )
+    .await?;
+    let caller = yulius_app::coordination::ProjectCaller {
+        sandbox: sid(),
+        user: alice.clone(),
+        task: None,
+        channel: yulius_app::coordination::Channel::Superagent,
+        actor: "cockpit:alice".into(),
+        detail: json!({"via": "cockpit"}),
+    };
+    let kept = g.h.app.tool_superagent_checks(&caller)?;
+    assert!(
+        kept["checks"][0]["due_since"].is_string(),
+        "the change is kept: {kept}"
+    );
+    assert_eq!(g.h.app.tend_superagent_checks().await, 1, "started for it");
+    let again = cockpit_id(&g, &g.alice).await?;
+    let served = serve(g.h.router.clone()).await?;
+    let mut socket = attach(served.addr, &again, &g.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    g.h.clock.0.fetch_add(20_000, Ordering::SeqCst);
+    read_until(
+        &mut socket,
+        &mut screen,
+        "#1 Fix the login page: working (running) → ended (stopped",
+    )
+    .await?;
+    assert!(!screen.contains("queued (queued)"), "told once: {screen}");
+    let token = g.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    eventually("the run recorded", WAIT, || async {
+        shown_check(&g, &token)
+            .await
+            .is_ok_and(|check| check.get("due_since").is_none())
+    })
+    .await?;
+    // Nothing changed since: the next look types nothing.
+    g.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    g.h.app.tend_superagent_checks().await;
+    let check = shown_check(&g, &token).await?;
+    assert!(check.get("due_since").is_none(), "{check}");
+    assert_eq!(check["missed_runs"], 0, "{check}");
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// SPEC-688 SCF-004: a running Superagent whose watch has ended (it is what types its checks
 /// and sees its limits) gets a new one at the next minute's tick.
 #[tokio::test]
