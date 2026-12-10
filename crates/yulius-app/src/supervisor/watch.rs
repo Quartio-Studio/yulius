@@ -463,6 +463,10 @@ impl App {
         runtime.resumed_turn.store(false, Ordering::SeqCst);
         // A retry armed in the old session is that process's: a new one does not make it.
         runtime.goal_retry_armed.store(false, Ordering::SeqCst);
+        // So is a wait for the provider and its wake: a reattached run's replay finds its pause
+        // again (SPEC-712 PWT-004, PWT-006).
+        self.provider_wait_ended(task_id);
+        runtime.provider_woken.store(false, Ordering::SeqCst);
         runtime.stop_answered_ms.store(0, Ordering::SeqCst);
         runtime.turn_began_ms.store(0, Ordering::SeqCst);
         // The old session's parked Stop: its verdict is not the new session's.

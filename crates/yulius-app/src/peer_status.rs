@@ -253,6 +253,15 @@ fn waits_for(
              is made by Yulius once the gate is green",
             crate::mcp_text::gate_repairers(tasks)
         ));
+    } else if brief
+        .get("provider_wait")
+        .is_some_and(|wait| !wait.is_null())
+    {
+        waits.push(
+            "its provider to answer again after Claude Code stopped retrying on API errors: \
+             Yulius wakes it once then, nobody is asked"
+                .to_owned(),
+        );
     } else if merge_armed {
         waits.push("its armed merge, which Yulius makes once its checks pass".to_owned());
     } else if yulius_wait {

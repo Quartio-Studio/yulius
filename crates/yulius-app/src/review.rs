@@ -718,6 +718,10 @@ impl App {
         {
             return false;
         }
+        // A task waiting for its provider hears it after its wake (SPEC-712 PWT-004).
+        if self.provider_waiting(task) {
+            return false;
+        }
         if matches!(self.accepts_machine_notice(task).await, Ok(true)) {
             return true;
         }

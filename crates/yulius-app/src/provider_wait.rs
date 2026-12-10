@@ -115,6 +115,13 @@ pub(crate) fn after_question(
     }
 }
 
+/// How long the wait sleeps before its next try: `gap`, cut to what is left of the bound after
+/// `waited`, so a long `Retry-After` never carries the wait past [`WaitTimes::give_up`].
+#[must_use]
+pub(crate) fn sleep_before_next_try(gap: Duration, waited: Duration, times: WaitTimes) -> Duration {
+    gap.min(times.give_up.saturating_sub(waited))
+}
+
 /// The model Yulius asks the provider about: the run's own when it is one of the full model ids
 /// offered, else the default model (an alias or a custom name is no API model id).
 #[must_use]
@@ -148,7 +155,11 @@ impl App {
         // A pause right after Yulius's wake, with no work of the agent since: the provider answers
         // Yulius, the session still fails (PWT-005).
         let woken_in_vain = runtime.provider_woken.swap(false, Ordering::SeqCst);
-        if !retries_spent(notice) || woken_in_vain {
+        // A task that already needs a person keeps that request (as the replay does).
+        if !retries_spent(notice)
+            || woken_in_vain
+            || task.activity == Some(Activity::NeedsAttention)
+        {
             self.goal_retries_spent(task, notice).await;
             return;
         }
@@ -337,7 +348,13 @@ impl App {
         let mut gap = times.first;
         let mut answered = false;
         loop {
-            tokio::time::sleep(gap).await;
+            let Some(wait) = self.current_provider_wait(&task_id, generation) else {
+                return;
+            };
+            let waited = Duration::from_millis(
+                u64::try_from(self.now().0.saturating_sub(wait.since_ms)).unwrap_or(0),
+            );
+            tokio::time::sleep(sleep_before_next_try(gap, waited, times)).await;
             let Some(wait) = self.current_provider_wait(&task_id, generation) else {
                 return;
             };
@@ -368,16 +385,17 @@ impl App {
             let next = if answered {
                 Next::Wake
             } else {
-                let answer = match self.credential_of(&asked.account) {
-                    Some(credential) => {
+                let answer = match self.usage_credential(&asked.account) {
+                    Ok(credential) => {
                         self.deps
                             .usage
                             .model_answer(asked.account.provider, &credential, asked.model)
                             .await
                     }
-                    None => Err(UsageFailure::of(
+                    // A sign-in Yulius cannot read is a person's matter, not an outage.
+                    Err(failure) => Err(UsageFailure::of(
                         UsageFailureKind::Rejected,
-                        "the stored sign-in cannot be read",
+                        failure.message,
                     )),
                 };
                 after_question(&answer, gap, times)
@@ -401,13 +419,6 @@ impl App {
         }
     }
 
-    /// The stored sign-in of `account`, opened.
-    fn credential_of(&self, account: &AccountRecord) -> Option<crate::model::Secret> {
-        let sealed = account.credential.as_ref()?;
-        let bytes = self.deps.crypto.open(sealed).ok()?;
-        String::from_utf8(bytes).ok().map(crate::model::Secret::new)
-    }
-
     /// Types [`WAKE_TEXT`] into `task`'s session once for the wait numbered `generation`, which it
     /// ends; `false` when the session could not take it yet (it stays waiting).
     async fn wake_after_provider(&self, task: &TaskRecord, generation: u64) -> bool {
@@ -420,8 +431,25 @@ impl App {
         // Marked first: the woken turn's work may be read before the typing returns.
         runtime.provider_woken.store(true, Ordering::SeqCst);
         let paste = format!("\x1b[200~{WAKE_TEXT}\x1b[201~");
+        // Its holds are read again right before the paste: the wait still current, no person's
+        // pause, no update holding starts.
+        let admit = async {
+            let Ok(Some(current)) = self.deps.store.task(&task.id).await else {
+                return false;
+            };
+            self.current_provider_wait(&task.id, generation).is_some()
+                && current.status == TaskStatus::Running
+                && !self.update_holds_starts()
+                && !self.is_paused(&current).await
+        };
         match self
-            .type_into_session(task, paste.as_bytes(), Typed::Prompt, Sender::YuliusAwaited)
+            .type_into_session_if(
+                task,
+                paste.as_bytes(),
+                Typed::Prompt,
+                Sender::YuliusProviderWake,
+                Some(admit),
+            )
             .await
         {
             Ok(()) => {
@@ -526,6 +554,24 @@ mod tests {
     }
 
     /// The question names a model the API knows.
+    #[test]
+    fn a_long_retry_after_never_sleeps_past_the_bound() {
+        let times = TIMES;
+        let hour = Duration::from_secs(3_600);
+        assert_eq!(
+            sleep_before_next_try(hour, Duration::from_secs(86_000), times),
+            Duration::from_secs(400)
+        );
+        assert_eq!(
+            sleep_before_next_try(Duration::from_secs(120), Duration::ZERO, times),
+            Duration::from_secs(120)
+        );
+        assert_eq!(
+            sleep_before_next_try(hour, Duration::from_secs(90_000), times),
+            Duration::ZERO
+        );
+    }
+
     #[test]
     fn the_question_names_a_full_model_id() {
         assert_eq!(asked_model(Some("claude-sonnet-5-5")), "claude-sonnet-5-5");

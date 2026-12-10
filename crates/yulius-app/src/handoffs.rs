@@ -952,6 +952,10 @@ impl App {
             } else {
                 continue;
             };
+            // A task waiting for its provider hears it after its wake (SPEC-712 PWT-004).
+            if self.provider_waiting(&source.id) {
+                continue;
+            }
             if source.status.is_resting()
                 || source.status == TaskStatus::Parked
                 || matches!(self.accepts_machine_notice(&source.id).await, Ok(false))

@@ -1109,6 +1109,8 @@ impl App {
                     }
                     if !goal_stays_open(outcome) {
                         self.goal_ended_during_retry(task_id, achieved).await;
+                        // Nothing left to wake for (SPEC-712 PWT-004).
+                        self.provider_wait_ended(task_id);
                     }
                     runtime
                         .goal_open

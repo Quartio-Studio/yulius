@@ -5605,6 +5605,16 @@ async fn audited(app: &App, id: &TaskId, action: &str) -> Result<usize, BoxError
         .len())
 }
 
+/// Waits until `action` was audited `times` for `id`: an audit is written after the activity
+/// and the request it records.
+async fn audited_times(app: &App, id: &TaskId, action: &str, times: usize) -> TestResult {
+    eventually(action, Duration::from_secs(20), || async {
+        audited(app, id, action).await.ok() == Some(times)
+    })
+    .await?;
+    Ok(())
+}
+
 /// SPEC-712 AC-1: the task Claude Code stopped retrying waits for the provider: nobody is asked
 /// (no request, no flag, no `task.goal_retries_spent`), it reads as going on by itself, Yulius
 /// asks the provider again and again, and nothing is typed while it gets no answer.
@@ -5677,8 +5687,9 @@ async fn woken_once(
     .await?;
     let asked = provider.asked();
     // A question time and more after the wake: nothing more is asked or typed.
+    let rounds = app.runtime(id).transcript_rounds();
     eventually("the session settled", Duration::from_secs(10), || async {
-        app.runtime(id).transcript_rounds() > 3
+        app.runtime(id).transcript_rounds() > rounds + 3
     })
     .await?;
     assert_eq!(provider.asked(), asked, "no question after the wake");
@@ -5824,7 +5835,7 @@ fn a_refused_sign_in_during_a_provider_wait_asks_a_person() -> TestResult {
             1,
             "it waited first"
         );
-        assert_eq!(audited(&app, &id, "task.goal_retries_spent").await?, 1);
+        audited_times(&app, &id, "task.goal_retries_spent", 1).await?;
         stop(&app, &id).await
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));
@@ -5849,9 +5860,9 @@ fn a_pause_right_after_the_providers_wake_asks_a_person() -> TestResult {
         let (app, _) = start_with_provider(&data, &fake, agent, &provider, 0).await?;
         let id = paused_goal_task(&app, &data).await?;
         assert_eq!(provider_wakes_typed(&app, &data, &id).await?, 1, "one wake");
-        assert_eq!(audited(&app, &id, "task.provider_wait.woken").await?, 1);
+        audited_times(&app, &id, "task.provider_wait.woken", 1).await?;
         assert_eq!(audited(&app, &id, "task.provider_wait").await?, 1);
-        assert_eq!(audited(&app, &id, "task.goal_retries_spent").await?, 1);
+        audited_times(&app, &id, "task.goal_retries_spent", 1).await?;
         stop(&app, &id).await
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));
@@ -5886,9 +5897,56 @@ fn a_provider_wait_past_its_bound_asks_a_person() -> TestResult {
         let id = paused_goal_task(&app, &data).await?;
         assert!(provider.asked() >= 1, "it asked before it gave up");
         assert_eq!(audited(&app, &id, "task.provider_wait").await?, 1);
-        assert_eq!(audited(&app, &id, "task.goal_retries_spent").await?, 1);
+        audited_times(&app, &id, "task.goal_retries_spent", 1).await?;
         assert_eq!(provider_wakes_typed(&app, &data, &id).await?, 0);
         assert_eq!(shown_wait(&app, &id).await, None);
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-712 PWT-004 (review round 1): an outcome that arrives while the task waits for its
+/// provider is held untold, not recorded as told to a finished task; the wake still comes.
+#[test]
+fn a_staging_outcome_during_a_provider_wait_stays_untold() -> TestResult {
+    use yulius_app::ports::store_ext::StagingRequestRecord;
+    use yulius_domain::staging::StagingState::GateFailed;
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        let (app, _) = start_with_provider(&data, &fake, pausing_agent(), &provider, 0).await?;
+        let (sandbox, user) = seed(&app, &data).await?;
+        let id = goal_task(&app, &sandbox, &user, "Merge on green").await?;
+        waits_for_the_provider(&app, &data, &id, &provider).await?;
+        let record = StagingRequestRecord {
+            id: "sr-held".into(),
+            sandbox_id: sandbox.clone(),
+            environment: "dev".into(),
+            task_id: Some(id.clone()),
+            revision: "0123456789abcdef0123456789abcdef01234567".into(),
+            state: GateFailed,
+            ci_run_id: Some("3b9642c5-31d7-4472-a76a-70b11580e6e5".into()),
+            cd_run_id: None,
+            attempts: 0,
+            note: Some("the full gate failed".into()),
+            requested_by: "task:1".into(),
+            told: false,
+            created_at: app.now(),
+            updated_at: app.now(),
+        };
+        assert!(app.deps.store.insert_staging_request(&record).await?);
+        assert_eq!(app.tell_staging_outcomes().await, 0, "nothing typed");
+        assert_eq!(
+            app.deps.store.untold_staging_requests().await?.len(),
+            1,
+            "held for after the wake, not marked told"
+        );
+        assert!(shown_wait(&app, &id).await.is_some(), "still waiting");
+        provider.recover();
+        woken_once(&app, &data, &id, &provider).await?;
         stop(&app, &id).await
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));

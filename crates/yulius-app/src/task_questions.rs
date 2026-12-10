@@ -694,6 +694,13 @@ impl App {
                 .filter(|_| task.status == yulius_domain::task::TaskStatus::Running)
                 .map(|hold| json!({"tasks": hold.tasks})),
         );
+        // It waits for its provider to answer again (SPEC-712): Yulius wakes it once.
+        add(
+            "provider_wait",
+            self.provider_wait_view(&task.id)
+                .filter(|_| task.status == yulius_domain::task::TaskStatus::Running)
+                .map(|wait| json!({"since": wait.since})),
+        );
         drop(add);
         // Merge any request or held prompt that arrived after `facts` was computed (e.g. after
         // `parked_status`) so `needs_you_notice` and `task_wait_messages` agree with `shows`.
