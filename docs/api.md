@@ -2375,7 +2375,10 @@ not pushed: clients refetch them (the web UI does so once after a burst of `task
 
 `POST /hooks/{harness}/{event}` (`claude`, `codex` or `antigravity`; another name is 404) on the
 loopback listener (`YULIUS_URL`), called by `yulius hook` with the run's task token (SPEC-002 §7.5).
-`200` carries the hook output (an empty body is no decision). `Stop` and `UserPromptSubmit` may
+`200` carries the hook output (an empty body is no decision). A Claude Code `Stop` of a goal task
+that waits for its CI run, armed merge or staging request answers `{"continue": false,
+"stopReason": "Waiting for …"}`, which ends the turn whatever its goal judge says (ADR-0492); Codex
+and Antigravity get an empty body there. `Stop` and `UserPromptSubmit` may
 answer **`202 Accepted` with `Retry-After: 10`** and no body while no Claude subscription has
 capacity (ROT-010, SPEC-002 ADR-17): the agent waits at that boundary and the client sends the same
 request again after `Retry-After` seconds (1–60), until a `200`, a 4xx (it fails open) or 8 days.

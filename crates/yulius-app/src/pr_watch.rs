@@ -91,11 +91,21 @@ impl Default for WatchBounds {
     }
 }
 
+/// The kind of event that says a merge candidate holds the armed merge, hands off: progress
+/// toward the decision its agent waits for, which changes nothing it does. It is recorded as
+/// told, never typed (SPEC-706 AWK-004); the task list shows it.
+pub const HELD_KIND: &str = "held";
+
+/// Whether an event of `kind` is typed into the session (all but [`HELD_KIND`]).
+fn typed_kind(kind: &str) -> bool {
+    kind != HELD_KIND
+}
+
 /// One thing that happened to the pull request, for the task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// What kind (`run`, `candidate`, `conflict`, `outcome`, `green`, `gate`, `merged`): one key
-    /// each.
+    /// What kind (`run`, `candidate`, `conflict`, `outcome`, `green`, `held`, `gate`,
+    /// `merged`): one key each.
     pub kind: &'static str,
     /// Which one: typed once per key.
     pub key: String,
@@ -398,10 +408,14 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
         .iter()
         .filter(|event| next.keys.get(event.kind) != Some(&event.key))
         .collect();
+    for event in &new {
+        next.keys.insert(event.kind.to_owned(), event.key.clone());
+    }
+    let new: Vec<&Event> = new
+        .into_iter()
+        .filter(|event| typed_kind(event.kind))
+        .collect();
     if !new.is_empty() {
-        for event in &new {
-            next.keys.insert(event.kind.to_owned(), event.key.clone());
-        }
         next.typed_ms = facts.now_ms;
         next.progress_ms = facts.now_ms;
         next.stalled = None;
@@ -437,8 +451,11 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
         return (Some(message(facts.pr, &[&text])), next);
     }
     let quiet_since = facts.quiet_since_ms.max(next.typed_ms);
+    // A pending run's verdict, its own or a merge candidate's holding it, is typed when it comes
+    // (SPEC-706 AWK-005): nothing to check in on.
     if facts.idle
         && facts.check_ins
+        && !facts.ci_busy
         && facts.now_ms.saturating_sub(quiet_since) >= bounds.check_in_after_ms
     {
         next.typed_ms = facts.now_ms;
@@ -919,10 +936,9 @@ impl App {
                 }
                 continue;
             };
-            let has_new_event = facts
-                .events
-                .iter()
-                .any(|event| told.keys.get(event.kind) != Some(&event.key));
+            let has_new_event = facts.events.iter().any(|event| {
+                typed_kind(event.kind) && told.keys.get(event.kind) != Some(&event.key)
+            });
             let (text, mut next) = decide(&facts, &told, bounds);
             let armed_action = decide_armed_stall(&facts, &mut next, bounds, task.number);
             let (to_type, is_armed_check_in) = if has_new_event {
@@ -1261,6 +1277,16 @@ impl App {
         self.pr_news_due_of(task, record.as_ref(), false).await
     }
 
+    /// The merged pull request of `pull` (`(pr, merged)`) when a `yulius wait` of `task`
+    /// returned its merge (SPEC-706 AWK-004).
+    fn merge_heard(&self, task: &TaskId, pull: Option<(u64, bool)>) -> Option<u64> {
+        let (pr, true) = pull? else {
+            return None;
+        };
+        let runtime = self.existing_runtime(task)?;
+        (runtime.merge_heard.load(Ordering::SeqCst) == pr).then_some(pr)
+    }
+
     /// Whether the watch already pasted run `run`'s failure of pull request `pr` into `task`'s
     /// session (SPEC-578).
     pub(crate) fn run_failure_told(&self, task: &TaskId, pr: u64, run: &str) -> bool {
@@ -1331,9 +1357,15 @@ impl App {
             playground,
             ..typed
         };
-        let due = self.with_pr_notices(|told| match told.get(task.id.as_str()) {
-            Some(told) => news_due(&facts, told),
-            None => news_due(&facts, &Told::default()),
+        // A merge its own `yulius wait` returned is told, also before the watch's next pass
+        // records it (SPEC-706 AWK-004).
+        let heard = self.merge_heard(&task.id, pull);
+        let due = self.with_pr_notices(|told| {
+            let mut told = told.get(task.id.as_str()).cloned().unwrap_or_default();
+            if let Some(pr) = heard {
+                told.keys.insert("merged".to_owned(), pr.to_string());
+            }
+            news_due(&facts, &told)
         });
         if due {
             return true;
@@ -1418,6 +1450,11 @@ impl App {
             }
             // Merged: said once, to a task the watch saw with it open (PRN-005, PRN-007).
             if !merge_untold(told, pr) || !self.accepts_machine_notice(&task.id).await.ok()? {
+                return None;
+            }
+            // Its own `yulius wait` told it already (SPEC-706 AWK-004).
+            if self.merge_heard(&task.id, Some((pr, true))).is_some() {
+                told.keys.insert("merged".to_owned(), pr.to_string());
                 return None;
             }
             let needs_you = !matches!(self.deps.store.task_needs_you(&task.id).await, Ok(None));
@@ -1801,7 +1838,7 @@ impl App {
                     format!("{head}:{class}")
                 };
                 events.push(Event {
-                    kind: "green",
+                    kind: if class == "held" { HELD_KIND } else { "green" },
                     key,
                     text,
                 });
@@ -1911,7 +1948,9 @@ impl App {
                         ));
                     }
                 }
-                facts.events.retain(|event| event.kind != "green");
+                facts
+                    .events
+                    .retain(|event| event.kind != "green" && event.kind != HELD_KIND);
                 if !own.is_some_and(|run| run.state == RunState::Failed) {
                     facts
                         .progress
@@ -3325,6 +3364,65 @@ mod tests {
         Ok(())
     }
 
+    /// SPEC-706 AWK-004: that a merge candidate holds the armed merge is recorded as told and
+    /// never typed: it is progress toward the decision the agent waits for. Typed news that
+    /// comes with it is typed without it.
+    #[test]
+    fn a_held_merge_is_recorded_not_typed() {
+        let bounds = WatchBounds::default();
+        let held = Event {
+            kind: HELD_KIND,
+            key: "abc:held".to_owned(),
+            text: "Pull request #7 is number 1 of 1 in merge train #7. Hands off.".to_owned(),
+        };
+        let (text, told) = decide(&facts(vec![held.clone()]), &Told::default(), &bounds);
+        assert_eq!(text, None);
+        assert_eq!(
+            told.keys.get(HELD_KIND).map(String::as_str),
+            Some("abc:held")
+        );
+        assert_eq!(
+            told.typed_ms, 0,
+            "nothing typed: the check-in clock goes on"
+        );
+        let (text, _) = decide(
+            &facts(vec![held, event("conflict", "c1")]),
+            &Told::default(),
+            &bounds,
+        );
+        assert_eq!(
+            text.as_deref(),
+            Some("Yulius, about your pull request #7: conflict c1.")
+        );
+    }
+
+    /// SPEC-706 AWK-005: a session whose run is pending gets no check-in, however long it
+    /// rests: the verdict is typed when it comes. Once the run ended the check-in is due again.
+    #[test]
+    fn no_check_in_while_the_run_is_pending() {
+        let bounds = WatchBounds::default();
+        let (_, told) = decide(&facts(Vec::new()), &Told::default(), &bounds);
+        for minutes in [55, 200, 2_000] {
+            let pending = PrFacts {
+                now_ms: minutes * MIN,
+                ..facts(Vec::new())
+            };
+            assert_eq!(decide(&pending, &told, &bounds).0, None, "{minutes} min");
+        }
+        let ended = PrFacts {
+            now_ms: 2_000 * MIN,
+            ci_busy: false,
+            // No CI to stall on: the check-in alone.
+            has_ci: false,
+            ..facts(Vec::new())
+        };
+        assert!(
+            decide(&ended, &told, &bounds)
+                .0
+                .is_some_and(|text| text.contains("Check-in while it is open"))
+        );
+    }
+
     /// PRN-008: an idle session quiet for 45 minutes gets a check-in, then again 45 minutes after
     /// it; not while busy, waiting for a person or done.
     #[test]
@@ -3333,6 +3431,9 @@ mod tests {
         let (_, told) = decide(&facts(Vec::new()), &Told::default(), &bounds);
         let at = |minutes: i64| PrFacts {
             now_ms: minutes * MIN,
+            // No pending run, and no CI to stall on: the check-in alone.
+            ci_busy: false,
+            has_ci: false,
             ..facts(Vec::new())
         };
         assert_eq!(decide(&at(54), &told, &bounds).0, None, "44 quiet minutes");
