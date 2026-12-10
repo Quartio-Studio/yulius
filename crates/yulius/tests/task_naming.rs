@@ -148,8 +148,20 @@ pub(crate) async fn naming_with_intake(
     namer: Arc<FakeNamer>,
     services: IntakeServices,
 ) -> Result<Naming, Box<dyn std::error::Error>> {
+    naming_on(namer, services, 15_000).await
+}
+
+/// [`naming_with_intake`] with a naming waiting at most `queue_ms` for a namer run.
+async fn naming_on(
+    namer: Arc<FakeNamer>,
+    services: IntakeServices,
+    queue_ms: u64,
+) -> Result<Naming, Box<dyn std::error::Error>> {
     let h = harness_with(HarnessOptions {
-        configure: Some(Box::new(|c| c.max_live_sessions = 0)),
+        configure: Some(Box::new(move |c| {
+            c.max_live_sessions = 0;
+            c.naming_queue_ms = queue_ms;
+        })),
         ..HarnessOptions::default()
     })?;
     let alice = seed_github_user(&h, "u-alice", "alice").await?;
@@ -440,6 +452,186 @@ async fn alice_ctx(
         session_hash: None,
         token: None,
     })
+}
+
+/// The id of a task created from `prompt` without a title.
+async fn untitled(n: &Naming, prompt: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let r = create(n, json!({"prompt": prompt})).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+    Ok(r.body["id"].as_str().ok_or("id")?.to_owned())
+}
+
+/// SPEC-709 (review round 2): at most two namer runs go at once; later namings wait for a run in
+/// creation order, and one whose request was replaced while it waited never reaches the namer:
+/// only the newest request does.
+#[tokio::test]
+async fn namings_wait_for_a_run_in_order_and_a_replaced_one_never_runs() -> TestResult {
+    let namer = FakeNamer::answering(&[
+        ("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF),
+        ("Dodaj", "Add a dark mode", "Add a dark colour scheme."),
+        (
+            "Zmień",
+            "Change the footer colour",
+            "Make the home page footer dark blue.",
+        ),
+        ("Usuń", "Remove the old code", "Delete the unused modules."),
+    ]);
+    namer.held.store(true, Ordering::SeqCst);
+    let n = naming_with(namer.clone()).await?;
+    let a = untitled(&n, "Popraw stopkę").await?;
+    entered(&namer).await?;
+    let b = untitled(&n, "Dodaj tryb ciemny").await?;
+    entered(&namer).await?;
+    let c = untitled(&n, "Napraw logowanie").await?;
+    let edit = yulius_app::task_edit::EditTask {
+        title: None,
+        prompt: Some("Zmień kolor stopki.".into()),
+    };
+    n.h.app.edit_task(&alice_ctx(&n).await?, &c, &edit).await?;
+    let d = untitled(&n, "Usuń stary kod").await?;
+    assert_eq!(
+        namer.requests(),
+        ["Popraw stopkę", "Dodaj tryb ciemny"],
+        "two runs at once"
+    );
+
+    namer.release("Popraw");
+    entered(&namer).await?;
+    namer.release("Dodaj");
+    entered(&namer).await?;
+    assert_eq!(
+        namer.requests(),
+        [
+            "Popraw stopkę",
+            "Dodaj tryb ciemny",
+            "Zmień kolor stopki.",
+            "Usuń stary kod"
+        ],
+        "in creation order, the replaced request never asked"
+    );
+    namer.release("Zmień");
+    namer.release("Usuń");
+    for id in [&a, &b, &d] {
+        named(&n, id).await?;
+    }
+    assert_eq!(named(&n, &c).await?.title, "Change the footer colour");
+    Ok(())
+}
+
+/// SPEC-709 (review round 2): past the waiting namings' cap, or past its wait for a run, a task
+/// is not named: it keeps the title its request gives and has no brief (AC-2).
+#[tokio::test]
+async fn past_the_line_or_its_bound_a_task_keeps_its_title() -> TestResult {
+    let namer = FakeNamer::answering(&[("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF)]);
+    namer.held.store(true, Ordering::SeqCst);
+    let n = naming_with(namer.clone()).await?;
+    for _ in 0..2 {
+        untitled(&n, "Popraw stopkę").await?;
+        entered(&namer).await?;
+    }
+    let mut waiting = Vec::new();
+    for i in 0..yulius_app::naming::MAX_WAITING_NAMINGS {
+        waiting.push(untitled(&n, &format!("Czekaj {i}")).await?);
+    }
+    let refused = untitled(&n, "Ostatni w kolejce").await?;
+    namer.held.store(false, Ordering::SeqCst);
+    namer.release("Popraw");
+    namer.release("Popraw");
+    for id in &waiting {
+        named(&n, id).await?;
+    }
+    let task = named(&n, &refused).await?;
+    assert_eq!(task.title, "Ostatni w kolejce");
+    assert_eq!(n.h.store.task_brief(&task.id).await?, None);
+    assert!(
+        !namer.requests().iter().any(|r| r.starts_with("Ostatni")),
+        "{:?}",
+        namer.requests()
+    );
+
+    // A naming that waited past its bound for a run is no name either.
+    let namer = FakeNamer::answering(&[("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF)]);
+    namer.held.store(true, Ordering::SeqCst);
+    let n = naming_on(namer.clone(), IntakeServices::new(None, None), 200).await?;
+    for _ in 0..2 {
+        untitled(&n, "Popraw stopkę").await?;
+        entered(&namer).await?;
+    }
+    let late = untitled(&n, "Popraw nagłówek").await?;
+    let task = named(&n, &late).await?;
+    assert_eq!(task.title, "Popraw nagłówek");
+    assert_eq!(n.h.store.task_brief(&task.id).await?, None);
+    assert_eq!(namer.requests().len(), 2, "{:?}", namer.requests());
+    namer.release("Popraw");
+    namer.release("Popraw");
+    Ok(())
+}
+
+/// SPEC-709 ENG-003 (review round 2): a start that waits for a name follows the newer naming of a
+/// request replaced meanwhile, so the branch follows the newest English title; and its wait counts
+/// from the task's first naming, so a later start does not wait again.
+#[tokio::test]
+async fn a_start_follows_the_naming_of_a_replaced_request() -> TestResult {
+    let namer = FakeNamer::answering(&[
+        ("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF),
+        (
+            "Zmień",
+            "Change the footer colour",
+            "Make the home page footer dark blue.",
+        ),
+    ]);
+    namer.held.store(true, Ordering::SeqCst);
+    let n = naming_with(namer.clone()).await?;
+    let id = untitled(&n, "Popraw stopkę").await?;
+    let at = namings_ended(&id, 2);
+    entered(&namer).await?;
+    let task = TaskId::parse(&id)?;
+    let app = n.h.app.clone();
+    let start = task.clone();
+    let waiting =
+        tokio::spawn(async move { app.wait_for_naming(&start, Duration::from_secs(30)).await });
+    let edit = yulius_app::task_edit::EditTask {
+        title: None,
+        prompt: Some("Zmień kolor stopki.".into()),
+    };
+    n.h.app.edit_task(&alice_ctx(&n).await?, &id, &edit).await?;
+    entered(&namer).await?;
+    namer.release("Popraw");
+    ended(&at).await?;
+    assert!(
+        !waiting.is_finished(),
+        "the start still waits for the newer naming"
+    );
+    namer.release("Zmień");
+    ended(&at).await?;
+    waiting.await?;
+    let read = n.h.app.after_naming(&task).await?;
+    assert_eq!(read.title, "Change the footer colour");
+    assert!(
+        read.branch
+            .as_deref()
+            .is_some_and(|b| b.ends_with("-change-the-footer-colour")),
+        "{:?}",
+        read.branch
+    );
+
+    // The wait counts from the first naming: once it ran out, a start goes on at once.
+    let other = TaskId::parse(&untitled(&n, "Popraw nagłówek").await?)?;
+    entered(&namer).await?;
+    n.h.app
+        .wait_for_naming(&other, Duration::from_millis(300))
+        .await;
+    let again = std::time::Instant::now();
+    n.h.app
+        .wait_for_naming(&other, Duration::from_millis(300))
+        .await;
+    assert!(
+        again.elapsed() < Duration::from_millis(250),
+        "{:?}",
+        again.elapsed()
+    );
+    namer.release("Popraw");
+    Ok(())
 }
 
 /// SPEC-709 AC-6 (ENG-004) and ENG-007: the task's detail carries the English brief beside the
