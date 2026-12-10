@@ -260,6 +260,27 @@ impl App {
             .named_people(&ctx.task, args.who.as_deref().unwrap_or_default())
             .await?;
         self.refuse_a_disabled_deploy(ctx, &action, &who).await?;
+        // The open request asked again unchanged is not asked again (SPEC-702 ONC-001): its time
+        // keys the people's notification, so a new time would tell them twice.
+        if let Some(open) = store.task_needs_you(&ctx.task.id).await?
+            && open.action == action
+            && open.happened == happened
+            && open.problem == problem
+            && open.decision == args.decision
+            && open.link == link
+            && open.cause == cause
+            && open.named.who == who
+        {
+            return Ok(json!({
+                "asked": action,
+                "already_open": true,
+                "who": who,
+                "print": open.printed(),
+                "link": link,
+                "cause": cause,
+                "next": "This request is already open and people were told once; it was not asked again. Go on with other work; call needs_you again only when what a person must do changes.",
+            }));
+        }
         let record = NeedsYouRecord {
             action: action.clone(),
             happened,
