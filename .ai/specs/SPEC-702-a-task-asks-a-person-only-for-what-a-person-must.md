@@ -341,7 +341,10 @@ Pull request 3, the owner's two fallback cards (#677, #696):
   opens; disabling the open-pull-request guard fails it), and
   `a_decided_step_leaves_the_card_to_the_other_open_steps` (a non-boolean `decided`, the
   answer's wording, a pending or undecided blocked step still asking; dropping the notice's
-  `decided` filter fails it). The briefing's step list still shows a decided step as
+  `decided` filter fails it). Round 2 approved 6ffc149db; its minors are answered after it in
+  tests and documents only: `delivery::open_pr_ci_repair_preserves_safeguards_and_surfaces_actionable_failures`
+  now publishes the repair beside a decided blocked step, and the AC-8 test refuses a disabled
+  owner's `delivered_by` (`Forbidden`, nothing recorded). The briefing's step list still shows a decided step as
   `[blocked]` without its note: the briefing has no bytes to spare, and `steps_get` and
   `task_get` say it.
 - Web: `e2e/unit/task-done.test.ts` "a step left undone by a decision raises no card and stays

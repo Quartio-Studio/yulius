@@ -8317,6 +8317,23 @@ async fn a_task_delivered_by_another_merged_pull_request_raises_no_goal_card() -
         let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
         assert_eq!(summary.parked_needs_you, Some(true), "#{refused}");
     }
+    // Under the owner's authority: a disabled owner's task records nothing.
+    app.deps
+        .store
+        .update_user_flags(&owner.user.id, Some(Some(app.now())), None)
+        .await?;
+    let refused = app
+        .tool_delivery_merge(&ctx, &json!({"delivered_by": 1951}))
+        .await;
+    assert!(
+        matches!(refused, Err(yulius_app::error::AppError::Forbidden(_))),
+        "{refused:?}"
+    );
+    assert_eq!(app.deps.store.delivered_by(&f.task).await?, None);
+    app.deps
+        .store
+        .update_user_flags(&owner.user.id, Some(None), None)
+        .await?;
     let answer = app
         .tool_delivery_merge(&ctx, &json!({"delivered_by": 1951}))
         .await?;

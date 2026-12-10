@@ -848,8 +848,8 @@ Behavior (SPEC-001 GIT-001/002, DLV-001..005, DSC-002/007/008; SPEC-002 ยง6.7, ย
   names it (`"delivered_by": {"pr", "merged_sha"}`, and "Delivered by pull request #N" in its
   text); the task's unmet goal then raises no Needs you and the task may park. An open, unknown
   or elsewhere-merged pull request, or the task's own, is refused, as is a call while the task's
-  own pull request is open; once its own pull request opens, the record no longer answers its
-  goal (SPEC-702 FB-002). Agents never promote:
+  own pull request is open; while its own pull request is open, the record does not answer its
+  goal, and it does again once that pull request is merged or closed (SPEC-702 FB-002). Agents never promote:
   production is always a person's (ADR-0110; there is no `delivery_promote` any more), and they
   deploy with CD (below). `issue_create`
   opens a GitHub issue only when it meets the Definition of Ready (one `type:`, one `priority:`,
