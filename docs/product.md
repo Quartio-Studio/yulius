@@ -259,9 +259,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 
 ### The Superagents
 
-- **Superagent**: each person's own Claude Code session per sandbox, in the panel beside any page,
+- **Superagent**: each person's own Claude Code session per sandbox, running beside the sandbox
   for quick work (questions, automations, steering tasks); code belongs in a task. `/clear` starts
-  over, and it keeps its conversation across restarts. It has the project's MCP servers, the
+  over, and it keeps its conversation across restarts. Its panel tab gave way to the person's
+  chats (below); its requests still show above the chat in its sandbox. It has the project's MCP servers, the
   vault's placeholders and the sandbox browser, as a task does.
 - It does what its person may do on the project's pages, with their rights and audited as theirs:
   create, continue, pause, reorder, rename, stop, archive and delete tasks; edit a waiting task's
@@ -280,8 +281,13 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   check waits only for an open turn or its person's text in the prompt box, says what it waits
   for and how many runs it missed, and tells its person once when it is overdue by more than
   its interval.
-- **Global Superagent** (the panel's All sandboxes tab, or `/superagent`): one per person across
-  every sandbox they can see, turning "tell every running task to merge dev" into tasks, pull
+- **Superagent chats** (the Superagent panel, the same in every sandbox and page, or
+  `/superagent`): a person's independent conversations, each working in every sandbox they can
+  access with their rights at each call. They start, name, pin, switch, archive and restore
+  chats from the chat bar; a chat keeps its history across reloads, restarts and usage-limit
+  moves, and up to three run at once. The Global Superagent's conversation and each sandbox
+  Superagent's became chats; one from a sandbox the person no longer sees does not open. A chat is
+  a Global Superagent session, turning "tell every running task to merge dev" into tasks, pull
   requests and messages in each, as the person. It works only through Yulius's tools; deploying,
   secrets, variables and adding projects stay the person's.
 - **Task agents** can create, chain, schedule, stop, archive and delete tasks and automations for
