@@ -2379,8 +2379,11 @@ fn an_asari_launch_points_claude_code_at_asari_with_the_key_placeholder() -> Tes
         .env
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
-        .filter(|(k, _)| k.starts_with("ANTHROPIC_"))
+        .filter(|(k, _)| k.starts_with("ANTHROPIC_") || k.starts_with("CLAUDE_CODE_SUBAGENT_"))
         .collect();
+    // Every alias Claude Code 2.1.337 knows (its Agent tool offers sonnet, opus, haiku and fable),
+    // and every subagent, even one whose definition names a full Claude id, runs the Asari model
+    // (review round 2, measured against a stub).
     assert_eq!(
         env,
         [
@@ -2393,6 +2396,9 @@ fn an_asari_launch_points_claude_code_at_asari_with_the_key_placeholder() -> Tes
             ("ANTHROPIC_DEFAULT_OPUS_MODEL", ASARI_MODEL),
             ("ANTHROPIC_DEFAULT_SONNET_MODEL", ASARI_MODEL),
             ("ANTHROPIC_DEFAULT_HAIKU_MODEL", ASARI_MODEL),
+            ("ANTHROPIC_DEFAULT_FABLE_MODEL", ASARI_MODEL),
+            ("CLAUDE_CODE_SUBAGENT_MODEL", ASARI_MODEL),
+            ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "1"),
         ]
     );
     assert!(plan.secret_env.is_empty(), "{:?}", plan.secret_env);
@@ -2428,7 +2434,12 @@ fn an_asari_launch_points_claude_code_at_asari_with_the_key_placeholder() -> Tes
         },
         true,
     ))?;
-    assert!(!claude.env.iter().any(|(k, _)| k.starts_with("ANTHROPIC_")));
+    assert!(
+        !claude
+            .env
+            .iter()
+            .any(|(k, _)| k.starts_with("ANTHROPIC_") || k.starts_with("CLAUDE_CODE_SUBAGENT_"))
+    );
     Ok(())
 }
 

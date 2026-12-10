@@ -819,7 +819,10 @@ fn claude_auth(request: &LaunchRequest) -> Result<ClaudeAuth<'_>, LaunchError> {
 }
 
 /// The environment that sends a Claude Code run to Asari (Asari's Claude Code integration): its
-/// Anthropic route, the key's placeholder, and the model for every alias Claude Code may ask for.
+/// Anthropic route, the key's placeholder, and the model for the session, for every alias Claude
+/// Code 2.1.337 knows (its Agent tool offers sonnet, opus, haiku and fable) and, forced, for every
+/// subagent, even one whose definition names a full Claude id: Asari serves no Claude model
+/// (measured against a stub of the route, SPEC-704 review round 2).
 fn asari_env(env: &mut Vec<(String, String)>, model: &asari::Model) {
     env.extend([
         (
@@ -834,9 +837,12 @@ fn asari_env(env: &mut Vec<(String, String)>, model: &asari::Model) {
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
             "ANTHROPIC_DEFAULT_SONNET_MODEL",
             "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_FABLE_MODEL",
+            "CLAUDE_CODE_SUBAGENT_MODEL",
         ]
         .map(|name| (name.to_owned(), model.id.to_owned())),
     );
+    env.push(("CLAUDE_CODE_SUBAGENT_MODEL_FORCE".into(), "1".into()));
 }
 
 /// The run settings a task run and a Cockpit share: the plugins switched off and, with a memory

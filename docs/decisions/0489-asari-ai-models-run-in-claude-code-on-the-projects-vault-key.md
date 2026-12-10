@@ -21,8 +21,9 @@ egress proxy replaces in requests to the hosts a person bound the secret to.
 
 - An Asari model runs in **Claude Code**, pointed at Asari's Anthropic route by the environment
   Asari's Claude Code integration documents: `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and the
-  model for `ANTHROPIC_MODEL` and every `ANTHROPIC_DEFAULT_*_MODEL` alias. The run's reviewer
-  agents run on the same model. Yulius passes no `--effort`, so a task's effort does not apply;
+  model for `ANTHROPIC_MODEL` and every `ANTHROPIC_DEFAULT_*_MODEL` alias Claude Code knows (opus,
+  sonnet, haiku and fable on 2.1.337), plus `CLAUDE_CODE_SUBAGENT_MODEL` forced, so a subagent
+  whose definition names a Claude id runs it too. The run's reviewer agents run on the same model. Yulius passes no `--effort`, so a task's effort does not apply;
   Claude Code 2.1.337 still sends its default (`output_config.effort: "high"`, adaptive thinking),
   whose acceptance by Asari is unverified without a live call.
 - `ANTHROPIC_API_KEY` is the placeholder `yulius-secret-ASARI_API_KEY`, never the value: the egress
