@@ -526,11 +526,6 @@ export function createMockTransport(params) {
     db.superagentRequests = (db.superagentRequests || []).filter((r) => r.view.id !== id);
     emit(db, { type: 'superagent.requests', sandbox_id: source });
   };
-  // The Superagent's link to Yulius in `sid` was tested (SPEC-355).
-  db.setCockpitLink = (sid, state, lostAt = null) => {
-    db.cockpitLinks = { ...(db.cockpitLinks || {}), [sid]: { state, lost_at: lostAt } };
-    emit(db, { type: 'superagent.link', sandbox_id: sid });
-  };
   // The machine rebooted: every Cockpit's process is gone, its viewers lose the connection.
   db.rebootCockpits = () => {
     for (const shell of [...db.shells.values()]) {

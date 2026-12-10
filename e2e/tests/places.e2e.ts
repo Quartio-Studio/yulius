@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { editorShown, failOnPageErrors, firstShown, MONACO_LOAD_MS, mock, openSuperagent, openEditor, showSource } from './support.ts';
+import { editorShown, failOnPageErrors, firstShown, MONACO_LOAD_MS, mock, openSuperagent, openEditor, openTool, showSource } from './support.ts';
 
 failOnPageErrors();
 
@@ -91,7 +91,10 @@ const markAgent = (browser: Browser) => browser.evaluate(() => { (document.query
 const agentMarked = (browser: Browser) => browser.evaluate(() => [...document.querySelectorAll('.agent-term .xterm')]
   .some((el) => (el as HTMLElement & { __mark?: boolean }).__mark && (el as HTMLElement).offsetParent !== null));
 
-test('each sandbox comes back with its own tool panel and the same Superagent session', async ({ app, browser, screen }) => {
+// SPEC-708: the Superagent is the person's chats, not a sandbox's tool: while open it follows them
+// to every sandbox with the same session; closed in one, it comes back with the sandbox it was
+// left open in.
+test('the Superagent follows to each sandbox with the same session, and a sandbox comes back with its tool', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
   // In studio first: a Superagent opened before the page has its sandbox waits for it (SPEC-450).
   await firstShown(heading(screen), '#12 Checkout API');
@@ -99,10 +102,11 @@ test('each sandbox comes back with its own tool panel and the same Superagent se
   await expect(browser.locator('.agent-term .xterm-rows').first()).toHaveText(/Welcome to Claude Code/);
   await markAgent(browser);
 
-  // product (not visited yet) shows the tool in view; there it is closed.
+  // product (not visited yet) shows the same session; there it is closed.
   await tab(screen, 'product').click();
   await expect(heading(screen)).toHaveText('New task');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
+  await expect.poll(() => agentMarked(browser)).toBe(true);
   await screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent').click();
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
 
@@ -112,8 +116,25 @@ test('each sandbox comes back with its own tool panel and the same Superagent se
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => agentMarked(browser)).toBe(true);
+  expect(await browser.locator('.agent').count()).toBe(1);
+});
 
-  // product comes back with no panel.
+// Each sandbox keeps its own tool (SPEC-113): Notes opened in studio, closed in product.
+test('each sandbox comes back with its own tool panel', async ({ app, screen }) => {
+  await app.open(mock('/s/studio/t/12'));
+  await firstShown(heading(screen), '#12 Checkout API');
+  await openTool(screen, 'Notes');
+  await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
+
+  // product (not visited yet) shows the tool in view; there it is closed.
+  await tab(screen, 'product').click();
+  await expect(heading(screen)).toHaveText('New task');
+  await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
+  await screen.getByRole('button', 'Close panel').click();
+  await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
+  await tab(screen, 'studio').click();
+  await expect(heading(screen)).toHaveText('#12 Checkout API');
+  await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes')).toHaveAttribute('aria-pressed', 'true');
   await tab(screen, 'product').click();
   await expect(heading(screen)).toHaveText('New task');
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
@@ -205,7 +226,7 @@ test('a sandbox left without a tool comes back without one', async ({ app, brows
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
   await tab(screen, 'product').click();
   await expect(heading(screen)).toHaveText('New task');
-  await openSuperagent(browser, screen);
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
 
   await tab(screen, 'studio').click();
@@ -220,7 +241,7 @@ test('a sandbox left while its page loads comes back without a tool', async ({ a
   await expect(tab(screen, 'studio')).toHaveAttribute('aria-current', 'page');
   await tab(screen, 'product').click();
   await expect(heading(screen)).toHaveText('New task');
-  await openSuperagent(browser, screen);
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   await browser.evaluate(() => (window as unknown as { __yuliusMock: { release: () => void } }).__yuliusMock.release());
 
@@ -286,8 +307,10 @@ test('a removed sandbox’s tool views go with it', async ({ app, browser, scree
   await openSuperagent(browser, screen);
   await expect(browser.locator('.agent-term .xterm-rows').first()).toHaveText(/Welcome to Claude Code/);
   await tab(screen, 'product').click();
-  await expect(browser.locator('.panel-view:not([hidden]) .superagent-pane:not([hidden]) > .agent .xterm-rows')).toHaveText(/cwd: .*product/);
-  await expect(browser.locator('.agent')).toHaveCount(2);
+  await expect(heading(screen)).toHaveText('New task');
+  await openTool(screen, 'Notes');
+  await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes')).toHaveAttribute('aria-pressed', 'true');
+  const views = await browser.locator('.panel-view').count();
 
   await tabMenu(browser, 'studio');
   await screen.getByRole('menuitem', /^Remove from/).click();
@@ -296,7 +319,9 @@ test('a removed sandbox’s tool views go with it', async ({ app, browser, scree
   await dialog.getByRole('textbox').fill('studio');
   await dialog.getByRole('button', 'Remove sandbox').click();
   await expect(tab(screen, 'studio')).toBeHidden();
-  await expect(browser.locator('.agent')).toHaveCount(1);
+  // studio's views go; product's Notes and the person's chats stay.
+  await expect(browser.locator('.panel-view')).toHaveCount(views - 1);
+  await expect(browser.locator('.chats')).toHaveCount(1);
 });
 
 test('signing out forgets where each sandbox was left', async ({ app, browser, screen }) => {

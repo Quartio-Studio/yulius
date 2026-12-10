@@ -528,6 +528,21 @@ class TermSession {
   }
 }
 
+// ---- Superagent chats (SPEC-708): kept in sessionStorage with what each said, so a reload finds
+// them and a chat's next session resumes its conversation, as the server's do.
+const CHATS_KEY = 'yulius.mock.chats';
+/** The person's chats (`{ id, title, pinned, created_at, opened_at, archived_at, said }`). */
+export function chatsOf(db) {
+  if (!db.chats) {
+    try { db.chats = JSON.parse(sessionStorage.getItem(CHATS_KEY) || 'null'); } catch { db.chats = null; }
+    if (!Array.isArray(db.chats)) db.chats = [];
+  }
+  return db.chats;
+}
+export function saveChats(db) {
+  try { sessionStorage.setItem(CHATS_KEY, JSON.stringify(chatsOf(db))); } catch { /* memory only */ }
+}
+
 /**
  * Fake bash behind a sandbox terminal (`state` has attempt_seq and harness null). It outlives its
  * viewers like the real shell: a reload or another tab reattaches and gets the screen so far.
@@ -552,7 +567,10 @@ class ShellSession {
     if (shell.cockpit) {
       // A plain Claude Code session (mock): its welcome and prompt; /exit ends it.
       this.prompt = `${c(39, '>')} `;
-      this.screen = `${c(208, '✻')} Welcome to Claude Code${shell.resumed ? dim(' · resumed your last conversation') : ''}\r\n${dim(`  cwd: ${shell.folder}`)}\r\n\r\n${this.prompt}`;
+      // A chat's earlier conversation shows again when it is resumed.
+      const chat = shell.chat ? chatsOf(db).find((c) => c.id === shell.chat) : null;
+      const said = chat && shell.resumed ? chat.said || '' : '';
+      this.screen = `${c(208, '✻')} Welcome to Claude Code${shell.resumed ? dim(' · resumed your last conversation') : ''}\r\n${dim(`  cwd: ${shell.folder}`)}\r\n\r\n${said}${this.prompt}`;
     }
   }
 
@@ -600,7 +618,13 @@ class ShellSession {
     if (this.shell.cockpit) {
       if (cmd === '/exit') { this.out('\r\n'); this.end(0); return; }
       if (cmd === '/clear') { this.out(`${E}2J${E}H${this.prompt}`); return; }
-      this.out(`\r\n${cmd ? `${c(208, '⏺')} ${cmd.endsWith('?') ? 'Good question. (mock answer)' : 'Done. (mock)'}\r\n\r\n` : ''}${this.prompt}`);
+      const answer = cmd ? `${c(208, '⏺')} ${cmd.endsWith('?') ? 'Good question. (mock answer)' : 'Done. (mock)'}\r\n\r\n` : '';
+      this.out(`\r\n${answer}${this.prompt}`);
+      const chat = this.shell.chat ? chatsOf(this.db).find((c) => c.id === this.shell.chat) : null;
+      if (chat && cmd) {
+        chat.said = `${chat.said || ''}${this.prompt}${cmd}\r\n${answer}`.slice(-4000);
+        saveChats(this.db);
+      }
       return;
     }
     if (cmd === 'exit') {

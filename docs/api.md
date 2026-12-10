@@ -2372,8 +2372,8 @@ personal secret was switched on or off for a project; to a project secret's view
 (the requests the person's Superagent in that sandbox waits on them to answer changed; to that
 person only; its panel reads `GET /api/sandboxes/{sid}/superagent/requests` again; SPEC-335),
 `{"type":"superagent.link","sandbox_id"}` (the person's Superagent in that sandbox lost its link
-to Yulius or got it back; to that person only; its panel reads `GET
-/api/sandboxes/{sid}/cockpit/link` again; SPEC-355),
+to Yulius or got it back; to that person only; `GET /api/sandboxes/{sid}/cockpit/link` says how;
+SPEC-355; no web client reads it since its panel tab went, SPEC-708),
 `{"type":"disk.updated","level","used","total"}` (the data disk changed level; SPEC-276),
 `{"type":"connections.updated","sandbox_id"|null}` (a connection trouble began or ended; to the
 sandbox's viewers, or everyone for the proxy's own; pages read `GET /api/connections` again;

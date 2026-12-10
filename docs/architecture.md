@@ -260,7 +260,7 @@ only into a page of one of its hosts, and a screenshot is refused while a page s
   host in a server-owned PTY with a fixed argv, new empty home folders and input from instance
   administrators only; Claude Code's raw output is one allocation, zeroed once the token is
   extracted, while Codex and Antigravity leave a file in the new home and print no token.
-- **The Global Superagent** (every Superagent chat, [decision
+- **The Global Superagent** (every Superagent chat, shown in the Superagent panel's chat bar, [decision
   0490](decisions/0490-superagent-chats-are-global-superagent-sessions-with-own-folders.md)) runs
   `claude` with no built-in tools, no MCP server but Yulius, no hooks, no settings file, a refusing
   `no-shell` script as its shell and editor, no agent secret and no egress proxy, in a bubblewrap

@@ -259,10 +259,14 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 
 ### The Superagents
 
-- **Superagent**: each person's own Claude Code session per sandbox, in the panel beside any page,
-  for quick work (questions, automations, steering tasks); code belongs in a task. `/clear` starts
-  over, and it keeps its conversation across restarts. It has the project's MCP servers, the
-  vault's placeholders and the sandbox browser, as a task does.
+- **Superagent**: each person's own Claude Code session per sandbox, in the sandbox's containment.
+  Since its panel tab gave way to the person's chats (below, SPEC-708) nobody types into it from the
+  web UI: the scheduled checks set earlier keep being typed into it when due (starting it if
+  needed), and the requests it leaves show above the chat in its sandbox. Setting, listing or
+  deleting a check, and the merge, deploy and vault tools a chat withholds, are no longer offered
+  in the panel; merges and deploys stay on the project's pages. It keeps its conversation across
+  restarts and has the project's MCP servers, the vault's placeholders and the sandbox browser, as
+  a task does.
 - It does what its person may do on the project's pages, with their rights and audited as theirs:
   create, continue, pause, reorder, rename, stop, archive and delete tasks; edit a waiting task's
   request; message tasks; answer or dismiss their questions; read deliveries, CI runs and failing
@@ -281,8 +285,13 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   for and how many runs it missed, and tells its person once when it is overdue by more than
   its interval. A check on task changes ("tell me when a task finishes") is typed only when a
   task of the project changed state, with what changed, and never while nothing did.
-- **Global Superagent** (the panel's All sandboxes tab, or `/superagent`): one per person across
-  every sandbox they can see, turning "tell every running task to merge dev" into tasks, pull
+- **Superagent chats** (the Superagent panel, the same in every sandbox and page, or
+  `/superagent`): a person's independent conversations, each working in every sandbox they can
+  access with their rights at each call. They start, name, pin, switch, archive and restore
+  chats from the chat bar; a chat keeps its history across reloads, restarts and usage-limit
+  moves, and up to three run at once. The Global Superagent's conversation and each sandbox
+  Superagent's became chats; one from a sandbox the person no longer sees does not open. A chat is
+  a Global Superagent session, turning "tell every running task to merge dev" into tasks, pull
   requests and messages in each, as the person. It works only through Yulius's tools; deploying,
   secrets, variables and adding projects stay the person's.
 - **Task agents** can create, chain, schedule, stop, archive and delete tasks and automations for

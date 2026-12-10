@@ -276,7 +276,7 @@ out of date.
 - [0269](0269-work-after-a-tasks-merge-is-delivered-as-a-new-pull-request.md): Work after a task's merge is delivered as a new pull request of the same task
 - [0270](0270-a-code-edit-waits-for-the-tasks-spec-plan.md): A code edit waits for the task's spec Plan
 - [0271](0271-a-global-superagent-acts-in-every-sandbox-of-its-person-through-yulius-tools-only.md): A Global Superagent acts in every sandbox of its person, through Yulius tools only (partly superseded by 0274)
-- [0272](0272-the-two-superagents-are-tabs-of-one-panel.md): The two Superagents are tabs of one Superagent panel
+- [0272](0272-the-two-superagents-are-tabs-of-one-panel.md): The two Superagents are tabs of one Superagent panel (superseded by 0490)
 - [0273](0273-an-answered-turn-is-not-needs-you.md): An answered turn is not Needs you: only unfinished work or an explicit request is
 - [0274](0274-the-global-superagent-takes-its-persons-keys.md): The Global Superagent takes its person's keys, like the sandbox Superagent
 - [0275](0275-a-revealed-agent-secret-key-is-its-key-file.md): A revealed agent-secret key is its key file
