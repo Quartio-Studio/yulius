@@ -1868,8 +1868,14 @@ mod tests {
             }]
         );
         for (status, text) in [
-            (401, "Failed to authenticate. API Error: 401 The API key is not valid."),
-            (403, "Failed to authenticate. API Error: 403 This key may not use this model."),
+            (
+                401,
+                "Failed to authenticate. API Error: 401 The API key is not valid.",
+            ),
+            (
+                403,
+                "Failed to authenticate. API Error: 403 This key may not use this model.",
+            ),
         ] {
             assert_eq!(
                 observe_line(&record(status, "authentication_failed", text)),
