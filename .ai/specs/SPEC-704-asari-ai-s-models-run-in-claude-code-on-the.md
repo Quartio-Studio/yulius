@@ -118,7 +118,7 @@ providers.
 - [x] An Asari task is created and started without a Claude subscription when ASARI_API_KEY is bound
 - [x] An Asari run's refusals and limits stay off the Claude pool
 - [x] A fake-agent integration test runs an Asari task end to end and reads its answer
-- [ ] Slice 2 reviewed, findings fixed test-first, and merged
+- [x] Slice 2 reviewed, findings fixed test-first, and merged
 - [x] The composer and Settings offer DeepSeek V4.1 Flash where the sandbox's Asari key is configured
 - [x] Product, architecture, API documents, ADR-0489 and the changes log describe Asari AI
 - [ ] Independent review in a fresh session, findings fixed test-first
