@@ -96,6 +96,9 @@ export const REVIEW_MODEL = 'claude-fable-5-2';
  */
 export const DEFAULT_MODEL = PROVIDERS[0].models[0].id;
 
+/** The agents "Random" draws from, each on its default model: the model menu and the composer's chip name them. */
+export const RANDOM_AGENTS = 'Claude Code (Opus 5.5), Codex (GPT-6.2 Astra) or Antigravity (Gemini 4 Neon)';
+
 /** The model a task of `model` falls back to, or null: a Fable model's is [`FALLBACK_MODEL`]. */
 export function fallbackOf(model) {
   return String(model || '').toLowerCase().includes('fable') ? FALLBACK_MODEL : null;
@@ -178,10 +181,9 @@ export function modelPreferences() {
 /** Menu items to pick a model (grouped by provider); `onPick(id|null)`. */
 export function modelMenuItems(selected, onPick) {
   return [
-    // No model chosen: the agent is drawn uniformly for each task across Claude Code (Opus 5.5),
-    // Codex (GPT-6.2 Astra) and Antigravity (Gemini 4 Neon), among those with non-exhausted
-    // subscriptions (SPEC-520 RHM-001/006, SPEC-519 NEO-004).
-    { label: 'Random', description: 'Claude Code (Opus 5.5), Codex (GPT-6.2 Astra) or Antigravity (Gemini 4 Neon), drawn for each task', checked: selected === null, onSelect: () => onPick(null) },
+    // No model chosen: the agent is drawn uniformly for each task among those with non-exhausted
+    // subscriptions.
+    { label: 'Random', description: `${RANDOM_AGENTS}, drawn for each task`, checked: selected === null, onSelect: () => onPick(null) },
     ...PROVIDERS.map((provider) => ({
       header: provider.name,
       items: provider.models.map((model) => ({ label: model.name, description: model.description, checked: model.id === selected, onSelect: () => onPick(model.id) })),

@@ -694,7 +694,7 @@ impl App {
             effort: task.effort.clone(),
             contained: self.config.contained,
             mcp,
-            credential,
+            credential: Some(credential),
             codex_home: codex_home.as_ref().map(|(path, _)| path.clone()),
             codex_program: codex_cli.as_ref().map(|cli| cli.program.clone()),
             antigravity_home: antigravity_home.clone(),
