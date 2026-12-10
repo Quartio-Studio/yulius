@@ -112,7 +112,10 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
   still cannot end before its goal holds: a parked turn is not Done.
 - **SAW-001 Task-change check.** `superagent_check_set` takes `on: "task_changes"`. When such a
   check is due, it compares the states of its project's tasks with the snapshot it kept: each
-  task's number, its status, where the task list shows it, and its pull request's stage. If
+  task's number, its status, whether it waits for a person (an open needs-you request), and its
+  pull request's stage, all as Yulius recorded them, never what a process has seen since its
+  start (a restart forgets that, and a state derived from it would change with no task
+  changing). If
   nothing changed, nothing is typed and the next interval counts from then; that is not a missed
   run. If a state changed, its prompt is typed once with the changes listed ("#12 working →
   done"). The snapshot is taken when the check is set and kept with the check in
@@ -265,6 +268,16 @@ session added to it.
   state; set again keeps a change; a disabled person is not looked for; a removed project drops
   the check). Mutations each failed it: the grace off; the access rule always true; the gone
   cleanup off. A first-tick skip was tried and dropped: it changed no test, the grace covers it.
-  Titles are quoted and filtered as data; `docs/api.md` documents `on` and `changes`. Not tested:
-  a failed write restoring `seen` and `change` (the same `before` restore as a timed check's).
+  Titles are quoted and filtered as data; `docs/api.md` documents `on` and `changes`.
+- Review round 2 (6420094dc): request changes. Blocker: the `docs` job failed on a rustdoc link
+  to a private constant. Major: the list group is derived from what a process has seen (pull
+  request readings, background work), which a restart forgets, so the grace did not cover it.
+  Answered by comparing only recorded states (status, an open needs-you request, pull request
+  stage), which removes the grace and the constant:
+  `a_task_change_check_compares_what_yulius_recorded_across_a_restart` (no change after a
+  restart with the same records; a request and a merge are one listed change; a clock set back
+  two hours looks within one interval; set again keeps a change; access and gone as before) and,
+  in the first test, a terminal that takes no input keeps the change until it is typed once.
+  `a_later_kind_is_dropped_and_titles_are_cleaned` covers the unknown kind and the title
+  filter. Mutations each failed a test: the clamp removed; a failed write dropping the change.
 - Security scan: Vidoc is turned off for this project (disabled, not passed).

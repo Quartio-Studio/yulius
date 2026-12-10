@@ -157,8 +157,8 @@ struct Check {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum CheckOn {
-    /// A change of a task of its project: its status, where the task list shows it, or its
-    /// pull request's stage.
+    /// A change of a task of its project: its status, an open request to a person, or its pull
+    /// request's stage.
     TaskChanges,
     /// A kind a later Yulius wrote: such a check is not read back, the others are.
     #[serde(other)]
@@ -740,7 +740,7 @@ impl App {
             "next_at": rfc3339(Timestamp(now.saturating_add(every_ms))),
             "note": match asked.on {
                 None | Some(CheckOn::Unknown) => "Kept by Yulius: it is typed into this session when due and no turn of it is open, also after a restart; a Superagent that is not running is started for it. superagent_checks says when one is due and what it waits for.",
-                Some(CheckOn::TaskChanges) => "Kept by Yulius: every interval Yulius compares this project's tasks (status, where the task list shows them, pull request stage) with what this check last told; only when one changed is it typed into this session, with what changed, and nothing while nothing changed. Kept across restarts; a Superagent that is not running is started for a change.",
+                Some(CheckOn::TaskChanges) => "Kept by Yulius: every interval Yulius compares this project's tasks (status, an open request to a person, pull request stage) with what this check last told; only when one changed is it typed into this session, with what changed, and nothing while nothing changed. Kept across restarts; a Superagent that is not running is started for a change.",
             },
         }))
     }

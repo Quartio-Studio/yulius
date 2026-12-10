@@ -302,7 +302,7 @@ fn cockpit_only_tool_descriptors() -> Vec<ToolDescriptor> {
             "name": {"type": "string", "description": "A short name, e.g. disk guard"},
             "every_minutes": {"type": "integer", "description": "How often, in minutes (5 to 1440)"},
             "prompt": {"type": "string", "description": "What you are to do each time, complete, as the person said it (at most 2 KiB)"},
-            "on": {"type": "string", "enum": ["task_changes"], "description": "Leave it out for a check typed every interval. task_changes: typed only when a task of this project changed (status, where the task list shows it, its pull request's stage), with the changes listed"}
+            "on": {"type": "string", "enum": ["task_changes"], "description": "Leave it out for a check typed every interval. task_changes: typed only when a task of this project changed (its status, an open request to a person, its pull request's stage), with the changes listed"}
         }), &["name", "every_minutes", "prompt"]),
         tool("superagent_check_delete", "Delete one of your scheduled checks by its name, when the person no longer wants it.", json!({
             "name": {"type": "string", "description": "The check's name (superagent_checks)"}

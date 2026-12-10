@@ -9078,7 +9078,11 @@ async fn a_task_change_check_compares_what_yulius_recorded_across_a_restart() ->
     assert_eq!(g.h.app.settle_task_change_checks().await, 0);
     let looked = shown(&g.h.app)?;
     let next = yulius_domain::time::Timestamp(g.h.app.now().0 + 30 * 60_000);
-    assert_eq!(looked["next_at"], yulius_app::auth::rfc3339(next), "{looked}");
+    assert_eq!(
+        looked["next_at"],
+        yulius_app::auth::rfc3339(next),
+        "{looked}"
+    );
 
     // The task asks its person, and its pull request merges: one change, listed.
     let asked: yulius_app::needs_you::NeedsYouRecord =

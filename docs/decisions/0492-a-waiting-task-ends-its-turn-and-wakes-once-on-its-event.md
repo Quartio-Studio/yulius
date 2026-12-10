@@ -57,10 +57,11 @@ re-prompt after an API error that ADR-0225 relies on.
    transcripts, printing counts only.
 7. **A Superagent check may wait for task changes** (`superagent_check_set` with
    `on: "task_changes"`, extending ADR-0335). At each interval the minute's tick compares the
-   project's tasks (number, where the task list shows it, status, pull request stage) with what
-   the check last typed. Unchanged: the next interval counts from then, nothing is typed and no
+   project's tasks (number, status, an open needs-you request, pull request stage, all read from
+   the store) with what the check last typed. Unchanged: the next interval counts from then, nothing is typed and no
    run is missed. Changed: the change is kept with the check in `superagent-checks.json` and
-   typed once, listed ("#12 … working (running) → done (closed)"), by the same path as a timed
+   typed once, listed ('#12 "…": running → closed, pull request merged_integration'), by the
+   same path as a timed
    check, which starts a Superagent that is not running. One due rule serves typing, starting
    and the overdue notice. A check without `on` is typed every interval, as before.
 
@@ -93,12 +94,13 @@ re-prompt after an API error that ADR-0225 relies on.
   or deleted is a change too ("archived or deleted"). It looks once per interval, so a task that
   changes and changes back between two looks is no change, and a change found is kept as found
   until it is typed: later changes come with the next look after it. A look reads every task's
-  list group and delivery, once per project and interval.
-- A list group depends on what Yulius knows of a running task's background work, unknown until
-  its run is reattached after a start: for five minutes after its first look, a Yulius does not
-  look at a project with such a task. It does not look for a person who may no longer work in
-  the project, as their Superagent's tools refuse them, and task titles are typed quoted, as
-  data. A kept check of a kind a later Yulius wrote is dropped on reading, not the whole file.
+  record and delivery, once per project and interval.
+- The compared state is not the task list's group: that group is derived from what a process
+  has seen (background work, pull request readings), which a restart forgets, so it would change
+  with no task changing. A task whose list group moves with no change of its records (idle,
+  Done) is not told; its status, request or pull request moves are. The check does not look for
+  a person who may no longer work in the project, as their Superagent's tools refuse them, and
+  task titles are typed quoted, as data. A kept check of a kind a later Yulius wrote is dropped on reading, not the whole file.
 - A Stop with a run pending parks also an agent that stopped early with work left (a dirty
   worktree, an open step besides the delivery): it gets ADR-0428's continuation or the judge's
   block once the verdict is typed, or with the stall notice, not at that Stop.
