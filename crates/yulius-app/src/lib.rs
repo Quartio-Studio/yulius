@@ -82,6 +82,7 @@ pub mod metrics_recount;
 pub mod migration;
 pub mod model;
 mod moves;
+pub mod naming;
 pub mod needs_you;
 pub mod notes;
 pub mod notice_producers;

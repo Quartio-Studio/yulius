@@ -944,6 +944,7 @@ impl App {
             delivery: self.task_detail_delivery(&task, &ctx.user).await,
             switches,
             request: task.prompt.clone(),
+            brief: store.task_brief(&task.id).await?,
             started,
             model,
             model_default: task.model.is_none(),

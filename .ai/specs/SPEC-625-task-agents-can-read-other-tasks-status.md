@@ -96,6 +96,7 @@ much chaos"). Task #609.
 | step counts (done/total/percent) | always | Numbers only. |
 | step titles and notes, current step | unless PSV-004 | The plan the project's members read on the task page; agent text, so withheld when it could carry personal data. |
 | request (`prompt`, 4000 chars; its first line in the briefing's recent changes) | unless PSV-004 | The person's request, readable by every member; may name personal matters for a personal task. |
+| `brief` (the task namer's English brief of the request, SPEC-709) | unless PSV-004 | Says what the request asks, so it is the request's words. |
 | `needs_you`, `attention`, `held_prompt`, `wait_reason`, `needs_you_notice`, wait history | unless PSV-004 | What the task page shows every member; free text. |
 | `owner` (login) | always | Shown on every task row; a GitHub login, no email. |
 | `delivery`: stage, PR number, merge armed | always | The pull request is public to the repository's readers; the stage is Yulius's own label. |

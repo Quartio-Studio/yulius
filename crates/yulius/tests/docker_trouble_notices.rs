@@ -127,6 +127,10 @@ fn a_sandboxs_tasks_hear_of_its_docker_trouble_once_and_of_its_end() -> TestResu
             .store
             .set_task_needs_you(&id, Some(&asking), yulius_domain::time::Timestamp(1))
             .await?;
+        // Meanwhile a person answered an access request it shares (SPEC-702 ZC-003): the end of
+        // the trouble does not drop that notice (review round 2).
+        let access = yulius_app::needs_you::ACCESS_ANSWERED;
+        app.tell_shared_answered(sandbox.as_str(), vec![id.clone()], access);
         health.held(Limit::Docker, Some(sandbox.as_str()), 10);
         for _ in 0..=yulius_app::docker_trouble::BACK_AFTER {
             assert!(
@@ -142,7 +146,10 @@ fn a_sandboxs_tasks_hear_of_its_docker_trouble_once_and_of_its_end() -> TestResu
         for _ in 0..yulius_app::docker_trouble::BACK_AFTER {
             heard.extend(app.tell_docker_troubles().await);
         }
-        assert_eq!(heard, vec![(id.clone(), DOCKER_BACK)]);
+        if heard.len() < 2 {
+            heard.extend(until_typed(&app).await?);
+        }
+        assert_eq!(heard, vec![(id.clone(), DOCKER_BACK), (id.clone(), access)]);
         assert!(app.tell_docker_troubles().await.is_empty());
         eventually("the end echoed", Duration::from_secs(30), || {
             let shown = screen(&app, &id);

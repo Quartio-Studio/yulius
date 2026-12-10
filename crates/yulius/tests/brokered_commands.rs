@@ -1693,7 +1693,7 @@ async fn the_agent_waits_and_its_own_request_survives_the_runs_answer() -> TestR
         &r.w.h,
         TOKEN_S1,
         "needs_you",
-        json!({"action": "Pick a colour"}),
+        json!({"kind": "external", "action": "Pick a colour"}),
     )
     .await?;
     assert!(asked.is_ok(), "{asked:?}");
@@ -1712,7 +1712,7 @@ async fn the_agent_waits_and_its_own_request_survives_the_runs_answer() -> TestR
         &r.w.h,
         TOKEN_S1,
         "needs_you",
-        json!({"action": "Pick a font"}),
+        json!({"kind": "external", "action": "Pick a font"}),
     )
     .await?;
     assert!(again.is_ok(), "{again:?}");

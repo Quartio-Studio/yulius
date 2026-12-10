@@ -1075,8 +1075,14 @@ fn waits_why(task: &Value) -> Vec<String> {
             }
         }
         // A problem of the whole sandbox, shared with its other tasks that name it (SPEC-494).
+        // The same access change asked by other tasks of its owner shares one request (SPEC-702
+        // ZC-003): its key is a digest, said in words.
         if let Some(cause) = text(asked, "cause") {
-            part.push_str(&format!(" (shared problem of the sandbox: {cause})"));
+            if cause.starts_with(crate::needs_you::ACCESS_CAUSE) {
+                part.push_str(" (one request with the other tasks asking this access change)");
+            } else {
+                part.push_str(&format!(" (shared problem of the sandbox: {cause})"));
+            }
         }
         if let Some(at) = text(asked, "at") {
             part.push_str(&format!(" (asked {at})"));
@@ -1219,6 +1225,9 @@ fn task_get(value: &Value) -> Option<String> {
             }
             push_line(&mut out, &line);
         }
+    }
+    if let Some(brief) = text(value, "brief") {
+        push_line(&mut out, &format!("Brief: {}", one_line(brief)));
     }
     if let Some(prompt) = text(value, "prompt") {
         push_line(&mut out, "Prompt:");
@@ -2141,6 +2150,7 @@ mod tests {
             task(1, json!({"shows": "needs_you", "needs_you": {"action": "Add DEV_HOST", "happened": "The deploy failed", "problem": null, "decision": false, "link": "https://y.test/s/a/secrets", "at": "2026-11-14T09:00:00Z"}})),
             task(2, json!({"needs_you": {"action": "Pick a region", "decision": true, "problem": "Nothing deploys", "at": "2026-11-14T09:00:00Z"}})),
             task(10, json!({"needs_you": {"action": "Restart Docker", "decision": false, "at": "2026-11-14T09:00:00Z", "cause": "docker"}})),
+            task(16, json!({"needs_you": {"action": "Give the bot write access", "decision": false, "at": "x", "cause": "access:0123456789abcdef"}})),
             task(11, json!({"needs_you": {"action": "Decide M1-M6", "decision": true, "at": "x", "who": ["bob", "carol"], "named": true}})),
             task(12, json!({"needs_you": {"action": "Decide O6", "decision": true, "at": "x", "who": [], "named": true}})),
             task(3, json!({"attention": {"kind": "terminal", "problem": "Allow Bash?", "action": null, "link": null}})),
@@ -2177,6 +2187,10 @@ mod tests {
             (
                 11,
                 "· asks its person to decide: \"Decide M1-M6\" (answered by its owner and @bob, @carol)",
+            ),
+            (
+                16,
+                "· asks its person to do: \"Give the bot write access\" (one request with the other tasks asking this access change)",
             ),
             (12, "(answered by its owner only)"),
             (3, "· Claude Code asks in its terminal: \"Allow Bash?\""),
@@ -2244,6 +2258,16 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(UUID));
+        // SPEC-709 ENG-004: the English brief, on one line, before the person's own request.
+        one["brief"] = json!("Fix every open issue\nand close it.");
+        one["prompt"] = json!("Napraw wszystkie otwarte zgłoszenia");
+        let text = render("task_get", &json!({"number": 47}), &one);
+        assert!(
+            text.ends_with(
+                "Brief: Fix every open issue and close it.\nPrompt:\nNapraw wszystkie otwarte zgłoszenia"
+            ),
+            "{text}"
+        );
     }
 
     /// SPEC-625 PSV-001, PSV-004: a neighbour's owner, delivery, claims, waits and screen, and

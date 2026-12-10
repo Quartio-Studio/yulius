@@ -1690,6 +1690,14 @@ async fn agent_asks(
     h: &Harness,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let mut args = args;
+    // A new request names what only a person can do (SPEC-702 ZC-001).
+    if let Some(map) = args.as_object_mut()
+        && map.contains_key("action")
+        && !map.contains_key("cause")
+    {
+        map.entry("kind").or_insert_with(|| "external".into());
+    }
     mcp_tool(h, "tt", "needs_you", args).await
 }
 

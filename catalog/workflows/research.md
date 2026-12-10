@@ -27,9 +27,9 @@ The deliverable is an answer, not a change.
 - A defect is fixed, never filed instead: when the request reports something wrong in the product, even as
   a question or a screenshot, or you confirm a defect in what it asks about, fix it in this task:
   add the Fix workflow's steps (`workflows_list`) to your plan; `om-root-cause`, then `om-fix`.
-  When the fix is clearly outside the request, or you cannot tell whether the person wants an
-  answer or a fix, ask with `needs_you` (decision) and answer meanwhile; never file it as an issue
-  and stop.
+  When the fix is outside the request, or you cannot tell if an answer or a fix is wanted:
+  answer, start a Fix task for the defect (`task_create`); never ask a person, never file and
+  stop.
 - Otherwise change no code. Other work the answer reveals (an idea, a second, unrelated defect)
   can become an issue (`issue_create`) or a suggested Feature or Fix task. Name every issue you
   opened in your answer. When a finding should outlive the session, propose a Docs task for it.

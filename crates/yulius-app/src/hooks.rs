@@ -989,6 +989,7 @@ impl App {
                 number: task.number,
                 title: task.title.clone(),
                 goal: task.prompt.clone(),
+                brief: self.deps.store.task_brief(&task.id).await.ok().flatten(),
                 spec_path: task.spec_path.clone().unwrap_or_default(),
                 steps,
                 branch: task.branch.clone().unwrap_or_default(),

@@ -194,6 +194,9 @@ impl App {
                 "the sandbox repository is not cloned yet".into(),
             ));
         }
+        // The branch follows the task's English title when its naming ended in time; one still
+        // running no longer moves it (SPEC-709 ENG-003; the start waited before the lock).
+        let task = &self.after_naming(&task.id).await?;
         let branch = task
             .branch
             .clone()

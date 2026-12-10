@@ -1337,6 +1337,19 @@ mod tests {
         Ok(())
     }
 
+    /// SPEC-702 ZC-004: whether to fix a defect met while answering is the agent's reversible
+    /// choice: the skill says to start a Fix task, never to ask the person.
+    #[test]
+    fn answer_or_fix_is_decided_not_asked() -> TestResult {
+        let skill = normal_file("catalog/skills/yulius/delivery-pipeline/SKILL.md")?;
+        assert!(
+            skill.contains("answers and starts a fix task for it"),
+            "{skill}"
+        );
+        assert!(!skill.contains("asks the person whether to fix"), "{skill}");
+        Ok(())
+    }
+
     /// SPEC-493 SCO-003 (AC-12): what to do on an overlapping claim, the same where claims are
     /// described; the briefing, which has a budget, says its short form.
     #[test]
