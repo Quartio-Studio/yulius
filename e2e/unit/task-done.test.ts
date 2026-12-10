@@ -2,6 +2,7 @@
 
 import { test } from 'node:test';
 import { expect } from 'e2e';
+import './page.ts';
 
 // SPEC-688 GHW-004: the held merge keeps its wait whatever its pull request says: a green, open
 // pull request of an achieved goal is not "Done", and the row's second line says what happens.
@@ -182,4 +183,22 @@ test('a stopped turn shows its staging wait until the outcome arrives', async ()
   })();
   const row = ['working', 'Waiting for the merged revision’s full suite', 'needs', 'needs'];
   expect(rows).toEqual([row, ['needs', 'Parked to free its session · resumes when you write to it', 'needs', 'needs']]);
+});
+
+test('a parked detail supplies and clears the staging wait in the shared list', async () => {
+  const observed = await (async () => {
+    const module = '/assets/store.js';
+    const { createStore } = await import(module);
+    const task = { id: 't1', sandbox_id: 's1', status: 'parked', activity: 'waiting', parked_needs_you: false };
+    const store = createStore({ get: async () => [task] });
+    await store.loadTasks('s1');
+    const wait = 'Waiting for staging to deploy and verify';
+    store.beginParkedDetail(task)({ ...task, staging_wait: wait });
+    const pending = store.findTask('t1').staging_wait ?? null;
+    store.beginParkedDetail(task)({ ...task, parked_needs_you: true });
+    const answered = store.findTask('t1').staging_wait ?? null;
+    store.stopEvents();
+    return [pending, answered];
+  })();
+  expect(observed).toEqual(['Waiting for staging to deploy and verify', null]);
 });

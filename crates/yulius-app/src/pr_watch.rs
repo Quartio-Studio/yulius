@@ -1834,6 +1834,16 @@ impl App {
             if let Some((class, text)) = said {
                 let key = if train.is_some() && holding.is_none() {
                     format!("{head}:left-out:{}", fingerprint(&text))
+                } else if let ("unarmed", Some(run)) = (class, own) {
+                    // Each run's pass is its verdict: a rerun at a head told already is awaited
+                    // like any run and typed once (SPEC-706 AWK-004). A receipt without the run,
+                    // from before, still counts for its head.
+                    let legacy = format!("{head}:{class}");
+                    if told_key("green", &legacy) {
+                        legacy
+                    } else {
+                        format!("{legacy}:{}", run.id)
+                    }
                 } else {
                     format!("{head}:{class}")
                 };
