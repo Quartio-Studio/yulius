@@ -59,7 +59,8 @@ after a simulated recovery, also across a restart.
   "The provider answers again: continue your goal.", records `task.provider_wait.woken`, and the
   wait ends. A wake the session cannot take yet (a person's draft, input not ready) is tried again
   at the next question's time without asking again.
-- **PWT-004 Ends without a wake.** A prompt anyone types (a person, Claude Code's own), the
+- **PWT-004 Ends without a wake.** A prompt anyone submits (its prompt hook or its record; a
+  person's, Claude Code's own), the
   agent's work, an interrupt, the run's end or the task leaving Running end the wait with nothing
   typed. While it waits, Yulius's machine notices to the task (the PR watch, a gate repair) are
   held, as for a task a person must answer, and the outage wake after a restart of Yulius skips it.
@@ -76,12 +77,12 @@ after a simulated recovery, also across a restart.
 ## Plan
 
 - [x] Read the product context and related work, then write and validate the spec
-- [ ] A goal pause after spent API retries waits for the provider with no card
-- [ ] Yulius asks the provider with a backoff and types one wake when it answers
-- [ ] The wait ends on a prompt, work or the run's end, holds machine notices and is bounded
-- [ ] The wait and its single wake hold across a restart of Yulius
-- [ ] The task list and task page show Waiting for the provider
-- [ ] ADR-0493, architecture, API and changes docs describe the provider wait
+- [x] A goal pause after spent API retries waits for the provider with no card
+- [x] Yulius asks the provider with a backoff and types one wake when it answers
+- [x] The wait ends on a prompt, work or the run's end, holds machine notices and is bounded
+- [x] The wait and its single wake hold across a restart of Yulius
+- [x] The task list and task page show Waiting for the provider
+- [x] ADR-0493, architecture, API and changes docs describe the provider wait
 - [ ] Independent review of the provider wait, findings fixed test-first
 
 ## Acceptance criteria
