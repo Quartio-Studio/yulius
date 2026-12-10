@@ -325,6 +325,8 @@ export function createNotificationCenter(ctx) {
 
   // The sandbox-level problems a Needs you may name (SPEC-494): their tasks share one entry.
   const SHARED_CAUSES = { docker: 'its Docker needs you' };
+  // And the same access change asked by several tasks (SPEC-702 ZC-003): `access:<digest>`.
+  const sharedWords = (cause) => (Object.hasOwn(SHARED_CAUSES, cause) ? SHARED_CAUSES[cause] : cause.startsWith('access:') ? 'an access change needs you' : null);
 
   watch('task', (task) => {
     // The rule every view uses (status.js taskInfo): a tested pull request is Done, failing checks
@@ -350,21 +352,24 @@ export function createNotificationCenter(ctx) {
     // Only from a loaded task list: an unknown one says nothing about who still asks (review
     // of #1711).
     const listed = ctx.store.tasksOf(task.sandbox_id);
-    for (const shared of Object.keys(SHARED_CAUSES)) {
-      if (!Array.isArray(listed)) break;
-      const asked = listed.some((t) => t.needs_you && t.needs_you.cause === shared);
-      if (!asked) settle((n) => n.key === `needs-you:${task.sandbox_id}:${shared}` && n.expires === null);
+    if (Array.isArray(listed)) {
+      const prefix = `needs-you:${task.sandbox_id}:`;
+      const asked = new Set(listed.map((t) => t.needs_you && t.needs_you.cause).filter(Boolean));
+      settle((n) => typeof n.key === 'string' && n.key.startsWith(prefix) && n.expires === null && !asked.has(n.key.slice(prefix.length)));
     }
     if (sameState || !(info.tone in TASK_TONES) || watching(task.id)) return;
     const sandbox = sandboxOf(task.sandbox_id);
     // A problem of the whole sandbox several tasks ask about (SPEC-494): one entry per episode
     // (the server names it by its oldest open request), not one per task, wherever the person is.
-    const cause = task.needs_you && Object.hasOwn(SHARED_CAUSES, task.needs_you.cause || '') ? task.needs_you.cause : null;
+    const cause = task.needs_you && sharedWords(task.needs_you.cause || '') ? task.needs_you.cause : null;
     if (cause && info.tone === 'attention' && task.needs_you.episode) {
+      const access = cause.startsWith('access:');
       add({
         kind: TASK_TONES[info.tone],
-        title: `${sandbox ? sandbox.name : 'A project'}: ${SHARED_CAUSES[cause]}`,
-        detail: `Needs you, asked by #${task.number} and any other task of it that shares the problem`,
+        title: `${sandbox ? sandbox.name : 'A project'}: ${sharedWords(cause)}`,
+        detail: access
+          ? `${task.needs_you.action} · asked by #${task.number} and any other task of it that asks the same`
+          : `Needs you, asked by #${task.number} and any other task of it that shares the problem`,
         route: taskRoute(task),
         key: `needs-you:${task.sandbox_id}:${cause}`,
         episode: String(task.needs_you.episode),

@@ -93,6 +93,46 @@ pub const MAX_NAMED: usize = 10;
 /// The audit action of a request naming the sandbox's Docker (SPEC-494 DFJ-013).
 pub const DOCKER_NEEDS_YOU: &str = "task.needs_you.docker";
 
+/// The actions only a person can take, one of which a new request names (SPEC-702 ZC-001):
+/// a credential, an access change, a payment, production, or something outside Yulius.
+pub const HUMAN_KINDS: &[&str] = &["credential", "access", "payment", "production", "external"];
+
+/// `kind` checked against [`HUMAN_KINDS`] (SPEC-702 ZC-001, ZC-002).
+///
+/// # Errors
+/// `Invalid` when it is missing or another word: a reversible choice is the agent's to make.
+pub(crate) fn human_kind(kind: Option<&str>) -> AppResult<&'static str> {
+    let kind = kind.map(str::trim).unwrap_or_default();
+    HUMAN_KINDS
+        .iter()
+        .find(|k| **k == kind)
+        .copied()
+        .ok_or_else(|| {
+            AppError::Invalid(format!(
+                "nothing was asked: give kind, the action only a person can take ({}){}. A \
+             reversible choice (an architecture, a library, a name, where a test file goes) is \
+             yours: decide it, record why (the spec's Decisions) and go on",
+                HUMAN_KINDS.join(", "),
+                if kind.is_empty() {
+                    String::new()
+                } else {
+                    format!(", not {kind:?}")
+                }
+            ))
+        })
+}
+
+/// The start of the cause Yulius gives a request for an access change (SPEC-702 ZC-003),
+/// followed by a digest of its action: the same change asked by several tasks is one request.
+pub const ACCESS_CAUSE: &str = "access:";
+
+/// Told to a task whose shared access request a person answered through another task that asked
+/// the same change (SPEC-702 ZC-003); a parked one is resumed with it.
+pub const ACCESS_ANSWERED: &str = "Yulius: a person answered the access request this task \
+     shared with another task of this project that asked for the same change, so yours is \
+     answered as well. Retry what needed the access; if it still fails, call needs_you again \
+     with kind access.";
+
 /// The sandbox-level causes a request may name: `docker`, the sandbox's Docker does not answer.
 pub const CAUSES: &[&str] = &["docker"];
 
@@ -167,6 +207,9 @@ struct Args {
     who: Option<Vec<String>>,
     #[serde(default)]
     cause: Option<String>,
+    /// The action only a person can take (SPEC-702 ZC-001, [`HUMAN_KINDS`]).
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// One line of at most `max` characters: control characters become spaces, characters that
@@ -188,6 +231,29 @@ pub(crate) fn line(text: &str, max: usize, what: &str) -> AppResult<Option<Strin
 }
 
 impl App {
+    /// The shared cause of a request for the access change `action` by a task of `owner`
+    /// (SPEC-702 ZC-003): the same words, case and spacing aside, from the same owner's tasks
+    /// give the same cause, so only the people who may answer each of them share it. A digest,
+    /// so no words of the action (which may hold a secret) are kept in a key that is not redacted.
+    #[must_use]
+    pub fn access_cause(
+        &self,
+        owner: &yulius_domain::ids::UserId,
+        action: &str,
+        who: &[String],
+    ) -> String {
+        let words = action
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let mut who: Vec<String> = who.iter().map(|w| w.to_lowercase()).collect();
+        who.sort_unstable();
+        let keyed = format!("{}\n{}\n{words}", owner.as_str(), who.join(" "));
+        let digest = self.deps.crypto.sha256_hex(keyed.as_bytes());
+        format!("{ACCESS_CAUSE}{}", &digest[..16])
+    }
+
     /// `needs_you`: records what a person should do (or ends the request with `resolved`), flags
     /// the task and tells the people watching it.
     ///
@@ -228,6 +294,14 @@ impl App {
         .ok_or_else(|| {
             AppError::Invalid("say what the person should do in action (one line)".into())
         })?;
+        // A sandbox-level cause is Yulius's own contract (SPEC-494); any other request names
+        // what only a person can do, before anything is written (SPEC-702 ZC-001).
+        let kind =
+            if args.cause.as_deref().is_none_or(|c| c.trim().is_empty()) || args.kind.is_some() {
+                Some(human_kind(args.kind.as_deref())?)
+            } else {
+                None
+            };
         let happened = line(
             args.happened.as_deref().unwrap_or_default(),
             MAX_HAPPENED_CHARS,
@@ -268,6 +342,12 @@ impl App {
         let who = self
             .named_people(&ctx.task, args.who.as_deref().unwrap_or_default())
             .await?;
+        // The same access change asked by several tasks of one owner, answerable by the same
+        // people, is one request (SPEC-702 ZC-003): it shares a cause, as the sandbox's Docker
+        // does.
+        let cause = cause.or_else(|| {
+            (kind == Some("access")).then(|| self.access_cause(&ctx.task.owner, &action, &who))
+        });
         self.refuse_a_disabled_deploy(ctx, &action, &who).await?;
         // The open request asked again unchanged is not asked again (SPEC-702 ONC-001): its time
         // keys the people's notification, so a new time would tell them twice.
@@ -322,6 +402,7 @@ impl App {
             self.needs_you_audit(ctx, DOCKER_NEEDS_YOU, &action).await;
         }
         let next = match cause.as_deref() {
+            Some(cause) if cause.starts_with(ACCESS_CAUSE) => "People see your owner's tasks that ask for this same access change (naming the same people) under one shared \"Needs you\" card, told once; a person's answer to one of them closes yours too, and you are told so here. Print the request in the session as it is; go on with other work.".to_owned(),
             Some(cause) => format!(
                 "People see the tasks of this sandbox that name cause {cause} under one shared \"Needs you\" card; a person's answer to one of them, the end of the sandbox's Docker trouble, or a restart of its Docker asked through the Superagent closes yours too, and you are told so here. Print the request in the session as it is; go on with other work."
             ),
@@ -561,8 +642,16 @@ impl App {
                 .await;
             if cause == "docker" {
                 self.tell_docker_answered(record.sandbox_id.as_str(), others);
+            } else if cause.starts_with(ACCESS_CAUSE) {
+                self.tell_access_answered(record.sandbox_id.as_str(), others);
             }
         }
+    }
+
+    /// The tasks whose access request was answered through another (SPEC-702 ZC-003) hear it at
+    /// the next pass of the shared notices: a running one typed, a parked one resumed with it.
+    fn tell_access_answered(&self, sandbox: &str, others: Vec<TaskId>) {
+        self.tell_shared_answered(sandbox, others, ACCESS_ANSWERED);
     }
 
     /// [`Self::end_needs_you`] for the request asked at `asked_at` only (SPEC-512 ANS-004): one
@@ -810,6 +899,31 @@ fn names_button(text: &str, label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-702 ZC-001: a kind is read trimmed; a missing or unknown one is refused, naming it.
+    #[test]
+    fn a_kind_is_one_of_the_human_only_actions() {
+        assert_eq!(human_kind(Some(" access ")).ok(), Some("access"));
+        for kind in HUMAN_KINDS {
+            assert_eq!(human_kind(Some(kind)).ok(), Some(*kind));
+        }
+        let missing = human_kind(None)
+            .err()
+            .map(|e| e.public_message())
+            .unwrap_or_default();
+        assert!(
+            missing.contains("give kind") && !missing.contains(", not"),
+            "{missing}"
+        );
+        let other = human_kind(Some("tests"))
+            .err()
+            .map(|e| e.public_message())
+            .unwrap_or_default();
+        assert!(
+            other.contains(", not \"tests\"") && other.contains("decide it"),
+            "{other}"
+        );
+    }
 
     /// SPEC-702 ONC-001 (review round 1): the same people in another order are the same request.
     #[test]

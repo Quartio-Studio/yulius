@@ -75,8 +75,9 @@ pub struct Told {
     ended_passes: u32,
     /// When a pass first found it ended (ms): requests asked later are not answered by its end.
     ended_at_ms: Option<i64>,
-    /// Tasks whose shared request a person answered through another, to be told so.
-    answered: BTreeSet<TaskId>,
+    /// Tasks whose shared request a person answered through another, with what they are told:
+    /// [`DOCKER_ANSWERED`], or [`crate::needs_you::ACCESS_ANSWERED`] (SPEC-702 ZC-003).
+    answered: std::collections::BTreeMap<TaskId, &'static str>,
     /// It saw an open trouble, or a restart (whose time is `ended_at_ms`): only then does its
     /// end answer requests and tell "works again" (review round 2 of slice 4).
     saw_trouble: bool,
@@ -89,6 +90,12 @@ impl App {
     /// Has `tasks` hear that a person answered their shared Docker request through another task
     /// of `sandbox` (SPEC-494 DFJ-011).
     pub(crate) fn tell_docker_answered(&self, sandbox: &str, tasks: Vec<TaskId>) {
+        self.tell_shared_answered(sandbox, tasks, DOCKER_ANSWERED);
+    }
+
+    /// Has `tasks` hear `text` at the next pass: a person answered their shared request through
+    /// another task of `sandbox` (SPEC-494 DFJ-011, SPEC-702 ZC-003).
+    pub fn tell_shared_answered(&self, sandbox: &str, tasks: Vec<TaskId>, text: &'static str) {
         if tasks.is_empty() {
             return;
         }
@@ -96,7 +103,7 @@ impl App {
             .entry(sandbox.to_owned())
             .or_default()
             .answered
-            .extend(tasks);
+            .extend(tasks.into_iter().map(|task| (task, text)));
     }
 
     /// The Superagent's `docker_restart` (SPEC-494 DFJ-009): restarts the sandbox's
@@ -202,6 +209,7 @@ impl App {
         if due.is_empty() {
             return Vec::new();
         }
+        let mut typed = Vec::new();
         let attempts = match self.deps.store.live_attempts().await {
             Ok(attempts) => attempts,
             Err(err) => {
@@ -218,7 +226,35 @@ impl App {
             }
         }
         let held = self.update_holds_starts();
-        let mut typed = Vec::new();
+        // A parked task whose shared access request was answered has no session to hear it: it is
+        // resumed with it (SPEC-702 ZC-003).
+        let parked: Vec<TaskId> = self
+            .docker_told()
+            .values()
+            .flat_map(|t| t.answered.iter())
+            .filter(|(_, text)| **text == crate::needs_you::ACCESS_ANSWERED)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in parked {
+            let Ok(Some(task)) = self.deps.store.task(&id).await else {
+                continue;
+            };
+            if task.status != TaskStatus::Parked {
+                continue;
+            }
+            let resumed = self
+                .resume_parked(&task, Some(crate::needs_you::ACCESS_ANSWERED.to_owned()))
+                .await;
+            if let Err(e) = &resumed {
+                tracing::debug!(task = %id, error = %e, "the access answer waits for a resume");
+            }
+            if matches!(resumed, Ok(true)) {
+                for entry in self.docker_told().values_mut() {
+                    entry.answered.remove(&id);
+                }
+                typed.push((id, crate::needs_you::ACCESS_ANSWERED));
+            }
+        }
         for (sandbox, phase, ended_at) in due {
             let back = phase == Some(true);
             if let Some(ended_at) = ended_at {
@@ -240,8 +276,10 @@ impl App {
                 let text = match (phase, told_tasks.contains(&task.id)) {
                     (Some(true), true) => DOCKER_BACK,
                     (Some(false), false) => DOCKER_FULL,
-                    _ if answered.contains(&task.id) => DOCKER_ANSWERED,
-                    _ => continue,
+                    _ => match answered.get(&task.id) {
+                        Some(text) => *text,
+                        None => continue,
+                    },
                 };
                 // Read again right before typing: earlier notices of this pass took time, and a
                 // prompt may have come up since (review round 2).
@@ -263,12 +301,15 @@ impl App {
                     .await
                 {
                     Ok(()) => {
-                        tracing::info!(task = %task.id, sandbox, back, "told the task of its sandbox's Docker trouble");
+                        tracing::info!(task = %task.id, sandbox, back, text, "told the task a shared notice");
                         if let Some(entry) = self.docker_told().get_mut(&sandbox) {
                             match text {
                                 DOCKER_BACK => {
                                     entry.tasks.remove(&task.id);
-                                    entry.answered.remove(&task.id);
+                                    // A pending access answer is still told (review round 2).
+                                    if entry.answered.get(&task.id) == Some(&DOCKER_ANSWERED) {
+                                        entry.answered.remove(&task.id);
+                                    }
                                 }
                                 DOCKER_FULL => {
                                     entry.tasks.insert(task.id.clone());
@@ -451,7 +492,7 @@ impl App {
         let waiting: BTreeSet<TaskId> = self
             .docker_told()
             .get(sandbox)
-            .map(|t| t.tasks.union(&t.answered).cloned().collect())
+            .map(|t| t.tasks.iter().chain(t.answered.keys()).cloned().collect())
             .unwrap_or_default();
         let mut rested = Vec::new();
         for id in waiting {

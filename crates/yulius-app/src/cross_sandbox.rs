@@ -120,6 +120,9 @@ struct CrossMessageArgs {
 #[serde(deny_unknown_fields)]
 struct AskArgs {
     question: String,
+    /// The action only the person can take (SPEC-702 ZC-002).
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// What `sandbox_request_amend` and `sandbox_request_withdraw` name: a waiting request.
@@ -738,6 +741,7 @@ impl App {
                 if parsed.question.trim().is_empty() {
                     return Err(AppError::Invalid("the question is empty".into()));
                 }
+                crate::needs_you::human_kind(parsed.kind.as_deref())?;
                 if parsed.question.len() > MAX_QUESTION_BYTES {
                     return Err(AppError::Invalid(format!(
                         "the question is longer than {MAX_QUESTION_BYTES} bytes"
@@ -1610,6 +1614,7 @@ impl App {
                         "the question must be 1 byte to {MAX_QUESTION_BYTES} bytes"
                     )));
                 }
+                crate::needs_you::human_kind(parsed.kind.as_deref())?;
             }
             CrossAction::Deploy
             | CrossAction::Rollback

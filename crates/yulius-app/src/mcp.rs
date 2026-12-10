@@ -280,7 +280,7 @@ fn cockpit_only_tool_descriptors() -> Vec<ToolDescriptor> {
         tool("sandbox_requests", "Your requests that wait for the person on the panel above your session (to other sandboxes, and your person_ask questions), and how your recent ones ended (approved with what was done, declined, failed with why, withdrawn), newest first. A request stays until the person answers it, also across a restart of Yulius: read here how it ended rather than asking again.", json!({}), &[]),
         ToolDescriptor {
             name: "sandbox_request_amend".into(),
-            description: "Change what one of your waiting requests asks, in place (it keeps its place and id): a new task's prompt, title and options (sandbox_task_create's arguments without sandbox, complete), a message's text, or a question's text. Use it instead of asking again when the person wants a sentence added. The card is drawn again for the person to read anew (an answer to the old text is refused). A change of a task's start, or a stop, is withdrawn and asked again.".into(),
+            description: "Change what one of your waiting requests asks, in place (it keeps its place and id): a new task's prompt, title and options (sandbox_task_create's arguments without sandbox, complete), a message's text, or a question's text, with its kind again (a question without one is refused). Use it instead of asking again when the person wants a sentence added. The card is drawn again for the person to read anew (an answer to the old text is refused). A change of a task's start, or a stop, is withdrawn and asked again.".into(),
             input_schema: json!({"type": "object", "properties": {
                 "request": {"type": "string", "description": "The request id (sandbox_requests)"}
             }, "required": ["request"], "additionalProperties": true}),
@@ -288,9 +288,10 @@ fn cockpit_only_tool_descriptors() -> Vec<ToolDescriptor> {
         tool("sandbox_request_withdraw", "Take back one of your waiting requests (the person no longer wants it): it leaves the panel and nothing of it runs. Audited.", json!({
             "request": {"type": "string", "description": "The request id (sandbox_requests)"}
         }), &["request"]),
-        tool("person_ask", "Leave a decision only the person makes (\"may I merge #12 tonight?\", \"OK to spend on the paid plan?\") on the panel above your session, where it stays until they answer Yes or No, also across a restart of Yulius. Use it instead of repeating a question in reports nobody reads. The call waits a few minutes for the answer (answer: yes or no); then it answers waiting, and sandbox_requests tells the answer later. Ask one thing, with what you will do on yes.", json!({
-            "question": {"type": "string", "description": "The question, complete, at most 4 KiB"}
-        }), &["question"]),
+        tool("person_ask", "Leave a decision only the person makes (\"OK to spend on the paid plan?\", \"may I deploy #12 to production tonight?\"), named in kind, on the panel above your session, where it stays until they answer Yes or No, also across a restart of Yulius. Use it instead of repeating a question in reports nobody reads. The call waits a few minutes for the answer (answer: yes or no); then it answers waiting, and sandbox_requests tells the answer later. Ask one thing, with what you will do on yes.", json!({
+            "question": {"type": "string", "description": "The question, complete, at most 4 KiB"},
+            "kind": {"type": "string", "enum": crate::needs_you::HUMAN_KINDS, "description": "What only the person can do: credential, access, payment, production or external (outside Yulius). A reversible choice (an architecture, a library, where a test file goes) is yours: decide it and record why; it is refused here"}
+        }), &["question", "kind"]),
         tool("secret_request_value", "Ask the person to type a secret's value (an API token, a password, a key: also a multi-line key, its line breaks kept) masked on the panel above your session; it goes to the vault as theirs as an agent secret of this project (scope sandbox) or their own (personal), or replaces the value of theirs of that name. You never see the value: the call answers its name and whether it was created or updated, then use it as $NAME (secrets_list says how). Never ask the person to paste a value into the chat. The call waits a few minutes; then it answers waiting, and sandbox_requests tells how it ended.", json!({
             "name": {"type": "string", "description": "The secret's name: capitals, digits and underscores (API_TOKEN)"},
             "description": {"type": "string", "description": "What it is for, as the person will read it on the card (at most 500 characters)"},
@@ -641,6 +642,7 @@ pub fn tool_descriptors() -> Vec<ToolDescriptor> {
                 "link": {"type": "string", "description": "Where to do it: a Yulius page URL"},
                 "resolved": {"type": "boolean", "description": "true: your request is done (no action needed)"},
                 "who": {"type": "array", "items": {"type": "string"}, "maxItems": 10, "description": "GitHub logins of the people besides the task's owner this waits for (e.g. a product owner for some decisions, an engineer for others): only they and the owner answer it, from their page or their own agent's task_message. Each needs write access to the project, or nothing is asked"},
+                "kind": {"type": "string", "enum": crate::needs_you::HUMAN_KINDS, "description": "Required for a new request without cause: what only a person can do. credential (add, allow or renew a secret or sign-in), access (an access or permission change), payment (a paid plan or spend), production (a production deploy, promotion or secret), external (outside Yulius and the repository: a vendor console, DNS, a captcha). A reversible choice (an architecture, a library, where a test file goes) is yours: decide it and record why; it is refused here"},
                 "cause": {"type": "string", "enum": crate::needs_you::CAUSES, "description": "A problem of the whole sandbox, shared by its tasks: docker (the sandbox's Docker does not answer). Every task naming it shows under one card and is answered together: by a person's answer to one, the end of the sandbox's Docker trouble, or a restart asked through the Superagent"}
             }),
             &[],
@@ -662,7 +664,7 @@ pub fn tool_descriptors() -> Vec<ToolDescriptor> {
         ),
         tool(
             "issue_create",
-            "Open a GitHub issue for what lies outside this change, instead of widening this task: a pre-existing bug (in code this change did not introduce), a flaky test this change did not cause, or a cosmetic nit left after 3 review rounds; say why it is outside, with the evidence (e.g. \"present on dev before this change\"). Never a finding in code or tests this change added or modified: fix that in this pull request, test-first. The defect this task's own request reports (also one asked as a question, or confirmed while answering it) is fixed in this task, never filed instead: the issue the Fix workflow opens for it closes with `Fixes #<number>` in this pull request; when its fix is clearly beyond the request, ask with needs_you. Name every issue you open in your summary to the person. It must meet the Definition of Ready: exactly one `type: …` label (bug, enhancement, docs, chore, performance), one `priority: …` label (high, medium, low), at least one `area: …` label (add `risk: high` for authentication, permissions, data isolation, migrations, money or shared contracts), and a body with a summary, current and expected behavior and a `## Acceptance criteria` checklist. Missing labels are created.",
+            "Open a GitHub issue for what lies outside this change, instead of widening this task: a pre-existing bug (in code this change did not introduce), a flaky test this change did not cause, or a cosmetic nit left after 3 review rounds; say why it is outside, with the evidence (e.g. \"present on dev before this change\"). Never a finding in code or tests this change added or modified: fix that in this pull request, test-first. The defect this task's own request reports (also one asked as a question, or confirmed while answering it) is fixed in this task, never filed instead: the issue the Fix workflow opens for it closes with `Fixes #<number>` in this pull request; when its fix is clearly beyond the request, start a Fix task for it with task_create instead of asking. Name every issue you open in your summary to the person. It must meet the Definition of Ready: exactly one `type: …` label (bug, enhancement, docs, chore, performance), one `priority: …` label (high, medium, low), at least one `area: …` label (add `risk: high` for authentication, permissions, data isolation, migrations, money or shared contracts), and a body with a summary, current and expected behavior and a `## Acceptance criteria` checklist. Missing labels are created.",
             json!({
                 "title": {"type": "string"},
                 "body": {"type": "string", "description": "Markdown with a ## Acceptance criteria checklist"},
@@ -1750,6 +1752,9 @@ mod tests {
             );
         }
         assert!(!description.contains("follow-up work"), "{description}");
+        // SPEC-702 ZC-004: a fix beyond the request is a Fix task, not a question.
+        assert!(description.contains("start a Fix task for it with task_create instead of asking"));
+        assert!(!description.contains("ask with needs_you"), "{description}");
         assert!(!description.contains("Never the defect"), "{description}");
         // The Fix workflow files the bug it fixes; the tool must not forbid that (SPEC-517
         // review round 1).

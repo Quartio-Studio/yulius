@@ -1459,6 +1459,91 @@ async fn a_sandbox_wide_docker_needs_you_is_told_once_per_episode() -> TestResul
     Ok(())
 }
 
+/// SPEC-702 ZC-003, AC-6: three tasks whose agents ask for the same access change (case and
+/// spacing aside) are one request: one key, one episode on the page, one message. Another
+/// access change, or another kind, is its own.
+#[tokio::test]
+async fn three_tasks_asking_one_access_change_send_one_message() -> TestResult {
+    let w = world().await?;
+    set_bot(&w, TOKEN_A).await?;
+    link(&w, &w.alice, 100).await?;
+    link(&w, &w.carol, 300).await?;
+    let alice = user_id(&w, "alice").await?;
+    for (task, token) in [("t1", "k1"), ("t2", "k2"), ("t3", "k3"), ("t4", "k4")] {
+        seed_task(&w.h, task, "s1", &alice, TaskStatus::Running, None).await?;
+        support::seed_live_attempt(&w.h, task, token).await?;
+    }
+    // A reversible choice is refused: nothing is sent for it (SPEC-702 AC-5); the count of
+    // messages below would hold one more.
+    let refused = support::mcp_tool(
+        &w.h,
+        "k1",
+        "needs_you",
+        json!({"action": "Choose: crate A or crate B for the parser", "decision": true}),
+    )
+    .await?;
+    assert_eq!(refused["isError"], true, "{refused}");
+    let action = "Give the deploy bot write access to acme/infra";
+    for (token, said) in [
+        ("k1", action.to_owned()),
+        ("k2", action.to_uppercase()),
+        ("k3", format!("  {}  ", action.replace(' ', "   "))),
+    ] {
+        let asked = support::mcp_tool(
+            &w.h,
+            token,
+            "needs_you",
+            json!({"action": said, "kind": "access", "problem": "The deploy cannot push tags"}),
+        )
+        .await?;
+        assert_eq!(asked["isError"], false, "{asked}");
+        w.h.clock.0.fetch_add(1_000, Ordering::SeqCst);
+    }
+    let mut causes = Vec::new();
+    for task in ["t1", "t2", "t3"] {
+        let open =
+            w.h.store
+                .task_needs_you(&TaskId::parse(task)?)
+                .await?
+                .ok_or("asked")?;
+        causes.push(open.cause.ok_or("no shared key")?);
+    }
+    assert!(causes[0].starts_with("access:"), "{causes:?}");
+    assert!(
+        !causes[0].contains("deploy"),
+        "the key holds no words: {causes:?}"
+    );
+    assert!(causes.iter().all(|c| *c == causes[0]), "{causes:?}");
+    let sent = w.fake.wait_sent(100, 2).await?;
+    assert!(
+        sent[1].starts_with("Needs you · app: an access change needs you\n"),
+        "{sent:?}"
+    );
+    assert!(sent[1].contains(&format!("To do: {action}")), "{sent:?}");
+    // Another access change is another request: told on its own.
+    let other = support::mcp_tool(
+        &w.h,
+        "k4",
+        "needs_you",
+        json!({"action": "Give the deploy bot read access to acme/docs", "kind": "access"}),
+    )
+    .await?;
+    assert_eq!(other["isError"], false, "{other}");
+    let sent = w.fake.wait_sent(100, 3).await?;
+    assert!(sent[2].contains("acme/docs"), "{sent:?}");
+    barrier(&w, "c1").await?;
+    assert_eq!(w.fake.sent_to(100).len(), 3, "{:?}", w.fake.sent_to(100));
+    // The page shows the three under one episode, the oldest request's.
+    let mut episodes = Vec::new();
+    for task in ["t1", "t2", "t3"] {
+        let record = w.h.store.task(&TaskId::parse(task)?).await?.ok_or("task")?;
+        let summary = w.h.app.task_summary(&record).await?;
+        episodes.push(summary.needs_you.and_then(|n| n.episode).ok_or("episode")?);
+    }
+    assert!(episodes.iter().all(|e| *e == episodes[0]), "{episodes:?}");
+    Ok(())
+}
+
 /// A take reaches the chat of the person it was taken from,
 /// under the Needs you choice, and no one else's; so does a take-back.
 #[tokio::test]

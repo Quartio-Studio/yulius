@@ -37,7 +37,10 @@ stands.
   report nothing wrong. A defect the request reports, or one the investigation confirms in what it
   asks about, is fixed in the same task: the Fix workflow's steps join the plan. When the fix is
   clearly beyond the request, or it is unclear whether the person wants an answer or a fix, the
-  agent asks with `needs_you` (a decision) and answers meanwhile. It never files the defect
+  agent asks with `needs_you` (a decision) and answers meanwhile. Refined by SPEC-702 (ZC-004):
+  that choice is reversible, so the agent answers and starts a Fix task for the defect
+  (`task_create` with `done_when`) instead of asking; `needs_you` is for what only a person can
+  do. It never files the defect
   instead of fixing it; an issue opened for it (as the Fix workflow does, DSC-016) closes with the
   fix's `Fixes #N`.
 - **Filing stays for what lies outside.** A second, unrelated defect met on the way (a flaky test,
