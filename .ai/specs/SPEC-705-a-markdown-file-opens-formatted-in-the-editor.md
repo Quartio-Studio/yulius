@@ -44,9 +44,9 @@ and back. Issue #1931.
 ## Plan
 
 - [x] Reproduce the raw Markdown in the Editor and find its cause
-- [ ] Markdown tabs open in a formatted preview with a Preview switch, e2e-tested
-- [ ] Existing editor e2e tests that type into Markdown files switch to source first
-- [ ] Docs: product summary and changes
+- [x] Markdown tabs open in a formatted preview with a Preview switch, e2e-tested
+- [x] Existing editor e2e tests that type into Markdown files switch to source first
+- [x] Docs: product summary and changes
 - [ ] Independent review
 
 ## Acceptance criteria
@@ -80,3 +80,23 @@ and back. Issue #1931.
   remembered "source" would hide it again for every later file.
 - The Monaco model stays set while previewing, so live sharing, presence and disk looks are
   unchanged.
+
+## Evidence
+
+- Regression test first (commit 1256420fd, before the fix): `npx e2e run tests/editor.e2e.ts
+  --grep "Markdown file opens formatted"` failed: `expect.poll(...).toBe(...) timed out … expected
+  null to be 3` (no `Markdown preview` region).
+- With the fix: the same test passes (headings `[[1,'Guide'],[2,'Steps'],[3,'Notes']]` with font
+  sizes decreasing, `ol` items numbered by `counter(md-ol) "."`, `ul` items `•`, `strong` bold, no
+  `**`, `# `, `1. `, `- ` in the text; switch, double-click, disk change, `.rs` without switch).
+- Whole suites touched, 2026-12-10: `editor.e2e.ts` 36/36 passed; `places.e2e.ts` 22/22;
+  `terminal.e2e.ts`, `filedrop.e2e.ts`, `live-editor.e2e.ts`, `menus.e2e.ts`, `playground.e2e.ts`,
+  `attention.e2e.ts`, `loading.e2e.ts`, `terminals.e2e.ts`, `new-task.e2e.ts` passed (158 of 160
+  with the two `places` tests fixed after). Before the test updates 9 editor and 2 places tests
+  failed only because they typed into a Markdown file now shown as its preview.
+- `scripts/dev quick` passed; `scripts/cargo test -p yulius --test main ui_contract::` 12 passed.
+- Screenshots in both themes (playwright-core over `serve.py` on port 20107, kept in the ignored
+  `target/shots/`): headings by size, numbers 1–3, nested bullets, bold and inline code, a quote.
+- Not tested: a real `yulius serve` with a real browser (the mock serves the same files API
+  shapes); very large Markdown files (each step redraws the whole preview once per frame).
+
