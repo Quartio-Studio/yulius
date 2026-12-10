@@ -125,6 +125,7 @@ mod secrets_scopes;
 mod self_update;
 mod session_sync;
 mod sessions;
+mod shared_access;
 mod shells;
 mod skills_mcp;
 mod stages;

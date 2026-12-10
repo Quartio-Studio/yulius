@@ -105,6 +105,21 @@ Pull request 2, zero unnecessary cards:
   rules and the unchanged boundaries: write access is still needed, a remote MCP caller keeps its
   contract, Yulius's own requests (a usage limit, a goal pause, Docker) are unchanged.
 
+Pull request 3, Yulius's own fallback cards (the owner's report of 2026-12-10: two real cards
+with `needs_you` null, task #677's and task #696's):
+
+- **FB-001** A blocked step whose note records a person's decision to leave it undone
+  (`step_update {status: "blocked", note, decided: true}`) is no work left for a person: the
+  task raises no Needs you for it, also when it is parked. It stays visible: the plan still counts
+  it open (`steps.decided` in the summary, "1 left by a decision" on the page), and `task_get`
+  shows the step and its note.
+- **FB-002** A task whose result reached the integration branch through another pull request
+  says so (`delivery_merge {delivered_by: N}`); Yulius checks that N is merged into the
+  integration branch and records it. Its unmet goal then raises no Needs you, and
+  `delivery_status` names N. A pull request that is not merged there is refused.
+- **FB-003** Synthetic regression cases of both shapes; a blocked step without `decided`, and an
+  unmet goal without a verified delivery, still raise their card.
+
 ## Plan
 
 - [x] Read the product context and related work, then write and validate the spec
@@ -114,11 +129,15 @@ Pull request 2, zero unnecessary cards:
 - [x] Docs, tool descriptions and the changes log describe the brief rules
 - [x] Independent review of the brief rules, findings fixed test-first
 - [x] needs_you and person_ask name the human-only action, so a reversible choice raises no card
-- [ ] The same owner-only access change from several tasks is one shared request
+- [x] The same owner-only access change from several tasks is one shared request
 - [ ] The web UI shows the shared access request as one card
 - [ ] Thirty task and thirty Superagent synthetic card cases keep the boundaries
 - [ ] Docs, tool descriptions and the changes log describe the card rules
 - [ ] Independent review in a fresh session, findings fixed test-first
+- [ ] A blocked step left undone by a person's decision stays visible and raises no card
+- [ ] A task delivered through another merged pull request raises no card for its goal
+- [ ] Docs, tool descriptions and the changes log describe the fallback rules
+- [ ] Independent review of the fallback rules, findings fixed test-first
 - [ ] Every gate green, docs and the changes log updated
 
 ## Acceptance criteria
@@ -142,6 +161,13 @@ Pull request 2, zero unnecessary cards:
   human-only `kind` raise one.
 - AC-6 Synthetic: three tasks asking the same owner-only access change show one card and send one
   notification; the owner's answer to one ends all three.
+
+- AC-7 Synthetic (#677's shape): a running idle task and a parked one whose only open step is
+  blocked with `decided: true` are not in Needs you and their summary counts the step as
+  decided; the same step blocked without `decided` keeps "Resolve the recorded dependency".
+- AC-8 Synthetic (#696's shape): an idle task with an unmet goal and no pull request of its own
+  that reports `delivered_by` a pull request merged into the integration branch is not in Needs
+  you; `delivered_by` an open or unknown pull request is refused and the card stays.
 
 ## Test plan
 
