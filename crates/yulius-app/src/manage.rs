@@ -80,6 +80,64 @@ impl ToolTaskWindow {
 }
 
 /// What `after_all_tasks` answers when no task is left to wait for (SPEC-487 CHN-005).
+/// Longest brief an agent writes for a task it creates, in characters (SPEC-702 DEL-004): a few
+/// sentences with the outcome, the details linked rather than copied.
+pub const MAX_BRIEF_CHARS: usize = 400;
+/// Longest `done_when`, in characters (SPEC-702 DEL-001).
+pub const MAX_DONE_WHEN_CHARS: usize = 200;
+
+/// Whether `caller` is an agent briefing a task it creates: a task's agent or a Superagent, not
+/// a person's own words through the remote MCP or their chat (SPEC-702 DEL-001, DEL-003).
+pub(crate) fn briefs_a_child(caller: &ProjectCaller) -> bool {
+    caller.task.is_some() || caller.channel == crate::coordination::Channel::Superagent
+}
+
+/// The new task's request: `prompt`, followed by its acceptance criterion when `done_when` is
+/// given (SPEC-702 DEL-002). An agent briefing a child (`child`) must give one and keep the
+/// prompt within [`MAX_BRIEF_CHARS`] (DEL-001, DEL-004); a person's own words need neither
+/// (DEL-003). A blank prompt is left as it is, for New task to refuse.
+///
+/// # Errors
+/// `Invalid`, saying what to give, when `done_when` is not text or too long, or for a child
+/// when it is missing or the prompt is too long.
+pub(crate) fn child_request(prompt: &str, child: bool, args: &Value) -> AppResult<String> {
+    let done_when = opt_str(args, "done_when")?
+        .map(|text| {
+            text.chars()
+                .filter(|c| !crate::attention::hidden_format(*c))
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .filter(|text| !text.is_empty());
+    let brief = prompt.trim().chars().count();
+    if child && brief > MAX_BRIEF_CHARS {
+        return Err(AppError::Invalid(format!(
+            "the prompt has {brief} characters; a task an agent creates gets at most \
+             {MAX_BRIEF_CHARS}: say the outcome in a few sentences and link the details (a \
+             repository path, a spec, an issue, a task number to read with session_read) \
+             instead of copying them; nothing was created"
+        )));
+    }
+    match done_when {
+        Some(text) if text.chars().count() > MAX_DONE_WHEN_CHARS => {
+            Err(AppError::Invalid(format!(
+                "done_when is longer than {MAX_DONE_WHEN_CHARS} characters: give one line; nothing \
+             was created"
+            )))
+        }
+        Some(text) if brief > 0 => Ok(format!("{}\n\nDone when: {text}", prompt.trim_end())),
+        Some(_) => Ok(prompt.to_owned()),
+        None if child => Err(AppError::Invalid(
+            "give done_when: one line saying how the new task's result is accepted (a command \
+             that passes, a behavior a test shows); nothing was created"
+                .into(),
+        )),
+        None => Ok(prompt.to_owned()),
+    }
+}
+
 const NOTHING_LEFT: &str = "No task of this project is left to wait for: it starts now.";
 
 /// `after_all_tasks` among `args`, which then holds no other start choice (SPEC-487 CHN-005).
@@ -304,7 +362,7 @@ impl App {
         caller: &ProjectCaller,
         args: &Value,
     ) -> AppResult<Value> {
-        let prompt = text_arg(args, "prompt")?;
+        let prompt = child_request(text_arg(args, "prompt")?, briefs_a_child(caller), args)?;
         // Before anything is read for the caller: what `after_all_tasks` answers says how
         // many tasks the project has.
         let user = self.manage_authority(caller).await?;
@@ -366,7 +424,7 @@ impl App {
                 .to_owned(),
         };
         let request = CreateTask {
-            prompt: prompt.to_owned(),
+            prompt,
             harness,
             workflow_id,
             model,

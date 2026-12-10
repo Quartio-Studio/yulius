@@ -188,12 +188,14 @@ async fn an_approved_request_creates_the_task_in_the_other_sandbox() -> TestResu
     let prompt = "Update the API client to the v2 endpoints.\nDone when the tests pass.";
     let call_ = ask(
         &w,
-        json!({"sandbox": "website", "prompt": prompt, "title": "API client v2", "prepared": true}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": prompt, "title": "API client v2", "prepared": true}),
     )?;
     let listed = waiting(&w, 1).await?;
     let request = &listed[0];
     assert_eq!(request["sandbox"]["slug"], "website", "{request}");
-    assert_eq!(request["prompt"], prompt);
+    // The card reads as the task will be created (SPEC-702 DEL-002).
+    let created = format!("{prompt}\n\nDone when: the change is merged");
+    assert_eq!(request["prompt"], created.as_str());
     assert_eq!(request["title"], "API client v2");
     assert_eq!(request["options"]["prepared"], true);
     assert!(request["asked_at"].is_string(), "{request}");
@@ -213,7 +215,7 @@ async fn an_approved_request_creates_the_task_in_the_other_sandbox() -> TestResu
     let id = TaskId::parse(outcome["task"]["task_id"].as_str().ok_or("task_id")?)?;
     let task = w.h.store.task(&id).await?.ok_or("task")?;
     assert_eq!(task.sandbox_id, SandboxId::parse("s2")?);
-    assert_eq!(task.prompt, prompt);
+    assert_eq!(task.prompt, created);
     assert_eq!(task.title, "API client v2");
     // On Claude Code by default.
     assert_eq!(task.harness, yulius_domain::harness::Harness::ClaudeCode);
@@ -245,7 +247,7 @@ async fn a_request_names_the_agent_of_its_task() -> TestResult {
     let w = world(60_000).await?;
     let call_ = ask(
         &w,
-        json!({"sandbox": "website", "prompt": "Port the docs search", "harness": "antigravity", "prepared": true}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Port the docs search", "harness": "antigravity", "prepared": true}),
     )?;
     let listed = waiting(&w, 1).await?;
     let request = &listed[0];
@@ -268,7 +270,7 @@ async fn a_declined_request_creates_nothing() -> TestResult {
     let w = world(60_000).await?;
     let call_ = ask(
         &w,
-        json!({"sandbox": "Quartio-Studio/website", "prompt": "Rewrite it"}),
+        json!({"done_when": "the change is merged", "sandbox": "Quartio-Studio/website", "prompt": "Rewrite it"}),
     )?;
     let listed = waiting(&w, 1).await?;
     let declined = answer(
@@ -294,7 +296,11 @@ async fn a_declined_request_creates_nothing() -> TestResult {
 #[tokio::test]
 async fn an_unanswered_request_waits_and_is_answered_later() -> TestResult {
     let w = world(300).await?;
-    let outcome = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?.await??;
+    let outcome = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?
+    .await??;
     assert_eq!(outcome["outcome"], "waiting", "{outcome}");
     let id = outcome["request"].as_str().ok_or("request")?.to_owned();
     let listed = waiting(&w, 1).await?;
@@ -329,7 +335,10 @@ async fn an_unanswered_request_waits_and_is_answered_later() -> TestResult {
 #[tokio::test]
 async fn a_dropped_call_leaves_its_request_waiting() -> TestResult {
     let w = world(60_000).await?;
-    let call_ = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?;
+    let call_ = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?;
     let listed = waiting(&w, 1).await?;
     call_.abort();
     let _ = call_.await;
@@ -356,23 +365,35 @@ async fn a_dropped_call_leaves_its_request_waiting() -> TestResult {
 async fn a_waiting_request_is_amended_or_withdrawn() -> TestResult {
     let w = world(300).await?;
     let caller = superagent("s1", &w.alice_id, "alice")?;
-    let first = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?.await??;
+    let first = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?
+    .await??;
     let id = first["request"].as_str().ok_or("request")?.to_owned();
     let amended =
         w.h.app
             .tool_sandbox_request_amend(
                 &caller,
-                &json!({"request": id, "prompt": "Rewrite it. Keep the logo.", "title": "Rewrite"}),
+                &json!({"request": id, "prompt": "Rewrite it. Keep the logo.", "title": "Rewrite", "done_when": "the logo stays"}),
             )
             .await?;
     assert_eq!(amended["request"], id.as_str(), "{amended}");
     let listed = waiting(&w, 1).await?;
     assert_eq!(listed[0]["id"], id.as_str());
-    assert_eq!(listed[0]["prompt"], "Rewrite it. Keep the logo.");
+    assert_eq!(
+        listed[0]["prompt"],
+        "Rewrite it. Keep the logo.\n\nDone when: the logo stays"
+    );
     assert_eq!(listed[0]["title"], "Rewrite");
     for (args, why) in [
         (json!({"request": id, "prompt": ""}), "prompt"),
-        (json!({"request": id, "prompt": "x\u{202e}y"}), "cannot see"),
+        // SPEC-702 DEL-001: the amended brief keeps its acceptance criterion.
+        (json!({"request": id, "prompt": "Rewrite it"}), "done_when"),
+        (
+            json!({"request": id, "prompt": "x\u{202e}y", "done_when": "ok"}),
+            "cannot see",
+        ),
         (
             json!({"request": id, "prompt": "x", "unknown": 1}),
             "unknown",
@@ -394,7 +415,10 @@ async fn a_waiting_request_is_amended_or_withdrawn() -> TestResult {
     let bobs = superagent("s1", &w.bob_id, "bob")?;
     let refused =
         w.h.app
-            .tool_sandbox_request_amend(&bobs, &json!({"request": id, "prompt": "Mine"}))
+            .tool_sandbox_request_amend(
+                &bobs,
+                &json!({"request": id, "prompt": "Mine", "done_when": "it is mine"}),
+            )
             .await
             .err();
     assert!(matches!(refused, Some(AppError::NotFound)), "{refused:?}");
@@ -423,7 +447,10 @@ async fn a_waiting_request_is_amended_or_withdrawn() -> TestResult {
             .into_iter()
             .next()
             .ok_or("task")?;
-    assert_eq!(task.prompt, "Rewrite it. Keep the logo.");
+    assert_eq!(
+        task.prompt,
+        "Rewrite it. Keep the logo.\n\nDone when: the logo stays"
+    );
 
     // A stop is resolved against the task as it was asked: it is withdrawn and asked again.
     let (_, number) = task_in(
@@ -456,7 +483,11 @@ async fn a_waiting_request_is_amended_or_withdrawn() -> TestResult {
         .await?;
 
     // Withdrawn: gone from the panel, nothing created, the outcome kept nowhere but the audit.
-    let second = ask(&w, json!({"sandbox": "website", "prompt": "Another"}))?.await??;
+    let second = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Another"}),
+    )?
+    .await??;
     let other = second["request"].as_str().ok_or("request")?.to_owned();
     w.h.app
         .tool_sandbox_request_withdraw(&caller, &json!({"request": other}))
@@ -493,15 +524,25 @@ async fn a_waiting_request_is_amended_or_withdrawn() -> TestResult {
 async fn an_amended_request_is_answered_only_as_read() -> TestResult {
     let w = world(300).await?;
     let caller = superagent("s1", &w.alice_id, "alice")?;
-    let first = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?.await??;
+    let first = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?
+    .await??;
     let id = first["request"].as_str().ok_or("request")?.to_owned();
     assert_eq!(waiting(&w, 1).await?[0]["revision"], 0);
     w.h.app
-        .tool_sandbox_request_amend(&caller, &json!({"request": id, "prompt": "Delete it all"}))
+        .tool_sandbox_request_amend(
+            &caller,
+            &json!({"request": id, "prompt": "Delete it all", "done_when": "it is gone"}),
+        )
         .await?;
     let listed = waiting(&w, 1).await?;
     assert_eq!(listed[0]["revision"], 1);
-    assert_eq!(listed[0]["prompt"], "Delete it all");
+    assert_eq!(
+        listed[0]["prompt"],
+        "Delete it all\n\nDone when: it is gone"
+    );
     for stale in [
         json!({"approve": true}),
         json!({"approve": true, "revision": 0}),
@@ -552,7 +593,11 @@ async fn an_amended_request_is_answered_only_as_read() -> TestResult {
 #[tokio::test]
 async fn waiting_requests_are_kept_across_a_restart() -> TestResult {
     let w = world(300).await?;
-    let first = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?.await??;
+    let first = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?
+    .await??;
     let id = first["request"].as_str().ok_or("request")?.to_owned();
     let file =
         w.h.app
@@ -579,7 +624,7 @@ async fn waiting_requests_are_kept_across_a_restart() -> TestResult {
 #[tokio::test]
 async fn a_request_asked_before_the_restore_loses_none() -> TestResult {
     let w = world(300).await?;
-    let first = ask(&w, json!({"sandbox": "website", "prompt": "Saved before"}))?.await??;
+    let first = ask(&w, json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Saved before"}))?.await??;
     let saved = first["request"].as_str().ok_or("request")?.to_owned();
     let next = App::new(w.h.app.config.clone(), w.h.app.deps.clone());
     next.begin_cross_restore();
@@ -587,7 +632,7 @@ async fn a_request_asked_before_the_restore_loses_none() -> TestResult {
     let asked = next
         .tool_sandbox_task_create(
             &caller,
-            &json!({"sandbox": "website", "prompt": "Asked meanwhile"}),
+            &json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Asked meanwhile"}),
         )
         .await?;
     let meanwhile = asked["request"].as_str().ok_or("request")?.to_owned();
@@ -717,7 +762,10 @@ async fn a_decision_waits_on_the_panel_and_its_answer_is_kept() -> TestResult {
 #[tokio::test]
 async fn only_the_person_in_a_browser_answers() -> TestResult {
     let w = world(60_000).await?;
-    let call_ = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?;
+    let call_ = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?;
     let listed = waiting(&w, 1).await?;
     let id = listed[0]["id"].as_str().ok_or("id")?;
 
@@ -760,24 +808,39 @@ async fn what_cannot_be_asked_is_refused_without_asking() -> TestResult {
     let w = world(60_000).await?;
     let caller = superagent("s1", &w.alice_id, "alice")?;
     for (args, says) in [
-        (json!({"sandbox": "studio", "prompt": "x"}), "task_create"),
-        (json!({"sandbox": "docs", "prompt": "x"}), "not found"),
-        (json!({"sandbox": "secret", "prompt": "x"}), "not found"),
-        (json!({"sandbox": "nowhere", "prompt": "x"}), "not found"),
-        (json!({"sandbox": "website", "prompt": "  "}), "prompt"),
+        (
+            json!({"done_when": "the change is merged", "sandbox": "studio", "prompt": "x"}),
+            "task_create",
+        ),
+        (
+            json!({"done_when": "the change is merged", "sandbox": "docs", "prompt": "x"}),
+            "not found",
+        ),
+        (
+            json!({"done_when": "the change is merged", "sandbox": "secret", "prompt": "x"}),
+            "not found",
+        ),
+        (
+            json!({"done_when": "the change is merged", "sandbox": "nowhere", "prompt": "x"}),
+            "not found",
+        ),
+        (
+            json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "  "}),
+            "prompt",
+        ),
         (json!({"sandbox": "website"}), "prompt"),
         (
-            json!({"sandbox": "website", "prompt": "x", "colour": "red"}),
+            json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "x", "colour": "red"}),
             "colour",
         ),
         // `task_create`'s `paths` and `start_anyway` are not on the
         // person's card, so they cannot be asked for here (review rounds 1 and 2 of fix 9).
         (
-            json!({"sandbox": "website", "prompt": "x", "paths": ["crates/a/**"]}),
+            json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "x", "paths": ["crates/a/**"]}),
             "paths",
         ),
         (
-            json!({"sandbox": "website", "prompt": "x", "start_anyway": true}),
+            json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "x", "start_anyway": true}),
             "start_anyway",
         ),
     ] {
@@ -805,22 +868,22 @@ async fn text_with_characters_nobody_sees_is_refused_without_asking() -> TestRes
         .filter_map(|c| char::from_u32(0xE0000 + u32::from(c)))
         .collect();
     for args in [
-        json!({"sandbox": "website", "prompt": format!("Fix the typo{tags}")}),
-        json!({"sandbox": "website", "prompt": "Fix\u{202E}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{200B}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{3164}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{FE0F}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{E000}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{7}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{600}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{6DD}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{70F}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{890}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{8E2}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{110BD}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix\u{13430}the typo"}),
-        json!({"sandbox": "website", "prompt": "Fix it", "title": "Typo\u{202E}fix"}),
-        json!({"sandbox": "website", "prompt": "Fix it", "start_rule": "#1\u{200D} done"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": format!("Fix the typo{tags}")}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{202E}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{200B}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{3164}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{FE0F}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{E000}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{7}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{600}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{6DD}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{70F}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{890}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{8E2}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{110BD}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix\u{13430}the typo"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix it", "title": "Typo\u{202E}fix"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Fix it", "start_rule": "#1\u{200D} done"}),
     ] {
         let refused = w.h.app.tool_sandbox_task_create(&caller, &args).await;
         let err = refused.err().ok_or_else(|| format!("{args} was asked"))?;
@@ -834,7 +897,7 @@ async fn text_with_characters_nobody_sees_is_refused_without_asking() -> TestRes
     // Line breaks, tabs and ordinary non-Latin text are what people write.
     let ok = ask(
         &w,
-        json!({"sandbox": "website", "prompt": "Popraw literówkę.\r\n\tZażółć gęślą jaźń — 日本語"}),
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Popraw literówkę.\r\n\tZażółć gęślą jaźń — 日本語"}),
     )?;
     waiting(&w, 1).await?;
     ok.abort();
@@ -849,18 +912,19 @@ async fn a_fourth_waiting_request_is_refused() -> TestResult {
         .map(|i| {
             ask(
                 &w,
-                json!({"sandbox": "website", "prompt": format!("Job {i}")}),
+                json!({"done_when": "the change is merged", "sandbox": "website", "prompt": format!("Job {i}")}),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
     waiting(&w, 3).await?;
-    let fourth =
-        w.h.app
-            .tool_sandbox_task_create(
-                &superagent("s1", &w.alice_id, "alice")?,
-                &json!({"sandbox": "website", "prompt": "Job 4"}),
-            )
-            .await;
+    let fourth = w
+        .h
+        .app
+        .tool_sandbox_task_create(
+            &superagent("s1", &w.alice_id, "alice")?,
+            &json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Job 4"}),
+        )
+        .await;
     let err = fourth.err().ok_or("a fourth request was asked")?;
     assert!(
         err.public_message().contains("3"),
@@ -871,8 +935,11 @@ async fn a_fourth_waiting_request_is_refused() -> TestResult {
     let app = w.h.app.clone();
     let bob = superagent("s1", &w.bob_id, "bob")?;
     let bobs = tokio::spawn(async move {
-        app.tool_sandbox_task_create(&bob, &json!({"sandbox": "website", "prompt": "Job b"}))
-            .await
+        app.tool_sandbox_task_create(
+            &bob,
+            &json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Job b"}),
+        )
+        .await
     });
     let deadline = tokio::time::Instant::now() + WAIT;
     while requests(&w, &w.bob, "s1").await?.len() != 1 {
@@ -894,7 +961,10 @@ async fn a_fourth_waiting_request_is_refused() -> TestResult {
 #[tokio::test]
 async fn approval_rechecks_access_to_the_target() -> TestResult {
     let w = world(60_000).await?;
-    let call_ = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?;
+    let call_ = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?;
     let listed = waiting(&w, 1).await?;
     w.h.github
         .set_perm("alice", "Quartio-Studio/website", perms("read"));
@@ -936,7 +1006,10 @@ async fn answers_are_audited_without_the_prompt_and_announced_to_the_person_only
     let w = world(60_000).await?;
     let mut events = w.h.app.events.subscribe();
     let secret_words = "Rotate the payment keys";
-    let approved = ask(&w, json!({"sandbox": "website", "prompt": secret_words}))?;
+    let approved = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": secret_words}),
+    )?;
     let id = waiting(&w, 1).await?[0]["id"]
         .as_str()
         .ok_or("id")?
@@ -946,7 +1019,10 @@ async fn answers_are_audited_without_the_prompt_and_announced_to_the_person_only
         StatusCode::OK
     );
     approved.await??;
-    let declined = ask(&w, json!({"sandbox": "website", "prompt": secret_words}))?;
+    let declined = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": secret_words}),
+    )?;
     let id = waiting(&w, 1).await?[0]["id"]
         .as_str()
         .ok_or("id")?
@@ -984,7 +1060,10 @@ async fn answers_are_audited_without_the_prompt_and_announced_to_the_person_only
 #[tokio::test]
 async fn an_approval_whose_page_went_away_still_reaches_the_call() -> TestResult {
     let w = world(60_000).await?;
-    let call_ = ask(&w, json!({"sandbox": "website", "prompt": "Rewrite it"}))?;
+    let call_ = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?;
     let id = waiting(&w, 1).await?[0]["id"]
         .as_str()
         .ok_or("id")?
@@ -1041,10 +1120,10 @@ async fn task_in(
     } else {
         &w.alice_id
     };
-    let created =
-        w.h.app
-            .tool_task_create(&superagent(sandbox, user, login)?, &args)
-            .await?;
+    // Seeded as the person's own words (SPEC-702 DEL-003): the prompt stays as given.
+    let mut caller = superagent(sandbox, user, login)?;
+    caller.channel = yulius_app::coordination::Channel::Remote;
+    let created = w.h.app.tool_task_create(&caller, &args).await?;
     let id = TaskId::parse(created["task"]["task_id"].as_str().ok_or("task_id")?)?;
     Ok((id, created["task"]["number"].as_u64().ok_or("number")?))
 }
@@ -1445,7 +1524,10 @@ async fn every_cross_sandbox_answer_is_audited_in_both_sandboxes() -> TestResult
         json!({"sandbox": "website", "number": number}),
     )?;
     answer_the_one(&w, call_, true).await?;
-    let call_ = ask(&w, json!({"sandbox": "website", "prompt": secret_words}))?;
+    let call_ = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": secret_words}),
+    )?;
     answer_the_one(&w, call_, false).await?;
 
     let expected = [

@@ -551,27 +551,27 @@ async fn agent_follow_ups_inherit_the_parent_and_superagent_tasks_default_to_cla
     support::seed_live_attempt(&h, "t-gemini", "tok-gemini").await?;
     for (args, expected_harness, expected_choice) in [
         (
-            json!({"prompt": "Follow-up", "title": "From Gemini"}),
+            json!({"done_when": "the change is merged", "prompt": "Follow-up", "title": "From Gemini"}),
             Some("antigravity"),
             "chosen",
         ),
         (
-            json!({"prompt": "Follow-up", "title": "From Gemini, auto", "harness": "auto"}),
+            json!({"done_when": "the change is merged", "prompt": "Follow-up", "title": "From Gemini, auto", "harness": "auto"}),
             None,
             "random",
         ),
         (
-            json!({"prompt": "Follow-up", "title": "Gemini asks Sonnet", "model": "claude-sonnet-5-5"}),
+            json!({"done_when": "the change is merged", "prompt": "Follow-up", "title": "Gemini asks Sonnet", "model": "claude-sonnet-5-5"}),
             Some("claude"),
             "chosen",
         ),
         (
-            json!({"prompt": "Follow-up", "title": "Gemini asks for GPT", "model": "gpt-6.2-astra"}),
+            json!({"done_when": "the change is merged", "prompt": "Follow-up", "title": "Gemini asks for GPT", "model": "gpt-6.2-astra"}),
             Some("codex"),
             "chosen",
         ),
         (
-            json!({"prompt": "Follow-up", "title": "Gemini asks Codex", "harness": "codex"}),
+            json!({"done_when": "the change is merged", "prompt": "Follow-up", "title": "Gemini asks Codex", "harness": "codex"}),
             Some("codex"),
             "chosen",
         ),
@@ -610,7 +610,7 @@ async fn agent_follow_ups_inherit_the_parent_and_superagent_tasks_default_to_cla
     h.app
         .tool_task_create(
             &superagent,
-            &json!({"prompt": "From Superagent", "title": "Superagent default"}),
+            &json!({"done_when": "the change is merged", "prompt": "From Superagent", "title": "Superagent default"}),
         )
         .await?;
     assert_eq!(
@@ -627,7 +627,7 @@ async fn agent_follow_ups_inherit_the_parent_and_superagent_tasks_default_to_cla
         .app
         .tool_task_create(
             &superagent,
-            &json!({"prompt": "Compare settings", "model": "gemini-4-neon", "effort": "high"}),
+            &json!({"done_when": "the change is merged", "prompt": "Compare settings", "model": "gemini-4-neon", "effort": "high"}),
         )
         .await?;
     assert_eq!(explicit["task"]["harness"], "antigravity");
@@ -635,7 +635,7 @@ async fn agent_follow_ups_inherit_the_parent_and_superagent_tasks_default_to_cla
     h.app
         .tool_task_create(
             &superagent,
-            &json!({"prompt": "Draw a harness", "title": "Superagent Random", "harness": "auto"}),
+            &json!({"done_when": "the change is merged", "prompt": "Draw a harness", "title": "Superagent Random", "harness": "auto"}),
         )
         .await?;
     assert_eq!(agent_of(&h, "Superagent Random").await?.1, "random");
@@ -673,7 +673,10 @@ async fn a_superagent_default_without_a_claude_account_is_refused_naming_claude(
     available(&h, "a-google-1", Provider::Google).await?;
     let refused = h
         .app
-        .tool_task_create(&superagent()?, &json!({"prompt": "From Superagent"}))
+        .tool_task_create(
+            &superagent()?,
+            &json!({"done_when": "the change is merged", "prompt": "From Superagent"}),
+        )
         .await
         .err()
         .ok_or("the default start is refused")?;

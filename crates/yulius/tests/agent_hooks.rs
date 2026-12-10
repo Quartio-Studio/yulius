@@ -5931,7 +5931,7 @@ async fn a_parked_merge_survives_unavailable_followup_discovery_on_every_display
     let created = app
         .tool_task_create(
             &caller,
-            &json!({"prompt":"Wait for the current tasks","harness":"claude", "after_all_tasks":true}),
+            &json!({"done_when": "the change is merged", "prompt":"Wait for the current tasks","harness":"claude", "after_all_tasks":true}),
         )
         .await?;
     assert_eq!(created["task"]["start_rule"], "#1 done and #2 done");
@@ -6160,7 +6160,7 @@ async fn a_parked_merge_survives_saturated_followup_discovery_and_remains_a_prer
         let created = app
             .tool_task_create(
                 &caller,
-                &json!({"prompt":"Wait for the current tasks","harness":"claude","after_all_tasks":true}),
+                &json!({"done_when": "the change is merged", "prompt":"Wait for the current tasks","harness":"claude","after_all_tasks":true}),
             )
             .await?;
         assert_eq!(created["task"]["start_rule"], "#1 done and #2 done");
@@ -6513,7 +6513,7 @@ async fn parked_lists_share_one_budget_for_unreadable_pr_heads() -> TestResult {
         store.insert_task(&record).await?;
     }
     let caller = crate::support::task_message::superagent(&f.sandbox, &owner.user.id, "admin");
-    let args = json!({"prompt":"Wait for the outstanding PRs", "after_all_tasks":true});
+    let args = json!({"prompt":"Wait for the outstanding PRs", "done_when": "the PRs merged", "after_all_tasks":true});
     let problem = tokio::time::timeout(limit, f.h.app.tool_task_create(&caller, &args))
         .await
         .map_err(|_| "after_all_tasks waited a full deadline for each parked task")?
