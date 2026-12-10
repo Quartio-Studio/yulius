@@ -186,6 +186,9 @@ def claude(path: str) -> list[tuple[float | None, str, str]]:
             events.append((stamp(r), "notice-text", str(hash(text))))
         elif CHECK_IN.search(text[:300]):
             events.append((stamp(r), "check-in", ""))
+        elif text.strip() and not text.lstrip().startswith("<") and not r.get("isMeta"):
+            # A person's prompt (tags mark the CLI's own: notifications, commands).
+            events.append((stamp(r), "prompt", ""))
     return events
 
 
