@@ -982,7 +982,8 @@ fn literal_scanner_handles_templates_methods_and_partial_segments() -> TestResul
 
 /// SPEC-704 ASR-006: the composer's Asari AI group lists exactly the models the server runs on
 /// Asari (`asari::MODELS`), each with its name and no effort level, as a Claude Code model only a
-/// sandbox with the project's key offers; the mock's sandbox flag has the server's name.
+/// sandbox with the project's key offers; the mock seeds that key under the server's name and
+/// host.
 #[test]
 fn the_composer_offers_asaris_models_as_the_server_knows_them() -> TestResult {
     use yulius_domain::asari;
@@ -1022,7 +1023,8 @@ fn the_composer_offers_asaris_models_as_the_server_knows_them() -> TestResult {
         composer.contains(".asari)"),
         "the composer reads the sandbox's flag"
     );
-    assert!(mock_text()?.contains("name: 'ASARI_API_KEY'"));
-    assert!(mock_text()?.contains("hosts: ['api.asari.ai']"));
+    let mock = mock_text()?;
+    assert!(mock.contains(&format!("name: '{}'", asari::KEY_SECRET)));
+    assert!(mock.contains(&format!("hosts: ['{}']", asari::API_HOST)));
     Ok(())
 }
