@@ -1118,3 +1118,133 @@ async fn only_a_sandbox_one_works_in_and_a_bounded_regular_transcript_are_brough
     assert_eq!(titles, ["fixture Superagent"], "{:?}", list.body);
     Ok(())
 }
+
+/// The entries of alice's chat folders (`superagent/chats`), none when it is missing.
+fn chat_folders(f: &Fixture) -> Result<usize, Box<dyn std::error::Error>> {
+    match std::fs::read_dir(f.data.join("users/u-alice/superagent/chats")) {
+        Ok(entries) => Ok(entries.count()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Review round 1 of the second pull request (CHT-007): a source that cannot be read, a link
+/// on the way to someone else's conversations, or no conversation at all leaves nothing behind
+/// however often the chats are listed, and brings nothing over.
+#[tokio::test]
+async fn a_listing_that_brings_nothing_over_leaves_nothing_behind() -> TestResult {
+    let f = fixture().await?;
+    second_sandbox(&f).await?;
+    let claude = f.data.join("users/u-alice/home/.claude");
+    std::fs::create_dir_all(&claude)?;
+    // s1: `projects` is a file.
+    std::fs::write(claude.join("projects"), "")?;
+    for _ in 0..3 {
+        let list = chats(&f, &f.alice, "").await?;
+        assert_eq!(
+            list.body.as_array().map(Vec::len),
+            Some(0),
+            "{:?}",
+            list.body
+        );
+    }
+    assert_eq!(chat_folders(&f)?, 0);
+    // s1's conversations folder a link to bob's Superagent conversations.
+    std::fs::remove_file(claude.join("projects"))?;
+    let bobs = f
+        .data
+        .join("users/u-bob/superagent/.claude/projects/theirs");
+    conversation(&bobs, "conv-bob", 100)?;
+    let s1 = sandbox_project(&f, "s1")?;
+    std::fs::create_dir_all(s1.parent().ok_or("projects")?)?;
+    std::os::unix::fs::symlink(&bobs, &s1)?;
+    let list = chats(&f, &f.alice, "").await?;
+    assert_eq!(
+        list.body.as_array().map(Vec::len),
+        Some(0),
+        "{:?}",
+        list.body
+    );
+    assert_eq!(chat_folders(&f)?, 0);
+    Ok(())
+}
+
+/// Review round 1 of the second pull request (CHT-005): a brought-over chat running in
+/// another sandbox when its person loses sight of its origin stops answering its bearer and
+/// its terminal, and the next listing ends it.
+#[tokio::test]
+async fn a_running_chat_whose_origin_is_lost_ends() -> TestResult {
+    let f = fixture().await?;
+    second_sandbox(&f).await?;
+    let served = serve(f.h.router.clone()).await?;
+    conversation(&sandbox_project(&f, "s2")?, "conv-s2", 100)?;
+    let list = chats(&f, &f.alice, "").await?;
+    let id = titled(&list.body, "website Superagent")
+        .and_then(|chat| chat["id"].as_str())
+        .ok_or("brought over")?
+        .to_owned();
+    let shell = opened(&f, &f.alice, &id).await?;
+    let alice = UserId::parse("u-alice")?;
+    let token = f.h.app.chat_mcp_token(&alice, &id).ok_or("bearer")?;
+    let tools = mcp(&f, &token, "tools/list", json!({})).await?;
+    assert!(tools["result"]["tools"].is_array(), "{tools}");
+
+    // alice can no longer see s2; she still works in s1, where the chat runs.
+    f.h.github.set_perm("alice", "acme/website", no_access());
+    f.h.clock.0.fetch_add(
+        f.h.app.config.permission_ttl_ms + 1,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    let refused = mcp(&f, &token, "tools/list", json!({})).await?;
+    assert_eq!(refused["error"]["code"], -32001, "{refused}");
+    assert!(
+        attach(served.addr, &shell, &f.alice).await.is_err(),
+        "terminal refused"
+    );
+    let list = chats(&f, &f.alice, "").await?;
+    assert_eq!(
+        titled(&list.body, "website Superagent").ok_or("listed")?["origin_access"],
+        false
+    );
+    eventually("its session ended", support::cockpit::WAIT, || {
+        ready(f.h.app.chat_mcp_token(&alice, &id).is_none())
+    })
+    .await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 1 of the second pull request (CHT-007): a brought-over chat is listed by when
+/// its conversation was written last, not above the chats its person used since, and the
+/// Superagent link keeps opening the chat they used last.
+#[tokio::test]
+async fn a_brought_over_chat_is_listed_by_when_it_was_used() -> TestResult {
+    let f = fixture().await?;
+    let mine = new_chat(&f, &f.alice, "Mine").await?;
+    tick(&f);
+    open(&f, &f.alice, &mine).await?;
+    f.h.app.end_all_shells().await;
+    tick(&f);
+    let project = sandbox_project(&f, "s1")?;
+    std::fs::create_dir_all(&project)?;
+    std::fs::File::create(project.join("conv-old.jsonl"))?
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))?;
+    let list = chats(&f, &f.alice, "").await?;
+    let titles: Vec<&str> = list
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["title"].as_str())
+        .collect();
+    assert_eq!(titles, ["Mine", "fixture Superagent"], "{:?}", list.body);
+    let link = call(&f.h.router, Method::POST, "/api/superagent", None, &f.alice).await?;
+    assert_eq!(link.status, StatusCode::OK, "{:?}", link.body);
+    let alice = UserId::parse("u-alice")?;
+    assert!(
+        f.h.app.chat_mcp_token(&alice, &mine).is_some(),
+        "Mine opened"
+    );
+    f.h.app.end_all_shells().await;
+    Ok(())
+}

@@ -16,14 +16,14 @@ use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 use yulius_domain::ids::{SandboxId, UserId};
-use yulius_domain::permission::Action;
+use yulius_domain::permission::{AccessLevel, Action};
 use yulius_domain::time::Timestamp;
 
 use crate::auth::{AuthContext, rfc3339};
 use crate::cockpit::Seat;
 use crate::context::App;
 use crate::error::{AppError, AppResult};
-use crate::model::UserRecord;
+use crate::model::{SandboxRecord, UserRecord};
 use crate::shells::{ShellInfo, ShellRuntime};
 
 /// The most chats not archived one person has (CHT-001).
@@ -94,13 +94,6 @@ pub fn clean_title(title: &str) -> AppResult<String> {
         )));
     }
     Ok(title.to_owned())
-}
-
-/// The title of the chat a sandbox's Superagent conversation becomes (CHT-007).
-fn sandbox_chat_title(slug: &str) -> String {
-    let suffix = " Superagent";
-    let room = MAX_TITLE_CHARS - suffix.chars().count();
-    format!("{}{suffix}", slug.chars().take(room).collect::<String>())
 }
 
 /// The folder of a chat: `chats/<id>`.
@@ -198,6 +191,7 @@ impl App {
     /// `NotFound` when its chat is gone, `Conflict` when it is archived.
     pub(crate) async fn runtime_chat(
         &self,
+        user: &UserRecord,
         runtime: &ShellRuntime,
     ) -> AppResult<Option<ChatRecord>> {
         let Some(id) = runtime.chat.as_deref() else {
@@ -211,6 +205,9 @@ impl App {
             .ok_or(AppError::NotFound)?;
         if chat.archived_at.is_some() {
             return Err(AppError::Conflict(ARCHIVED.into()));
+        }
+        if self.origin_lost(user, &chat).await? {
+            return Err(AppError::Forbidden(LOST_ORIGIN.into()));
         }
         Ok(Some(chat))
     }
@@ -229,9 +226,17 @@ impl App {
             Some(id) => self.deps.store.superagent_chat(user, id).await?,
             None => self.global_chat(user).await?,
         };
-        found
+        let chat = found
             .filter(|chat| chat.archived_at.is_none())
-            .ok_or(AppError::NotFound)
+            .ok_or(AppError::NotFound)?;
+        // Nor one whose origin its person no longer sees (CHT-005); a failed lookup keeps it.
+        if chat.origin_sandbox.is_some()
+            && let Some(person) = self.deps.store.user(user).await?
+            && matches!(self.origin_lost(&person, &chat).await, Ok(true))
+        {
+            return Err(AppError::NotFound);
+        }
+        Ok(chat)
     }
 
     /// `user`'s Global Superagent chat (CHT-006): the Global Superagent's folder from before
@@ -302,20 +307,35 @@ impl App {
     ///
     /// # Errors
     /// `Conflict` without a sandbox the caller can work in.
-    pub async fn chats_list(&self, ctx: &AuthContext, archived: bool) -> AppResult<Vec<ChatView>> {
+    pub async fn chats_list(
+        self: &Arc<Self>,
+        ctx: &AuthContext,
+        archived: bool,
+    ) -> AppResult<Vec<ChatView>> {
         self.chat_person(ctx).await?;
-        self.bring_over_sandbox_chats(&ctx.user).await?;
-        let seen = self.seen_sandboxes(&ctx.user).await?;
+        let visible = self.visible_sandboxes(&ctx.user).await?;
+        self.bring_over_sandbox_chats(&ctx.user, &visible).await?;
+        let seen = Self::seen_of(&visible);
         let chats = self
             .deps
             .store
             .superagent_chats(&ctx.user.id, archived)
             .await?;
         let running = self.running_chat_ids(&ctx.user.id);
-        Ok(chats
+        let views: Vec<ChatView> = chats
             .iter()
             .map(|chat| Self::chat_view(chat, &running, &seen))
-            .collect())
+            .collect();
+        // A running chat whose origin is out of sight, confirmed, ends (CHT-005).
+        for (chat, view) in chats.iter().zip(&views) {
+            if view.running
+                && !view.origin_access
+                && matches!(self.origin_lost(&ctx.user, chat).await, Ok(true))
+            {
+                self.end_chat_detached(&ctx.user.id, &chat.id);
+            }
+        }
+        Ok(views)
     }
 
     /// `POST /api/superagent/chats {title?}`: a new chat, not started yet (CHT-002).
@@ -402,7 +422,7 @@ impl App {
             })
             .await?;
         }
-        let seen = self.seen_sandboxes(&ctx.user).await?;
+        let seen = Self::seen_of(&self.visible_sandboxes(&ctx.user).await?);
         Ok(Self::chat_view(
             &chat,
             &self.running_chat_ids(&ctx.user.id),
@@ -443,9 +463,8 @@ impl App {
         if chat.archived_at.is_some() {
             return Err(AppError::Conflict(ARCHIVED.into()));
         }
-        if let Some(origin) = &chat.origin_sandbox
-            && !self.seen_sandboxes(&ctx.user).await?.contains(origin)
-        {
+        if self.origin_lost(&ctx.user, &chat).await? {
+            self.end_chat_detached(&ctx.user.id, id);
             return Err(AppError::Forbidden(LOST_ORIGIN.into()));
         }
         let opened = ChatChange {
@@ -483,20 +502,16 @@ impl App {
             .store
             .superagent_chats(&ctx.user.id, false)
             .await?;
-        // Not one brought over from a sandbox they no longer see (CHT-005).
-        let seen = self.seen_sandboxes(&ctx.user).await?;
-        match chats
-            .into_iter()
-            .filter(|chat| {
-                chat.origin_sandbox
-                    .as_ref()
-                    .is_none_or(|s| seen.contains(s))
-            })
-            .max_by_key(|chat| (chat.opened_at.0, chat.created_at.0))
-        {
-            Some(chat) => Ok(chat),
-            None => self.new_chat(&ctx.user.id, None).await,
+        let mut chats = chats;
+        chats.sort_by_key(|chat| std::cmp::Reverse((chat.opened_at.0, chat.created_at.0)));
+        // Not one brought over from a sandbox they no longer see (CHT-005); a failed lookup
+        // is the open's error, not a new chat.
+        for chat in chats {
+            if !self.origin_lost(&ctx.user, &chat).await? {
+                return Ok(chat);
+            }
         }
+        self.new_chat(&ctx.user.id, None).await
     }
 
     /// Makes room for `user`'s chat `chat` to start (CHT-004): with [`MAX_LIVE_CHATS`] others
@@ -562,93 +577,41 @@ impl App {
             .map(|runtime| runtime.turn_open.load(Ordering::SeqCst))
     }
 
-    /// The live sandboxes `user` sees now (CHT-005).
-    async fn seen_sandboxes(&self, user: &UserRecord) -> AppResult<HashSet<SandboxId>> {
-        Ok(self
-            .visible_sandboxes(user)
-            .await?
-            .into_iter()
+    /// The live sandboxes of `visible` (CHT-005).
+    fn seen_of(visible: &[(SandboxRecord, AccessLevel)]) -> HashSet<SandboxId> {
+        visible
+            .iter()
             .filter(|(sandbox, _)| sandbox.removed_at.is_none())
-            .map(|(sandbox, _)| sandbox.id)
-            .collect())
+            .map(|(sandbox, _)| sandbox.id.clone())
+            .collect()
     }
 
-    /// Brings `user`'s sandbox Superagent conversations over as chats (CHT-007): for each live
-    /// sandbox they can work in, not brought over before, whose Superagent has a conversation
-    /// of theirs, its newest transcript is copied into a new chat "<sandbox> Superagent", which
-    /// resumes it. The sandbox's own Superagent is left as it is.
+    /// Whether `user` no longer sees the sandbox `chat` was brought over from (CHT-005): false
+    /// for a chat started in Yulius. A failed lookup (GitHub unreachable) is its error, not a
+    /// loss of access.
     ///
     /// # Errors
-    /// Store failures; a transcript that cannot be read or copied is skipped and tried again on
-    /// a later listing.
-    async fn bring_over_sandbox_chats(&self, user: &UserRecord) -> AppResult<()> {
-        let home = self.users_dir().join(user.id.as_str()).join("home");
-        if !home.is_dir() {
-            return Ok(());
+    /// Store and GitHub failures other than "no access".
+    pub(crate) async fn origin_lost(
+        &self,
+        user: &UserRecord,
+        chat: &ChatRecord,
+    ) -> AppResult<bool> {
+        let Some(origin) = &chat.origin_sandbox else {
+            return Ok(false);
+        };
+        match self.require(user, origin, Action::View).await {
+            Ok(_) => Ok(false),
+            Err(AppError::NotFound | AppError::Forbidden(_)) => Ok(true),
+            Err(err) => Err(err),
         }
-        let store = &self.deps.store;
-        for (sandbox, level) in self.visible_sandboxes(user).await? {
-            if sandbox.removed_at.is_some() || !level.allows(Action::Work) {
-                continue;
-            }
-            let source = format!("sandbox:{}", sandbox.id);
-            if store.superagent_chat_imported(&user.id, &source).await? {
-                continue;
-            }
-            let from = self.shell_folder(&sandbox.id, None).await;
-            let now = self.now();
-            let id = self.new_shell_id();
-            let chat = ChatRecord {
-                folder: new_chat_folder(&id),
-                id,
-                user: user.id.clone(),
-                title: sandbox_chat_title(&sandbox.slug),
-                pinned: false,
-                origin_sandbox: Some(sandbox.id.clone()),
-                created_at: now,
-                opened_at: now,
-                archived_at: None,
-            };
-            let copied = self.chat_folder(&user.id, &chat).and_then(|work| {
-                let own = std::fs::canonicalize(self.global_superagent_dir(&user.id))
-                    .map_err(AppError::internal)?;
-                let work = std::fs::canonicalize(&work).map_err(AppError::internal)?;
-                let copied = self.deps.harness.copy_newest_claude_session(
-                    &home,
-                    &from,
-                    &own,
-                    &work,
-                    MAX_BROUGHT_OVER_BYTES,
-                )?;
-                Ok((work, copied))
-            });
-            let (work, copied) = match copied {
-                Ok(found) => found,
-                Err(err) => {
-                    tracing::warn!(error = %err, user = %user.id, sandbox = %sandbox.id, "a sandbox Superagent conversation could not be brought over");
-                    continue;
-                }
-            };
-            let stored = match &copied {
-                Some(_) => {
-                    store
-                        .insert_superagent_chat(&chat, MAX_OPEN_CHATS, Some(&source))
-                        .await?
-                }
-                None => false,
-            };
-            if !stored {
-                // Nothing to bring over, the bound reached, or another listing brought it.
-                if let Some((_, path)) = &copied {
-                    let _ = std::fs::remove_file(path);
-                    if let Some(dir) = path.parent() {
-                        let _ = std::fs::remove_dir(dir);
-                    }
-                }
-                let _ = std::fs::remove_dir(&work);
-            }
-        }
-        Ok(())
+    }
+
+    /// Ends `user`'s chat `id`'s session, if any, detached (CHT-005): its origin sandbox is out
+    /// of their sight.
+    fn end_chat_detached(self: &Arc<Self>, user: &UserId, id: &str) {
+        let (app, user, id) = (Arc::clone(self), user.clone(), id.to_owned());
+        tokio::spawn(async move { app.end_archived_chat(&user, &id).await });
     }
 
     /// The ids of `user`'s chats with a running session.

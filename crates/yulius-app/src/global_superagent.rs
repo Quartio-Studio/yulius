@@ -436,7 +436,7 @@ impl App {
             .map_err(|_| AppError::Unauthenticated)?;
         // Its chat still there and not archived (SPEC-708 CHT-005), read at every call: an
         // archive whose session could not be ended yet stops its tools at once.
-        self.runtime_chat(&shell)
+        self.runtime_chat(&user, &shell)
             .await
             .map_err(|_| AppError::Unauthenticated)?;
         let id = shell.id().to_owned();

@@ -1320,7 +1320,7 @@ impl App {
         let Ok(record) = self.cockpit_host(&owner, runtime).await else {
             return Refresh::Failed;
         };
-        let Ok(chat) = self.runtime_chat(runtime).await else {
+        let Ok(chat) = self.runtime_chat(&owner, runtime).await else {
             return Refresh::Failed;
         };
         let account = match self.place_default_run(None).await {
@@ -1400,7 +1400,7 @@ impl App {
         let Ok(record) = self.cockpit_host(&owner, runtime).await else {
             return false;
         };
-        let Ok(chat) = self.runtime_chat(runtime).await else {
+        let Ok(chat) = self.runtime_chat(&owner, runtime).await else {
             return false;
         };
         // Off its subscription, unless the model changes: the fallback may run where the default

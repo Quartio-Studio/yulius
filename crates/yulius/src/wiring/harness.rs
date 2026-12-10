@@ -541,56 +541,8 @@ impl HarnessPort for HarnessAdapter {
             .map(|s| (s.session_id, s.path)))
     }
 
-    fn copy_newest_claude_session(
-        &self,
-        from_home: &Path,
-        from_worktree: &Path,
-        to_home: &Path,
-        to_worktree: &Path,
-        max_bytes: u64,
-    ) -> AppResult<Option<(String, PathBuf)>> {
-        use std::io::{Read as _, Write as _};
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-        let dir = paths::claude_project_dir(&from_home.join(".claude"), from_worktree);
-        let Some(found) = paths::newest_claude_session(&dir, UNIX_EPOCH).map_err(io)? else {
-            return Ok(None);
-        };
-        // Not through a link, whatever the walk saw: the home is the person's task runs' too.
-        let mut source = match std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits())
-            .open(&found.path)
-        {
-            Ok(file) => file,
-            Err(err) if err.raw_os_error() == Some(nix::libc::ELOOP) => return Ok(None),
-            Err(err) => return Err(io(err)),
-        };
-        let meta = source.metadata().map_err(io)?;
-        if !meta.file_type().is_file() || meta.len() > max_bytes {
-            return Ok(None);
-        }
-        let mut bytes = Vec::new();
-        std::io::Read::take(&mut source, max_bytes.saturating_add(1))
-            .read_to_end(&mut bytes)
-            .map_err(io)?;
-        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
-            return Ok(None);
-        }
-        let to = paths::claude_project_dir(&to_home.join(".claude"), to_worktree);
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&to)
-            .map_err(io)?;
-        let target = to.join(format!("{}.jsonl", found.session_id));
-        let mut copy = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&target)
-            .map_err(io)?;
-        copy.write_all(&bytes).map_err(io)?;
-        Ok(Some((found.session_id, target)))
+    fn claude_project_slug(&self, cwd: &Path) -> String {
+        paths::claude_project_slug(cwd)
     }
 
     fn watch(
