@@ -2247,6 +2247,16 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(UUID));
+        // SPEC-709 ENG-004: the English brief, on one line, before the person's own request.
+        one["brief"] = json!("Fix every open issue\nand close it.");
+        one["prompt"] = json!("Napraw wszystkie otwarte zgłoszenia");
+        let text = render("task_get", &json!({"number": 47}), &one);
+        assert!(
+            text.ends_with(
+                "Brief: Fix every open issue and close it.\nPrompt:\nNapraw wszystkie otwarte zgłoszenia"
+            ),
+            "{text}"
+        );
     }
 
     /// SPEC-625 PSV-001, PSV-004: a neighbour's owner, delivery, claims, waits and screen, and

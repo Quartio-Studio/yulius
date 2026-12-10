@@ -23,6 +23,7 @@ use yulius_app::ports::intake::{ProposerFailure, TaskNamer};
 use yulius_app::ports::store::{AccountStore, TaskFieldUpdate, TaskStore, UserStore};
 use yulius_domain::harness::Provider;
 use yulius_domain::ids::{AccountId, TaskId, UserId};
+use yulius_domain::task::TaskStatus;
 use yulius_domain::time::Timestamp;
 
 /// A Polish request (the person's own words) and what the namer answers for it.
@@ -108,6 +109,14 @@ pub(crate) struct Naming {
 pub(crate) async fn naming_with(
     namer: Arc<FakeNamer>,
 ) -> Result<Naming, Box<dyn std::error::Error>> {
+    naming_with_intake(namer, IntakeServices::new(None, None)).await
+}
+
+/// [`naming_with`] on these intake services (Jev, a split proposer).
+pub(crate) async fn naming_with_intake(
+    namer: Arc<FakeNamer>,
+    services: IntakeServices,
+) -> Result<Naming, Box<dyn std::error::Error>> {
     let h = harness_with(HarnessOptions {
         configure: Some(Box::new(|c| c.max_live_sessions = 0)),
         ..HarnessOptions::default()
@@ -131,9 +140,8 @@ pub(crate) async fn naming_with(
             email_typed: false,
         })
         .await?;
-    h.app.set_intake(
-        IntakeServices::new(None, None).with_namer(namer.clone() as Arc<dyn TaskNamer>),
-    );
+    h.app
+        .set_intake(services.with_namer(namer.clone() as Arc<dyn TaskNamer>));
     Ok(Naming { h, alice, namer })
 }
 
@@ -372,5 +380,179 @@ async fn the_detail_shows_the_brief_and_a_new_request_is_briefed_again() -> Test
         n.h.store.task_brief(&task.id).await?.as_deref(),
         Some("Make the home page footer dark blue.")
     );
+    Ok(())
+}
+
+/// A Polish request mixing interface and backend work, as a person types it.
+const POLISH_ITEMS: &str = "Zrób to wszystko do piątku.\n\
+    1. Pasek uwagi ma być nieprzezroczysty nad terminalem.\n\
+    2. Panel wiadomości pokazuje złą liczbę nieprzeczytanych.\n\
+    3. Pula subskrypcji: omijaj wyczerpane konta.\n\
+    4. Odświeżanie użycia ma respektować Retry-After.";
+
+/// Jev is not asked here: a split proposal needs Jev configured, nothing more.
+struct NoJev;
+
+#[async_trait]
+impl yulius_app::ports::intake::ChoiceEvaluator for NoJev {
+    async fn evaluate(
+        &self,
+        _state: &str,
+        _question: &yulius_domain::intake::ChoiceQuestion<'_>,
+        _deadline: Duration,
+    ) -> Result<yulius_domain::intake::ChoiceAnswer, yulius_app::ports::intake::JevFailure> {
+        Err(yulius_app::ports::intake::JevFailure::Unavailable)
+    }
+}
+
+/// The proposer splits the Polish request with English titles and the items word for word.
+struct PolishSplit;
+
+#[async_trait]
+impl yulius_app::ports::intake::SplitProposer for PolishSplit {
+    async fn propose(
+        &self,
+        _credential: &Secret,
+        request: &str,
+    ) -> Result<Vec<yulius_domain::intake::ProposedTask>, ProposerFailure> {
+        let items: Vec<&str> = request.lines().skip(1).map(str::trim).collect();
+        Ok(vec![
+            yulius_domain::intake::ProposedTask {
+                title: "UX: attention bar and unread count fixes".into(),
+                prompt: items[..2].join("\n"),
+                after_previous: false,
+            },
+            yulius_domain::intake::ProposedTask {
+                title: "Backend: subscription pool and usage refresh".into(),
+                prompt: items[2..].join("\n"),
+                after_previous: false,
+            },
+        ])
+    }
+}
+
+/// SPEC-709 AC-5 (ENG-005): a Polish request is split into tasks with English titles whose
+/// prompts carry every Polish item word for word; started as the composer starts them (with
+/// their titles), each keeps its English title and request and gets a brief.
+#[tokio::test]
+async fn a_polish_request_splits_into_english_titled_tasks_that_keep_its_words() -> TestResult {
+    let namer = FakeNamer::answering(&[
+        (
+            "1.",
+            "unused: a given title stays",
+            "Make the attention bar opaque and fix the unread count.",
+        ),
+        (
+            "3.",
+            "unused: a given title stays",
+            "Skip exhausted subscriptions and honour Retry-After.",
+        ),
+    ]);
+    let services = IntakeServices::new(
+        Some(Arc::new(NoJev) as Arc<dyn yulius_app::ports::intake::ChoiceEvaluator>),
+        Some(Arc::new(PolishSplit) as Arc<dyn yulius_app::ports::intake::SplitProposer>),
+    );
+    let n = naming_with_intake(namer, services).await?;
+    let r = call(
+        &n.h.router,
+        Method::POST,
+        "/api/sandboxes/s1/intake/proposal",
+        Some(json!({"prompt": POLISH_ITEMS})),
+        &n.alice,
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.body);
+    let tasks = r.body["tasks"].as_array().ok_or("tasks")?.clone();
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert_eq!(
+        tasks[0]["title"],
+        "UX: attention bar and unread count fixes"
+    );
+    assert!(
+        tasks[1]["prompt"]
+            .as_str()
+            .is_some_and(|p| p.contains("4. Odświeżanie użycia ma respektować Retry-After."))
+    );
+    for proposed in &tasks {
+        let r = create(
+            &n,
+            json!({"prompt": proposed["prompt"], "title": proposed["title"]}),
+        )
+        .await?;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.body);
+        let task = named(&n, r.body["id"].as_str().ok_or("id")?).await?;
+        assert_eq!(json!(task.title), proposed["title"]);
+        assert_eq!(
+            json!(task.prompt),
+            proposed["prompt"],
+            "the Polish items stay"
+        );
+        assert!(
+            n.h.store
+                .task_brief(&task.id)
+                .await?
+                .is_some_and(|b| b.is_ascii())
+        );
+    }
+    Ok(())
+}
+
+/// SPEC-709 AC-4 (ENG-006): an agent's task_create from a Polish request without a title is
+/// named in English like a person's; one with a title keeps it and gets a brief; task_get shows
+/// the brief beside the request as written.
+#[tokio::test]
+async fn an_agent_created_task_is_named_in_english_too() -> TestResult {
+    let n = naming_with(FakeNamer::answering(&[
+        ("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF),
+        (
+            "Align",
+            "Align the docs",
+            "Bring docs/ in line with the latest changes.",
+        ),
+    ]))
+    .await?;
+    support::seed_task(&n.h, "t-agent", "s1", "u-alice", TaskStatus::Running, None).await?;
+    support::seed_live_attempt(&n.h, "t-agent", "tok-agent").await?;
+
+    let result =
+        support::mcp_tool(&n.h, "tok-agent", "task_create", json!({"prompt": POLISH})).await?;
+    assert_ne!(result["isError"], true, "{result}");
+    let created = support::tool_text(&result);
+    let id = created["task"]["task_id"]
+        .as_str()
+        .ok_or("task_id")?
+        .to_owned();
+    let task = named(&n, &id).await?;
+    assert_eq!(task.title, ENGLISH_TITLE);
+    assert_eq!(task.prompt, POLISH);
+    assert!(
+        task.branch
+            .as_deref()
+            .is_some_and(|b| b.ends_with("-fix-the-typo-in-the-home-page-footer"))
+    );
+
+    let result = support::mcp_tool(
+        &n.h,
+        "tok-agent",
+        "task_create",
+        json!({"prompt": "Align docs/ with the latest changes", "title": "Align docs"}),
+    )
+    .await?;
+    let created = support::tool_text(&result);
+    let other = created["task"]["task_id"]
+        .as_str()
+        .ok_or("task_id")?
+        .to_owned();
+    let titled = named(&n, &other).await?;
+    assert_eq!(titled.title, "Align docs");
+    assert_eq!(
+        n.h.store.task_brief(&titled.id).await?.as_deref(),
+        Some("Bring docs/ in line with the latest changes.")
+    );
+
+    let got = support::mcp_tool(&n.h, "tok-agent", "task_get", json!({"task_id": id})).await?;
+    let got = support::tool_text(&got);
+    assert_eq!(got["brief"], ENGLISH_BRIEF, "{got}");
+    assert_eq!(got["prompt"], POLISH, "{got}");
     Ok(())
 }
