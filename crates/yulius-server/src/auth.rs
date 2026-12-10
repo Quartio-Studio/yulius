@@ -128,6 +128,8 @@ async fn refuse_guests_outside(
 /// links or delivery settings.
 const GUEST_SANDBOX_PAGES: &[&str] = &[
     "attachments",
+    // The things to do later, shared like the notes (SPEC-703).
+    "backlog",
     "browser",
     "ci",
     "files",
@@ -282,6 +284,8 @@ mod tests {
             "/api/sandboxes/p1/shells/s1/attachments",
             "/api/sandboxes/p1/stages/timeline",
             "/api/sandboxes/p1/workflows",
+            "/api/sandboxes/p1/backlog",
+            "/api/sandboxes/p1/backlog/bl_1",
             "/api/tasks/t1",
             "/api/tasks/t1/terminal",
             "/api/sessions/x/transcript",

@@ -47,6 +47,7 @@ import { audit, PRODUCTION_SECRET, vaultOf } from './mock/routes/secrets.js';
 import { commandsOf } from './mock/routes/commands.js';
 import './mock/routes/shells.js';
 import { notesOf, putNote } from './mock/routes/notes.js';
+import { addBacklog } from './mock/routes/backlog.js';
 import { withBilling } from './mock/routes/admin.js';
 import './mock/routes/stages.js';
 import './mock/routes/update.js';
@@ -267,6 +268,7 @@ function startAmbient(db) {
 export function createMockTransport(params) {
   const db = seed(params);
   window.__yuliusMock = db; // debugging aid in the browser console (mock mode only)
+  db.backlogTeammate = (sandboxId, text) => addBacklog(db, sandboxId, text, 'bob');
   // A notice posted as the server does (SPEC-624): newest wins per project and key.
   db.postNotice = (notice) => {
     const full = { sandbox_id: null, category: 'needs_you', tone: 'info', detail: null, link: null, decision: false, personal: false, created_at: new Date(Date.now()).toISOString(), expires_at: null, ...notice };

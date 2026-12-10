@@ -460,7 +460,7 @@ async fn a_personal_tasks_free_text_stays_with_tasks_holding_the_same_secrets() 
         &w,
         AUTOMATION,
         "task_create",
-        json!({"prompt": "Edit the docs", "paths": ["docs/x.md"]}),
+        json!({"done_when": "the change is merged", "prompt": "Edit the docs", "paths": ["docs/x.md"]}),
     )
     .await?;
     assert!(!error, "{planned}");

@@ -1,6 +1,6 @@
 ---
 yulius-task: f5aed4ba-f7a2-4cc4-993c-2ea77ef8b31d
-status: in-progress
+status: done
 ---
 
 # SPEC-703: A simpler workspace: hidden sandbox tabs, a sandbox Backlog, tools under More
@@ -66,7 +66,8 @@ saved across a reload and that the tools under More are still reachable.
 - **BKL-003** `DELETE /api/sandboxes/{sid}/backlog/{id}` (write) removes one (204; 404 for an
   unknown id or another sandbox's).
 - **BKL-004** Each change publishes `backlog.changed {sandbox_id}` to the sandbox's viewers; an
-  open Backlog panel reloads on it. Removing a sandbox removes its items.
+  open Backlog panel reloads on it. A removed sandbox's items go with it: unreachable once it is
+  removed (removal is soft, like its notes) and deleted with its row (`ON DELETE CASCADE`).
 - **BKL-005** The Backlog panel: a field (Enter or **Add** saves), the items with their author and
   age, **Start task** (opens the composer in a new draft holding the item's text; the item stays
   until someone removes it) and **Remove**. Readers see the list without the field and actions.
@@ -74,15 +75,15 @@ saved across a reload and that the tools under More are still reachable.
 
 ## Plan
 
-- [ ] Read the product context and related work, then write and validate the spec
-- [ ] Sandboxes hide from the tab row and come back from its Hidden list
-- [ ] Editor, Shell and Notes move under More at the foot of the tools rail
-- [ ] Tab row and rail: docs, changes log, independent review approved
-- [ ] Backlog items stored per sandbox behind an API, with integration tests
-- [ ] Backlog panel in the tools rail: add, list, start as a task, remove
-- [ ] Browser test: the Backlog keeps its items across a reload, tools under More open
-- [ ] Independent review in a fresh session, findings fixed test-first
-- [ ] Every gate green, docs and the changes log updated
+- [x] Read the product context and related work, then write and validate the spec
+- [x] Sandboxes hide from the tab row and come back from its Hidden list
+- [x] Editor, Shell and Notes move under More at the foot of the tools rail
+- [x] Tab row and rail: docs, changes log, independent review approved
+- [x] Backlog items stored per sandbox behind an API, with integration tests
+- [x] Backlog panel in the tools rail: add, list, start as a task, remove
+- [x] Browser test: the Backlog keeps its items across a reload, tools under More open
+- [x] Independent review in a fresh session, findings fixed test-first
+- [x] Every gate green, docs and the changes log updated
 
 ## Acceptance criteria
 
@@ -105,6 +106,14 @@ saved across a reload and that the tools under More are still reachable.
 
 ## Decisions
 
+- **A playground's guests use its Backlog.** A guest works in the playground (write access to its
+  tasks, notes and files), and the Backlog is part of that work, so `backlog` joins the guest
+  fence's sandbox pages (`GUEST_SANDBOX_PAGES`). Rejected: hiding the tool from guests like the
+  Superagent (the Superagent configures; the Backlog does not), and a read-only Backlog for guests
+  (they could start the tasks but not write down the next one).
+- **Start task always opens a draft of its own.** On the composer page the route is refreshed in
+  place (no second history entry); a prompt being written stays as another draft. Rejected:
+  filling the current draft when it is empty (a mounted composer keeps showing its own text).
 - **Hidden tabs live in the browser, per person, like the tab order.** The order is already a
   per-browser `localStorage` choice; a hidden tab is the same kind of view preference. Rejected:
   a server-side per-user setting (a migration and an API for a choice no other device asked for);
@@ -118,3 +127,31 @@ saved across a reload and that the tools under More are still reachable.
   or remove. Items are only added and removed (no editing): a typo is removed and written again.
 - **Start task keeps the item.** The composer may be left without starting; removing is one click.
 - Agents get no Backlog tool in this change: the request is for people's to-dos.
+
+## Evidence
+
+First pull request, #1936 (hidden tabs, More), merged into dev as 332554f36 from head a33c68276
+after its own Yulius CI run passed:
+- e2e, whole suite at beb48c0ba: 1398/1398. After the review fixes, `rail hidden-sandboxes
+  global-superagent responsive`: 56/56.
+- Mutation check: dropping `withShownOrder` from the drag commit fails the drag test.
+- yulius-reviewer round 3 approved 2d61d0ca5. Round 1 found the phone top bar covered at 360 px,
+  `.tab-hidden` alignment, and untested drag and pruning. Round 2 found an empty phone rail outside
+  a sandbox. Each was fixed with a test that failed before.
+
+Second pull request, #1945 (Backlog):
+- `nextest -p yulius-store -p yulius-app -p yulius-server -p yulius-contracts`: 1058/1058.
+- `nextest -p yulius -E 'test(/guest|backlog/)'`: 26/26, including the backlog integration tests
+  (CRUD, limits, 422, a removed sandbox's 404, the event's scope) and a guest's add, list and
+  remove.
+- e2e `backlog rail playground-guests drafts hidden-sandboxes notes global-superagent responsive`:
+  134/134. After the round-2 fixes, `backlog playground-guests rail`: 26/26.
+- Mutation check: dropping the mock's sessionStorage write fails the reload test.
+- yulius-reviewer round 2 approved 0c6aafe89. Round 1 found Start task doing nothing on the
+  composer page and guests refused the Backlog. Round 2 found two focus cases (the only item
+  removed, the field focused during a removal). Each was fixed with a test that failed before.
+
+Not tested:
+- The CI security job is skipped: Vidoc is switched off for this project. It did not pass.
+- A guest's Notes panel asks for the team notes, which the guest fence refuses. This was already
+  on dev, so it is filed as #1947 and the guest e2e leaves Notes out.

@@ -296,7 +296,7 @@ route('POST', `/api/sandboxes/${ID}/purge`, ({ db, p }) => {
 // its `code` and `guests`), and joining through one, which signs the page in as that guest.
 const MOCK_GUEST_CODE = 'c0ffee'.repeat(10) + 'c0de';
 const GUEST_FENCE = 'a guest reaches only the playground they were let into';
-const GUEST_PAGES = ['attachments', 'browser', 'ci', 'files', 'git', 'intake', 'notes', 'previews', 'sessions', 'shells', 'stages', 'tasks', 'workflows'];
+const GUEST_PAGES = ['attachments', 'backlog', 'browser', 'ci', 'files', 'git', 'intake', 'notes', 'previews', 'sessions', 'shells', 'stages', 'tasks', 'workflows'];
 
 /** The server's `guest_may_reach` (crates/yulius-server/src/auth.rs). */
 function guestMayReach(method, path) {

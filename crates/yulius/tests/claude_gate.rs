@@ -112,7 +112,7 @@ async fn a_new_task_without_a_claude_account_is_refused_and_creates_nothing() ->
         &h,
         "tok-agent",
         "task_create",
-        json!({"prompt": "Tidy the docs"}),
+        json!({"done_when": "the change is merged", "prompt": "Tidy the docs"}),
     )
     .await?;
     let text = tool.to_string();
@@ -165,7 +165,7 @@ async fn a_new_task_without_a_claude_account_is_refused_and_creates_nothing() ->
             &h,
             "tok-agent",
             "task_create",
-            json!({"prompt": "Tidy the docs"}),
+            json!({"done_when": "the change is merged", "prompt": "Tidy the docs"}),
         )
         .await?,
     );

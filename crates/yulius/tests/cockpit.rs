@@ -1522,7 +1522,7 @@ async fn a_cockpit_manages_the_project_for_its_owner() -> TestResult {
         &f,
         &token,
         "task_create",
-        json!({"prompt": "Fix the onboarding wording about CI homes"}),
+        json!({"done_when": "the change is merged", "prompt": "Fix the onboarding wording about CI homes"}),
     )
     .await?;
     assert!(!is_error, "{created}");
@@ -1699,7 +1699,7 @@ async fn a_cancelled_cross_sandbox_request_ends_at_once() -> TestResult {
                 Some(
                     json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
                     "name": "sandbox_task_create",
-                    "arguments": {"sandbox": "website", "prompt": "Rewrite the README"}}}),
+                    "arguments": {"sandbox": "website", "prompt": "Rewrite the README", "done_when": "the README reads well"}}}),
                 ),
                 &bearer,
             )
@@ -1786,7 +1786,7 @@ async fn a_cancel_after_the_call_ended_withdraws_nothing() -> TestResult {
                 Some(
                     json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
                     "name": "sandbox_task_create",
-                    "arguments": {"sandbox": "website", "prompt": "Rewrite the README"}}}),
+                    "arguments": {"sandbox": "website", "prompt": "Rewrite the README", "done_when": "the README reads well"}}}),
                 ),
                 &bearer,
             )
@@ -1845,7 +1845,7 @@ async fn the_cross_sandbox_task_tools_over_the_mcp() -> TestResult {
     };
     let created =
         f.h.app
-            .tool_task_create(&there, &json!({"prompt": "Website work", "prepared": true}))
+            .tool_task_create(&there, &json!({"done_when": "the change is merged", "prompt": "Website work", "prepared": true}))
             .await?;
     let number = created["task"]["number"].clone();
 

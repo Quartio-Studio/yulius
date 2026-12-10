@@ -23,6 +23,7 @@ mod attachment_trash;
 mod auto_choice;
 mod automation_start;
 mod automations;
+mod backlog;
 mod bootstrap_upgrade;
 mod brokered_commands;
 mod browser;
@@ -90,6 +91,7 @@ mod notes;
 mod notices;
 #[cfg(target_os = "linux")]
 mod opaque_restart;
+mod owner_intent;
 mod parking;
 mod pause_points;
 mod peer_status;
