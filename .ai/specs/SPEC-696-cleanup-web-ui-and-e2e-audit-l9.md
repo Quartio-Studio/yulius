@@ -107,7 +107,7 @@ independent review of the exact head, or listed as not done with its reason.
 | F3 part 1 (`mountComposer` to `composer.js`) | #1938 | ca3f41ac5 | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed |
 | F5 in part (`RANDOM_AGENTS` in `models.js`) | #1941 | 2ccda5832 | `ui_contract` 12 passed; Yulius CI green on the head |
 | E3 part 1 (29 tests of 16 specs to `e2e/unit`, `npm run unit` first in the e2e job) | #1946 | 88fbed621 | unit 29 passed on Node 22.22.3, 24.8.0 and 24.21.0; e2e on the 16 specs, 345 passed; CI's e2e job ran the new command (unit 29, browser 1,382 passed) |
-| E3 part 2 (64 `store.js` tests of `parked.e2e.ts` to `e2e/unit`) | this file's pull request | its squash | unit 93 passed, the parked file in five random orders; a `store.js` mutation fails 10 |
+| E3 part 2 (64 `store.js` tests of `parked.e2e.ts` and one of `task-done.e2e.ts` to `e2e/unit`; a unit test fails on an unhandled rejection or `console.error`, as a browser test did) | #1955 | its squash | unit 94 passed, the `store.js` files in random orders; `store.js` mutations fail 10 (polls paused while visible) and 8 (a typo the browser test caught) |
 
 Every PR except #1918 also ran `scripts/dev quick`. The web PRs also ran `scripts/cargo test -p yulius --test
 main ui_contract::` (12 passed) and `scripts/check_repository.py --ui`. AC-2: `git show
@@ -118,8 +118,8 @@ comments (checked by the reviewer of this spec).
 Not done. F6, F3 part 1, part of F5 and E3 needed files outside this task's paths; the owner
 allowed those edits on 2026-12-10 (asked with `needs_you` on 2026-12-05): the path and literal
 references in `ui_contract.rs` and a `node --test` step in the e2e job, with the acceptance
-assertions kept. They are done above. E3 moved 93 of the 101 UI-free in-page tests; the other
-eight draw into the page or read a spec's file-level constant and stay browser tests. What is left:
+assertions kept. They are done above. E3 moved 94 of the 101 UI-free in-page tests; the other
+seven draw into the page or read a spec's file-level constant and stay browser tests. What is left:
 
 - **F5, in part.** The composer's chip and the model menu's Random now read the agents from one
   constant, `RANDOM_AGENTS` in `models.js`, and `ui_contract.rs` checks that constant. The
