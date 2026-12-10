@@ -587,9 +587,10 @@ pub fn tool_descriptors() -> Vec<ToolDescriptor> {
             json!({
                 "reviewed_head": {"type": "string", "description": "The commit SHA the independent reviewer approved: the branch head, or an earlier head followed only by clean merges of the integration branch and at most 20 product lines"},
                 "review_summary": {"type": "string", "description": "One line: the reviewer's verdict and what it checked"},
-                "repairs_gate": {"type": "boolean", "description": "This change repairs the integration branch's red after-merge gate: it merges while that gate stops the merge queue, where every other merge waits armed (audited; default false)"}
+                "repairs_gate": {"type": "boolean", "description": "This change repairs the integration branch's red after-merge gate: it merges while that gate stops the merge queue, where every other merge waits armed (audited; default false)"},
+                "delivered_by": {"type": "integer", "description": "Instead of reviewed_head, when another task's pull request already merged this task's result into the integration branch: its number. Yulius checks it is merged there and records it, so the unmet goal asks nobody; an open or unknown one is refused."}
             }),
-            &["reviewed_head"],
+            &[],
         ),
         tool(
             "delivery_deploy",

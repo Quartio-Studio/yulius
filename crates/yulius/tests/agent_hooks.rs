@@ -8260,3 +8260,77 @@ async fn a_step_left_undone_by_a_persons_decision_raises_no_card() -> TestResult
     );
     Ok(())
 }
+
+/// SPEC-702 FB-002, AC-8 (#696's shape): a task's fix reached `dev` through another task's pull
+/// request, so its own goal reads as not met and the fallback raised "The agent stopped before
+/// its goal was achieved". Once the agent names that merged pull request with `delivery_merge
+/// {delivered_by}`, verified with GitHub, the task asks nobody; one that is open, unknown or
+/// merged elsewhere is refused and the card stays.
+#[tokio::test]
+async fn a_task_delivered_by_another_merged_pull_request_raises_no_goal_card() -> TestResult {
+    use yulius_app::ports::github::GhPull;
+    let f = fixture().await?;
+    let owner = idle_for_parking(&f).await?;
+    install_app(&f).await?;
+    let app = &f.h.app;
+    let ctx = app.agent_context(TOKEN).await?;
+    app.deps
+        .store
+        .transition_task(
+            &f.task,
+            None,
+            TaskStatus::Parked,
+            Some(Activity::Done),
+            app.now(),
+        )
+        .await?;
+    std::fs::write(
+        std::path::Path::new(&ctx.attempt.run_dir).join("parked-goal-unfinished"),
+        [],
+    )?;
+    let other = |number: u64, state: &str, merged: bool, base: &str| GhPull {
+        number,
+        html_url: format!("https://github.test/acme/fixture/pull/{number}"),
+        title: "Another task's fix".into(),
+        state: state.into(),
+        merged,
+        base: base.into(),
+        head: format!("fix/{number}-other"),
+        head_sha: format!("{number:x}"),
+        merge_commit_sha: merged.then(|| "d1e2a3d4".into()),
+        ..compatibility_pull()
+    };
+    f.h.github.pulls.lock().map_err(|_| "pulls")?.extend([
+        other(1951, "closed", true, "dev"),
+        other(1952, "open", false, "dev"),
+        other(1953, "closed", true, "main"),
+        other(1954, "closed", false, "dev"),
+    ]);
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(summary.parked_needs_you, Some(true));
+    assert!(summary.goal_unfinished);
+    for refused in [1952_u64, 1953, 1954, 9999] {
+        let answer = app
+            .tool_delivery_merge(&ctx, &json!({"delivered_by": refused}))
+            .await;
+        assert!(answer.is_err(), "#{refused}: {answer:?}");
+        let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+        assert_eq!(summary.parked_needs_you, Some(true), "#{refused}");
+    }
+    let answer = app
+        .tool_delivery_merge(&ctx, &json!({"delivered_by": 1951}))
+        .await?;
+    assert_eq!(answer["delivered_by"], 1951, "{answer}");
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(
+        summary.parked_needs_you,
+        Some(false),
+        "{:?}",
+        summary.needs_you_notice
+    );
+    assert!(!summary.goal_unfinished);
+    assert!(summary.needs_you_notice.is_none());
+    let status = app.tool_delivery_status(&ctx, &json!({})).await?;
+    assert_eq!(status["delivered_by"]["pr"], 1951, "{status}");
+    Ok(())
+}

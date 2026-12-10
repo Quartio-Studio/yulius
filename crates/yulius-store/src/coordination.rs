@@ -205,6 +205,39 @@ impl CoordinationStore for SqliteStore {
         .await
     }
 
+    async fn set_delivered_by(
+        &self,
+        task: &TaskId,
+        pr: u64,
+        merged_sha: Option<&str>,
+        at: Timestamp,
+    ) -> AppResult<()> {
+        let (t, sha) = (task.as_str().to_owned(), merged_sha.map(str::to_owned));
+        let pr = i64::try_from(pr).map_err(AppError::internal)?;
+        self.call(move |c| {
+            c.execute(
+                "INSERT INTO task_delivered_by (task_id, pr_number, merged_sha, recorded_at) VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT(task_id) DO UPDATE SET pr_number = ?2, merged_sha = ?3, recorded_at = ?4",
+                params![t, pr, sha, at.0],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn delivered_by(&self, task: &TaskId) -> AppResult<Option<(u64, Option<String>)>> {
+        let t = task.as_str().to_owned();
+        self.call(move |c| {
+            Ok(c.query_row(
+                "SELECT pr_number, merged_sha FROM task_delivered_by WHERE task_id = ?1",
+                [t],
+                |r| Ok((u64::try_from(r.get::<_, i64>(0)?).unwrap_or(0), r.get(1)?)),
+            )
+            .optional()?)
+        })
+        .await
+    }
+
     async fn spec_status(&self, task: &TaskId) -> AppResult<Option<String>> {
         let t = task.as_str().to_owned();
         self.call(move |c| {

@@ -156,6 +156,80 @@ impl App {
         Ok(answer)
     }
 
+    /// `delivery_merge {delivered_by}` (SPEC-702 FB-002): another task's pull request, merged
+    /// into the integration branch, delivered this task's result. Checked with GitHub and
+    /// recorded; the task's unmet goal then asks nobody. Refused for a pull request that is not
+    /// merged there, and for a task whose own pull request is still open.
+    async fn record_delivered_by(&self, ctx: &AgentContext, pr: u64) -> AppResult<Value> {
+        let task = self
+            .deps
+            .store
+            .task(&ctx.task.id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let sandbox = self.dlv_sandbox_of(&task).await?;
+        let profile = crate::delivery::delivery_profile(&sandbox);
+        let own = self.deps.store.delivery(&task.id).await?;
+        if let Some(own) = own.filter(|d| d.stage == yulius_domain::delivery::DeliveryStage::PrOpen)
+        {
+            return Err(AppError::Conflict(format!(
+                "this task's own pull request{} is still open: deliver it with reviewed_head, or close it first",
+                own.pr_number.map(|n| format!(" #{n}")).unwrap_or_default()
+            )));
+        }
+        let token = self.dlv_installation_token(&sandbox).await?;
+        let pull = match self
+            .deps
+            .github
+            .get_pull(&token, &sandbox.repo_owner, &sandbox.repo_name, pr)
+            .await
+        {
+            Ok(pull) if pull.number == pr => pull,
+            Ok(_) | Err(AppError::NotFound) => {
+                return Err(AppError::Invalid(format!(
+                    "pull request #{pr} was not found in {}/{}",
+                    sandbox.repo_owner, sandbox.repo_name
+                )));
+            }
+            Err(err) => return Err(err),
+        };
+        if !pull.merged || pull.base != profile.integration_branch {
+            return Err(AppError::Invalid(format!(
+                "pull request #{pr} is {} into `{}`: only a pull request merged into `{}` delivers a task",
+                if pull.merged { "merged" } else { "not merged" },
+                pull.base,
+                profile.integration_branch
+            )));
+        }
+        let now = self.now();
+        self.deps
+            .store
+            .set_delivered_by(&task.id, pr, pull.merge_commit_sha.as_deref(), now)
+            .await?;
+        let detail =
+            json!({"number": task.number, "delivered_by": pr, "merged_sha": pull.merge_commit_sha});
+        if let Err(err) = self
+            .deps
+            .store
+            .audit(
+                now,
+                &ctx.actor(),
+                "task.delivered_by",
+                Some(task.id.as_str()),
+                Some(&detail.to_string()),
+            )
+            .await
+        {
+            tracing::warn!(task = %task.id, error = %err, "auditing delivered_by failed");
+        }
+        self.publish_task(&task.id).await;
+        Ok(json!({
+            "delivered_by": pr,
+            "merged_sha": pull.merge_commit_sha,
+            "next": format!("Recorded: pull request #{pr}, merged into `{}`, delivered this task's result, so its goal asks nobody. Say so in your closing summary.", profile.integration_branch),
+        }))
+    }
+
     /// [`App::tool_delivery_merge`]'s answer; `since` gets what changed after the reviewed head
     /// when it is not this one.
     async fn delivery_merge_answer(
@@ -164,6 +238,12 @@ impl App {
         args: &Value,
         since: &mut String,
     ) -> AppResult<Value> {
+        if let Some(pr) = args.get("delivered_by").filter(|v| !v.is_null()) {
+            let pr = pr.as_u64().ok_or_else(|| {
+                AppError::Invalid("delivered_by is the number of a merged pull request".into())
+            })?;
+            return self.record_delivered_by(ctx, pr).await;
+        }
         let reviewed = str_arg(args, "reviewed_head")?;
         // The agent marks its change the repair of the red after-merge gate (SPEC-676 RGS-005).
         let repair = args

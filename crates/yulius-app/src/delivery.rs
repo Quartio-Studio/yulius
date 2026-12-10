@@ -1183,8 +1183,11 @@ impl App {
         } else {
             view.evidence
         };
+        let delivered_by = self.deps.store.delivered_by(&task.id).await?;
         Ok(json!({
             "stage": view.stage,
+            // Another task's merged pull request delivered this task's result (SPEC-702 FB-002).
+            "delivered_by": delivered_by.map(|(pr, sha)| json!({"pr": pr, "merged_sha": sha})),
             "environment": view.environment,
             "pull_request": view.pr,
             "spec_path": view.spec_path,

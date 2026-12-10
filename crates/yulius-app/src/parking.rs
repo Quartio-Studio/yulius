@@ -502,6 +502,11 @@ impl App {
     /// Whether Claude Code last recorded the task's goal as unfinished (SPEC-429 ANS-002): for a
     /// parked task what its parked run left ([`GOAL_UNFINISHED_MARK`]), else its live run's.
     pub(crate) async fn goal_unfinished_of(&self, task: &TaskRecord) -> bool {
+        // Its result reached the integration branch through another task's merged pull request,
+        // verified when recorded (SPEC-702 FB-002): the goal judge's "not met" asks nobody.
+        if matches!(self.deps.store.delivered_by(&task.id).await, Ok(Some(_))) {
+            return false;
+        }
         if task.status != TaskStatus::Parked {
             return self.goal_unfinished(&task.id);
         }

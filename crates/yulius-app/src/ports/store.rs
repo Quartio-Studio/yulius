@@ -804,6 +804,17 @@ pub trait CoordinationStore: Send + Sync {
     /// Keeps what the task's spec says of its work, the `status` of its frontmatter as written
     /// (SPEC-491 DON-004); `None` when the spec names none. Returns whether it changed.
     async fn set_spec_status(&self, task: &TaskId, status: Option<&str>) -> AppResult<bool>;
+    /// Records that another task's pull request `pr`, merged into the integration branch as
+    /// `merged_sha`, delivered this task's result (SPEC-702 FB-002); a later record replaces it.
+    async fn set_delivered_by(
+        &self,
+        task: &TaskId,
+        pr: u64,
+        merged_sha: Option<&str>,
+        at: Timestamp,
+    ) -> AppResult<()>;
+    /// The pull request [`Self::set_delivered_by`] recorded for `task`, and its merge commit.
+    async fn delivered_by(&self, task: &TaskId) -> AppResult<Option<(u64, Option<String>)>>;
     /// What the task's spec said of its work when Yulius last read it. `None` for a task without
     /// a spec, one whose spec was never read, and an unknown task.
     async fn spec_status(&self, task: &TaskId) -> AppResult<Option<String>>;
