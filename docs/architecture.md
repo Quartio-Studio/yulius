@@ -475,9 +475,10 @@ The agent does not poll: it waits with `yulius wait` in a background shell (a lo
 merge-first merge it also follows the task's staging request to its verdict), and the
 pull request watch types what happens to an open pull request into the session every 20 s, as one
 bracketed paste, never over a person's possible draft or a question on screen. Each event has a key,
-typed once (`<data>/pr-notices.json`). It checks in on a quiet session only when no run is pending
-and no merge armed, records a merge-train hold as told without typing it, and does not retype a
-merge a `yulius wait` already returned (ADR-0492).
+typed once (`<data>/pr-notices.json`). It checks in on a quiet session only when neither its run nor
+a merge candidate holding it is queued or running, records a merge-train hold as told without
+typing it, types each run's pass once (a rerun at the same head too), and does not retype a merge
+whose line a `yulius wait` already printed (ADR-0492).
 
 ### CI
 

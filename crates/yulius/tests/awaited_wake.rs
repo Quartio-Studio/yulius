@@ -454,6 +454,73 @@ async fn a_task_waiting_on_its_ci_run_wakes_once_on_every_harness() -> TestResul
     Ok(())
 }
 
+/// AWK-004: a rerun at a head whose pass was already typed is awaited like any run, and its
+/// verdict is typed once when it passes. A receipt an older Yulius wrote for that head without
+/// the run still counts as told: an update retypes nothing.
+#[tokio::test]
+async fn a_rerun_at_a_told_head_is_typed_once_when_it_passes() -> TestResult {
+    let f = fixture(Agent::Codex).await?;
+    attach(&f, &f.h.app, &f.h.internal).await?;
+    let sha = head(&f)?;
+    let store = &f.h.app.deps.store;
+    let mut first = running_run(&f.sandbox, "r1", &sha);
+    first.state = RunState::Passed;
+    first.ended_at = Some(Timestamp(3));
+    store.insert_ci_run(&first, &[]).await?;
+    let said = f.h.app.watch_prs(&WatchBounds::default()).await;
+    assert_eq!(said.len(), 1, "{said:?}");
+    let mut rerun = running_run(&f.sandbox, "r2", &sha);
+    rerun.queued_at = Timestamp(4);
+    rerun.started_at = Some(Timestamp(5));
+    store.insert_ci_run(&rerun, &[]).await?;
+    let reply = stop(&f, &f.h.internal).await?;
+    assert_rests(&f, &reply, "r2");
+    assert!(f.h.app.watch_prs(&WatchBounds::default()).await.is_empty());
+    store
+        .transition_ci_run(
+            "r2",
+            &[RunState::Running],
+            RunState::Passed,
+            &CiRunUpdate {
+                ended_at: Some(f.h.app.now()),
+                ..CiRunUpdate::default()
+            },
+        )
+        .await?;
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        said.extend(f.h.app.watch_prs(&WatchBounds::default()).await);
+    }
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(messages_typed(&f), 2);
+
+    // An older Yulius's receipt for the head, its run not in the key.
+    let f = fixture(Agent::Codex).await?;
+    let sha = head(&f)?;
+    let mut passed = running_run(&f.sandbox, "r1", &sha);
+    passed.state = RunState::Passed;
+    passed.ended_at = Some(Timestamp(3));
+    f.h.app.deps.store.insert_ci_run(&passed, &[]).await?;
+    std::fs::write(
+        f.h.app
+            .config
+            .data_dir
+            .join(yulius_app::pr_watch::PR_NOTICES_FILE),
+        serde_json::to_vec(&json!({f.task.as_str(): {
+            "pr": PR,
+            "keys": {"green": format!("{sha}:unarmed")},
+            "progress": "", "progress_ms": 0, "typed_ms": 0, "head": sha,
+        }}))?,
+    )?;
+    let again = restarted(&f, f.h.clock.0.load(Ordering::SeqCst))?;
+    attach(&f, &again.app, &again.internal).await?;
+    for _ in 0..3 {
+        let said = again.app.watch_prs(&WatchBounds::default()).await;
+        assert!(said.is_empty(), "{said:?}");
+    }
+    Ok(())
+}
+
 /// Yulius started again over `f`'s store and data directory, its clock where `now` reads.
 fn restarted(f: &Fixture, now: i64) -> Result<support::Harness, Box<dyn std::error::Error>> {
     let again = support::harness_with(support::HarnessOptions {
@@ -496,6 +563,37 @@ async fn each_awaited_event_ends_the_stop_and_the_gates_keep_their_order() -> Te
         let reply = stop(&f, &again.internal).await?;
         assert_rests(&f, &reply, "armed merge");
         assert_eq!(messages_typed(&f), 0, "{agent:?}");
+
+        // The same arm, put back in its slot: a live armed merge waits for its decision.
+        again.app.restore_armed_merges().await;
+        let reply = stop(&f, &again.internal).await?;
+        assert_rests(&f, &reply, &format!("merge armed at {}", &sha[..9]));
+
+        // A pause keeps its precedence: a turn held for capacity is held, not ended.
+        let f = fixture(agent).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        f.h.app
+            .deps
+            .store
+            .insert_ci_run(&running_run(&f.sandbox, "r1", &head(&f)?), &[])
+            .await?;
+        f.h.app
+            .pause_task(
+                &f.task,
+                yulius_app::model::PauseKind::Turn,
+                Some(yulius_domain::ids::AccountId::parse("acc-1")?),
+                None,
+            )
+            .await?;
+        let held = call(
+            &f.h.internal,
+            Method::POST,
+            &format!("/hooks/{}/Stop", f.agent.as_str()),
+            Some(json!({"fully_idle": true})),
+            &agent_creds(),
+        )
+        .await?;
+        assert_eq!(held.status, 202, "{agent:?}: {}", held.body);
 
         // A staging request whose outcome has not reached the task.
         let f = fixture(agent).await?;

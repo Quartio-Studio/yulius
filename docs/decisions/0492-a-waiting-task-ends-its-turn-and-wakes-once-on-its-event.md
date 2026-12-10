@@ -47,8 +47,10 @@ re-prompt after an API error that ADR-0225 relies on.
    the staging outcome by key, as before, kept in `pr-notices.json` across restarts. It no longer
    types its quiet check-in while the run, or a merge candidate holding it, is queued or running
    (an armed merge with nothing running keeps it: its decision may not come), records a merge-train
-   hold as told without typing it (the task list shows it), and records as told a merge that a
-   `yulius wait` already returned.
+   hold as told without typing it (the task list shows it), keys a pass with no merge armed by its
+   run so a rerun at a head told already is typed once, and records as told a merge whose line a
+   `yulius wait` printed. The server decides that line by the wait's own rule (`settled`, shared
+   with `yulius wait`).
 5. **Claude Code task runs start with `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=10080`**, the CLI's
    maximum, so its own background check-ins do not come while ADR-0225's re-prompt stays.
 6. `scripts/measure_wakes.py` counts these wakes in Claude Code, Codex and Antigravity
@@ -73,6 +75,9 @@ re-prompt after an API error that ADR-0225 relies on.
   that merge once more; the mark is in memory until that pass writes it. Likewise the parked
   Stop's mark: a restart between it and the judge's verdict (seconds) lets that "not met" make the
   task Working with no turn, as before this decision.
+- A run that ends cancelled with no run after it types nothing: the parked session hears of it
+  at the quiet check-in. A pass at a head whose receipt an older Yulius wrote without the run
+  counts as told for that head, so an update retypes nothing.
 - A Stop with a run pending parks also an agent that stopped early with work left (a dirty
   worktree, an open step besides the delivery): it gets ADR-0428's continuation or the judge's
   block once the verdict is typed, or with the stall notice, not at that Stop.
