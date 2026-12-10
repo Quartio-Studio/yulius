@@ -577,6 +577,36 @@ pub fn check_proposal(request: &str, tasks: Vec<ProposedTask>) -> Result<Proposa
     Ok(Proposal::Split(checked))
 }
 
+/// Longest task title the namer may give, in characters (as long as a derived title).
+pub const MAX_NAMED_TITLE_CHARS: usize = 80;
+/// Longest task brief the namer may give, in characters.
+pub const MAX_BRIEF_CHARS: usize = 600;
+
+/// A task's English name (SPEC-709 ENG-001): a concise title and a short brief of its request,
+/// whatever language the request is in. The request itself is never replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskName {
+    /// One line of 1 to [`MAX_NAMED_TITLE_CHARS`] characters.
+    pub title: String,
+    /// 1 to [`MAX_BRIEF_CHARS`] characters, with its whitespace collapsed.
+    pub brief: String,
+}
+
+/// Checks the namer's answer: the title is one line of 1 to [`MAX_NAMED_TITLE_CHARS`]
+/// characters, the brief 1 to [`MAX_BRIEF_CHARS`]; both are trimmed and their whitespace
+/// collapsed. Anything else is no answer: the task keeps its derived title and has no brief.
+#[must_use]
+pub fn check_name(title: &str, brief: &str) -> Option<TaskName> {
+    let title = normalize(title);
+    let brief = normalize(brief);
+    let fits = |text: &str, max: usize| {
+        let length = text.chars().count();
+        (1..=max).contains(&length) && !text.chars().any(char::is_control)
+    };
+    (fits(&title, MAX_NAMED_TITLE_CHARS) && fits(&brief, MAX_BRIEF_CHARS))
+        .then_some(TaskName { title, brief })
+}
+
 /// How long a "send anyway" stays valid for the identical prompt.
 pub const SENT_HOLD_TTL_MS: i64 = 10 * 60 * 1000;
 
@@ -925,5 +955,32 @@ mod tests {
                 "dot"
             ]
         );
+    }
+
+    /// SPEC-709 ENG-001: the namer's answer is trimmed and collapsed to one line, kept within
+    /// its bounds, and refused when empty, too long or carrying control characters; a Polish
+    /// request is never what is checked, only the English answer.
+    #[test]
+    fn a_task_name_is_one_short_line_and_a_bounded_brief() {
+        let name = check_name(
+            "  Fix the typo in the\nhome page footer ",
+            "Fix the spelling\tmistake in the footer of the home page.",
+        );
+        assert_eq!(
+            name,
+            Some(TaskName {
+                title: "Fix the typo in the home page footer".into(),
+                brief: "Fix the spelling mistake in the footer of the home page.".into(),
+            })
+        );
+        let longest = "ł".repeat(MAX_NAMED_TITLE_CHARS);
+        assert!(check_name(&longest, "b").is_some(), "characters, not bytes");
+        assert!(check_name(&format!("{longest}x"), "b").is_none());
+        assert!(check_name("t", &"b".repeat(MAX_BRIEF_CHARS)).is_some());
+        assert!(check_name("t", &"b".repeat(MAX_BRIEF_CHARS + 1)).is_none());
+        assert!(check_name(" \n ", "brief").is_none());
+        assert!(check_name("title", "").is_none());
+        assert!(check_name("bell\u{7}", "brief").is_none());
+        assert!(check_name("title", "zero\u{0}width").is_none());
     }
 }
