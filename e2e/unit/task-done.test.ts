@@ -202,3 +202,23 @@ test('a parked detail supplies and clears the staging wait in the shared list', 
   })();
   expect(observed).toEqual(['Waiting for staging to deploy and verify', null]);
 });
+
+// SPEC-702 FB-001 (#677's shape): a blocked step a person decided to leave undone is no work
+// left: an idle task with only that step open is not in Needs you, yet the count still shows it
+// open and says why; the same step blocked without the decision keeps its card.
+test('a step left undone by a decision raises no card and stays counted', async () => {
+  const read = await (async () => {
+    const statusUrl = '/assets/status.js';
+    const { taskInfo, planOpen, decidedLabel } = await import(statusUrl);
+    const idle = { status: 'running', activity: 'waiting', steps: { total: 12, done: 11, decided: 1 } };
+    const blocked = { ...idle, steps: { total: 12, done: 11 } };
+    return {
+      decided: [planOpen(idle), taskInfo(idle, null, null).group, decidedLabel(idle.steps)],
+      blocked: [planOpen(blocked), taskInfo(blocked, null, null).group, decidedLabel(blocked.steps)],
+    };
+  })();
+  expect(read).toEqual({
+    decided: [false, 'done', '1 left by a decision'],
+    blocked: [true, 'needs', ''],
+  });
+});

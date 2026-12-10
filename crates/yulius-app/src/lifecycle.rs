@@ -427,6 +427,7 @@ impl App {
                     updated_by: Some("system".into()),
                     updated_at: Some(now),
                     effort: 1,
+                    decided: false,
                 });
             }
             store.replace_steps(&task.id, &steps, "system", now).await?;
@@ -565,7 +566,9 @@ impl App {
         // usable account before anything is created; a prepared one starts only when a person says
         // so.
         if prepared.is_none() {
-            self.ensure_agent_account(harness.provider()).await?;
+            let holder = crate::vault::Holder::of_new_task(&user.id, origin);
+            self.ensure_agent_for(&sid, holder, harness, req.model.as_deref())
+                .await?;
         }
         let choice = self.auto_choose(&sid, prompt, mode, workflow).await?;
         let task = self
@@ -730,7 +733,7 @@ impl App {
                     crate::task_message::MAX_MESSAGE_BYTES
                 )));
             }
-            self.ensure_agent_account(task.harness.provider()).await?;
+            self.ensure_task_agent(&task).await?;
             if !self.resume_parked(&task, cleaned.clone()).await? {
                 return Err(AppError::Conflict(
                     "the task changed while it was resumed; try again".into(),
@@ -759,8 +762,11 @@ impl App {
         // Continuing is starting a task: refused while the sandbox is being prepared.
         self.ensure_tasks_may_start(&task.sandbox_id, task.origin)
             .await?;
-        self.ensure_agent_account(task.harness.provider()).await?;
+        self.ensure_task_agent(&task).await?;
         let account = parse_account(req)?;
+        if account.is_some() {
+            crate::account_gate::no_subscription_on_asari(task.model.as_deref())?;
+        }
         // A subscription asked for by name must still exist: "Continue on…" never lands elsewhere
         // unsaid. It must be of the task's provider too, refused before the task starts: a task
         // never changes harness.
@@ -813,6 +819,16 @@ impl App {
     ) -> AppResult<TaskSummary> {
         let task = self.load_task(ctx, id, Action::Work).await?;
         let account = parse_account(req)?;
+        // A subscription is never named for a task on Asari AI, and a run already on Asari has
+        // nowhere to be moved to; a run on a subscription moves onto Asari once its task is set
+        // to an Asari model.
+        let on_asari_now = matches!(
+            self.deps.store.live_attempt(&task.id).await?,
+            Some(run) if crate::supervisor::on_asari(&run)
+        );
+        if account.is_some() || on_asari_now {
+            crate::account_gate::no_subscription_on_asari(task.model.as_deref())?;
+        }
         // A paused run would be ended by the switch.
         if self.is_paused_by_person(&task.id).await {
             return Err(AppError::Conflict("Resume the task first.".into()));

@@ -531,7 +531,7 @@ pub fn tool_descriptors() -> Vec<ToolDescriptor> {
         tool(
             "step_update",
             "Update one step (by step_id, ordinal or title). Mark a step in_progress when you start it and done once nothing of it remains (a review step when the reviewer approved, not when its first round is answered), one at a time (at most 2 in progress), so progress arrives steadily. Before you finish the last open step, add the steps of any work you know is left (steps_set): n of n reads as the whole task done. A finished step stays finished: add a follow-up step with steps_set for work found later. blocked and skipped need a note saying why. Answers with the step's new state, the progress, the next step and nudges (steps_get shows the whole plan).",
-            json!({"step_id": {"type": "string"}, "ordinal": {"type": "integer"}, "title": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped", "blocked"]}, "note": {"type": "string"}}),
+            json!({"step_id": {"type": "string"}, "ordinal": {"type": "integer"}, "title": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done", "skipped", "blocked"]}, "note": {"type": "string"}, "decided": {"type": "boolean", "description": "With status blocked and a note: a person decided to leave this step undone (who, when, why in the note). It stays open and shown, but raises no Needs you again; any later update ends it."}}),
             &["status"],
         ),
         tool(
@@ -588,9 +588,10 @@ pub fn tool_descriptors() -> Vec<ToolDescriptor> {
             json!({
                 "reviewed_head": {"type": "string", "description": "The commit SHA the independent reviewer approved: the branch head, or an earlier head followed only by clean merges of the integration branch and at most 20 product lines"},
                 "review_summary": {"type": "string", "description": "One line: the reviewer's verdict and what it checked"},
-                "repairs_gate": {"type": "boolean", "description": "This change repairs the integration branch's red after-merge gate: it merges while that gate stops the merge queue, where every other merge waits armed (audited; default false)"}
+                "repairs_gate": {"type": "boolean", "description": "This change repairs the integration branch's red after-merge gate: it merges while that gate stops the merge queue, where every other merge waits armed (audited; default false)"},
+                "delivered_by": {"type": "integer", "description": "Instead of reviewed_head, when another task's pull request already merged this task's result into the integration branch: its number. Yulius checks it is merged there and records it, so the unmet goal asks nobody; an open or unknown one is refused."}
             }),
-            &["reviewed_head"],
+            &[],
         ),
         tool(
             "delivery_deploy",

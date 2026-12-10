@@ -985,6 +985,7 @@ async fn running_task(i: &Intake) -> Result<TaskId, Box<dyn std::error::Error>> 
                 updated_by: Some("system".into()),
                 updated_at: Some(now),
                 effort: 1,
+                decided: false,
             })
         };
     i.h.store

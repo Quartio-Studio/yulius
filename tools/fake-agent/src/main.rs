@@ -8,7 +8,8 @@
 //! fake-agent [--mode echo|flood|ignore-term|fork-child|exit-early|sleep]
 //!            [--bytes N] [--code N] [--seconds N] [--ignore-term]
 //!            [--session-id ID] [--transcript PATH [--transcript-kind claude]] [--resume [--forget-goal]]
-//!            [--limit-after N [--access-lost | --credits-out [--credits-reset-s S]]]
+//!            [--limit-after N [--access-lost | --credits-out [--credits-reset-s S]
+//!                              | --api-error-status STATUS]]
 //!            [--report-env NAME]... [--tui]
 //!            [--hooks YULIUS_EXE] [--goal-background SECONDS]
 //!            [--goal-agent SECONDS [--goal-agent-interim SECONDS]]
@@ -79,7 +80,10 @@
 //! `--limit-continues-answer-only` the continuation is only that answer (no tool call). With
 //! `--hooks` the continued turn then runs its Stop hook and prints `CONTINUED STOP ANSWERED`.
 //! `--report-env NAME` prints `ENV NAME=set len=<n>` or `ENV NAME=unset` (never
-//! the value).
+//! the value). With `--api-error-status STATUS` the record after `--limit-after` turns is a
+//! third-party endpoint's refusal with that HTTP status, as Claude Code 2.1.337 writes it against
+//! Asari's route (no Claude limit structure; SPEC-704): 429 a rate limit, 402 a balance, 401 and
+//! 403 a refused key.
 //!
 //! `/workflow` launches a dynamic workflow as Claude Code 2.1.323 records one (the Workflow
 //! tool, `workflow.rs`; SPEC-486): the launch in the session's transcript, the run's agents in
@@ -514,6 +518,8 @@ struct Options {
     access_lost: bool,
     #[arg(long)]
     credits_out: bool,
+    #[arg(long, value_parser = clap::value_parser!(u16).range(400..600))]
+    api_error_status: Option<u16>,
     #[arg(long, value_parser = credits_reset)]
     credits_reset_s: Option<i64>,
     #[arg(long, value_parser = at_most::<MAX_GOAL_DELAY_MS>)]
@@ -1455,6 +1461,50 @@ impl Transcript {
         self.turn_duration(250)
     }
 
+    /// A third-party endpoint's refusal with HTTP `status`, as Claude Code 2.1.337 records the
+    /// answer of a stub of Asari's route (`target/spec-704/probe-err`): no `apiError`, no limit
+    /// structure, the status and Claude Code's wording of the endpoint's message.
+    fn api_error(&mut self, status: u16) -> io::Result<()> {
+        let (error, text) = match status {
+            429 => (
+                "rate_limit",
+                "API Error: Request rejected (429) · Rate limit exceeded for this key. Try again later."
+                    .to_owned(),
+            ),
+            401 => (
+                "authentication_failed",
+                "Failed to authenticate. API Error: 401 The API key is not valid.".to_owned(),
+            ),
+            403 => (
+                "authentication_failed",
+                "Failed to authenticate. API Error: 403 This key may not use this model.".to_owned(),
+            ),
+            402 => ("unknown", "API Error: 402 Insufficient balance.".to_owned()),
+            other => ("unknown", format!("API Error: {other}")),
+        };
+        let timestamp = rfc3339(now_ms());
+        let uuid = format!("fake-{}-api-error", self.session_id);
+        let mut record = self.claude_envelope("assistant", &uuid, &timestamp);
+        record["isApiErrorMessage"] = json!(true);
+        record["error"] = json!(error);
+        record["apiError"] = Value::Null;
+        record["apiErrorStatus"] = json!(status);
+        record["apiErrorParams"] = Value::Null;
+        record["quotaLimits"] = Value::Null;
+        record["message"] = json!({
+            "id": format!("msg_fake_api_error_{}", self.turns),
+            "type": "message",
+            "role": "assistant",
+            "model": "<synthetic>",
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": "stop_sequence",
+            "usage": {"input_tokens": 0, "cache_creation_input_tokens": 0,
+                "cache_read_input_tokens": 0, "output_tokens": 0}
+        });
+        self.last_uuid = Some(uuid);
+        self.append(&[record])
+    }
+
     /// The refusal of a lapsed subscription (Claude Code 2.1.311).
     fn access_lost(&mut self) -> io::Result<()> {
         let timestamp = rfc3339(now_ms());
@@ -1991,7 +2041,9 @@ fn limit_reached(
     if let Some(transcript) = transcript
         && let Ok(mut t) = transcript.lock()
     {
-        if options.access_lost {
+        if let Some(status) = options.api_error_status {
+            t.api_error(status)?;
+        } else if options.access_lost {
             t.access_lost()?;
         } else if options.credits_out {
             t.credits_out(options.credits_reset_s)?;

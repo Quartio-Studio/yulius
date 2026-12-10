@@ -257,12 +257,18 @@ impl App {
             self.end_limit_requests(task_id, crate::goal_retry::TakenOn::Moved)
                 .await;
         }
+        // A run on Asari AI is named by its provider: it is on no subscription (SPEC-704).
         let from_desc = match &attempt {
+            Some(a) if super::on_asari(a) => yulius_domain::asari::NAME.to_owned(),
             Some(a) => self.account_desc(a.harness, a.account_id.as_ref()).await,
             None => task.harness.as_str().to_owned(),
         };
         let decision_id = self.deps.crypto.new_id();
-        let mut to_desc = self.account_desc(task.harness, account.as_ref()).await;
+        let mut to_desc = if crate::account_gate::task_on_asari(&task) {
+            yulius_domain::asari::NAME.to_owned()
+        } else {
+            self.account_desc(task.harness, account.as_ref()).await
+        };
         // A move onto the fallback names the model.
         if let Some(fallback) = fallback {
             to_desc = format!("{to_desc}, {}", claude_model_name(fallback));
@@ -712,6 +718,18 @@ impl App {
             return Err(AppError::Conflict(
                 "the sandbox repository is not cloned yet".into(),
             ));
+        }
+        // A run on Asari AI is placed on no subscription; its key is checked here, so a refusal
+        // leaves the running session as any other one does (SPEC-704).
+        if crate::account_gate::task_on_asari(task) {
+            if !self
+                .asari_key_bound(&task.sandbox_id, crate::vault::Holder::of_task(task))
+                .await?
+            {
+                return Err(crate::account_gate::asari_key_required());
+            }
+            self.isolation_join(&sandbox).await?;
+            return Ok(None);
         }
         // No subscription with capacity is not a refusal: the switch pauses the task instead.
         let placed = self.choose_account(task, requested).await?;

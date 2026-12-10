@@ -99,7 +99,9 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   notifies nobody a second time. It is only for what a person must do (a credential, an access
   change, a payment, production, something outside Yulius); a reversible choice is the agent's.
   One owner's tasks asking the same access change show one card, and one answer answers them
-  all; the others hear it.
+  all; the others hear it. A step a person decided to leave undone stays on the plan ("1 left by
+  a decision") without asking again, and a task whose fix another task's merged pull request
+  delivered says so, so its unmet goal asks nobody.
 - **Handoffs** (off by default; an administrator picks Ask or Automatic): a task hands the part of
   its work that belongs elsewhere to another sandbox its owner can work in. Sandboxes can opt out.
 - Deleting a task keeps attachments other tasks still use and holds the rest in a 7-day trash.

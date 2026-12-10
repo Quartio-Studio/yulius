@@ -127,6 +127,7 @@ pub mod status;
 pub mod stop_routing;
 pub mod superagent_chats;
 pub mod superagent_checks;
+mod superagent_import;
 mod supertask;
 pub mod supervisor;
 pub mod sweep;

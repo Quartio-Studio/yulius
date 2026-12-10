@@ -46,6 +46,25 @@ pub(crate) const LIMIT_WITHOUT_END_ACTION: &str = "Run the task on another subsc
 /// The audit action of such a request.
 const LIMIT_WITHOUT_END_AUDIT: &str = "task.limit_without_end";
 
+/// What a task on Asari AI is asked for when Asari stopped its session at a usage limit: no
+/// subscription takes it on (SPEC-704 ASR-005). It ends when the agent works again.
+pub(crate) const ASARI_LIMIT_ACTION: &str =
+    "Send the task a message once Asari AI takes requests again";
+
+/// Why Asari AI stopped a session (SPEC-704 ASR-005), with Asari's words when Claude Code
+/// recorded them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum AsariStop<'a> {
+    /// A usage limit or an unpaid balance (429, 402), its own or a subagent's.
+    Limit(Option<&'a str>),
+    /// The project's key was refused (401, 403).
+    Refused(&'a str),
+}
+
+/// What a task on Asari AI is asked for when Asari refused the project's key (SPEC-704 ASR-005).
+pub(crate) const ASARI_REFUSED_ACTION: &str = "Check the project's agent secret ASARI_API_KEY \
+     (bound to api.asari.ai) in Secrets, then send the task a message";
+
 /// How often a task is tried again by itself at a model's limit nothing says the end of, when
 /// no subscription can take it: once (a provider's reading ends such a limit, and a session
 /// resumed on a newer Claude Code names the reset). Refused the same way again, it is not
@@ -396,6 +415,78 @@ impl App {
         {
             tracing::warn!(task = %task.id, error = %err, "could not log a limit nothing says the end of");
         }
+    }
+
+    /// Asari AI stopped the session of `task_id` (SPEC-704 ASR-005): at a limit, or with its
+    /// refusal of the project's key, in Asari's words when Claude Code recorded them. Neither is
+    /// a Claude subscription's: no subscription is marked and the pool is not asked, since none
+    /// could take the task on. The session stays, and a person is asked; the agent's work after
+    /// this ends the request, as for a limit nothing says the end of.
+    pub(crate) async fn asari_stopped(&self, task_id: &TaskId, stop: AsariStop<'_>) {
+        let Ok(Some(task)) = self.deps.store.task(task_id).await else {
+            return;
+        };
+        let runtime = self.runtime(task_id);
+        if let Ok(mut pause) = runtime.limit_goal_pause.lock() {
+            pause.asked();
+        }
+        // Asari's text ends its own sentence; the notice goes on with another.
+        let said = |message: &str| message.trim().trim_end_matches('.').to_owned();
+        let (notice, happened, action) = match stop {
+            AsariStop::Refused(message) => (
+                format!(
+                    "⏸ Asari AI refused this session's key: {}. Check the project's agent \
+                     secret ASARI_API_KEY in Secrets, then send the task a message.",
+                    said(message)
+                ),
+                format!(
+                    "Asari AI refused the project's key (ASARI_API_KEY): {}.",
+                    said(message)
+                ),
+                ASARI_REFUSED_ACTION,
+            ),
+            AsariStop::Limit(message) => {
+                let why = message.map_or_else(String::new, |m| format!(": {}", said(m)));
+                (
+                    format!(
+                        "⏸ Asari AI stopped this session at a usage limit or an unpaid \
+                         balance{why}. No Claude subscription takes a task on Asari AI, so it \
+                         waits for you: send it a message once Asari AI takes requests again."
+                    ),
+                    format!(
+                        "Asari AI stopped the task at a usage limit or an unpaid balance{why}."
+                    ),
+                    ASARI_LIMIT_ACTION,
+                )
+            }
+        };
+        tracing::warn!(task = %task_id, refused = matches!(stop, AsariStop::Refused(_)), "Asari AI stopped the session: the task needs a person");
+        runtime.hub.notice(notice);
+        let store = &self.deps.store;
+        let now = self.now();
+        if matches!(store.task_needs_you(task_id).await, Ok(None)) {
+            let request = NeedsYouRecord {
+                action: action.into(),
+                happened: Some(happened),
+                problem: Some(
+                    "The task runs on Asari AI and on no subscription: it does not go on by \
+                     itself."
+                        .into(),
+                ),
+                decision: false,
+                link: None,
+                at: now.0,
+                cause: None,
+                named: Default::default(),
+            };
+            if let Err(err) = store.set_task_needs_you(task_id, Some(&request), now).await {
+                tracing::warn!(task = %task_id, error = %err, "recording a Needs you failed");
+            }
+        }
+        if let Err(err) = self.flag_stalled(&task).await {
+            tracing::warn!(task = %task_id, error = %err, "could not flag a session Asari AI stopped");
+        }
+        self.publish_task(task_id).await;
     }
 
     /// Ends the "no subscription left" request once the task runs again (MOV-006); any other

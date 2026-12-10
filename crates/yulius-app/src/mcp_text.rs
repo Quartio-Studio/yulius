@@ -206,8 +206,20 @@ fn status_mark(status: &str) -> &'static str {
         "done" => "[x]",
         "in_progress" => "[>]",
         "skipped" => "[-]",
-        "blocked" => "[!]",
+        "blocked" | DECIDED => "[!]",
         _ => "[ ]",
+    }
+}
+
+/// A blocked step a person decided to leave undone (SPEC-702 FB-001), as a line shows it.
+const DECIDED: &str = "blocked, left undone by a person's decision";
+
+/// The status a step line shows: a decided blocked step says so.
+fn shown_status(status: &str, decided: bool) -> &str {
+    if decided && status == "blocked" {
+        DECIDED
+    } else {
+        status
     }
 }
 
@@ -228,7 +240,7 @@ fn step_line(
     note: Option<&str>,
 ) {
     let mut extra = Vec::new();
-    if matches!(status, "in_progress" | "skipped" | "blocked") {
+    if matches!(status, "in_progress" | "skipped" | "blocked" | DECIDED) {
         extra.push(status_words(status).to_owned());
     }
     if effort > 1 {
@@ -315,7 +327,7 @@ fn plan(record: &PlanRecord, set: bool) -> String {
         step_line(
             &mut out,
             u64::from(step.ordinal),
-            &step.status,
+            shown_status(&step.status, step.decided),
             title(&step.title),
             u64::from(step.effort),
             step.note.as_deref().and_then(shown),
@@ -328,11 +340,15 @@ fn plan(record: &PlanRecord, set: bool) -> String {
 /// `step_update`: the step that changed, the progress, what is next and the nudges.
 fn step_update(record: &PlanRecord) -> Option<String> {
     let updated = record.updated.as_ref()?;
+    let decided = record
+        .steps
+        .iter()
+        .any(|step| step.ordinal == updated.ordinal && step.decided);
     let mut out = format!(
         "Step {} \"{}\" is {}.\n",
         updated.ordinal,
         title(&updated.title),
-        status_words(&updated.status)
+        status_words(shown_status(&updated.status, decided))
     );
     push_line(&mut out, &progress_line(&record.progress));
     let open = |wanted: &[&str]| {
@@ -699,6 +715,15 @@ fn delivery_status(value: &Value) -> Option<String> {
         Some(env) => format!("Stage: {stage} ({env}).\n"),
         None => format!("Stage: {stage}.\n"),
     };
+    // Another task's merged pull request delivered this task's result (SPEC-702 FB-002).
+    if let Some(pr) = value.pointer("/delivered_by/pr").and_then(Value::as_u64) {
+        let sha = value
+            .pointer("/delivered_by/merged_sha")
+            .and_then(Value::as_str)
+            .map(|sha| format!(" (merged as {sha})"))
+            .unwrap_or_default();
+        push_line(&mut out, &format!("Delivered by pull request #{pr}{sha}."));
+    }
     match value.get("pull_request").filter(|pr| !pr.is_null()) {
         Some(pr) => {
             push_line(
@@ -954,6 +979,11 @@ fn task_line(task: &Value) -> Option<String> {
             at_first(steps.first_total),
             steps.percent
         );
+        // Open by a person's decision (SPEC-702 FB-001): shown, not asked about.
+        match task.pointer("/steps/decided").and_then(Value::as_u64) {
+            Some(n) if n > 0 => s.push_str(&format!(", {n} left by a decision")),
+            _ => {}
+        }
         if let Some(current) = steps.current.as_deref().and_then(shown) {
             s.push_str(&format!(", now \"{current}\""));
         }
@@ -1195,7 +1225,10 @@ fn task_get(value: &Value) -> Option<String> {
             step_line(
                 &mut out,
                 index as u64 + 1,
-                text(step, "status").unwrap_or("pending"),
+                shown_status(
+                    text(step, "status").unwrap_or("pending"),
+                    step.get("decided").and_then(Value::as_bool) == Some(true),
+                ),
                 text(step, "title").unwrap_or("(untitled)"),
                 0,
                 text(step, "note"),
@@ -2150,6 +2183,7 @@ mod tests {
             task(1, json!({"shows": "needs_you", "needs_you": {"action": "Add DEV_HOST", "happened": "The deploy failed", "problem": null, "decision": false, "link": "https://y.test/s/a/secrets", "at": "2026-11-14T09:00:00Z"}})),
             task(2, json!({"needs_you": {"action": "Pick a region", "decision": true, "problem": "Nothing deploys", "at": "2026-11-14T09:00:00Z"}})),
             task(10, json!({"needs_you": {"action": "Restart Docker", "decision": false, "at": "2026-11-14T09:00:00Z", "cause": "docker"}})),
+            task(17, json!({"steps": {"done": 11, "total": 12, "percent": 91, "decided": 1}})),
             task(16, json!({"needs_you": {"action": "Give the bot write access", "decision": false, "at": "x", "cause": "access:0123456789abcdef"}})),
             task(11, json!({"needs_you": {"action": "Decide M1-M6", "decision": true, "at": "x", "who": ["bob", "carol"], "named": true}})),
             task(12, json!({"needs_you": {"action": "Decide O6", "decision": true, "at": "x", "who": [], "named": true}})),
@@ -2188,6 +2222,7 @@ mod tests {
                 11,
                 "· asks its person to decide: \"Decide M1-M6\" (answered by its owner and @bob, @carol)",
             ),
+            (17, "steps 11/12, 91%, 1 left by a decision"),
             (
                 16,
                 "· asks its person to do: \"Give the bot write access\" (one request with the other tasks asking this access change)",

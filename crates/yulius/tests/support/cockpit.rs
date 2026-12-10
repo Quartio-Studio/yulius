@@ -527,3 +527,14 @@ pub(crate) fn only_chat_work(
     assert_eq!(found.len(), 1, "{found:?}");
     Ok(std::fs::canonicalize(found.remove(0))?)
 }
+
+/// alice and carol also work in `s2` (acme/website).
+pub(crate) async fn second_sandbox(f: &Fixture) -> TestResult {
+    support::seed_sandbox(&f.h, "s2", "website", "u-alice").await?;
+    f.h.github
+        .set_perm("alice", "acme/website", support::perms("write"));
+    f.h.github
+        .set_perm("carol", "acme/website", support::perms("write"));
+    std::fs::create_dir_all(f.data.join("sandboxes/s2/repo"))?;
+    Ok(())
+}

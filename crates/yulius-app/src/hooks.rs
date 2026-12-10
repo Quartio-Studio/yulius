@@ -1093,7 +1093,10 @@ impl App {
             .prompt
             .as_deref()
             .filter(|p| !p.trim().is_empty() && p.len() <= CONTINUATION_MAX);
-        if carried.is_some() || input.prompt.is_none() {
+        // A run on Asari AI waits for no subscription (SPEC-704 ASR-005).
+        if (carried.is_some() || input.prompt.is_none())
+            && !crate::supervisor::on_asari(&ctx.attempt)
+        {
             let current = ctx.attempt.account_id.clone();
             let pool = self.rotation_input(&ctx.task, current.clone()).await?;
             if let (Decision::Wait { .. }, _) = rotation::decide(&pool, Trigger::Proactive) {
@@ -1506,7 +1509,12 @@ impl App {
             .store(false, Ordering::SeqCst);
         let current = ctx.attempt.account_id.clone();
         let pool = self.rotation_input(task, current.clone()).await?;
-        let decision = rotation::decide(&pool, Trigger::Proactive);
+        // A run on Asari AI is on no subscription and has none to move to (SPEC-704 ASR-005).
+        let decision = if crate::supervisor::on_asari(&ctx.attempt) {
+            (Decision::Stay, rotation::DecisionReason::CurrentUsable)
+        } else {
+            rotation::decide(&pool, Trigger::Proactive)
+        };
         // A Stop a hook blocks writes no closing record: what such Stops leave in Claude Code's
         // queue is told at each Stop, after the turn's lines were read when a move may be made
         // here.
@@ -2223,6 +2231,9 @@ impl App {
                     Some(now)
                 },
                 effort: previous.map_or(1, |p| p.effort),
+                // A person's decision on a kept step stays; the store drops it unless the step
+                // is still blocked (SPEC-702 FB-001).
+                decided: previous.is_some_and(|p| p.decided),
             });
         }
         let same = steps.len() == existing.len()

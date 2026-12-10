@@ -33,6 +33,9 @@ pub struct FakeAgentOptions {
     /// The record after `limit_after` turns is a lapsed subscription's refusal, not a usage
     /// limit (`--access-lost`).
     pub access_lost: bool,
+    /// The record after `limit_after` turns is a third-party endpoint's refusal with this HTTP
+    /// status, as Claude Code writes it against Asari's route (`--api-error-status`).
+    pub api_error_status: Option<u16>,
     /// The record after `limit_after` turns is the refusal of a model whose usage credits are
     /// used up, as Claude Code 2.1.311 writes it (`--credits-out`).
     pub credits_out: bool,
@@ -390,6 +393,9 @@ impl HarnessPort for FakeAgentHarness {
         if self.options.access_lost {
             argv.push("--access-lost".into());
         }
+        if let Some(status) = self.options.api_error_status {
+            argv.extend(["--api-error-status".into(), status.to_string()]);
+        }
         if self.options.credits_out {
             argv.push("--credits-out".into());
         }
@@ -643,6 +649,9 @@ impl HarnessPort for FakeAgentHarness {
         since: Timestamp,
     ) -> AppResult<Option<(String, PathBuf)>> {
         self.inner.newest_claude_session(home, worktree, since)
+    }
+    fn claude_project_slug(&self, cwd: &Path) -> String {
+        self.inner.claude_project_slug(cwd)
     }
     fn watch(
         &self,
