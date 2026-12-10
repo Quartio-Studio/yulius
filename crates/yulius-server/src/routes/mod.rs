@@ -5,6 +5,7 @@ mod address;
 mod admin;
 mod analytics;
 mod automations;
+mod backlog;
 mod browser;
 mod cd;
 mod ci;
@@ -531,6 +532,15 @@ pub fn public() -> Router<AppState> {
             get(notes::sandbox)
                 .put(notes::save_sandbox)
                 .layer(DefaultBodyLimit::max(2 << 20)),
+        )
+        // A sandbox's Backlog (SPEC-703): items of at most 2,000 characters.
+        .route(
+            "/api/sandboxes/{sid}/backlog",
+            get(backlog::list).post(backlog::add),
+        )
+        .route(
+            "/api/sandboxes/{sid}/backlog/{id}",
+            axum::routing::delete(backlog::remove),
         )
         // Who has a shared notepad open (SPEC-112): a selection, relayed and stored nowhere.
         .route("/api/notes/presence", put(notes::team_presence))

@@ -76,7 +76,7 @@ export function createTabRow(ctx) {
   const eventText = h('span', { class: 'sr-only' }, ', live updates connected');
   const statusButton = h('button', { type: 'button', class: 'btn btn-status', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', title: 'Status: machine and subscription usage' }, eventDot, h('span', { class: 'status-text' }, 'Status'), eventText, icon('down', { size: 12 }));
   // Shows/hides the right tool rail (Superagent, browser, editor, shell, notes); hidden by default.
-  const toolsLabel = ctx.guest() ? 'Show tools (browser, editor, shell, notes)' : 'Show tools (Superagent, browser, editor, shell, notes)';
+  const toolsLabel = ctx.guest() ? 'Show tools (browser, backlog, editor, shell, notes)' : 'Show tools (Superagent, browser, backlog, editor, shell, notes)';
   const toolsButton = iconButton('tools', toolsLabel, () => ctx.toggleRail && ctx.toggleRail(), { class: 'tools-toggle' });
   const toolsDot = h('span', { class: 'rail-dot', hidden: true });
   toolsButton.append(toolsDot);

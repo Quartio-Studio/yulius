@@ -101,7 +101,7 @@ fn a_prepared_task_of_another_sandbox_is_started_and_messaged_from_a_superagent(
             &person,
             &superagent,
             CrossAction::Create,
-            json!({"sandbox": "pool", "prompt": "Budget: answer with an echo", "mode": "prompt", "prepared": true}),
+            json!({"done_when": "the task answers with an echo", "sandbox": "pool", "prompt": "Budget: answer with an echo", "mode": "prompt", "prepared": true}),
         )
         .await?;
         assert_eq!(created["outcome"], "approved", "{created}");

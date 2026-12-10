@@ -2,7 +2,8 @@
 // Topics: sandboxes, tasks (sid), task (TaskSummary), task-removed (tid), steps (tid),
 // message ({task_id, message}), browser-action (event), automation-run (event),
 // account (Account), update ({phase}), resync, events-status (status), pulls (sandbox id),
-// secrets ({sandbox_id}: an agent asked about an agent secret, SPEC-209).
+// secrets ({sandbox_id}: an agent asked about an agent secret, SPEC-209), backlog ({sandbox_id}: a
+// sandbox's Backlog changed, SPEC-703).
 //
 // The server sends `resync` (not `sandbox.updated`) after sandbox changes, and sandbox
 // counters (running / needs you / queued) are not pushed at all: task events and a changed
@@ -600,6 +601,7 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
       case 'watches.updated': emit('watches', event); break;
       case 'connections.updated': emit('connections', event); break;
       case 'note.updated': emit('note', event); break;
+      case 'backlog.changed': emit('backlog', event); break;
       case 'note.presence': emit('note-presence', event); break;
       case 'file.presence': emit('file-presence', event); break;
       case 'file.live': emit('file-live', event); break;
