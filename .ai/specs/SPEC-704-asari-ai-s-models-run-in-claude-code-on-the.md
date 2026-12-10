@@ -89,11 +89,15 @@ providers.
   holds an Asari prompt nor moves the run at a turn's end, and a person's move, "Continue on" a
   subscription or a fork onto one is refused (409). A fork runs the model it is given, so a fork
   without one needs a Claude subscription. Claude Code records Asari's 429 and 402 without
-  Claude's limit structure: a run on Asari reads them as its limit, a run on a subscription
-  ignores them as before, and the request quotes Asari's words. A task its person sets to an
-  Asari model (which needs ASR-004's key) leaves the pool: a Switch with no subscription named
-  restarts its run on Asari, and a task waiting for Claude capacity starts there at once. A
-  review round on Asari names and records the Asari model its reviewer runs on.
+  Claude's limit structure, in the session's transcript or a subagent's: a run on Asari reads
+  them as its limit (a subagent's as its cut-off), a run on a subscription ignores them as
+  before, and the request quotes Asari's words. A workflow agent's such record is not read; the
+  session's own next request meets the same refusal. A task its person sets to an Asari model
+  (which needs ASR-004's key) leaves the pool: a Switch with no subscription named restarts its
+  run on Asari (Task details names Asari AI), and a task waiting for Claude capacity with no run
+  starts there at once; one held with a live run waits as the pool decides until that Switch,
+  so a prompt in Claude Code's queue is never lost. A review round on Asari names and records
+  the Asari model its reviewer runs on.
 - **ASR-006** The composer and Settings list an "Asari AI" group with DeepSeek V4.1 Flash (no
   effort levels) only in a sandbox where ASR-004's secret is configured; choosing it sends
   `model: deepseek-v4.1-flash-1017`. A saved Asari choice in a sandbox without the key falls back
@@ -138,9 +142,11 @@ providers.
   writes for Asari's route), or a reviewer cut off, leaves every account's state unchanged, keeps
   the one run, and asks a person naming Asari in Asari's words; turns end without a move beside a
   healthy Claude subscription and run without one; a move, Continue on or fork onto a
-  subscription answers 409. A Claude task set to the Asari model is switched onto Asari, and one
-  waiting for capacity starts there; the model change without the key answers 409
-  `asari_key_required`.
+  subscription answers 409. A Claude task set to the Asari model is switched onto Asari, one
+  waiting for capacity with no run starts there, and one held with a live run stays held until
+  its person's Switch; the model change without the key answers 409 `asari_key_required`.
+  Continue and a typed wake of a parked Asari task, and Start now of a chained or prepared one,
+  run on Asari on an instance with no Claude subscription.
 - **AC-6** (ASR-006) In the browser mock, a sandbox without the key shows no Asari group; with it
   the group shows DeepSeek V4.1 Flash, and a started task submits the model and no harness or
   effort.
@@ -245,3 +251,19 @@ providers.
   - `a_round_on_asari_moves_nothing` failed on the round's model (`claude-fable-5-2`).
   `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius-server
   -p fake-agent -p yulius`: 5577 passed. Clippy clean.
+- Slice 2 review round 2 (request changes) answered test-first after `2e49900ad`:
+  - a reviewer of an Asari session answering on Asari's model and refused with Asari's 429 in
+    its own transcript (fake agent `/reviewer-limit` with `--api-error-status`):
+    `a_cut_off_reviewer_on_asari_moves_nothing` failed (no request) before
+    `Observation::SubagentApiRefused`;
+  - `a_held_run_set_to_asari_moves_at_its_persons_switch` failed (the capacity loop moved the
+    held run) before `paused_decision` kept a held run to the pool's decision;
+  - the model change's wake of the capacity loop: removing `capacity_changed()` fails
+    `a_task_waiting_for_capacity_set_to_asari_starts_on_it` (test-support wake counter);
+  - `a_parked_asari_task_resumes_with_no_claude_subscription` and
+    `a_chained_asari_task_starts_now_with_no_claude_subscription` pass on the slice's code; each
+    of the three gates put back to the Claude-only check fails one of them
+    (`target/spec-704/mutate-gates.sh`);
+  - the switch record's `to_desc` (`Claude Code` before) and the balance wording failed first.
+  `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius-server
+  -p fake-agent -p yulius`: 5608 passed; clippy `-D warnings` and `cargo fmt --check` clean.
