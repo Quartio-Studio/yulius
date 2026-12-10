@@ -1,11 +1,11 @@
 ---
 yulius-task: 9352e7b3-e5f1-4d0b-9f72-f0a9f228ea91
-status: in-progress
+status: done
 ---
 
 # SPEC-709: English task titles and briefs, whatever language the request is in
 
-Status: in-progress
+Status: done
 Date: 2026-12-10
 Owner: Yulius task #693
 Scope authorization: task #693 (`/goal`): "Write task titles and briefs in concise English
@@ -91,10 +91,10 @@ Confirmed against `dev` at cbd38e0c7.
 - [x] English titles in split proposals and in agent-created tasks
 - [x] Polish intake and agent-created task tests through the HTTP and MCP surface
 - [x] Real Claude probe with Polish requests, docs, ADR-0491 and changes
-- [ ] Withhold the brief from other owners' tasks; bounded, ordered namings
-- [ ] Launch waits for the name before the launch lock, tested at a real start
-- [ ] Briefing brief yields to optional parts; review minors and nits
-- [ ] Independent review approved and findings answered
+- [x] Withhold the brief from other owners' tasks; bounded, ordered namings
+- [x] Launch waits for the name before the launch lock, tested at a real start
+- [x] Briefing brief yields to optional parts; review minors and nits
+- [x] Independent review approved and findings answered
 
 ## Acceptance criteria
 
@@ -186,3 +186,52 @@ Confirmed against `dev` at cbd38e0c7.
   - Polish naming `crates/yulius-app/src/tasks.rs` and `title_from_prompt` → "Make task titles
     English in title_from_prompt", path and identifier kept.
   All four titles are within 80 characters and every brief within 600.
+
+### Review round 1 (head 1ab978a23, request changes) and its answers
+
+Every finding was in this change's own code except the process-group kill, which was already
+there and now runs once per task, so it is fixed here too. Each fix started with a test that
+failed without it:
+- **Blocker, the brief leaked past PSV-004**: `brief` is in `peer_status::FREE_TEXT`;
+  `a_withheld_brief_keeps_its_shape_and_loses_every_free_text` and
+  `peer_status::a_personal_tasks_free_text_stays_with_tasks_holding_the_same_secrets` (a stored
+  brief that bob's and the automation's tasks must not read) failed before; SPEC-625's table
+  has the row.
+- **The wait held the launch lock**: the start waits (`wait_for_naming`, only for a naming that
+  may retitle) before `self.supervisor.launch`; under the lock `after_naming` only reads and
+  abandons. `at_a_real_start::a_start_waits_for_the_name_and_other_starts_go_on` (fake agent, real
+  worktree on `feat/<n>-fix-the-typo-in-the-home-page-footer`, `git branch --show-current`) and
+  `at_a_real_start::a_start_that_stopped_waiting_keeps_its_branch` (`naming_wait_ms` 200) prove
+  AC-3 at the launch.
+- **Unbounded runs**: `MAX_NAMINGS` (2) permits; later namings wait in order.
+- **Overlapping namings**: a newer slot supersedes the older (which writes nothing; writes are
+  serialized), removal is by `Arc::ptr_eq`, and a queued message re-briefs.
+  `a_replaced_request_is_named_after_the_newest_request_in_either_order` releases the two held
+  namers in both orders.
+- **Briefing budget**: once the goal quote is at its least, the brief shrinks, then drops below
+  60 bytes. `the_brief_yields_before_an_optional_heading` (budgets lowered by 1,385, 1,405 and 1,650
+  bytes, both layouts) failed before ("-1650 isolated true: ## Project summary lost to the
+  brief").
+- **Minors and nits**: the overview reads the detail again while an unstarted task has no brief
+  or its title changes (new e2e `a brief that comes after the overview opened shows without a
+  reload`, which failed before); `check_name` refuses format characters (U+200B..U+200F,
+  U+202A..U+202E, U+2060..U+206F, U+FEFF, U+00AD); `task_get`'s description names `brief`; the
+  product summary's misplaced line went back to Intake; ADR-0491 records the reviewer's direction
+  points (the request goes to Anthropic whatever the task's harness, namings are lost on a
+  restart, Yulius-written requests are named too).
+- **Pre-existing, process tree**: the headless run starts in its own process group and a timeout
+  kills the group; `wiring::split::tests::a_timed_out_run_takes_its_own_processes_with_it` failed
+  before (the run's `sleep 300` outlived it).
+- **Mutation check of the new tests** (`target/mut/run.py`, each mutation reverted): no start
+  wait → the real-start test fails; the wait moved under the launch lock → the real-start test
+  fails (the other task's worktree waits); removal by id, or no current-slot check → the
+  either-order test fails; no queued re-brief → the detail test fails.
+- **Dev merges**: dev took schema version 96 (`0098_sandbox_backlog.sql`), so the brief table is
+  file 0099 (`record_number`), schema version 97. Dev's SPEC-702 now requires `done_when` on
+  `task_create`; the agent test gives one and expects the request with its "Done when:" line.
+- **Runs at the merged head 72f07aef7**: `scripts/cargo nextest run --no-fail-fast -p
+  yulius-domain -p yulius-store -p yulius-app -p yulius-contracts -p yulius -p yulius-server`:
+  5481 passed, 26 skipped (before dev's #1951, `cross_sandbox_live` failed for lack of
+  `done_when`, as on dev). `npx e2e run`: 107 files, 1422 tests passed. `scripts/dev quick`
+  passed. Clippy is clean on yulius-domain, yulius-app and yulius. The security scan is disabled
+  for this project (Vidoc off), so it was not run.
