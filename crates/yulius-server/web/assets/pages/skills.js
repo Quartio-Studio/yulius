@@ -1,11 +1,11 @@
-// Skills page (SKL-005, SKL-006): two groups instead of filters. Included: the small curated set
+// Skills page: two groups instead of filters. Included: the small curated set
 // that ships with the server (read-only, with its source and a thank-you to Open Mercato, whose
 // skills it adapts); each can be switched off for this sandbox. Custom: this repository's skills
 // (.agents/skills, .claude/skills; always on, edited in place) and the instance's. A skill opens in
-// its editor (pages/skilledit.js, UI-033); New skill opens pages/skillnew.js (UI-035).
+// its editor (pages/skilledit.js); New skill opens pages/skillnew.js.
 
 import { enc } from '../api.js';
-import { h, toggle, toast, errorToast, iconBadge, itemCard, emptyState } from '../dom.js';
+import { h, toggle, iconBadge, itemCard, emptyState, act } from '../dom.js';
 import { navigate } from '../router.js';
 import { allows } from '../status.js';
 import { pageFrame, loader, createButton } from './common.js';
@@ -46,15 +46,12 @@ export function mountSkillsPage(ctx, sandbox, route) {
       openLabel: `Open skill ${skill.name}`,
       dim: !skill.enabled,
       controls: repository ? [] : [h('span', { title: why || (skill.enabled ? 'On: Claude Code may use it in this sandbox' : 'Off in this sandbox') }, toggle({ checked: skill.enabled, disabled: !canToggle, label: `${skill.name} on`, onChange: async (checked, input) => {
-        try {
+        const changed = await act(null, async () => {
           await ctx.api.put(`/api/sandboxes/${enc(sandbox.id)}/skills/${enc(skill.name)}`, { enabled: checked });
           skill.enabled = checked;
           input.closest('.item-card').classList.toggle('off', !checked);
-          toast(`${skill.name} turned ${checked ? 'on' : 'off'} in ${sandbox.name}.`, { kind: 'ok' });
-        } catch (error) {
-          input.checked = !checked;
-          errorToast(error, 'Couldn’t change the skill');
-        }
+        }, { ok: `${skill.name} turned ${checked ? 'on' : 'off'} in ${sandbox.name}.`, fail: 'Couldn’t change the skill' });
+        if (!changed) input.checked = !checked;
       } }))],
     });
   }

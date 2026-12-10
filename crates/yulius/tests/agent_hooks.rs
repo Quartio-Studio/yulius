@@ -72,16 +72,16 @@ async fn fixture_with_read_budget(
     agent: Agent,
     read_budget_ms: u64,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
-    fixture_with_read_clock(workflow, tweak, agent, read_budget_ms, None).await
+    fixture_with_timer(workflow, tweak, agent, read_budget_ms, None).await
 }
 
-/// [`fixture_with_read_budget`] whose parked reads run on `reads` (SPEC-687).
-async fn fixture_with_read_clock(
+/// [`fixture_with_read_budget`] whose parked reads wait on the held timer `reads`.
+async fn fixture_with_timer(
     workflow: Option<(&str, bool)>,
     tweak: impl FnOnce(&mut TaskRecord),
     agent: Agent,
     read_budget_ms: u64,
-    reads: Option<Arc<support::HeldReadClock>>,
+    reads: Option<Arc<support::HeldTimer>>,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
     let h = support::harness_with(support::HarnessOptions {
         git: Some(Arc::new(support::confined_git())),
@@ -107,7 +107,7 @@ async fn fixture_with_read_clock(
         configure: Some(Box::new(move |config| {
             config.parked_pr_read_ms = read_budget_ms
         })),
-        read_clock: reads,
+        timer: reads,
         ..Default::default()
     })?;
     let repo = tempfile::tempdir()?;
@@ -6211,7 +6211,7 @@ async fn a_parked_external_pr_keeps_its_identity_when_the_app_has_no_installatio
     Ok(())
 }
 
-/// The real-time bound of one list on the held read clock: only a broken fixture reaches it.
+/// The real-time bound of one list on the held timer: only a broken fixture reaches it.
 const HELD_LIST_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Runs `list` with the parked reads on `reads`: once the held PR's read began (the fake GitHub
@@ -6221,7 +6221,7 @@ const HELD_LIST_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
 /// first gives its own result, an error included.
 async fn past_the_held_read<T>(
     f: &Fixture,
-    reads: &support::HeldReadClock,
+    reads: &support::HeldTimer,
     list: impl std::future::Future<Output = T>,
 ) -> Result<T, Box<dyn std::error::Error>> {
     let pass = async {
@@ -6247,9 +6247,9 @@ async fn parked_list_and_home_classify_a_green_head_while_the_first_is_slow() ->
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let reads = support::HeldReadClock::new();
-    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone()))
-        .await?;
+    let reads = support::HeldTimer::new();
+    let f =
+        fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 10_000, Some(reads.clone())).await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -7251,9 +7251,8 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     use yulius_app::ports::store::{SandboxStore as _, TaskStore as _};
     use yulius_app::ports::store_ext::DeliveryStore as _;
     use yulius_domain::delivery::DeliveryStage;
-    let reads = support::HeldReadClock::new();
-    let f = fixture_with_read_clock(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone()))
-        .await?;
+    let reads = support::HeldTimer::new();
+    let f = fixture_with_timer(None, |_| {}, Agent::ClaudeCode, 3_000, Some(reads.clone())).await?;
     install_compatibility_pull(&f).await?;
     let owner = idle_for_parking(&f).await?;
     let mut slow = f.h.store.task(&f.task).await?.ok_or("task")?;
@@ -7394,7 +7393,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
     .await??;
     assert_eq!(listing["tasks"].as_array().ok_or("tasks")?.len(), 1);
     assert_eq!(listing["tasks"][0]["task_id"], slow_id.as_str());
-    // The healthy PR's batch used no read time, so the held PR's batch had all of it.
+    // The healthy PR's batch used none of the timer's budget, so the held PR's batch had all of it.
     assert_eq!(reads.elapsed(), std::time::Duration::from_secs(12));
     // Ten newer local decisions qualify before the held PR is reached. The preceding lookups
     // consumed their held reads' signals, so a needless read below is caught.
@@ -7407,7 +7406,7 @@ async fn parked_list_home_and_mcp_classify_a_green_head_while_the_first_is_slow(
         asks.updated_at = Timestamp(now.0 + number);
         f.h.store.insert_task(&asks).await?;
     }
-    // These lists read no held PR, so the held read clock bounds nothing: a real bound does.
+    // These lists read no held PR, so the held timer bounds nothing: a real bound does.
     let empty = tokio::time::timeout(
         HELD_LIST_BOUND,
         f.h.app

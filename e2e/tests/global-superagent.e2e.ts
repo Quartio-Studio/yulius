@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import type { Browser, Screen } from '@e2e-dev/web';
-import { axeViolations, DRAG_GRIP, DRAG_HINT, dragTab, failOnPageErrors, firstShown, mock, openSuperagent, tabGrips, tabMenu, tabNames, tabsInPlace } from './support.ts';
+import { axeViolations, DRAG_GRIP, DRAG_HINT, dragTab, failOnPageErrors, firstShown, mock, openSuperagent, tabGrips, tabMenu, tabNames, tabsInPlace, dropFiles } from './support.ts';
 
 failOnPageErrors();
 
@@ -379,18 +379,9 @@ test('an image pasted into the Global Superagent reaches it by path; text stays 
   await expect(terminal).toHaveText(/plain words/);
 
   // It has no file tools: a PDF dropped on it is not sent, and the status says why.
-  await browser.evaluate((sel) => {
-    const data = new DataTransfer();
-    data.items.add(new File(['%PDF'], 'notes.pdf', { type: 'application/pdf' }));
-    const target = document.querySelector(`${sel} .term`)!;
-    for (const type of ['dragenter', 'dragover']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
-  }, shownAgent);
+  await dropFiles(browser, `${shownAgent} .term`, [['notes.pdf', '%PDF', 'application/pdf']], ['dragenter', 'dragover']);
   await expect(browser.locator(`${shownAgent} .drop-overlay`)).toHaveText('Drop an image to send to Claude');
-  await browser.evaluate((sel) => {
-    const data = new DataTransfer();
-    data.items.add(new File(['%PDF'], 'notes.pdf', { type: 'application/pdf' }));
-    document.querySelector(`${sel} .term`)!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
-  }, shownAgent);
+  await dropFiles(browser, `${shownAgent} .term`, [['notes.pdf', '%PDF', 'application/pdf']], ['drop']);
   await expect(browser.locator(`${shownAgent} .upload-errors`)).toHaveText(/notes\.pdf: .*images only/);
   await expect(terminal).not.toHaveText(/notes\.pdf/);
   // Refused in the page, before any byte is sent (review round 1): only the image reached it.

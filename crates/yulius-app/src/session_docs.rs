@@ -312,14 +312,25 @@ impl App {
             },
             PathBuf::from,
         );
+        self.transcript_path(&task.sandbox_id, &worktree, harness, session_id)
+    }
+
+    /// The native transcript of `session_id`, which the harness writes below the sandbox home.
+    pub(crate) fn transcript_path(
+        &self,
+        sandbox: &SandboxId,
+        worktree: &Path,
+        harness: Harness,
+        session_id: &str,
+    ) -> PathBuf {
         match harness {
             Harness::ClaudeCode => self.deps.harness.claude_transcript(
-                &self.sandbox_home(&task.sandbox_id),
-                &worktree,
+                &self.sandbox_home(sandbox),
+                worktree,
                 session_id,
             ),
-            Harness::Codex => self.codex_rollout(&task.sandbox_id, session_id),
-            Harness::Antigravity => self.antigravity_transcript(&task.sandbox_id, session_id),
+            Harness::Codex => self.codex_rollout(sandbox, session_id),
+            Harness::Antigravity => self.antigravity_transcript(sandbox, session_id),
         }
     }
 

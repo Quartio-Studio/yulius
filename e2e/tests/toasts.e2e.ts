@@ -88,3 +88,33 @@ test('a toast under a resting pointer closes on time after keyboard focus leaves
   });
   await expect(browser.locator('[data-probe="Focused under a still pointer"]')).toHaveCount(0);
 });
+
+test('act() disables its controls while a request runs and says how it ended', async ({ app, browser }) => {
+  await app.open(mock('/s/studio', '&ambient=0&browserask=0'));
+  const seen = await browser.evaluate(async () => {
+    const url = '/assets/dom.js';
+    const { act } = await import(url);
+    const [a, b] = [document.createElement('button'), document.createElement('button')];
+    const texts = () => [...document.querySelectorAll('#toasts .toast')].map((t) => `${t.className.includes('toast-error') ? 'error' : t.className.includes('toast-ok') ? 'ok' : 'other'}: ${t.querySelector('.toast-msg')!.textContent}`);
+    let during: boolean[] = [];
+    const done = await act([a, b], async () => { during = [a.disabled, b.disabled]; return 3; }, { ok: (n: number) => `Saved ${n}.`, fail: 'Couldn’t save' });
+    const after = [a.disabled, b.disabled];
+    const failed = await act(a, async () => { throw new Error('refused'); }, { ok: 'Never', fail: 'Couldn’t save' });
+    const quiet = await act(null, async () => null, { ok: () => null });
+    let alone = false;
+    const plain = await act(b, async () => { alone = b.disabled; }, { ok: 'Saved.' });
+    return { done, during, after, failed, afterFail: a.disabled, quiet, plain, alone, afterPlain: b.disabled, toasts: texts() };
+  });
+  expect(seen).toEqual({
+    done: true,
+    during: [true, true],
+    after: [false, false],
+    failed: false,
+    afterFail: false,
+    quiet: true,
+    plain: true,
+    alone: true,
+    afterPlain: false,
+    toasts: ['ok: Saved 3.', 'error: Couldn’t save: refused', 'ok: Saved.'],
+  });
+});

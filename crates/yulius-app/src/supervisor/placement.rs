@@ -19,10 +19,9 @@ use crate::model::{AccountRecord, AccountStatus, AttemptRecord, PauseKind, TaskR
 use crate::ports::harness::Observation;
 use crate::usage_json;
 
-/// The model family `limit` names when that is not `family`, the one the run was launched with:
-/// the session's person switched the model inside it (`/model`), which no launch follows, and
-/// Claude Code's record of the refused request named it (SPEC-493 MDL-002). The limit is that
-/// model's alone.
+/// The model family `limit` names when that is not `family`, the one the run was launched with: the
+/// session's person switched the model inside it (`/model`), which no launch follows, and Claude
+/// Code's record of the refused request named it. The limit is that model's alone.
 pub(crate) fn switched_model(limit: &ReportedLimit, family: ModelFamily) -> Option<ModelFamily> {
     match limit.scope {
         yulius_domain::usage::LimitScope::Model(Some(named)) if named != family => Some(named),
@@ -46,7 +45,7 @@ pub(crate) fn switched_back_notice(ran: ModelFamily, next: &str) -> String {
     )
 }
 
-/// Where the pool places a run (SPEC-482).
+/// Where the pool places a run.
 pub(crate) struct Placed {
     /// The subscription.
     pub account: AccountRecord,
@@ -55,9 +54,9 @@ pub(crate) struct Placed {
     pub fallback: Option<&'static str>,
 }
 
-/// What a session's terminal says when a launch changes the model it runs (SPEC-482 FBK-008):
-/// `model` is not the task's `own` (the launch falls back), or it is again after a run on
-/// another model (`before`, the model of the task's last run). `None` when nothing changes.
+/// What a session's terminal says when a launch changes the model it runs: `model` is not the
+/// task's `own` (the launch falls back), or it is again after a run on another model (`before`, the
+/// model of the task's last run). `None` when nothing changes.
 pub(crate) fn model_change_notice(own: &str, before: Option<&str>, model: &str) -> Option<String> {
     let name = claude_model_name;
     if model != own {
@@ -76,8 +75,7 @@ pub(crate) fn model_change_notice(own: &str, before: Option<&str>, model: &str) 
     fell_back.then(|| format!("{} can run again: this session runs on it.", name(own)))
 }
 
-/// Why a person's choice of subscription cannot take the task, in one plain sentence naming it
-/// (SPEC-447 MOV-002).
+/// Why a person's choice of subscription cannot take the task, in one plain sentence naming it.
 pub(crate) fn refused_choice(
     label: Option<&str>,
     provider: yulius_domain::harness::Provider,
@@ -139,7 +137,7 @@ impl App {
         self.capacity_changed();
     }
 
-    /// Account views for the rotation policy; Done tasks' idle sessions are no load (SPEC-057).
+    /// Account views for the rotation policy; Done tasks' idle sessions are no load.
     pub(crate) async fn account_views(&self) -> AppResult<Vec<AccountView>> {
         let accounts = self.deps.store.accounts().await?;
         let live = self.working_attempts().await?;
@@ -156,24 +154,24 @@ impl App {
     }
 
     /// When a paused task resumes: the earliest known time a subscription has capacity for it
-    /// again, as the pool policy decides now (ROT-010). `None` while the task is not paused,
-    /// once capacity is back, or when no reset time is known.
+    /// again, as the pool policy decides now. `None` while the task is not paused, once capacity is
+    /// back, or when no reset time is known.
     pub(crate) async fn capacity_returns_at(&self, task: &TaskRecord) -> Option<Timestamp> {
         if task.status != TaskStatus::WaitingCapacity {
             return None;
         }
         let input = self.rotation_input(task, None).await.ok()?;
-        // As the resume loop decides: off what refused the task with no end (SPEC-464 UCL-010).
+        // As the resume loop decides: off what refused the task with no end.
         match self.decide_for_waiting(&task.id, &input, Trigger::Start).0 {
             Decision::Wait { until } => until,
             Decision::Switch { .. } | Decision::Stay => None,
         }
     }
 
-    /// Where a new attempt of `task` runs (placement, ROT-004): its account, and the fallback
-    /// model it is launched with while no subscription can run the task's own (SPEC-482). `None`
-    /// when no subscription has capacity and the task must pause (ROT-010). A requested account
-    /// is honoured when it is usable and refused otherwise (ROT-007).
+    /// Where a new attempt of `task` runs (placement): its account, and the fallback model it is
+    /// launched with while no subscription can run the task's own. `None` when no subscription has
+    /// capacity and the task must pause. A requested account is honoured when it is usable and
+    /// refused otherwise.
     pub(crate) async fn choose_account(
         &self,
         task: &TaskRecord,
@@ -213,17 +211,17 @@ impl App {
         }
     }
 
-    /// Account usage update from transcripts or providers. The subscription reads `limited`
-    /// while the default model cannot run on it: a limit Claude reported is in effect, or a
-    /// window that binds that model is used up (SPEC-464).
+    /// Account usage update from transcripts or providers. The subscription reads `limited` while
+    /// the default model cannot run on it: a limit Claude reported is in effect, or a window that
+    /// binds that model is used up.
     pub(crate) async fn record_account_usage(&self, account: &AccountId, usage: &AccountUsage) {
         let now = self.now();
         // A per-model window whose reset passed says nothing about the one that began.
         let usage = &usage.without_reset_model_windows(now);
         let family = crate::capacity::default_family();
-        // A reading never makes a subscription that is not healthy usable again: a cancelled
-        // one can still report usage (or a late transcript line can), and only a sign-in proves
-        // it works (SPEC-483 SGN-002).
+        // A reading never makes a subscription that is not healthy usable again: a cancelled one
+        // can still report usage (or a late transcript line can), and only a sign-in proves it
+        // works.
         let needs_sign_in = match self.deps.store.account(account).await {
             Ok(Some(record)) if !record.status.healthy() => {
                 Some((record.status, record.last_error))
@@ -234,7 +232,7 @@ impl App {
             crate::race::Point::UsageStatusRead,
             Path::new(account.as_str()),
         );
-        // Nor does it erase why it needs one (SPEC-447 MOV-005).
+        // Nor does it erase why it needs one.
         let kept_error = needs_sign_in.as_ref().and_then(|(_, error)| error.clone());
         let status = if let Some((status, _)) = needs_sign_in {
             status
@@ -249,10 +247,10 @@ impl App {
             .store
             .set_account_state(account, status, Some(&json), kept_error.as_deref(), now)
             .await;
-        // New usage may let paused tasks resume, or pause the pool (ROT-010).
+        // New usage may let paused tasks resume, or pause the pool.
         self.capacity_changed();
-        // At or above the threshold: tasks on this account rotate at their next turn boundary
-        // (ROT-003); with hooks the Stop hook decides this itself.
+        // At or above the threshold: tasks on this account rotate at their next turn boundary; with
+        // hooks the Stop hook decides this itself.
         if usage.exhausted(now, rotation::THRESHOLD)
             && let Ok(live) = self.deps.store.live_attempts().await
         {
@@ -267,12 +265,12 @@ impl App {
         }
     }
 
-    /// A usage limit that cut off a subagent of `task_id`'s thread (SPEC-493 RLM-001, RLM-002):
-    /// the subscription's reading keeps it, for the model family it binds. One that binds the
-    /// session's own model (`family`, or the subscription) moves or pauses the session as any
-    /// limit does; one of another model leaves the session where it is, unless the subagent is
-    /// a review round's reviewer, whose model the session then moves for. Either way a relaunch
-    /// tells the session to resume that reviewer.
+    /// A usage limit that cut off a subagent of `task_id`'s thread: the subscription's reading
+    /// keeps it, for the model family it binds. One that binds the session's own model (`family`,
+    /// or the subscription) moves or pauses the session as any limit does; one of another model
+    /// leaves the session where it is, unless the subagent is a review round's reviewer, whose
+    /// model the session then moves for. Either way a relaunch tells the session to resume that
+    /// reviewer.
     pub(crate) async fn subagent_limit(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -293,11 +291,11 @@ impl App {
         };
         use yulius_domain::usage::LimitScope;
         // A limit of "the model that ran" of a review round's reviewer is of its round's model,
-        // also when no answer of it was read yet (refused at its first request, or resumed in a
-        // new process); one of a subagent whose model cannot be told is no one's (review round
-        // 1 of fix 7): it is never taken for the session's.
-        // Pair the eligibility read and reservation with the hooks that clear recovery.
-        // Release this lock before writing account usage so a reviewer can report meanwhile.
+        // also when no answer of it was read yet (refused at its first request, or resumed in a new
+        // process); one of a subagent whose model cannot be told is no one's: it is never taken for
+        // the session's. Pair the eligibility read and reservation with the hooks that clear
+        // recovery. Release this lock before writing account usage so a reviewer can report
+        // meanwhile.
         let runtime = self.runtime(task_id);
         let mut pending = runtime.cut_off_reviewer.lock().await;
         let reviewer = self.open_round_reviewer(task_id, agent_id, *at).await;
@@ -334,7 +332,7 @@ impl App {
             return;
         }
         // Recorded before the move is decided: where the session is reads as unable to run the
-        // reviewer's model only then (review round 1 of fix 7).
+        // reviewer's model only then.
         if let Some(account) = &attempt.account_id {
             self.record_limit(account, limit, family).await;
         }
@@ -346,9 +344,8 @@ impl App {
         }
     }
 
-    /// The session of `task_id` is at the usage limit `limit`, recorded at `at`: its turn is
-    /// over, the subscription's reading keeps the limit, and the pool decides where the task
-    /// goes on (SPEC-034, SPEC-464).
+    /// The session of `task_id` is at the usage limit `limit`, recorded at `at`: its turn is over,
+    /// the subscription's reading keeps the limit, and the pool decides where the task goes on.
     pub(super) async fn limit_met(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -360,8 +357,8 @@ impl App {
         let runtime = self.runtime(task_id);
         runtime.end_turn();
         let blind = limit.without_an_end(self.now());
-        // The limit of the model this run was launched with (SPEC-482 FBK-006), unless it names
-        // another one: the model the session was switched to inside it (SPEC-493 MDL-002).
+        // The limit of the model this run was launched with, unless it names another one: the model
+        // the session was switched to inside it.
         let family = self.run_family_of(attempt).await;
         let ran = switched_model(&limit, family);
         runtime.limit_cut_the_turn(&attempt.id, at, ran);
@@ -418,34 +415,23 @@ impl App {
         }
     }
 
-    /// Applies the pool policy for a running task and acts on the decision (SPEC-001 §7.4):
-    /// stay, move to another subscription by native resume, or pause (ROT-010).
+    /// Applies the pool policy for a running task and acts on the decision: stay, move to another
+    /// subscription by native resume, or pause.
     pub async fn rotate(
         self: &Arc<Self>,
         task_id: &TaskId,
         current: Option<AccountId>,
         trigger: Trigger,
     ) {
-        self.rotate_at(task_id, current, trigger, false).await;
-    }
-
-    /// [`Self::rotate`]; `blind` says the limit that asks for it is a model's that nothing says
-    /// the end of (SPEC-464 UCL-010).
-    async fn rotate_at(
-        self: &Arc<Self>,
-        task_id: &TaskId,
-        current: Option<AccountId>,
-        trigger: Trigger,
-        blind: bool,
-    ) {
-        self.rotate_past(task_id, current, trigger, blind, None)
+        self.rotate_past(task_id, current, trigger, false, None)
             .await;
     }
 
-    /// [`Self::rotate_at`]; `ran` is the model family the limit binds when that is not the one
-    /// the run was launched with ([`switched_model`]). The run placed past the limit is the
-    /// task's own model again, so the subscription it sits on still counts, and the session's
-    /// terminal says why it goes on with another model than its person chose inside it.
+    /// [`Self::rotate`]; `blind` says the limit that asks for it is a model's that nothing says the
+    /// end of; `ran` is the model family the limit binds when that is not the one the run was
+    /// launched with ([`switched_model`]). The run placed past the limit is the task's own model
+    /// again, so the subscription it sits on still counts, and the session's terminal says why it
+    /// goes on with another model than its person chose inside it.
     async fn rotate_past(
         self: &Arc<Self>,
         task_id: &TaskId,
@@ -477,7 +463,7 @@ impl App {
         match decision {
             Decision::Stay => {}
             Decision::Switch { account } => {
-                // A turn the limit cut goes on past it, with nothing typed (SPEC-034).
+                // A turn the limit cut goes on past it, with nothing typed.
                 let reason = format!("{reason:?}");
                 let switched = if limit {
                     self.switch_after_limit(task_id, Some(account), &reason)
@@ -491,9 +477,9 @@ impl App {
                 }
             }
             Decision::Wait { until } => {
-                // A model's limit nothing says the end of, with nowhere to go: the task is
-                // tried again by itself only so often (SPEC-464 UCL-010). After that it waits
-                // for a reset that is known, off this subscription, or asks a person.
+                // A model's limit nothing says the end of, with nowhere to go: the task is tried
+                // again by itself only so often. After that it waits for a reset that is known, off
+                // this subscription, or asks a person.
                 if blind && limit {
                     let next = self
                         .runtime(task_id)
@@ -511,9 +497,8 @@ impl App {
                     let paused = self
                         .pause_task(task_id, PauseKind::Limit, current, None)
                         .await;
-                    // The pool resumes a task that waits at its limit by itself: a request
-                    // that says it does not go on by itself is answered, as at a move past
-                    // the limit (SPEC-464 UCL-007).
+                    // The pool resumes a task that waits at its limit by itself: a request that
+                    // says it does not go on by itself is answered, as at a move past the limit.
                     if paused.is_ok() {
                         crate::race::reached(
                             crate::race::Point::LimitPauseStored,
@@ -537,8 +522,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-482 FBK-008: the terminal says a change of the model once, at the launch that
-    /// makes it: onto the fallback, and back to the task's own model after a run on it.
+    /// The terminal says a change of the model once, at the launch that makes it: onto the
+    /// fallback, and back to the task's own model after a run on it.
     #[test]
     fn a_launch_says_when_the_model_changes() {
         use super::model_change_notice as said;

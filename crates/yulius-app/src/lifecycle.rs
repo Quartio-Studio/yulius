@@ -1,5 +1,4 @@
-//! Task creation and lifecycle use cases exposed to the API and to other services
-//! (SPEC-001 TSK-001..008, HRN-002, ROT-007).
+//! Task creation and lifecycle use cases exposed to the API and to other services.
 
 use std::sync::Arc;
 
@@ -51,9 +50,9 @@ pub struct NewTask {
     pub automation_run: Option<String>,
     /// Start a run immediately (false for imported/archived tasks).
     pub start: bool,
-    /// Goal or prompt mode (TSK-010).
+    /// Goal or prompt mode.
     pub mode: TaskMode,
-    /// Runs alone in its project once the running work is finished (SPEC-071).
+    /// Runs alone in its project once the running work is finished.
     pub supertask: bool,
 }
 
@@ -86,9 +85,9 @@ pub(crate) fn parse_harness(text: &str) -> AppResult<Harness> {
         .map_err(|_| AppError::Invalid("harness must be claude, codex or antigravity".into()))
 }
 
-/// Whether `account` has non-exhausted capacity right now for a default-model task of `harness`
-/// (SPEC-520 RHM-001/002). A bare `Limited` status without usage data is treated as exhausted;
-/// with usage data, the rotation policy's own exhaustion check decides.
+/// Whether `account` has non-exhausted capacity right now for a default-model task of `harness`. A
+/// bare `Limited` status without usage data is treated as exhausted; with usage data, the rotation
+/// policy's own exhaustion check decides.
 pub(crate) fn harness_account_available(
     account: &crate::model::AccountRecord,
     harness: Harness,
@@ -101,11 +100,7 @@ pub(crate) fn harness_account_available(
     {
         return false;
     }
-    let default_model = match harness {
-        Harness::Codex => Some(yulius_domain::harness::DEFAULT_CODEX_MODEL),
-        Harness::Antigravity => Some(yulius_domain::harness::DEFAULT_ANTIGRAVITY_MODEL),
-        Harness::ClaudeCode => None,
-    };
+    let default_model = Some(harness.default_model());
     let family = crate::capacity::model_family(default_model);
     let fallback = crate::capacity::fallback_of(default_model)
         .map(|fb| crate::capacity::model_family(Some(fb)));
@@ -115,10 +110,10 @@ pub(crate) fn harness_account_available(
         || fallback.is_some_and(|fb| !usage.exhausted_for(now, threshold, fb))
 }
 
-/// Harnesses eligible for a random draw at `now` (SPEC-520 RHM-001/002): every harness with at
-/// least one non-exhausted subscription gets one equal entry regardless of how many subscriptions
-/// it has; when every connected pool is currently exhausted, harnesses with healthy signed-in
-/// accounts waiting to reset are returned so the task queues instead of failing with no-account.
+/// Harnesses eligible for a random draw at `now`: every harness with at least one non-exhausted
+/// subscription gets one equal entry regardless of how many subscriptions it has; when every
+/// connected pool is currently exhausted, harnesses with healthy signed-in accounts waiting to
+/// reset are returned so the task queues instead of failing with no-account.
 pub(crate) fn eligible_harnesses(
     accounts: &[crate::model::AccountRecord],
     now: Timestamp,
@@ -145,7 +140,7 @@ pub(crate) fn eligible_harnesses(
 
 impl App {
     /// Draws a harness uniformly across [`eligible_harnesses`] (`ClaudeCode` when no harness has
-    /// any healthy subscription; SPEC-520 RHM-001/002, ADR-0377).
+    /// any healthy subscription; ADR-0377).
     ///
     /// # Errors
     /// Store failures.
@@ -182,7 +177,7 @@ impl App {
     }
 }
 
-/// A prepared task has one way to start (SPEC-105 PRP-001).
+/// A prepared task has one way to start.
 pub(crate) fn prepared_alone() -> AppError {
     AppError::Invalid(
         "a prepared task starts when you decide or at its time: it cannot also run after a task, \
@@ -191,8 +186,19 @@ pub(crate) fn prepared_alone() -> AppError {
     )
 }
 
+/// A task's prompt without its surrounding whitespace, refused unless it is 1 byte to 64 KiB.
+fn trimmed_prompt(prompt: &str) -> AppResult<&str> {
+    let prompt = prompt.trim();
+    if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
+        return Err(AppError::Invalid(
+            "the prompt must be 1 byte to 64 KiB".into(),
+        ));
+    }
+    Ok(prompt)
+}
+
 impl App {
-    /// Creates a task record (and optionally starts it). Enforces the onboarding gate (U-08).
+    /// Creates a task record (and optionally starts it). Enforces the onboarding gate.
     ///
     /// # Errors
     /// `Invalid` input, `Conflict` while the sandbox is being prepared.
@@ -200,9 +206,9 @@ impl App {
         self.create_task_with(req, None).await
     }
 
-    /// [`App::create_task_internal`], optionally chained after `after` (SPEC-001 TSK-012): the
-    /// task then waits as `chained` instead of starting, and starts by itself once `after` is
-    /// Done (at once when it already is).
+    /// [`App::create_task_internal`], optionally chained after `after`: the task then waits as
+    /// `chained` instead of starting, and starts by itself once `after` is Done (at once when it
+    /// already is).
     ///
     /// # Errors
     /// As [`App::create_task_internal`]; `Invalid`/`Capacity` for an unusable predecessor.
@@ -211,30 +217,17 @@ impl App {
         req: NewTask,
         after: Option<&TaskRecord>,
     ) -> AppResult<TaskRecord> {
-        self.create_task_ruled(req, after, None).await
+        self.create_task_held(req, after, None, None).await
     }
 
     /// [`App::create_task_with`], or waiting for a start `rule` over other tasks of the sandbox
-    /// instead of one predecessor (SPEC-017): the task starts by itself once the rule is true.
+    /// instead of one predecessor, or `prepared`: `Some(None)` waits until a person starts it,
+    /// `Some(Some(time))` until that time. A prepared task has no predecessor or rule.
     ///
     /// # Errors
-    /// As [`App::create_task_with`]; `Invalid` for a rule naming an unknown task, or a rule
-    /// together with `after`.
-    pub async fn create_task_ruled(
-        self: &Arc<Self>,
-        req: NewTask,
-        after: Option<&TaskRecord>,
-        rule: Option<&Rule>,
-    ) -> AppResult<TaskRecord> {
-        self.create_task_held(req, after, rule, None).await
-    }
-
-    /// [`App::create_task_ruled`], or `prepared` (SPEC-105): `Some(None)` waits until a person
-    /// starts it, `Some(Some(time))` until that time. A prepared task has no predecessor or rule.
-    ///
-    /// # Errors
-    /// As [`App::create_task_ruled`]; `Invalid` for a prepared task with a predecessor or rule,
-    /// `Capacity` beyond the sandbox's prepared tasks.
+    /// As [`App::create_task_with`]; `Invalid` for a rule naming an unknown task, a rule together
+    /// with `after`, or a prepared task with a predecessor or rule; `Capacity` beyond the
+    /// sandbox's prepared tasks.
     pub async fn create_task_held(
         self: &Arc<Self>,
         req: NewTask,
@@ -258,8 +251,8 @@ impl App {
             .await
     }
 
-    /// Creates a fork (SPEC-628 FRK-001): its record, stored transcript and copied plan are
-    /// written before it starts, on the subscription the person named if any.
+    /// Creates a fork: its record, stored transcript and copied plan are written before it starts,
+    /// on the subscription the person named if any.
     ///
     /// # Errors
     /// As [`App::create_task_internal`]; a failure writing the fork removes the task again.
@@ -300,8 +293,8 @@ impl App {
             .filter(|s| s.removed_at.is_none())
             .ok_or(AppError::NotFound)?;
         // While the sandbox is being prepared a new task is not refused: it waits after the
-        // preparation task and starts by itself once the sandbox is ready (U-08, IMP-010).
-        // A prepared task waits for onboarding when it is released instead (PRP-003).
+        // preparation task and starts by itself once the sandbox is ready. A prepared task
+        // waits for onboarding when it is released instead.
         let after = match after {
             Some(task) => Some(task),
             None if prepared.is_some() => {
@@ -317,12 +310,7 @@ impl App {
             },
             None => None,
         };
-        let prompt = req.prompt.trim().to_owned();
-        if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
-            return Err(AppError::Invalid(
-                "the prompt must be 1 byte to 64 KiB".into(),
-            ));
-        }
+        let prompt = trimmed_prompt(&req.prompt)?.to_owned();
         let now = self.now();
         let title = req
             .title
@@ -332,8 +320,8 @@ impl App {
                 || title_from_prompt(&prompt),
                 |t| t.chars().take(120).collect(),
             );
-        // A fork waits where the queue does not start it until its record and transcript copy
-        // are written, then joins the queue with its start in one step (SPEC-628 FRK-001).
+        // A fork waits where the queue does not start it until its record and transcript copy are
+        // written, then joins the queue with its start in one step.
         let status = if after.is_some() {
             TaskStatus::Chained
         } else if prepared.is_some() || fork.is_some() {
@@ -365,7 +353,7 @@ impl App {
             owner: req.created_by.clone(),
             created_at: now,
             updated_at: now,
-            // The time of the close the task is in (SPEC-483 CLT-001).
+            // The time of the close the task is in.
             closed_at: (status == TaskStatus::Closed).then_some(now),
             archived_at: (!req.start).then_some(now),
             queued_at: (req.start && after.is_none() && prepared.is_none() && fork.is_none())
@@ -387,7 +375,7 @@ impl App {
             None => None,
         }
         .flatten();
-        // A fork's named subscription is a person's choice: it pins the fork (SPEC-629 RBL-005).
+        // A fork's named subscription is a person's choice: it pins the fork.
         if account.is_some() {
             self.pin_task(&task.id, account.as_ref()).await;
         }
@@ -466,8 +454,8 @@ impl App {
                     tracing::warn!(error = %err, task = %id, "task failed to start");
                 }
             });
-            // The project's queued tasks now wait for the new supertask: their labels say so,
-            // also at the session limit (SPEC-071 SUP-006).
+            // The project's queued tasks now wait for the new supertask: their labels say so, also
+            // at the session limit.
             if req.supertask {
                 self.drain_queue().await;
             }
@@ -494,7 +482,7 @@ impl App {
 
     /// Creates a task on `user`'s authority the way New task does (access, workflow or Jev's
     /// choice, mode, a predecessor or a start rule, the onboarding gate), from the UI or from an
-    /// agent tool (SPEC-037 MGT-001).
+    /// agent tool.
     ///
     /// # Errors
     /// Access, validation and onboarding-gate errors.
@@ -508,8 +496,7 @@ impl App {
         let sid = sid.clone();
         self.require(user, &sid, Action::Work).await?;
         // No agent given (or `auto`): the one `model` implies when given, else drawn uniformly
-        // across harnesses with non-exhausted subscriptions once inputs validate (SPEC-520
-        // RHM-001..003).
+        // across harnesses with non-exhausted subscriptions once inputs validate.
         let model = req
             .model
             .as_deref()
@@ -522,8 +509,7 @@ impl App {
         if let Some(harness) = explicit_harness {
             model_of_its_harness(harness, model)?;
         }
-        // New tasks run in goal mode unless the user picks prompt mode (TSK-010); `auto` lets Jev
-        // choose (TSK-015).
+        // New tasks run in goal mode unless the user picks prompt mode; `auto` lets Jev choose.
         let mode = match req.mode.as_deref().map(str::trim) {
             None | Some("") => Some(TaskMode::Goal),
             Some(AUTO) => None,
@@ -537,7 +523,7 @@ impl App {
             Some(AUTO) => WorkflowPick::Auto,
             Some(id) => WorkflowPick::Given(Box::new(self.visible_workflow(&sid, id).await?)),
         };
-        // The start choice, checked as a change of a waiting task checks it (SPEC-126).
+        // The start choice, checked as a change of a waiting task checks it.
         let crate::start_change::CheckedStart {
             after,
             rule,
@@ -559,19 +545,14 @@ impl App {
             self.ensure_chain_room(&sid).await?;
         }
         // Jev is asked only about a prompt the task accepts.
-        let prompt = req.prompt.trim();
-        if prompt.is_empty() || prompt.len() > MAX_PROMPT_BYTES {
-            return Err(AppError::Invalid(
-                "the prompt must be 1 byte to 64 KiB".into(),
-            ));
-        }
+        let prompt = trimmed_prompt(&req.prompt)?;
         let (harness, drawn) = match explicit_harness {
             Some(harness) => (harness, false),
             None => (self.draw_harness().await?, true),
         };
         // A task that starts (now, after a task, by a rule) needs an agent: refused without a
-        // usable account before anything is created (SPEC-246 CLA-002); a prepared one starts
-        // only when a person says so.
+        // usable account before anything is created; a prepared one starts only when a person says
+        // so.
         if prepared.is_none() {
             self.ensure_agent_account(harness.provider()).await?;
         }
@@ -615,7 +596,7 @@ impl App {
         Ok(task)
     }
 
-    /// Initial steps of a workflow usable in `sandbox` (no workflow → no steps; AUT-004).
+    /// Initial steps of a workflow usable in `sandbox` (no workflow → no steps).
     ///
     /// # Errors
     /// `Invalid` for an unknown workflow or one of another sandbox; store failures.
@@ -630,8 +611,8 @@ impl App {
         }
     }
 
-    /// `POST /api/tasks/{tid}/stop`: anyone who may work in the project stops a task, or
-    /// cancels one that waits to start (SPEC-490 OWN-002).
+    /// `POST /api/tasks/{tid}/stop`: anyone who may work in the project stops a task, or cancels
+    /// one that waits to start.
     ///
     /// # Errors
     /// Access errors, `Conflict` when not stoppable.
@@ -643,9 +624,9 @@ impl App {
         self.stop_task_as(ctx, id, None).await
     }
 
-    /// [`App::stop_task`] for a person on a page, or for a `tool` acting for them, which its
-    /// audit then names. A stop by someone who does not own the task is audited with the owner
-    /// and said in the task's terminal (SPEC-490 OWN-005).
+    /// [`App::stop_task`] for a person on a page, or for a `tool` acting for them, which its audit
+    /// then names. A stop by someone who does not own the task is audited with the owner and said
+    /// in the task's terminal.
     ///
     /// # Errors
     /// As [`App::stop_task`].
@@ -671,7 +652,7 @@ impl App {
     }
 
     /// `POST /api/tasks/{tid}/continue`: resumes the latest session (optionally on another
-    /// account) — TSK-007, IMP-004.
+    /// account).
     ///
     /// # Errors
     /// `Conflict` when the task is live.
@@ -685,8 +666,8 @@ impl App {
             .await
     }
 
-    /// [`App::continue_task`] with an optional prompt delivered on wake for a parked task
-    /// (SPEC-553 PRK-102). A prompt for a non-parked task is ignored (normal continue).
+    /// [`App::continue_task`] with an optional prompt delivered on wake for a parked task. A prompt
+    /// for a non-parked task is ignored (normal continue).
     ///
     /// # Errors
     /// As [`App::continue_task`], plus `Invalid` when `prompt` exceeds [`crate::task_message::MAX_MESSAGE_BYTES`].
@@ -709,9 +690,9 @@ impl App {
         req: &ContinueTask,
         prompt: Option<&str>,
     ) -> AppResult<TaskSummary> {
-        // A parked task resumes in its session (SPEC-512 PRK-005): with nothing typed, its
-        // request stays until the person writes; with a prompt, it wakes with that prompt and
-        // ends any open `needs_you` request (SPEC-553 PRK-102).
+        // A parked task resumes in its session: with nothing typed, its request stays until the
+        // person writes; with a prompt, it wakes with that prompt and ends any open `needs_you`
+        // request.
         if task.status == TaskStatus::Parked {
             if parse_account(req)?.is_some() {
                 return Err(AppError::Invalid(
@@ -764,14 +745,14 @@ impl App {
         // Continuing a pending sandbox's onboarding task starts onboarding: a person only, in the
         // browser or through their operate token (ADR-0188).
         self.ensure_onboarding_continue_allowed(ctx, &task).await?;
-        // Continuing is starting a task: refused while the sandbox is being prepared (U-08).
+        // Continuing is starting a task: refused while the sandbox is being prepared.
         self.ensure_tasks_may_start(&task.sandbox_id, task.origin)
             .await?;
         self.ensure_agent_account(task.harness.provider()).await?;
         let account = parse_account(req)?;
         // A subscription asked for by name must still exist: "Continue on…" never lands elsewhere
-        // unsaid (SPEC-447 MOV-002). It must be of the task's provider too, refused before the task
-        // starts (SPEC-503 CDX-013): a task never changes harness.
+        // unsaid. It must be of the task's provider too, refused before the task starts: a task
+        // never changes harness.
         if let Some(id) = &account {
             let provider = task.harness.provider();
             match self.deps.store.account(id).await? {
@@ -795,10 +776,9 @@ impl App {
             std::path::Path::new(task.id.as_str()),
         );
         self.start_ended_run(&task, account.clone()).await?;
-        // "Continue on…" pins the task there; a plain Continue lets the pool choose (SPEC-629
-        // RBL-005).
+        // "Continue on…" pins the task there; a plain Continue lets the pool choose.
         self.pin_task(&task.id, account.as_ref()).await;
-        // Its waiting successors wait for it again (TSK-012).
+        // Its waiting successors wait for it again.
         self.unblock_successors(&task.id).await;
         let task = self
             .deps
@@ -809,8 +789,8 @@ impl App {
         self.task_summary(&task).await
     }
 
-    /// `POST /api/tasks/{tid}/switch`: a person moves a running or waiting task to the
-    /// subscription they choose, or the pool's best other one (SPEC-447 MOV-001, ROT-007).
+    /// `POST /api/tasks/{tid}/switch`: a person moves a running or waiting task to the subscription
+    /// they choose, or the pool's best other one.
     ///
     /// # Errors
     /// `Conflict` when not running or waiting, `Capacity` when the subscription cannot take it.
@@ -822,14 +802,14 @@ impl App {
     ) -> AppResult<TaskSummary> {
         let task = self.load_task(ctx, id, Action::Work).await?;
         let account = parse_account(req)?;
-        // A paused run would be ended by the switch (SPEC-191 PER-005).
+        // A paused run would be ended by the switch.
         if self.is_paused_by_person(&task.id).await {
             return Err(AppError::Conflict("Resume the task first.".into()));
         }
-        // Where the task stands decides how it goes on (SPEC-447 MOV-001): past a limit, its first
-        // message again, a held prompt, or the cut turn told to go on.
+        // Where the task stands decides how it goes on: past a limit, its first message again, a
+        // held prompt, or the cut turn told to go on.
         self.move_task(&task.id, account.clone(), "manual").await?;
-        // "Run on…" pins the task there; the pool's choice pins nothing (SPEC-629 RBL-005).
+        // "Run on…" pins the task there; the pool's choice pins nothing.
         self.pin_task(&task.id, account.as_ref()).await;
         let task = self
             .deps

@@ -28,6 +28,7 @@ mod brokered_commands;
 mod browser;
 mod browser_network;
 mod cd;
+mod cd_optional_secrets;
 mod cd_rollback;
 mod ci_setup;
 mod claude_code_admin;
@@ -148,6 +149,7 @@ mod trusted_proxy;
 #[cfg(target_os = "linux")]
 mod tunnel_handoff;
 mod ui_contract;
+mod update_signature;
 mod update_supervision;
 mod uploads;
 mod usage_credits;

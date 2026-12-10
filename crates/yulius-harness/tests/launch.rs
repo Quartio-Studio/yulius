@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use yulius_domain::harness::Harness;
 use yulius_harness::launch::{
-    CockpitRequest, CockpitYulius, Credential, ForkSession, LaunchError, LaunchMode, LaunchPlan,
-    LaunchRequest, McpServerSpec, McpTransport, PRIVATE_FILE_MODE, PlannedFile, plan_cockpit,
-    plan_launch,
+    CockpitRequest, CockpitYulius, Credential, LaunchError, LaunchPlan, LaunchRequest,
+    McpServerSpec, McpTransport, PRIVATE_FILE_MODE, PlannedFile, SessionFork, SessionMode,
+    plan_cockpit, plan_launch,
 };
 use yulius_harness::secret::Secret;
 
@@ -37,7 +37,7 @@ fn servers() -> Vec<McpServerSpec> {
     ]
 }
 
-fn claude_request(mode: LaunchMode, contained: bool) -> LaunchRequest {
+fn claude_request(mode: SessionMode, contained: bool) -> LaunchRequest {
     LaunchRequest {
         harness: Harness::ClaudeCode,
         mode,
@@ -92,7 +92,7 @@ fn assert_secret_absent(plan: &LaunchPlan, secret: &str) {
 #[test]
 fn claude_new_session_argv_snapshot_and_files() -> TestResult {
     let plan = plan_launch(&claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: Some(SESSION.into()),
             prompt: Some("Build the login page".into()),
         },
@@ -262,7 +262,7 @@ fn claude_new_session_argv_snapshot_and_files() -> TestResult {
 #[test]
 fn claude_resume_uncontained_never_skips_permissions() -> TestResult {
     let mut request = claude_request(
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: SESSION.into(),
             prompt: Some("--continue after the limit".into()),
             continue_interrupted: false,
@@ -325,7 +325,7 @@ fn claude_resume_uncontained_never_skips_permissions() -> TestResult {
 #[test]
 fn claude_resume_continuing_the_interrupted_turn_sends_no_prompt() -> TestResult {
     let continued = plan_launch(&claude_request(
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: SESSION.into(),
             prompt: Some("Continue.".into()),
             continue_interrupted: true,
@@ -344,7 +344,7 @@ fn claude_resume_continuing_the_interrupted_turn_sends_no_prompt() -> TestResult
         continued.env
     );
     let plain = plan_launch(&claude_request(
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: SESSION.into(),
             prompt: None,
             continue_interrupted: false,
@@ -364,7 +364,7 @@ fn claude_resume_continuing_the_interrupted_turn_sends_no_prompt() -> TestResult
 #[test]
 fn claude_new_session_without_id_or_prompt() -> TestResult {
     let plan = plan_launch(&claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: Some(String::new()),
         },
@@ -379,7 +379,7 @@ fn claude_new_session_without_id_or_prompt() -> TestResult {
 #[test]
 fn hook_command_quotes_the_executable_path() -> TestResult {
     let mut request = claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -397,12 +397,12 @@ fn hook_command_quotes_the_executable_path() -> TestResult {
 
 #[test]
 fn invalid_requests_are_rejected_without_echoing_values() {
-    let new = || LaunchMode::New {
+    let new = || SessionMode::New {
         session_id: None,
         prompt: None,
     };
     let bad_session = claude_request(
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: "--help".into(),
             prompt: None,
             continue_interrupted: false,
@@ -415,7 +415,7 @@ fn invalid_requests_are_rejected_without_echoing_values() {
         Err(LaunchError::Invalid("session_id"))
     );
     let bad_prompt = claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: Some("a\0b".into()),
         },
@@ -497,42 +497,12 @@ fn invalid_requests_are_rejected_without_echoing_values() {
     }
 }
 
-#[test]
-fn planned_file_write_is_private_and_replaces_atomically() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("claude-settings.json");
-    std::fs::write(&path, b"old")?;
-    let planned = PlannedFile {
-        path: path.clone(),
-        contents: CLAUDE_TOKEN.as_bytes().to_vec(),
-        mode: PRIVATE_FILE_MODE,
-    };
-    planned.write()?;
-    assert_eq!(std::fs::read(&path)?, CLAUDE_TOKEN.as_bytes());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(&path)?.permissions().mode() & 0o777;
-        // The replacement file is created with the planned mode, not the old file's mode.
-        assert_eq!(mode, 0o600);
-    }
-    let leftovers: Vec<_> = std::fs::read_dir(dir.path())?.collect::<Result<_, _>>()?;
-    assert_eq!(leftovers.len(), 1, "no temporary file left behind");
-    let missing_parent = PlannedFile {
-        path: dir.path().join("no/such/dir/file"),
-        ..planned
-    };
-    assert!(missing_parent.write().is_err());
-    assert!(!format!("{missing_parent:?}").contains("SYNTHETIC"));
-    Ok(())
-}
-
 /// SPEC-493 REV-001: a task session knows Yulius's two reviewer agents from its launch, by full
 /// model id and at high effort; their prompt is the reviewer's contract. A Cockpit has none.
 #[test]
 fn a_task_session_is_launched_with_the_reviewer_agents() -> TestResult {
     let request = claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: Some("go".into()),
         },
@@ -592,7 +562,7 @@ fn a_task_session_is_launched_with_the_reviewer_agents() -> TestResult {
 #[test]
 fn a_named_model_without_effort_runs_at_high_effort_unless_it_takes_none() -> TestResult {
     let mut request = claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -1194,7 +1164,7 @@ fn the_global_superagent_runs_with_only_the_yulius_mcp() -> TestResult {
 #[test]
 fn a_task_run_switches_off_the_plugins_it_is_given() -> TestResult {
     let mut request = claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: Some(SESSION.into()),
             prompt: Some("Do it".into()),
         },
@@ -1299,7 +1269,7 @@ fn a_superagent_switches_off_the_plugins_it_is_given() -> TestResult {
 const CODEX_AUTH: &str = r#"{"auth_mode":"chatgpt","tokens":{"access_token":"SYNTHETIC-codex-access","refresh_token":"SYNTHETIC-codex-refresh"},"last_refresh":"2026-11-09T10:00:00Z"}"#;
 const CODEX_SESSION: &str = "019a6b2e-7c1d-7f00-9a3e-1b2c3d4e5f60";
 
-fn codex_request(mode: LaunchMode, contained: bool) -> LaunchRequest {
+fn codex_request(mode: SessionMode, contained: bool) -> LaunchRequest {
     LaunchRequest {
         harness: Harness::Codex,
         mode,
@@ -1328,7 +1298,7 @@ fn codex_request(mode: LaunchMode, contained: bool) -> LaunchRequest {
 fn a_provided_codex_cli_is_started_by_its_path() -> TestResult {
     let program = PathBuf::from("/data/codex-cli/0.169.0-linux-x64/bin/codex");
     let mut request = codex_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -1339,7 +1309,7 @@ fn a_provided_codex_cli_is_started_by_its_path() -> TestResult {
     assert_eq!(plan.argv.first().map(String::as_str), program.to_str());
     assert_eq!(plan.argv.get(1).map(String::as_str), Some("--no-daemon"));
     let mut relative = codex_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -1356,7 +1326,7 @@ fn a_provided_codex_cli_is_started_by_its_path() -> TestResult {
 #[test]
 fn codex_new_session_argv_snapshot_and_files() -> TestResult {
     let plan = plan_launch(&codex_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: Some(SESSION.into()),
             prompt: Some("-Build the login page".into()),
         },
@@ -1469,7 +1439,7 @@ fn codex_new_session_argv_snapshot_and_files() -> TestResult {
 #[test]
 fn codex_resume_argv() -> TestResult {
     let mut request = codex_request(
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: CODEX_SESSION.into(),
             prompt: Some("And the tests".into()),
             continue_interrupted: false,
@@ -1508,7 +1478,7 @@ fn codex_resume_argv() -> TestResult {
         config.contains("\n[notice]\nhide_rate_limit_model_nudge = true\n"),
         "{config}"
     );
-    request.mode = LaunchMode::Resume {
+    request.mode = SessionMode::Resume {
         session_id: CODEX_SESSION.into(),
         prompt: Some("ignored".into()),
         continue_interrupted: true,
@@ -1564,11 +1534,11 @@ fn codex_ultrafast_follows_the_assigned_subscription() -> TestResult {
     empty_signature["tokens"]["id_token"] = json!(token.trim_end_matches('s'));
 
     for mode in [
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: CODEX_SESSION.into(),
             prompt: None,
             continue_interrupted: true,
@@ -1616,11 +1586,11 @@ fn codex_ultrafast_follows_the_assigned_subscription() -> TestResult {
 #[test]
 fn codex_resolves_effort_for_new_and_resumed_tasks() -> TestResult {
     let modes = [
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: Some("Build it".into()),
         },
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: CODEX_SESSION.into(),
             prompt: None,
             continue_interrupted: false,
@@ -1679,7 +1649,7 @@ fn codex_resolves_effort_for_new_and_resumed_tasks() -> TestResult {
 #[test]
 fn a_codex_prompt_that_is_a_subcommand_word_stays_a_prompt() -> TestResult {
     let new = plan_launch(&codex_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: Some("completion".into()),
         },
@@ -1687,7 +1657,7 @@ fn a_codex_prompt_that_is_a_subcommand_word_stays_a_prompt() -> TestResult {
     ))?;
     assert_eq!(new.argv[new.argv.len() - 2..], ["--", "completion"]);
     let resumed = plan_launch(&codex_request(
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: CODEX_SESSION.into(),
             prompt: Some("review".into()),
             continue_interrupted: false,
@@ -1706,7 +1676,7 @@ fn a_codex_prompt_that_is_a_subcommand_word_stays_a_prompt() -> TestResult {
 /// one.
 #[test]
 fn codex_plans_refuse_a_missing_home_or_another_credential() {
-    let mode = LaunchMode::New {
+    let mode = SessionMode::New {
         session_id: None,
         prompt: None,
     };
@@ -1726,7 +1696,7 @@ fn codex_plans_refuse_a_missing_home_or_another_credential() {
         Err(LaunchError::CredentialMismatch(Harness::ClaudeCode))
     );
     let mut request = codex_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -1743,7 +1713,7 @@ const AGY_HOME: &str = "/data/sandboxes/s1/antigravity/acc-1";
 const AGY_API_KEY: &str = "SYNTHETIC-gemini-api-key-0123456789";
 const AGY_TOKEN_FILE: &[u8] = b"SYNTHETIC-agy-oauth-token-file";
 
-fn agy_request(mode: LaunchMode, contained: bool, credential: Vec<u8>) -> LaunchRequest {
+fn agy_request(mode: SessionMode, contained: bool, credential: Vec<u8>) -> LaunchRequest {
     LaunchRequest {
         harness: Harness::Antigravity,
         mode,
@@ -1784,7 +1754,7 @@ fn agy_sign_in() -> Result<Vec<u8>, String> {
 #[test]
 fn antigravity_new_session_on_an_api_key() -> TestResult {
     let plan = plan_launch(&agy_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: Some("-Build the login page".into()),
         },
@@ -1914,7 +1884,7 @@ fn antigravity_new_session_on_an_api_key() -> TestResult {
 #[test]
 fn antigravity_resume_on_a_google_sign_in() -> TestResult {
     let mut request = agy_request(
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id: "0bb76935-ee61-4895-9082-1aea3f3976ee".into(),
             prompt: Some("ignored".into()),
             continue_interrupted: true,
@@ -1959,7 +1929,7 @@ fn antigravity_resume_on_a_google_sign_in() -> TestResult {
     let mut plain = request.clone();
     plain.model = None;
     plain.effort = None;
-    plain.mode = LaunchMode::Resume {
+    plain.mode = SessionMode::Resume {
         session_id: "0bb76935-ee61-4895-9082-1aea3f3976ee".into(),
         prompt: None,
         continue_interrupted: false,
@@ -1985,7 +1955,7 @@ fn antigravity_resume_on_a_google_sign_in() -> TestResult {
 /// program; a credential that is neither form is refused without echoing it.
 #[test]
 fn antigravity_plans_refuse_what_they_cannot_run() -> TestResult {
-    let mode = LaunchMode::New {
+    let mode = SessionMode::New {
         session_id: None,
         prompt: None,
     };
@@ -2012,12 +1982,12 @@ fn antigravity_plans_refuse_what_they_cannot_run() -> TestResult {
 
 const FORK_SESSION: &str = "7d1e2f3a-bbbb-4ccc-8ddd-0123456789ef";
 
-fn fork_of(session: &str, new: Option<&str>) -> LaunchMode {
-    LaunchMode::Resume {
+fn fork_of(session: &str, new: Option<&str>) -> SessionMode {
+    SessionMode::Resume {
         session_id: session.into(),
         prompt: Some("You are task #7, a fork of #3.".into()),
         continue_interrupted: false,
-        fork: Some(ForkSession {
+        fork: Some(SessionFork {
             session_id: new.map(str::to_owned),
         }),
     }
@@ -2110,7 +2080,7 @@ fn antigravity_fork_is_refused() -> TestResult {
 fn a_claude_run_keeps_to_its_read_only_memory_folder() -> TestResult {
     let memory = "/data/sandboxes/s1/home/.claude/projects/-data-sandboxes-s1-repo/memory";
     let mut request = claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -2212,6 +2182,8 @@ fn a_claude_run_keeps_to_its_read_only_memory_folder() -> TestResult {
             .is_some_and(|e| e.iter().any(|p| p == "/data/sandboxes/s1/CLAUDE.md")),
         "{settings}"
     );
+    // With no `yulius` to run, no guard hooks and no empty `hooks` either.
+    assert!(settings.get("hooks").is_none(), "{settings}");
     // The Global Superagent's configuration is beside its working folder, in a folder above it:
     // its own `CLAUDE.md` and `rules` keep loading (review round 2).
     let global = CockpitRequest {
@@ -2273,7 +2245,7 @@ fn memory_guard_entries(hooks: &Value, event: &str) -> Vec<(String, String)> {
 #[test]
 fn a_refused_memory_write_is_explained() -> TestResult {
     let mut request = claude_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -2301,7 +2273,7 @@ fn a_refused_memory_write_is_explained() -> TestResult {
     assert!(memory_guard_entries(&settings["hooks"], "PreToolUse").is_empty());
 
     let codex = plan_launch(&codex_request(
-        LaunchMode::New {
+        SessionMode::New {
             session_id: None,
             prompt: None,
         },
@@ -2311,5 +2283,40 @@ fn a_refused_memory_write_is_explained() -> TestResult {
     let after = memory_guard_entries(&hooks["hooks"], "PostToolUse");
     assert_eq!(after.len(), 1, "{hooks}");
     assert!(after[0].1.contains("hook codex MemoryGuard"));
+    Ok(())
+}
+
+/// A sandbox server whose variable has the same name as its run variable still starts through
+/// the renaming shell on Codex and Antigravity; only Yulius's own bridge starts as it is.
+#[test]
+fn a_same_named_server_variable_still_goes_through_the_shell() -> TestResult {
+    let same = McpServerSpec {
+        name: "keep".into(),
+        transport: McpTransport::Stdio {
+            command: "srv".into(),
+            args: Vec::new(),
+            env_vars: vec![("KEEP".into(), "KEEP".into())],
+        },
+    };
+    let new = || SessionMode::New {
+        session_id: None,
+        prompt: None,
+    };
+    let mut codex = codex_request(new(), true);
+    codex.mcp_servers = vec![same.clone()];
+    let argv = plan_launch(&codex)?.argv;
+    assert!(
+        argv.contains(&"mcp_servers.keep.command=\"sh\"".to_owned()),
+        "{argv:?}"
+    );
+    assert!(
+        argv.contains(&"mcp_servers.yulius.command=\"/opt/yulius/bin/yulius\"".to_owned()),
+        "{argv:?}"
+    );
+    let mut agy = agy_request(new(), true, agy_api_key()?);
+    agy.mcp_servers = vec![same];
+    let mcp = json_of(file(&plan_launch(&agy)?, "mcp_config.json")?)?;
+    assert_eq!(mcp["mcpServers"]["keep"]["command"], "sh", "{mcp}");
+    assert_eq!(mcp["mcpServers"]["yulius"]["args"], json!(["mcp"]), "{mcp}");
     Ok(())
 }

@@ -10,11 +10,11 @@
 //! argv. `Debug` output of plans redacts both.
 
 use std::fmt;
-use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 use yulius_domain::harness::Harness;
+pub use yulius_domain::launch::{PlannedFile, SessionFork, SessionMode};
 
 use crate::json::{toml_string, toml_string_array};
 use crate::paths::valid_session_id;
@@ -33,14 +33,16 @@ pub const CODEX_HOOK_EVENTS: [&str; 6] = [
     "SubagentStart",
     "SubagentStop",
 ];
-/// The prompt a Codex session resumed after a usage limit gets: Codex has no way to continue the
-/// cut turn by itself.
-pub const CODEX_CONTINUE_PROMPT: &str = "Continue from where you left off.";
+/// The prompt a Codex or Antigravity session resumed after a usage limit gets: neither CLI has a
+/// way to continue the cut turn by itself.
+pub const CONTINUE_PROMPT: &str = "Continue from where you left off.";
 /// Antigravity CLI executable name (resolved through `PATH` by the spawner; SPEC-505).
 pub const ANTIGRAVITY_PROGRAM: &str = "agy";
 /// Hook events registered for Antigravity (SPEC-505 AGY-006): its session start, the model call
 /// that opens a turn (its `UserPromptSubmit`) and the end of a turn; `PreToolUse` apart.
 pub const ANTIGRAVITY_HOOK_EVENTS: [&str; 3] = ["SessionStart", "PreInvocation", "Stop"];
+/// Antigravity's turn boundaries, which Yulius may hold like [`HELD_HOOK_EVENTS`].
+pub const ANTIGRAVITY_HELD_HOOK_EVENTS: [&str; 2] = ["PreInvocation", "Stop"];
 /// The variable and value that keep the Antigravity CLI from updating itself (1.5.10 reads
 /// `true` only).
 pub const ANTIGRAVITY_NO_UPDATE_ENV: (&str, &str) =
@@ -109,52 +111,17 @@ pub const CLAUDE_SETTINGS_FILE: &str = "claude-settings.json";
 pub const CLAUDE_MCP_FILE: &str = "mcp.json";
 /// Mode of every planned file (owner read/write only).
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
-/// Claude hook timeout in seconds; the hook client itself gives up after 5 s (fail-open).
-pub const CLAUDE_HOOK_TIMEOUT_SECONDS: u64 = 15;
-/// Timeout of the `PostToolUse` redaction hook (large tool results take a moment to scan).
-pub const CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS: u64 = 60;
-/// Hook events Yulius may hold while no subscription has capacity (SPEC-002 ADR-17): the turn
-/// boundaries.
-pub const CLAUDE_HELD_HOOK_EVENTS: [&str; 2] = ["Stop", "UserPromptSubmit"];
-/// Claude's timeout for the held events: an hour longer than the hook client's own hold bound
+/// Hook timeout in seconds; the hook client itself gives up after 5 s (fail-open).
+pub const HOOK_TIMEOUT_SECONDS: u64 = 15;
+/// Timeout of the tool hooks (large tool results take a moment to scan).
+pub const TOOL_HOOK_TIMEOUT_SECONDS: u64 = 60;
+/// Claude Code's and Codex's hook events Yulius may hold while no subscription has capacity
+/// (SPEC-002 ADR-17): the turn boundaries.
+pub const HELD_HOOK_EVENTS: [&str; 2] = ["Stop", "UserPromptSubmit"];
+/// The timeout of the held events: an hour longer than the hook client's own hold bound
 /// ([`crate::hook_client::HOLD_MAX`], 8 days), so the client always gives up first and fails
 /// open, and far below the 24.8 days at which a Node.js timer would overflow and fire at once.
-pub const CLAUDE_HELD_HOOK_TIMEOUT_SECONDS: u64 = 8 * 24 * 3600 + 3600;
-
-/// How the session starts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LaunchMode {
-    /// A new session.
-    New {
-        /// Session id to assign (`--session-id`).
-        session_id: Option<String>,
-        /// Initial prompt.
-        prompt: Option<String>,
-    },
-    /// Native resume of an existing session.
-    Resume {
-        /// Provider session id to resume.
-        session_id: String,
-        /// Continuation prompt.
-        prompt: Option<String>,
-        /// Continue the turn the transcript left unfinished (SPEC-034): Claude Code resubmits an
-        /// unanswered prompt or goes on after a tool result by itself
-        /// ([`RESUME_INTERRUPTED_TURN_ENV`]); the prompt is not sent. The caller steps the
-        /// transcript back over a usage limit first ([`crate::step_back`]).
-        continue_interrupted: bool,
-        /// Continue a copy of the session under a new id instead (SPEC-628 FRK-006): Claude Code
-        /// `--fork-session`, Codex `fork`; the Antigravity CLI cannot.
-        fork: Option<ForkSession>,
-    },
-}
-
-/// A forked resume (SPEC-628): the session continues as a copy, and the original is untouched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForkSession {
-    /// The new session's id where the CLI lets Yulius name it (Claude Code `--session-id`);
-    /// `None` lets the CLI name it (Codex), learnt from its hook or rollout.
-    pub session_id: Option<String>,
-}
+pub const HELD_HOOK_TIMEOUT_SECONDS: u64 = 8 * 24 * 3600 + 3600;
 
 /// Claude Code 2.1.292 continues an interrupted turn on `--resume` when this is set: an
 /// unanswered prompt at the end of the transcript is submitted again, and a turn cut after a tool
@@ -213,7 +180,7 @@ pub struct LaunchRequest {
     /// Harness to run.
     pub harness: Harness,
     /// New session or resume.
-    pub mode: LaunchMode,
+    pub mode: SessionMode,
     /// Task worktree (working directory of the run).
     pub worktree: PathBuf,
     /// Sandbox home; Claude's config dir is `<sandbox_home>/.claude`.
@@ -254,67 +221,6 @@ pub struct LaunchRequest {
     pub claude_memory_dir: Option<PathBuf>,
 }
 
-/// A config file the supervisor writes before spawning.
-#[derive(Clone, PartialEq, Eq)]
-pub struct PlannedFile {
-    /// Absolute path.
-    pub path: PathBuf,
-    /// Contents (may be secret; never printed by `Debug`).
-    pub contents: Vec<u8>,
-    /// Unix permission bits.
-    pub mode: u32,
-}
-
-impl fmt::Debug for PlannedFile {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PlannedFile")
-            .field("path", &self.path)
-            .field("bytes", &self.contents.len())
-            .field("mode", &format_args!("{:o}", self.mode))
-            .finish()
-    }
-}
-
-impl PlannedFile {
-    /// Writes the file crash-safely: a temporary file in the same directory created with
-    /// [`Self::mode`], fsync, rename over the target, fsync of the directory. The parent
-    /// directory must exist.
-    ///
-    /// # Errors
-    /// Any I/O error; the temporary file is removed on failure.
-    pub fn write(&self) -> io::Result<()> {
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
-        let name = self
-            .path
-            .file_name()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-        let mut tmp_name = name.to_os_string();
-        tmp_name.push(format!(".tmp-{}", std::process::id()));
-        let tmp = parent.join(tmp_name);
-        let result = (|| {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(self.mode);
-            }
-            let mut file = options.open(&tmp)?;
-            file.write_all(&self.contents)?;
-            file.sync_all()?;
-            std::fs::rename(&tmp, &self.path)?;
-            std::fs::File::open(parent)?.sync_all()
-        })();
-        if result.is_err() {
-            let _ignored = std::fs::remove_file(&tmp);
-        }
-        result
-    }
-}
-
 /// The argv, environment and files of one run.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LaunchPlan {
@@ -343,6 +249,15 @@ impl fmt::Debug for LaunchPlan {
             .field("files", &self.files)
             .field("session_id", &self.session_id)
             .finish()
+    }
+}
+
+/// A planned file only its owner reads and writes.
+fn private_file(path: PathBuf, contents: Vec<u8>) -> PlannedFile {
+    PlannedFile {
+        path,
+        contents,
+        mode: PRIVATE_FILE_MODE,
     }
 }
 
@@ -437,8 +352,8 @@ fn shell_quote(text: &str) -> String {
 
 fn validate(request: &LaunchRequest) -> Result<(), LaunchError> {
     let (session_id, prompt) = match &request.mode {
-        LaunchMode::New { session_id, prompt } => (session_id.as_deref(), prompt.as_deref()),
-        LaunchMode::Resume {
+        SessionMode::New { session_id, prompt } => (session_id.as_deref(), prompt.as_deref()),
+        SessionMode::Resume {
             session_id,
             prompt,
             fork,
@@ -518,27 +433,150 @@ fn base_url(request: &LaunchRequest) -> &str {
     request.yulius_url.trim_end_matches('/')
 }
 
-fn hook_command(
-    request: &LaunchRequest,
-    harness: &str,
-    event: &str,
-) -> Result<String, LaunchError> {
-    hook_line(&request.yulius_exe, harness, event)
+/// An environment variable from a `(name, value)` constant.
+fn var((name, value): (&str, &str)) -> (String, String) {
+    (name.to_owned(), value.to_owned())
 }
 
-fn hook_line(exe: &Path, harness: &str, event: &str) -> Result<String, LaunchError> {
+/// The CLI Yulius provides, an absolute path, or `default` from `PATH`.
+fn program(path: Option<&Path>, default: &str, field: &'static str) -> Result<String, LaunchError> {
+    match path {
+        Some(path) => {
+            check(path.is_absolute(), field)?;
+            Ok(utf8(path, field)?.to_owned())
+        }
+        None => Ok(default.to_owned()),
+    }
+}
+
+/// `yulius hook <cli> <event>`, the hook client every CLI runs through a shell.
+fn hook_line(exe: &Path, cli: &str, event: &str) -> Result<String, LaunchError> {
     let exe = utf8(exe, "yulius_exe")?;
-    Ok(format!("{} hook {harness} {event}", shell_quote(exe)))
+    Ok(format!("{} hook {cli} {event}", shell_quote(exe)))
+}
+
+/// One hook command as the CLIs' hook files take it.
+fn hook(command: String, timeout: u64) -> Value {
+    json!({ "type": "command", "command": command, "timeout": timeout })
+}
+
+/// A group of one hook in the CLIs' hook files, for the tools `matcher` names
+/// (`None`: a lifecycle event, which has no matcher).
+fn hook_group(matcher: Option<&str>, command: String, timeout: u64) -> Value {
+    match matcher {
+        Some(matcher) => json!({ "matcher": matcher, "hooks": [hook(command, timeout)] }),
+        None => json!({ "hooks": [hook(command, timeout)] }),
+    }
+}
+
+/// The hooks of a CLI's lifecycle `events`, each timed out after `timeout(event)` seconds: in a
+/// group (Claude Code, Codex) or bare (Antigravity).
+fn hook_table(
+    exe: &Path,
+    cli: &str,
+    events: &[&str],
+    timeout: impl Fn(&str) -> u64,
+    grouped: bool,
+) -> Result<Map<String, Value>, LaunchError> {
+    let mut hooks = Map::new();
+    for &event in events {
+        let command = hook_line(exe, cli, event)?;
+        let entry = if grouped {
+            hook_group(None, command, timeout(event))
+        } else {
+            hook(command, timeout(event))
+        };
+        hooks.insert(event.to_owned(), json!([entry]));
+    }
+    Ok(hooks)
+}
+
+/// A lifecycle event's timeout: one of the `held` turn boundaries waits as long as Yulius may
+/// hold it.
+fn held_timeout(held: &[&str], event: &str) -> u64 {
+    if held.contains(&event) {
+        HELD_HOOK_TIMEOUT_SECONDS
+    } else {
+        HOOK_TIMEOUT_SECONDS
+    }
 }
 
 /// The `PostToolUse` redaction hook of agent secrets (SPEC-002 ADR-20): every tool result passes
 /// `yulius hook claude PostToolUse`, which replaces one holding a value with its redacted copy.
 fn redaction_hook(exe: &Path) -> Result<Value, LaunchError> {
-    Ok(json!([{ "matcher": "*", "hooks": [{
-        "type": "command",
-        "command": hook_line(exe, "claude", "PostToolUse")?,
-        "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-    }] }]))
+    let command = hook_line(exe, "claude", "PostToolUse")?;
+    Ok(json!([hook_group(
+        Some("*"),
+        command,
+        TOOL_HOOK_TIMEOUT_SECONDS
+    )]))
+}
+
+/// Yulius's own tools go through `yulius mcp`, a stdio bridge to `${YULIUS_URL}/mcp` that lives
+/// as long as the session: Claude Code gives up on an HTTP server after a minute of failed
+/// reconnects, so a Yulius restart would cut the session off until `/mcp` (SPEC-358 MSB-001,
+/// ADR-0244). It reads Yulius's URL and the run's token from the run environment, under their
+/// own names.
+fn yulius_mcp(exe: &Path) -> Result<McpServerSpec, LaunchError> {
+    Ok(McpServerSpec {
+        name: YULIUS_MCP_NAME.to_owned(),
+        transport: McpTransport::Stdio {
+            command: utf8(exe, "yulius_exe")?.to_owned(),
+            args: vec!["mcp".to_owned()],
+            env_vars: [YULIUS_URL_ENV, TASK_TOKEN_ENV]
+                .map(|name| (name.to_owned(), name.to_owned()))
+                .into(),
+        },
+    })
+}
+
+/// A stdio server the CLI starts as it is, with no shell to rename its variables: one without
+/// variables, or Yulius's own bridge, whose variables keep their names (a sandbox server cannot be
+/// named `yulius`).
+fn started_as_is(server: &McpServerSpec, env_vars: &[(String, String)]) -> bool {
+    env_vars.is_empty() || server.name == YULIUS_MCP_NAME
+}
+
+/// The `mcpServers` of a JSON MCP configuration: each server `entry` can express, by name.
+fn mcp_servers<'a>(
+    servers: impl IntoIterator<Item = &'a McpServerSpec>,
+    entry: impl Fn(&McpServerSpec) -> Option<Value>,
+) -> Map<String, Value> {
+    servers
+        .into_iter()
+        .filter_map(|server| Some((server.name.clone(), entry(server)?)))
+        .collect()
+}
+
+/// Adds the words that resume or fork the session of a Codex or Antigravity launch to `argv`
+/// (`resume` or `fork_word`, then the session id; `fork_word` `None`: the CLI cannot fork at
+/// launch), and gives the session id the run will have and the prompt to send. Neither CLI
+/// continues a cut turn by itself, so it is sent [`CONTINUE_PROMPT`].
+fn session_args(
+    request: &LaunchRequest,
+    argv: &mut Vec<String>,
+    resume: &str,
+    fork_word: Option<&str>,
+) -> Result<(Option<String>, Option<String>), LaunchError> {
+    let (session_id, prompt, continue_interrupted, forked) = match &request.mode {
+        SessionMode::New { prompt, .. } => return Ok((None, prompt.clone())),
+        SessionMode::Resume {
+            session_id,
+            prompt,
+            continue_interrupted,
+            fork,
+        } => (session_id, prompt, *continue_interrupted, fork.is_some()),
+    };
+    if forked {
+        let word = fork_word.ok_or(LaunchError::ForkUnsupported(request.harness))?;
+        argv.extend([word.to_owned(), session_id.clone()]);
+        return Ok((None, prompt.clone()));
+    }
+    argv.extend([resume.to_owned(), session_id.clone()]);
+    let prompt = continue_interrupted
+        .then(|| CONTINUE_PROMPT.to_owned())
+        .or_else(|| prompt.clone());
+    Ok((Some(session_id.clone()), prompt))
 }
 
 /// A server's entry in Claude Code's MCP configuration: secret values only as `${VAR}`
@@ -711,11 +749,7 @@ fn memory_guard_hooks(hooks: &mut Map<String, Value>, exe: &Path) -> Result<(), 
         // A command that fails runs these instead (2.1.332).
         ("PostToolUseFailure", "Bash".to_owned()),
     ] {
-        let entry = json!({ "matcher": matcher, "hooks": [{
-            "type": "command",
-            "command": command,
-            "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-        }] });
+        let entry = hook_group(Some(&matcher), command.clone(), TOOL_HOOK_TIMEOUT_SECONDS);
         match hooks.entry(event).or_insert_with(|| json!([])) {
             Value::Array(entries) => entries.push(entry),
             other => *other = json!([entry]),
@@ -740,131 +774,158 @@ fn glob_escaped(path: &str) -> String {
     out
 }
 
-fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
-    let Credential::ClaudeOauthToken(token) = &request.credential else {
-        return Err(LaunchError::CredentialMismatch(request.harness));
+/// The subscription's token of a Claude Code session, checked.
+fn claude_token(credential: &Credential) -> Result<&str, LaunchError> {
+    let Credential::ClaudeOauthToken(token) = credential else {
+        return Err(LaunchError::CredentialMismatch(Harness::ClaudeCode));
     };
+    let token = token.expose();
     check(
-        !token.expose().is_empty() && !token.expose().contains(['\0', '\n', '\r']),
+        !token.is_empty() && !token.contains(['\0', '\n', '\r']),
         "credential",
     )?;
+    Ok(token)
+}
+
+/// The run settings a task run and a Cockpit share: the plugins switched off and, with a memory
+/// folder, its guard; `guard_exe` is the `yulius` of the hooks that say why a write was refused
+/// (`None`: no such hooks).
+fn claude_settings(
+    settings: &mut Map<String, Value>,
+    disabled_plugins: &[String],
+    memory_dir: Option<&Path>,
+    config_dir: &Path,
+    project: &Path,
+    guard_exe: Option<&Path>,
+) -> Result<(), LaunchError> {
+    if let Some(off) = plugins_off(disabled_plugins) {
+        settings.insert(ENABLED_PLUGINS.into(), off);
+    }
+    if let Some(memory) = memory_dir {
+        memory_settings(settings, memory, config_dir, project)?;
+        if let Some(exe) = guard_exe
+            && let Value::Object(hooks) = settings.entry("hooks").or_insert_with(|| json!({}))
+        {
+            memory_guard_hooks(hooks, exe)?;
+        }
+    }
+    Ok(())
+}
+
+/// `--model`, the `--effort` Yulius gives the model, and the approval bypass.
+fn claude_model_args(
+    argv: &mut Vec<String>,
+    model: &str,
+    effort: Option<&str>,
+    skip_permissions: bool,
+) {
+    argv.extend(["--model".into(), model.to_owned()]);
+    if let Some(effort) = yulius_domain::harness::claude_effort(model, effort) {
+        argv.extend(["--effort".into(), effort.to_owned()]);
+    }
+    if skip_permissions {
+        argv.push("--dangerously-skip-permissions".into());
+    }
+}
+
+/// The environment every Claude Code session gets: its config dir (`field` names it in an
+/// error), Yulius's URL for a task run, no self-update and the full-screen renderer.
+fn claude_env(
+    config_dir: &Path,
+    field: &'static str,
+    yulius_url: Option<&str>,
+) -> Result<Vec<(String, String)>, LaunchError> {
+    let mut env = vec![(
+        "CLAUDE_CONFIG_DIR".into(),
+        utf8(config_dir, field)?.to_owned(),
+    )];
+    if let Some(url) = yulius_url {
+        env.push((YULIUS_URL_ENV.into(), url.to_owned()));
+    }
+    env.extend([var(DISABLE_AUTOUPDATER_ENV), var(FULL_SCREEN_ENV)]);
+    Ok(env)
+}
+
+fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
+    let token = claude_token(&request.credential)?;
+    let exe = &request.yulius_exe;
     let settings_path = request.run_dir.join(CLAUDE_SETTINGS_FILE);
     let mcp_path = request.run_dir.join(CLAUDE_MCP_FILE);
     let config_dir = request.sandbox_home.join(".claude");
 
-    let mut hooks = Map::new();
-    for event in CLAUDE_HOOK_EVENTS {
-        let timeout = if CLAUDE_HELD_HOOK_EVENTS.contains(&event) {
-            CLAUDE_HELD_HOOK_TIMEOUT_SECONDS
-        } else {
-            CLAUDE_HOOK_TIMEOUT_SECONDS
-        };
-        hooks.insert(
-            event.to_owned(),
-            json!([{ "hooks": [{
-                "type": "command",
-                "command": hook_command(request, "claude", event)?,
-                "timeout": timeout
-            }] }]),
-        );
-    }
+    let mut hooks = hook_table(
+        exe,
+        "claude",
+        &CLAUDE_HOOK_EVENTS,
+        |event| held_timeout(&HELD_HOOK_EVENTS, event),
+        true,
+    )?;
     if request.contained {
+        let command = hook_line(exe, "claude", "PermissionRequest")?;
         hooks.insert(
             "PermissionRequest".to_owned(),
-            json!([{ "matcher": "Bash", "hooks": [{
-                "type": "command",
-                "command": hook_command(request, "claude", "PermissionRequest")?,
-                "timeout": CLAUDE_HOOK_TIMEOUT_SECONDS,
-            }] }]),
+            json!([hook_group(Some("Bash"), command, HOOK_TIMEOUT_SECONDS)]),
         );
     }
     // Every tool result passes the in-sandbox redaction of agent secrets (SPEC-002 ADR-20):
     // a result holding one is replaced by its redacted copy before the model reads it.
-    hooks.insert(
-        "PostToolUse".to_owned(),
-        redaction_hook(&request.yulius_exe)?,
-    );
+    hooks.insert("PostToolUse".to_owned(), redaction_hook(exe)?);
     // A Bash command that waits on or kills itself (`pgrep -f`/`pkill -f` matching its own
     // `bash -c` line) is refused before it runs (complaint 1, F 2026-10-12); an edit of the
-    // task's code waits for its spec's Plan, decided by Yulius (SPEC-426 EDG-001).
-    let pre_tool_use = hook_command(request, "claude", "PreToolUse")?;
-    hooks.insert(
-        "PreToolUse".to_owned(),
-        json!([
-            { "matcher": "Bash", "hooks": [{
-                "type": "command",
-                "command": pre_tool_use,
-                "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-            }] },
-            { "matcher": crate::guard_client::EDIT_TOOLS.map(|(tool, _)| tool).join("|"), "hooks": [{
-                "type": "command",
-                "command": pre_tool_use,
-                "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-            }] },
-            // A subagent's start: Yulius picks a review round's reviewer (SPEC-493 REV-002).
-            { "matcher": crate::guard_client::AGENT_TOOLS.join("|"), "hooks": [{
-                "type": "command",
-                "command": pre_tool_use,
-                "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-            }] }
-        ]),
-    );
-    let mut settings = json!({
-        "hooks": hooks,
-        // A session whose context fills up compacts itself instead of answering "Prompt is too
-        // long" to everything (F 2026-10-12: "auto compact can be enabled"). These run settings
-        // outrank the sandbox's own settings.json, where `/config` may have turned it off.
-        "autoCompactEnabled": true,
-        "statusLine": {
-            "type": "command",
-            "command": hook_command(request, "claude", CLAUDE_STATUS_LINE_EVENT)?,
-            "padding": 0
-        }
+    // task's code waits for its spec's Plan, decided by Yulius (SPEC-426 EDG-001); at a
+    // subagent's start Yulius picks a review round's reviewer (SPEC-493 REV-002).
+    let pre_tool_use = hook_line(exe, "claude", "PreToolUse")?;
+    let edit_tools = crate::guard_client::EDIT_TOOLS
+        .map(|(tool, _)| tool)
+        .join("|");
+    let agent_tools = crate::guard_client::AGENT_TOOLS.join("|");
+    let groups = ["Bash", edit_tools.as_str(), agent_tools.as_str()].map(|matcher| {
+        hook_group(
+            Some(matcher),
+            pre_tool_use.clone(),
+            TOOL_HOOK_TIMEOUT_SECONDS,
+        )
     });
-    if let (Some(off), Some(settings)) = (
-        plugins_off(&request.disabled_plugins),
-        settings.as_object_mut(),
-    ) {
-        settings.insert(ENABLED_PLUGINS.into(), off);
-    }
-    if let (Some(memory), Some(settings)) = (&request.claude_memory_dir, settings.as_object_mut()) {
-        memory_settings(settings, memory, &config_dir, &request.worktree)?;
-        if let Some(Value::Object(hooks)) = settings.get_mut("hooks") {
-            memory_guard_hooks(hooks, &request.yulius_exe)?;
-        }
-    }
-
-    // Yulius's own tools go through `yulius mcp`, a stdio bridge to `${YULIUS_URL}/mcp` that
-    // lives as long as the session: Claude Code gives up on an HTTP server after a minute of
-    // failed reconnects, so a Yulius restart would cut the session off until `/mcp`
-    // (SPEC-358 MSB-001, ADR-0244).
-    let mut servers = Map::new();
-    servers.insert(
-        YULIUS_MCP_NAME.to_owned(),
+    hooks.insert("PreToolUse".to_owned(), Value::Array(groups.into()));
+    let mut settings = Map::new();
+    settings.insert("hooks".into(), Value::Object(hooks));
+    // A session whose context fills up compacts itself instead of answering "Prompt is too
+    // long" to everything (F 2026-10-12: "auto compact can be enabled"). These run settings
+    // outrank the sandbox's own settings.json, where `/config` may have turned it off.
+    settings.insert("autoCompactEnabled".into(), json!(true));
+    settings.insert(
+        "statusLine".into(),
         json!({
-            "type": "stdio",
-            "command": utf8(&request.yulius_exe, "yulius_exe")?,
-            "args": ["mcp"],
-            "env": {
-                YULIUS_URL_ENV: format!("${{{YULIUS_URL_ENV}}}"),
-                TASK_TOKEN_ENV: format!("${{{TASK_TOKEN_ENV}}}"),
-            }
+            "type": "command",
+            "command": hook_line(exe, "claude", CLAUDE_STATUS_LINE_EVENT)?,
+            "padding": 0
         }),
     );
-    for server in &request.mcp_servers {
-        servers.insert(server.name.clone(), mcp_entry(server));
-    }
+    claude_settings(
+        &mut settings,
+        &request.disabled_plugins,
+        request.claude_memory_dir.as_deref(),
+        &config_dir,
+        &request.worktree,
+        Some(exe),
+    )?;
+
+    let yulius = yulius_mcp(exe)?;
+    let servers = mcp_servers(
+        std::iter::once(&yulius).chain(&request.mcp_servers),
+        |server| Some(mcp_entry(server)),
+    );
     let mcp = json!({ "mcpServers": servers });
 
     let mut argv = vec![CLAUDE_PROGRAM.to_owned()];
     let (session_id, prompt, continue_interrupted) = match &request.mode {
-        LaunchMode::New { session_id, prompt } => {
+        SessionMode::New { session_id, prompt } => {
             if let Some(id) = session_id {
                 argv.extend(["--session-id".into(), id.clone()]);
             }
             (session_id.clone(), prompt.as_deref(), false)
         }
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id,
             prompt,
             continue_interrupted,
@@ -878,7 +939,7 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
         // A fork continues a copy of the session under the id Yulius names, so the lineage holds
         // the fork's session from the spawn (SPEC-628 FRK-006; `--session-id` with `--resume`
         // needs `--fork-session`, Claude Code 2.1.330).
-        LaunchMode::Resume {
+        SessionMode::Resume {
             session_id,
             prompt,
             fork: Some(fork),
@@ -909,58 +970,36 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
         reviewer_agents().to_string(),
     ]);
     let model = request.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL);
-    argv.extend(["--model".into(), model.to_owned()]);
-    if let Some(effort) = yulius_domain::harness::claude_effort(model, request.effort.as_deref()) {
-        argv.extend(["--effort".into(), effort.to_owned()]);
-    }
-    if request.contained {
-        argv.push("--dangerously-skip-permissions".into());
-    }
+    claude_model_args(
+        &mut argv,
+        model,
+        request.effort.as_deref(),
+        request.contained,
+    );
     push_prompt(&mut argv, prompt);
-    let mut env = vec![
-        (
-            "CLAUDE_CONFIG_DIR".into(),
-            utf8(&config_dir, "sandbox_home")?.to_owned(),
-        ),
-        (YULIUS_URL_ENV.into(), base_url(request).to_owned()),
-        (
-            DISABLE_AUTOUPDATER_ENV.0.into(),
-            DISABLE_AUTOUPDATER_ENV.1.into(),
-        ),
-        (FULL_SCREEN_ENV.0.into(), FULL_SCREEN_ENV.1.into()),
-        // A cold build or a test run takes minutes: a 2-minute Bash default pushed such
-        // commands into the background mid-run, and agents then polled them (F 2026-10-12).
-        (BASH_TIMEOUT_ENV[0].0.into(), BASH_TIMEOUT_ENV[0].1.into()),
-        (BASH_TIMEOUT_ENV[1].0.into(), BASH_TIMEOUT_ENV[1].1.into()),
+    let mut env = claude_env(&config_dir, "sandbox_home", Some(base_url(request)))?;
+    // A cold build or a test run takes minutes: a 2-minute Bash default pushed such commands
+    // into the background mid-run, and agents then polled them (F 2026-10-12).
+    env.extend(BASH_TIMEOUT_ENV.map(var));
+    env.extend([
         (
             TASK_WORKTREE_ENV.into(),
             utf8(&request.worktree, "worktree")?.to_owned(),
         ),
-        (TMPDIR_ENV.0.into(), TMPDIR_ENV.1.into()),
-    ];
+        var(TMPDIR_ENV),
+    ]);
     if continue_interrupted {
-        env.push((
-            RESUME_INTERRUPTED_TURN_ENV.0.into(),
-            RESUME_INTERRUPTED_TURN_ENV.1.into(),
-        ));
+        env.push(var(RESUME_INTERRUPTED_TURN_ENV));
     }
 
     Ok(LaunchPlan {
         argv,
         cwd: request.worktree.clone(),
         env,
-        secret_env: vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), token.expose().to_owned())],
+        secret_env: vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), token.to_owned())],
         files: vec![
-            PlannedFile {
-                path: settings_path,
-                contents: pretty(&settings),
-                mode: PRIVATE_FILE_MODE,
-            },
-            PlannedFile {
-                path: mcp_path,
-                contents: pretty(&mcp),
-                mode: PRIVATE_FILE_MODE,
-            },
+            private_file(settings_path, pretty(&Value::Object(settings))),
+            private_file(mcp_path, pretty(&mcp)),
         ],
         session_id,
     })
@@ -1024,56 +1063,45 @@ fn plan_codex(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
         .as_ref()
         .ok_or(LaunchError::MissingCodexHome)?;
     let worktree = utf8(&request.worktree, "worktree")?;
-    let program = match &request.codex_program {
-        Some(path) => {
-            check(path.is_absolute(), "codex_program")?;
-            utf8(path, "codex_program")?.to_owned()
-        }
-        None => CODEX_PROGRAM.to_owned(),
-    };
+    let program = program(
+        request.codex_program.as_deref(),
+        CODEX_PROGRAM,
+        "codex_program",
+    )?;
+    let exe = &request.yulius_exe;
 
     // The same hook client as Claude Code's (`yulius hook codex <event>`); the turn boundaries may
     // be held while no subscription has capacity (ADR-17).
     // Codex waits for its Stop and UserPromptSubmit hooks with no upper bound on `timeout`, and
     // ignores a hook that fails or times out (0.167).
-    let mut hooks = Map::new();
-    for event in CODEX_HOOK_EVENTS {
-        let timeout = if CLAUDE_HELD_HOOK_EVENTS.contains(&event) {
-            CLAUDE_HELD_HOOK_TIMEOUT_SECONDS
-        } else if event == "SessionEnd" {
-            CODEX_SESSION_END_TIMEOUT_SECONDS
-        } else {
-            CLAUDE_HOOK_TIMEOUT_SECONDS
-        };
-        hooks.insert(
-            event.to_owned(),
-            json!([{ "hooks": [{
-                "type": "command",
-                "command": hook_command(request, "codex", event)?,
-                "timeout": timeout
-            }] }]),
-        );
-    }
+    let mut hooks = hook_table(
+        exe,
+        "codex",
+        &CODEX_HOOK_EVENTS,
+        |event| match event {
+            "SessionEnd" => CODEX_SESSION_END_TIMEOUT_SECONDS,
+            event => held_timeout(&HELD_HOOK_EVENTS, event),
+        },
+        true,
+    )?;
     // A shell command that waits on or kills itself is refused before it runs, as for Claude Code;
     // Codex names its shell tool `Bash` with the command in `tool_input.command` (0.167). Its file
     // edits are `apply_patch`, which Yulius's edit gate does not read.
+    let command = hook_line(exe, "codex", "PreToolUse")?;
     hooks.insert(
         "PreToolUse".to_owned(),
-        json!([{ "matcher": "^Bash$", "hooks": [{
-            "type": "command",
-            "command": hook_command(request, "codex", "PreToolUse")?,
-            "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-        }] }]),
+        json!([hook_group(
+            Some("^Bash$"),
+            command,
+            TOOL_HOOK_TIMEOUT_SECONDS
+        )]),
     );
     // A shell result refused on its read-only instruction files or memories is said why
     // (SPEC-652 MEM-006).
+    let command = hook_line(exe, "codex", yulius_contracts::hooks::MEMORY_GUARD_EVENT)?;
     hooks.insert(
         "PostToolUse".to_owned(),
-        json!([{ "matcher": ".*", "hooks": [{
-            "type": "command",
-            "command": hook_command(request, "codex", yulius_contracts::hooks::MEMORY_GUARD_EVENT)?,
-            "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-        }] }]),
+        json!([hook_group(Some(".*"), command, TOOL_HOOK_TIMEOUT_SECONDS)]),
     );
     let hooks_json = json!({ "hooks": hooks });
 
@@ -1088,28 +1116,21 @@ fn plan_codex(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
     let mut config = |key: &str, value: String| {
         argv.extend(["-c".into(), format!("{key}={value}")]);
     };
-    // Yulius's own tools through the `yulius mcp` stdio bridge, as Claude Code gets them
-    // (SPEC-358): its URL and the run's token come from the run environment by name.
-    let yulius_key = format!("mcp_servers.{YULIUS_MCP_NAME}");
-    config(
-        &format!("{yulius_key}.command"),
-        toml_string(utf8(&request.yulius_exe, "yulius_exe")?),
-    );
-    config(&format!("{yulius_key}.args"), toml_string_array(&["mcp"]));
-    config(
-        &format!("{yulius_key}.env_vars"),
-        toml_string_array(&[YULIUS_URL_ENV, TASK_TOKEN_ENV]),
-    );
-    for server in &request.mcp_servers {
+    let yulius = yulius_mcp(exe)?;
+    for server in std::iter::once(&yulius).chain(&request.mcp_servers) {
         let key = format!("mcp_servers.{}", server.name);
         match &server.transport {
             McpTransport::Stdio {
                 command,
                 args,
                 env_vars,
-            } if env_vars.is_empty() => {
+            } if started_as_is(server, env_vars) => {
                 config(&format!("{key}.command"), toml_string(command));
                 config(&format!("{key}.args"), toml_string_array(args));
+                if !env_vars.is_empty() {
+                    let names: Vec<&str> = env_vars.iter().map(|(name, _)| name.as_str()).collect();
+                    config(&format!("{key}.env_vars"), toml_string_array(&names));
+                }
             }
             // Codex passes a server only variables of its own name: a shell gives each one the
             // run variable holding its value. Names are checked, and the command and its
@@ -1144,33 +1165,8 @@ fn plan_codex(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
     }
     // Yulius writes the hooks itself, before every run: they need no trust a person grants.
     argv.push("--dangerously-bypass-hook-trust".into());
-    let (session_id, prompt) = match &request.mode {
-        LaunchMode::New { prompt, .. } => (None, prompt.clone()),
-        // `codex fork <id>` writes a new rollout under an id of its own (SPEC-628 FRK-006).
-        LaunchMode::Resume {
-            session_id,
-            prompt,
-            fork: Some(_),
-            ..
-        } => {
-            argv.extend(["fork".into(), session_id.clone()]);
-            (None, prompt.clone())
-        }
-        LaunchMode::Resume {
-            session_id,
-            prompt,
-            continue_interrupted,
-            fork: None,
-        } => {
-            argv.extend(["resume".into(), session_id.clone()]);
-            let prompt = if *continue_interrupted {
-                Some(CODEX_CONTINUE_PROMPT.to_owned())
-            } else {
-                prompt.clone()
-            };
-            (Some(session_id.clone()), prompt)
-        }
-    };
+    // `codex fork <id>` writes a new rollout under an id of its own (SPEC-628 FRK-006).
+    let (session_id, prompt) = session_args(request, &mut argv, "resume", Some("fork"))?;
     // Always after `--`: a prompt that is one of Codex's subcommand words (`completion`,
     // `review`, …) would run that subcommand (0.169.0).
     if let Some(prompt) = prompt.filter(|p| !p.is_empty()) {
@@ -1187,25 +1183,16 @@ fn plan_codex(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
             ),
             (YULIUS_URL_ENV.into(), base_url(request).to_owned()),
             (TASK_WORKTREE_ENV.into(), worktree.to_owned()),
-            (TMPDIR_ENV.0.into(), TMPDIR_ENV.1.into()),
+            var(TMPDIR_ENV),
         ],
         secret_env: Vec::new(),
         files: vec![
-            PlannedFile {
-                path: codex_home.join("auth.json"),
-                contents: auth.expose().to_owned(),
-                mode: PRIVATE_FILE_MODE,
-            },
-            PlannedFile {
-                path: codex_home.join("config.toml"),
-                contents: codex_config(worktree, crate::login::codex_pro_500(auth.expose())),
-                mode: PRIVATE_FILE_MODE,
-            },
-            PlannedFile {
-                path: codex_home.join("hooks.json"),
-                contents: pretty(&hooks_json),
-                mode: PRIVATE_FILE_MODE,
-            },
+            private_file(codex_home.join("auth.json"), auth.expose().to_owned()),
+            private_file(
+                codex_home.join("config.toml"),
+                codex_config(worktree, crate::login::codex_pro_500(auth.expose())),
+            ),
+            private_file(codex_home.join("hooks.json"), pretty(&hooks_json)),
         ],
         // Codex names its own session (no `--session-id`): a new one is learnt from its hook or
         // its rollout.
@@ -1230,7 +1217,7 @@ fn antigravity_settings(worktree: &str, api_key: bool) -> Value {
     Value::Object(settings)
 }
 
-/// A sandbox MCP server in the Antigravity CLI's `mcp_config.json`: a stdio server inherits the
+/// An MCP server in the Antigravity CLI's `mcp_config.json`: a stdio server inherits the
 /// run's environment, so one with renamed variables is started through the same `sh` wrapper as
 /// Codex's; an HTTP server that needs a bearer token is left out, since the CLI expands no
 /// variable in a header (1.5.10) and its value would be written to the file.
@@ -1240,7 +1227,7 @@ fn antigravity_mcp_entry(server: &McpServerSpec) -> Option<Value> {
             command,
             args,
             env_vars,
-        } if env_vars.is_empty() => Some(json!({ "command": command, "args": args })),
+        } if started_as_is(server, env_vars) => Some(json!({ "command": command, "args": args })),
         McpTransport::Stdio {
             command,
             args,
@@ -1270,61 +1257,39 @@ fn plan_antigravity(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> 
         .ok_or(LaunchError::MissingAntigravityHome)?;
     let home_text = utf8(home, "antigravity_home")?;
     let worktree = utf8(&request.worktree, "worktree")?;
-    let program = match &request.antigravity_program {
-        Some(path) => {
-            check(path.is_absolute(), "antigravity_program")?;
-            utf8(path, "antigravity_program")?.to_owned()
-        }
-        None => ANTIGRAVITY_PROGRAM.to_owned(),
-    };
+    let program = program(
+        request.antigravity_program.as_deref(),
+        ANTIGRAVITY_PROGRAM,
+        "antigravity_program",
+    )?;
+    let exe = &request.yulius_exe;
 
     // The same hook client as Claude Code's (`yulius hook antigravity <event>`), which translates
     // the CLI's payloads and answers; the turn boundaries may be held while no subscription has
     // capacity (ADR-17). The CLI runs each through `sh -c` with its own environment.
-    let mut hooks = Map::new();
-    for event in ANTIGRAVITY_HOOK_EVENTS {
-        let timeout = if matches!(event, "PreInvocation" | "Stop") {
-            CLAUDE_HELD_HOOK_TIMEOUT_SECONDS
-        } else {
-            CLAUDE_HOOK_TIMEOUT_SECONDS
-        };
-        hooks.insert(
-            event.to_owned(),
-            json!([{
-                "type": "command",
-                "command": hook_command(request, "antigravity", event)?,
-                "timeout": timeout
-            }]),
-        );
-    }
-    // Its shell tool is `run_command` with the command in `CommandLine` (1.5.10).
-    hooks.insert(
-        "PreToolUse".to_owned(),
-        json!([{ "matcher": "^run_command$", "hooks": [{
-            "type": "command",
-            // agy denies a tool whose hook command fails (exit 127 when the client is
-            // missing, 1.5.10): one that cannot run lets the agent work, as the client does.
-            "command": format!(
-                "{} || printf '{{\"decision\":\"allow\"}}'",
-                hook_command(request, "antigravity", "PreToolUse")?
-            ),
-            "timeout": CLAUDE_TOOL_HOOK_TIMEOUT_SECONDS
-        }] }]),
+    let mut hooks = hook_table(
+        exe,
+        "antigravity",
+        &ANTIGRAVITY_HOOK_EVENTS,
+        |event| held_timeout(&ANTIGRAVITY_HELD_HOOK_EVENTS, event),
+        false,
+    )?;
+    // Its shell tool is `run_command` with the command in `CommandLine` (1.5.10). agy denies a
+    // tool whose hook command fails (exit 127 when the client is missing, 1.5.10): one that
+    // cannot run lets the agent work, as the client does.
+    let command = format!(
+        "{} || printf '{{\"decision\":\"allow\"}}'",
+        hook_line(exe, "antigravity", "PreToolUse")?
     );
+    let group = hook_group(Some("^run_command$"), command, TOOL_HOOK_TIMEOUT_SECONDS);
+    hooks.insert("PreToolUse".to_owned(), json!([group]));
     let hooks_json = json!({ YULIUS_MCP_NAME: hooks });
 
-    // Yulius's own tools through the `yulius mcp` stdio bridge, which reads its URL and the
-    // run's token from the environment the CLI passes on.
-    let mut servers = Map::new();
-    servers.insert(
-        YULIUS_MCP_NAME.to_owned(),
-        json!({ "command": utf8(&request.yulius_exe, "yulius_exe")?, "args": ["mcp"] }),
+    let yulius = yulius_mcp(exe)?;
+    let servers = mcp_servers(
+        std::iter::once(&yulius).chain(&request.mcp_servers),
+        antigravity_mcp_entry,
     );
-    for server in &request.mcp_servers {
-        if let Some(entry) = antigravity_mcp_entry(server) {
-            servers.insert(server.name.clone(), entry);
-        }
-    }
     let mcp_json = json!({ "mcpServers": servers });
 
     // The model on every launch: without it the CLI runs the account's saved one (1.5.10).
@@ -1340,40 +1305,18 @@ fn plan_antigravity(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> 
     if request.contained {
         argv.push("--dangerously-skip-permissions".into());
     }
-    let (session_id, prompt) = match &request.mode {
-        LaunchMode::New { prompt, .. } => (None, prompt.clone()),
-        // Its `/fork` works only inside a running session (1.5.12): no launch forks.
-        LaunchMode::Resume { fork: Some(_), .. } => {
-            return Err(LaunchError::ForkUnsupported(Harness::Antigravity));
-        }
-        LaunchMode::Resume {
-            session_id,
-            prompt,
-            continue_interrupted,
-            fork: None,
-        } => {
-            argv.extend(["--conversation".into(), session_id.clone()]);
-            let prompt = if *continue_interrupted {
-                Some(CODEX_CONTINUE_PROMPT.to_owned())
-            } else {
-                prompt.clone()
-            };
-            (Some(session_id.clone()), prompt)
-        }
-    };
+    // Its `/fork` works only inside a running session (1.5.12): no launch forks.
+    let (session_id, prompt) = session_args(request, &mut argv, "--conversation", None)?;
     // One argument with `=`: a prompt starting with `-` is never read as an option.
     if let Some(prompt) = prompt.filter(|p| !p.is_empty()) {
         argv.push(format!("--prompt-interactive={prompt}"));
     }
 
     let mut env = vec![
-        (
-            ANTIGRAVITY_NO_UPDATE_ENV.0.into(),
-            ANTIGRAVITY_NO_UPDATE_ENV.1.into(),
-        ),
+        var(ANTIGRAVITY_NO_UPDATE_ENV),
         (YULIUS_URL_ENV.into(), base_url(request).to_owned()),
         (TASK_WORKTREE_ENV.into(), worktree.to_owned()),
-        (TMPDIR_ENV.0.into(), TMPDIR_ENV.1.into()),
+        var(TMPDIR_ENV),
     ];
     // The CLI reads only `$HOME/.gemini`. A contained run binds the home's `.gemini` over the
     // sandbox home's, so the agent's shell keeps the sandbox's HOME; an uncontained one has no
@@ -1384,43 +1327,31 @@ fn plan_antigravity(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> 
     let mut secret_env = Vec::new();
     let gemini = home.join(ANTIGRAVITY_DIR);
     let mut files = vec![
-        PlannedFile {
-            path: gemini.join("antigravity-cli/settings.json"),
-            contents: pretty(&antigravity_settings(
+        private_file(
+            gemini.join("antigravity-cli/settings.json"),
+            pretty(&antigravity_settings(
                 worktree,
                 matches!(credential, AntigravityCredential::ApiKey(_)),
             )),
-            mode: PRIVATE_FILE_MODE,
-        },
-        PlannedFile {
-            path: gemini.join("antigravity-cli/cache/onboarding.json"),
-            contents: pretty(&json!({
+        ),
+        private_file(
+            gemini.join("antigravity-cli/cache/onboarding.json"),
+            pretty(&json!({
                 "consumerOnboardingComplete": true,
                 "enterpriseOnboardingComplete": true,
                 "onboardingComplete": true,
             })),
-            mode: PRIVATE_FILE_MODE,
-        },
-        PlannedFile {
-            path: gemini.join("config/hooks.json"),
-            contents: pretty(&hooks_json),
-            mode: PRIVATE_FILE_MODE,
-        },
-        PlannedFile {
-            path: gemini.join("config/mcp_config.json"),
-            contents: pretty(&mcp_json),
-            mode: PRIVATE_FILE_MODE,
-        },
+        ),
+        private_file(gemini.join("config/hooks.json"), pretty(&hooks_json)),
+        private_file(gemini.join("config/mcp_config.json"), pretty(&mcp_json)),
     ];
     match credential {
         AntigravityCredential::ApiKey(key) => {
             secret_env.push((GEMINI_API_KEY_ENV.to_owned(), key));
         }
-        AntigravityCredential::SignIn(token) => files.push(PlannedFile {
-            path: home.join(ANTIGRAVITY_TOKEN_FILE),
-            contents: token,
-            mode: PRIVATE_FILE_MODE,
-        }),
+        AntigravityCredential::SignIn(token) => {
+            files.push(private_file(home.join(ANTIGRAVITY_TOKEN_FILE), token))
+        }
     }
     Ok(LaunchPlan {
         argv,
@@ -1542,21 +1473,15 @@ pub const COCKPIT_READ_ONLY_TOOLS: [&str; 30] = [
 /// [`LaunchError`] for a non-UTF-8 config dir or executable, an unsafe session id, credential,
 /// URL or token, or an MCP server a task run could not have.
 pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError> {
-    let Credential::ClaudeOauthToken(token) = &request.credential else {
-        return Err(LaunchError::CredentialMismatch(Harness::ClaudeCode));
-    };
-    check(
-        !token.expose().is_empty() && !token.expose().contains(['\0', '\n', '\r']),
-        "credential",
-    )?;
+    let token = claude_token(&request.credential)?;
     let mut argv = vec![CLAUDE_PROGRAM.to_owned()];
     if let Some(id) = &request.resume {
         check(valid_session_id(id), "session_id")?;
         argv.extend(["--resume".into(), id.clone()]);
     }
     validate_mcp_servers(&request.mcp_servers)?;
-    let mut secret_env = vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), token.expose().to_owned())];
-    let mut servers = Map::new();
+    let mut secret_env = vec![("CLAUDE_CODE_OAUTH_TOKEN".into(), token.to_owned())];
+    let mut yulius_server = None;
     let mut allowed = None;
     if let Some(yulius) = &request.yulius {
         check(valid_url(&yulius.url), "yulius url")?;
@@ -1565,14 +1490,13 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
             !bearer.is_empty() && bearer.chars().all(|c| c.is_ascii_graphic()),
             "yulius token",
         )?;
-        servers.insert(
-            YULIUS_MCP_NAME.to_owned(),
-            json!({
-                "headers": { "Authorization": format!("Bearer ${{{COCKPIT_TOKEN_ENV}}}") },
-                "type": "http",
-                "url": format!("{}/mcp", yulius.url.trim_end_matches('/')),
-            }),
-        );
+        yulius_server = Some(McpServerSpec {
+            name: YULIUS_MCP_NAME.to_owned(),
+            transport: McpTransport::Http {
+                url: format!("{}/mcp", yulius.url.trim_end_matches('/')),
+                bearer_env: Some(COCKPIT_TOKEN_ENV.to_owned()),
+            },
+        });
         let read_only = request.only_yulius.as_ref().map_or_else(
             || {
                 COCKPIT_READ_ONLY_TOOLS
@@ -1592,9 +1516,9 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
         secret_env.push((COCKPIT_TOKEN_ENV.into(), bearer.to_owned()));
     }
     // The sandbox's servers, as a task run gets them (SPEC-147 SAM-001).
-    for server in &request.mcp_servers {
-        servers.insert(server.name.clone(), mcp_entry(server));
-    }
+    let servers = mcp_servers(yulius_server.iter().chain(&request.mcp_servers), |server| {
+        Some(mcp_entry(server))
+    });
     if !servers.is_empty() {
         let config = json!({ "mcpServers": servers });
         argv.extend(["--mcp-config".into(), config.to_string()]);
@@ -1631,19 +1555,18 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
             settings.insert("skipDangerousModePermissionPrompt".into(), json!(true));
         }
     }
-    if let Some(off) = plugins_off(&request.disabled_plugins) {
-        settings.insert(ENABLED_PLUGINS.into(), off);
-    }
-    if let Some(memory) = &request.claude_memory_dir {
-        memory_settings(&mut settings, memory, &request.config_dir, &request.cwd)?;
+    claude_settings(
+        &mut settings,
+        &request.disabled_plugins,
+        request.claude_memory_dir.as_deref(),
+        &request.config_dir,
+        &request.cwd,
         // A Superagent with tools (not the Global one) is said why a write fails (MEM-006).
-        if let (Some(exe), None) = (&request.redaction_exe, &request.only_yulius) {
-            let hooks = settings.entry("hooks").or_insert_with(|| json!({}));
-            if let Value::Object(hooks) = hooks {
-                memory_guard_hooks(hooks, exe)?;
-            }
-        }
-    }
+        request
+            .redaction_exe
+            .as_deref()
+            .filter(|_| request.only_yulius.is_none()),
+    )?;
     if !settings.is_empty() {
         argv.extend(["--settings".into(), Value::Object(settings).to_string()]);
     }
@@ -1660,32 +1583,15 @@ pub fn plan_cockpit(request: &CockpitRequest) -> Result<LaunchPlan, LaunchError>
     // on the fallback while no subscription can run the default (SPEC-482).
     let model = request.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL);
     check(valid_model(model), "model")?;
-    argv.extend(["--model".into(), model.to_owned()]);
-    if let Some(effort) = yulius_domain::harness::claude_effort(model, None) {
-        argv.extend(["--effort".into(), effort.to_owned()]);
-    }
-    let mut env = vec![
-        (
-            "CLAUDE_CONFIG_DIR".into(),
-            utf8(&request.config_dir, "config_dir")?.to_owned(),
-        ),
-        (
-            DISABLE_AUTOUPDATER_ENV.0.into(),
-            DISABLE_AUTOUPDATER_ENV.1.into(),
-        ),
-        (FULL_SCREEN_ENV.0.into(), FULL_SCREEN_ENV.1.into()),
-    ];
-    // Bypass-permissions mode rather than Claude Code's auto mode (SPEC-208 BYP-001); as uid 0
-    // Claude Code takes the flag only inside a declared sandbox.
+    // Bypass-permissions mode rather than Claude Code's auto mode (SPEC-208 BYP-001).
+    claude_model_args(&mut argv, model, None, request.bypass_permissions);
+    let mut env = claude_env(&request.config_dir, "config_dir", None)?;
+    // As uid 0 Claude Code takes the flag only inside a declared sandbox.
     if request.bypass_permissions {
-        argv.push("--dangerously-skip-permissions".into());
-        env.push((IS_SANDBOX_ENV.0.into(), IS_SANDBOX_ENV.1.into()));
+        env.push(var(IS_SANDBOX_ENV));
     }
     if request.continue_interrupted && request.resume.is_some() {
-        env.push((
-            RESUME_INTERRUPTED_TURN_ENV.0.into(),
-            RESUME_INTERRUPTED_TURN_ENV.1.into(),
-        ));
+        env.push(var(RESUME_INTERRUPTED_TURN_ENV));
     }
     Ok(LaunchPlan {
         argv,

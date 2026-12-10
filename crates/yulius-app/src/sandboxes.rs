@@ -20,12 +20,12 @@ use yulius_contracts::api::tasks::ParkedPr;
 /// Maximum concurrent reads per batch and active native Git workers per application.
 pub(crate) const PARKED_READS: usize = 8;
 
-/// Time allowed for remote verification of one parked task, from the read time `now`.
+/// Time allowed for remote verification of one parked task, from the timer instant `now`.
 pub(crate) fn parked_pr_deadline(now: Instant, budget_ms: u64) -> Instant {
     now + std::time::Duration::from_millis(budget_ms)
 }
 
-/// Reserve a share of the remaining deadline for each unvisited batch, on the read time `now`.
+/// Reserve a share of the remaining deadline for each unvisited batch, on the timer instant `now`.
 pub(crate) fn fair_batches<T>(
     rows: &[T],
     deadline: Instant,
@@ -44,7 +44,7 @@ pub(crate) fn fair_batches<T>(
     })
 }
 
-/// `future`'s output, or `None` once `clock`'s read time reaches `deadline` (SPEC-687 PLD-001).
+/// `future`'s output, or `None` once `clock`'s timer reaches `deadline`.
 /// As with `tokio::time::timeout_at`, a ready future wins over a deadline that passed meanwhile,
 /// and the deadline is seen even when the future spent the task's cooperative budget.
 pub(crate) async fn read_within<F: std::future::Future>(
@@ -52,7 +52,7 @@ pub(crate) async fn read_within<F: std::future::Future>(
     deadline: Instant,
     future: F,
 ) -> Option<F::Output> {
-    let passed = tokio::task::unconstrained(clock.read_deadline(deadline));
+    let passed = tokio::task::unconstrained(clock.sleep_until(deadline));
     tokio::select! {
         biased;
         output = future => Some(output),
@@ -508,9 +508,9 @@ impl App {
         parked_pr_deadline(self.read_now(), self.config.parked_pr_read_ms)
     }
 
-    /// The read time the parked reads measure their budget on (SPEC-687 PLD-001).
+    /// The timer instant the parked reads measure their budget on.
     pub(crate) fn read_now(&self) -> Instant {
-        self.deps.clock.read_instant()
+        self.deps.clock.instant()
     }
 
     /// Verify just the parked rows, before unrelated local work can spend their budget.
@@ -1217,10 +1217,10 @@ mod overview_tests {
         Ok(())
     }
 
-    /// A wall clock whose read time is tokio's (the production default, SPEC-687 PLD-001).
-    struct ReadTime;
+    /// A wall clock whose timer is tokio's (the production default).
+    struct TokioTimer;
 
-    impl crate::ports::Clock for ReadTime {
+    impl crate::ports::Clock for TokioTimer {
         fn now(&self) -> yulius_domain::time::Timestamp {
             yulius_domain::time::Timestamp(0)
         }
@@ -1231,7 +1231,7 @@ mod overview_tests {
         let past = Instant::now() - std::time::Duration::from_secs(1);
         // Many times: an unbiased choice would take the deadline about every second time.
         for _ in 0..64 {
-            assert_eq!(read_within(&ReadTime, past, async { 7 }).await, Some(7));
+            assert_eq!(read_within(&TokioTimer, past, async { 7 }).await, Some(7));
         }
     }
 
@@ -1239,13 +1239,13 @@ mod overview_tests {
     async fn a_pending_read_ends_at_its_deadline() {
         let past = Instant::now() - std::time::Duration::from_secs(1);
         assert_eq!(
-            read_within(&ReadTime, past, std::future::pending::<()>()).await,
+            read_within(&TokioTimer, past, std::future::pending::<()>()).await,
             None
         );
         let soon = Instant::now() + std::time::Duration::from_millis(20);
         let bounded = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            read_within(&ReadTime, soon, std::future::pending::<()>()),
+            read_within(&TokioTimer, soon, std::future::pending::<()>()),
         );
         assert_eq!(bounded.await, Ok(None));
     }
@@ -1262,13 +1262,13 @@ mod overview_tests {
         let soon = Instant::now() + std::time::Duration::from_millis(20);
         let bounded = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            read_within(&ReadTime, soon, busy),
+            read_within(&TokioTimer, soon, busy),
         );
         assert_eq!(bounded.await, Ok(None));
     }
 
     #[test]
-    fn fair_batches_share_the_rest_of_the_deadline_on_the_read_time() {
+    fn fair_batches_share_the_rest_of_the_deadline_on_the_timer() {
         let now = Instant::now();
         let deadline = now + std::time::Duration::from_secs(10);
         let rows = [0_u8; 9];

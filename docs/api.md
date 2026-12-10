@@ -1038,7 +1038,7 @@ else a production-stage table at the production head.
 about = "the team's dev VM"         # one line for people (at most 300 characters)
 deploy = "scripts/cd/deploy.sh dev" # one line, /bin/sh -c in the environment's own checkout
 verify = "scripts/cd/verify.sh dev" # after a successful deploy
-secrets = "DEV_SSH_KEY DEV_HOST"    # at most 16 agent secrets, as environment variables
+secrets = "DEV_SSH_KEY DEV_HOST"    # at most 64 agent secrets, as environment variables
 states = ["OPERATOR"]               # at most 8 agent states, restored before, saved after (ADR-0207)
 variables = ["REGION"]              # at most 32 project variables production gets (dev gets all);
                                     #   a named one the project lacks refuses the deploy
@@ -1061,6 +1061,23 @@ serve_every_minutes = 60            # merge-first only (SPEC-650): Yulius asks f
 serve_after_merges = 5              #   staging is behind it and has not changed for 60 minutes,
                                     #   or 5 merges ahead (the defaults; 0 turns either off)
 ```
+
+`[cd_optional_secrets]` (SPEC-700 SIG-012) names, per environment, agent secrets its runs get only
+when they exist and are allowed for its stage (production: allowed for production deploys; dev:
+allowed outside the proxy, never a production secret):
+
+```toml
+[cd_optional_secrets]
+prod = "RELEASE_SIGNING_KEY RELEASE_TAG_DEPLOY_KEY"
+```
+
+Any other is left out without asking anyone, and the run's output says so ("[yulius] optional
+secrets left out of this run: …; it runs without them"); the audit line marks it "(left out)". A
+secret in the environment's `secrets` still refuses the run when it is not allowed, and naming one
+in both is an error, as is an environment no `[cd.<name>]` defines; the two together hold at most
+64 names. It is a table of its own because `[cd.*]` keys are strict: a release older than it
+ignores the table (its runs then get none of them) instead of refusing the whole `yulius.toml`.
+The CD page and `cd_status` list only `secrets`.
 
 A task-local deployment (SPEC-575 MFS-010, ADR-0415) is one table:
 
@@ -2101,7 +2118,11 @@ UpdateView = {"current":{"commit":"<40 hex>|null","short":"…|null"},
          "message|null","progress":{"done","total"}|null,
          "tasks":{"paused","total","waiting":[{"id","number","title","sandbox"}],"deadline|null"}|null,
          "deploys":[{"sandbox","environment","kind":"cd|environment","run"}],  // ≤ 20 deploys it waits for (SPEC-342)
-         "error|null","log_tail":["…"],"docker":{"ok","lines":[…],"error|null","commit|null","checked_at"}|null,"requested_by","started_at","state_since","finished_at|null",
+         "error|null","log_tail":["…"],"docker":{"ok","lines":[…],"error|null","commit|null","checked_at"}|null,
+         "signature":{"id","commit","state":"verified|unsigned|invalid|unchecked",
+                      "ed25519":"valid|missing|invalid","ml_dsa_65":"valid|missing|invalid",
+                      "key|null","reason","required","checked_at"}|null,  // SPEC-700: the helper's check of this run's build
+         "requested_by","started_at","state_since","finished_at|null",
          "can_cancel","can_proceed"}|null}
 JevKeyView = {"configured","source":"settings|config|null","set_at|null","set_by|null",
               "config_present","config_error|null"}

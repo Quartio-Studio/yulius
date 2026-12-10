@@ -1,13 +1,12 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, DRAG_GRIP, DRAG_HINT, editorShown, failOnPageErrors, MONACO_LOAD_MS, mock, pageErrors, tabGrips } from './support.ts';
+import { axeViolations, DRAG_GRIP, DRAG_HINT, editorShown, failOnPageErrors, MONACO_LOAD_MS, mock, pageErrors, tabGrips, bobClick, dropFiles, openBobWindow, openEditor } from './support.ts';
 
 failOnPageErrors();
 
 test('a file from the tree opens in an editor tab', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
 
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'README.md').click();
@@ -35,8 +34,7 @@ test('a second file opened while the editor loads waits for all of Monaco: one e
   // Monaco update renames it, `holds` stays 0 and this test says so instead of holding nothing.
   await browser.route(/\/vendor\/monaco\/vs\/toggleHighContrast-[^/]*\.js$/, async (route) => { holds += 1; await held; await route.continue(); });
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'README.md').click();
   // Monaco's main chunk has run (it sets `window.monaco`); its services chunk is held back.
@@ -73,8 +71,7 @@ const tabPaths = (browser: Browser) => browser.evaluate(() => [...document.query
 // clicks land before either read ends; the next file's read starts after they are answered.
 test('a file clicked twice before its tab shows opens one tab, while the editor loads and after', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12', '&hold=/api/sandboxes/sb_studio/files/content'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'AGENTS.md').dblclick();
   await releaseReads(browser);
@@ -107,8 +104,7 @@ test('a file clicked twice before its tab shows opens one tab, while the editor 
 // still on its way when the folder changes, neither shows nor stands in for the new folder's file.
 test('a file opened while the folder switches shows the new folder’s file', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12', '&hold=/api/sandboxes/sb_studio/files/content'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'AGENTS.md').click();
   await releaseReads(browser);
@@ -164,8 +160,7 @@ for (const [where, when] of [['the editor could not be made', 'create'], ['the m
       } });
     }, when);
     await app.open(mock('/s/studio/t/12'));
-    await screen.getByRole('button', /^Show tools/).click();
-    await screen.getByRole('button', 'Editor').click();
+    await openEditor(screen);
     const readme = screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md');
     await readme.click();
     // The failure is the page's (an unhandled rejection of the click); expected here, then cleared.
@@ -188,8 +183,7 @@ const monacoWordWrap = (browser: Browser) =>
 // F 2026-10-09: "In editor I should be able to select whether to break lines or not."
 test('word wrap turns on and off from the toolbar and Alt+Z, and stays after a reload', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   const content = screen.getByRole('textbox', 'Editor content');
@@ -235,8 +229,7 @@ test('the task terminal showing late does not take the keys typed into the Edito
     w.__yuliusHoldTerminal = new Promise<void>((resolve) => { w.__releaseTerminal = resolve; });
   });
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   const content = screen.getByRole('textbox', 'Editor content');
@@ -274,8 +267,7 @@ const LONG = Array.from({ length: 200 }, (_, i) => (i === 4 ? `long ${'word '.re
 async function openLong(app: { open(url: string): Promise<void> }, browser: Browser, screen: import('@e2e-dev/web').Screen, options = '') {
   await app.open(mock('/s/studio/t/12', options));
   await browser.evaluate((text) => (window as unknown as { __yuliusMock: { repoFile(s: string, p: string, t: string): void } }).__yuliusMock.repoFile('sb_studio', 'long.md', text), LONG);
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'long.md').click();
   await editorShown(browser);
   await expect(screen.getByRole('tab', /^long\.md/)).toHaveAttribute('aria-selected', 'true');
@@ -398,17 +390,6 @@ const inEditor = <T extends import('@e2e-dev/web').JsonValue>(browser: Browser, 
     return new Function('ed', body)(ed);
   }, [who, fn]) as Promise<T>;
 
-/** Clicks the first element matching `selector` in Bob's window, once it is there. */
-async function bobClick(browser: Browser, selector: string, text?: string) {
-  await expect.poll(() => browser.evaluate(([css, label]) => {
-    const doc = (window as unknown as { __bob: Window }).__bob.document;
-    const el = [...doc.querySelectorAll(css)].find((node) => !label || (node.textContent ?? '').trim() === label || (node.getAttribute('aria-label') ?? '').startsWith(label)) as HTMLElement | undefined;
-    if (!el) return false;
-    el.click();
-    return true;
-  }, [selector, text ?? '']), { message: `click ${selector} ${text ?? ''}` }).toBe(true);
-}
-
 /**
  * Bob's editor shows `name` (opened from the tree, in his own signed-in window). His first opening
  * (`cold`) loads Monaco in his window and gets its budget; later ones the default.
@@ -428,22 +409,13 @@ async function bobOpens(browser: Browser, name: string, { cold = false } = {}) {
 // servers relaying to each other like the real one) see each other in the same file.
 test('two people in one file see each other’s caret, name and selection in their colour, until one leaves', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   await expect.poll(() => inEditor<number>(browser, 'me', 'return ed.getModel()?.getValue().length ?? 0')).toBeGreaterThan(0);
 
   // Bob signs in in his own window and opens the same file.
-  await browser.evaluate(() => { (window as unknown as { __bob: Window | null }).__bob = window.open(`${location.origin}/?mock=1&as=bob#/s/studio/t/12`, 'bob', 'width=1280,height=900'); });
-  // The tools rail is shown (the person's choice, kept in this browser) or Bob shows it.
-  await expect.poll(() => browser.evaluate(() => {
-    const doc = (window as unknown as { __bob: Window }).__bob.document;
-    const buttons = [...doc.querySelectorAll('button')];
-    const show = buttons.find((b) => (b.getAttribute('aria-label') ?? '').startsWith('Show tools'));
-    if (show) (show as HTMLElement).click();
-    return Boolean(show) || buttons.some((b) => (b.getAttribute('aria-label') ?? '').startsWith('Hide tools'));
-  })).toBe(true);
+  await openBobWindow(browser);
   await bobClick(browser, '.rail button', 'Editor');
   await bobOpens(browser, 'README.md', { cold: true });
 
@@ -505,8 +477,7 @@ const liveOf = (browser: Browser, path: string) => browser.evaluate((p) => (wind
 // steps since and the person's typing not confirmed yet.
 test('a teammate in a file follows the shared text’s steps and the person’s typing, hides at another revision, and is answered', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   await expect.poll(() => inEditor<number>(browser, 'me', 'return ed.getModel()?.getValue().length ?? 0')).toBeGreaterThan(0);
@@ -560,8 +531,7 @@ const editorTabs = (browser: Browser) => browser.evaluate(() => [...document.que
 // SPEC-127 EDT-011, AC-127-2: the open files' tabs move by drag, keyboard and menu.
 test('the editor’s file tabs move by drag, Alt+arrows and the menu', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   for (const name of ['README.md', 'AGENTS.md']) {
     await tree.getByRole('treeitem', name).click();
@@ -627,8 +597,7 @@ type HoldMock = { __yuliusMock: { holdPresence: boolean; releasePresence(): void
 // its way must still tell the others the person left.
 test('a file closed, a folder switched or a page gone says the person left, even with an update on its way', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
@@ -694,8 +663,7 @@ test('an editor worker ended while its script loads raises no error, and the nex
   });
   const workers = () => browser.evaluate(() => (window as unknown as WorkerLog).__workers);
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
@@ -721,8 +689,7 @@ test('an editor worker in use whose script fails to load is still an uncaught er
   let requests = 0;
   await browser.route(/\/vendor\/monaco\/vs\/assets\/editor\.worker-[^/]*\.js$/, async (route) => { requests += 1; await route.abort(); });
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   await expect.poll(() => requests, { message: 'the editor worker asked for its script' }).toBe(1);
@@ -739,8 +706,7 @@ test('an editor worker in use whose script fails to load is still an uncaught er
 // the dragged tab behind, detached and frozen.
 test('a tab closed while another is dragged keeps the drag going, and the order applies on release', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   for (const name of ['README.md', 'AGENTS.md']) {
     await tree.getByRole('treeitem', name).click();
@@ -774,8 +740,7 @@ test('a tab closed while another is dragged keeps the drag going, and the order 
 // pressed is the one clicked (Firefox drops a click whose pressed element was replaced).
 test('a tab clicked while a redraw is held back is the one clicked, and is chosen', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   for (const name of ['README.md', 'AGENTS.md']) {
     await tree.getByRole('treeitem', name).click();
@@ -814,8 +779,7 @@ test('a tab clicked while a redraw is held back is the one clicked, and is chose
 // off the tab), and a click on a tab closed during the press chooses nothing.
 test('a press released off its tab still redraws the strip, and a tab closed while pressed is not chosen', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   for (const name of ['README.md', 'AGENTS.md']) {
     await tree.getByRole('treeitem', name).click();
@@ -932,8 +896,7 @@ test('a destroyed presence sends its waiting leave and arms no timer; only lost 
 // overflowed the Explorer and its Refresh button painted over the first file tab (task #168).
 test('the Explorer header keeps its buttons inside the Explorer at its narrowest widths', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   await expect(screen.getByRole('tab', /^README\.md/)).toBeVisible();
@@ -991,8 +954,7 @@ const LOOKS_MS = 10_000;
 async function openLiveFile(app: { open(url: string): Promise<void> }, browser: Browser, screen: import('@e2e-dev/web').Screen) {
   await app.open(mock('/s/studio/t/12'));
   await writeDisk(browser, ON_DISK);
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'notes.txt').click();
   await editorShown(browser);
   await expect.poll(() => editorText(browser)).toBe(ON_DISK);
@@ -1147,8 +1109,7 @@ test('the Editor looks at the disk only while it is shown', async ({ app, browse
     }) as typeof window.setInterval;
   });
   await writeDisk(browser, ON_DISK);
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'notes.txt').click();
   await editorShown(browser);
   await expect.poll(() => editorText(browser)).toBe(ON_DISK);
@@ -1208,8 +1169,7 @@ const statusText = (browser: Browser) => browser.evaluate(() => document.querySe
 
 test('the folder picker lists every worktree by its branch, with no task selected', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await expect(screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md')).toBeVisible();
 
   // The sandbox first, then the task worktrees newest first; a queued task has none yet.
@@ -1232,8 +1192,7 @@ test('a worktree another person owns opens read-only and says why', async ({ app
     const task = (window as unknown as FolderMock).__yuliusMock.tasks.find((t) => t.sandbox_id === 'sb_studio' && t.number === 10);
     if (task) task.owner = { login: 'anna-q' };
   });
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await expect.poll(async () => (await folderOptions(browser)).find((o) => o?.startsWith('#10 '))).toBe('#10 feat/aws-login-for-deploy (read-only)');
   await chooseFolder(browser, '#10 feat/aws-login-for-deploy (read-only)');
   await expect.poll(() => statusText(browser)).toBe('Read-only: Task #10 is another person’s · feat/aws-login-for-deploy');
@@ -1257,8 +1216,7 @@ test('a worktree another person owns opens read-only and says why', async ({ app
 
 test('the folder picker keeps the sandbox and the selected task when the worktrees cannot be read', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12', '&fail=/api/sandboxes/sb_studio/files/roots'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await expect(screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md')).toBeVisible();
   await expect.poll(() => browser.evaluate(() => (window as unknown as { __yuliusMock: { failedReads: number } }).__yuliusMock.failedReads)).toBeGreaterThan(0);
   expect(await folderOptions(browser)).toEqual(['Sandbox', 'Task #12 worktree']);
@@ -1266,21 +1224,14 @@ test('the folder picker keeps the sandbox and the selected task when the worktre
 
 // Review of SPEC-340: in another person's worktree Ctrl+S sends nothing, the explorer's menu offers
 // nothing that writes, and a drop adds nothing and says why.
-type ReadOnlyMock = FolderMock & { __yuliusMock: { saveRequests?: number; uploads?: unknown }; __e2eDrop?: (selector: string, files: [string, string, string][]) => void };
+type ReadOnlyMock = FolderMock & { __yuliusMock: { saveRequests?: number; uploads?: unknown } };
 test('another person’s worktree saves nothing, offers no writing menu items and takes no drop', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio'));
   await browser.evaluate(() => {
     const task = (window as unknown as FolderMock).__yuliusMock.tasks.find((t) => t.sandbox_id === 'sb_studio' && t.number === 10);
     if (task) task.owner = { login: 'anna-q' };
-    (window as unknown as ReadOnlyMock).__e2eDrop = (selector, files) => {
-      const data = new DataTransfer();
-      for (const [name, text, type] of files) data.items.add(new File([text], name, { type }));
-      const target = document.querySelector(selector) as Element;
-      for (const type of ['dragenter', 'dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: data }));
-    };
   });
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await expect.poll(async () => (await folderOptions(browser)).some((o) => o === '#10 feat/aws-login-for-deploy (read-only)')).toBe(true);
   await chooseFolder(browser, '#10 feat/aws-login-for-deploy (read-only)');
   const tree = screen.getByRole('tree', 'Files');
@@ -1303,7 +1254,7 @@ test('another person’s worktree saves nothing, offers no writing menu items an
   await browser.keyboard.press('Escape');
 
   // A drop on the explorer: nothing is sent, and it says why.
-  await browser.evaluate(() => (window as unknown as ReadOnlyMock).__e2eDrop!('.ed-row[data-path="src"]', [['notes.txt', 'hello\n', 'text/plain']]));
+  await dropFiles(browser, '.ed-row[data-path="src"]', [['notes.txt', 'hello\n', 'text/plain']]);
   await expect(browser.locator('.ed-side')).toContainText('This folder is read-only: the task is another person’s.');
   await expect(tree.getByRole('treeitem', 'notes.txt')).toHaveCount(0);
 });
@@ -1316,8 +1267,7 @@ type JoinsMock = Window & { __yuliusMock: { live: { holdJoins: boolean; joins: {
 test('the editor offers nothing to type into until its first file is in it', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
   await browser.evaluate(() => { (window as unknown as JoinsMock).__yuliusMock.live.holdJoins = true; });
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   // The file's join is asked once the editor is made and the file read: the gap is open.
   await expect.poll(() => browser.evaluate(() => (window as unknown as JoinsMock).__yuliusMock.live.joins.some((j) => j.path === 'README.md')), { timeout: MONACO_LOAD_MS }).toBe(true);
@@ -1335,8 +1285,7 @@ test('the editor offers nothing to type into until its first file is in it', asy
 // a change on disk (SPEC-411). The text is typed once the file is in the editor (#1087).
 test('a folder chosen while the worktrees are read switches to it once the question is answered', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12', '&hold=/api/sandboxes/sb_studio/files/roots'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   await expect(screen.getByRole('tab', /^README\.md/)).toHaveAttribute('aria-selected', 'true');

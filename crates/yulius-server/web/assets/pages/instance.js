@@ -1,14 +1,14 @@
-// Instance (superadmin; SPEC-001 OPS-006..OPS-009, ADM-002): the version this server runs, the
-// update offered from main (checked when the page opens, SPEC-149) with its new commits, "Update
+// Instance (superadmin): the version this server runs, the
+// update offered from main (checked when the page opens) with its new commits, "Update
 // now" and the update's progress (building → pausing tasks → restarting → resuming, with a
 // failure or rollback said plainly, and the new version's re-check of sandboxes' Docker), a
-// restart with the running version (pausing tasks → restarting → resuming, SPEC-432), the address
-// and whether GitHub accepts it for sign-in (SPEC-466), the move to another host (SPEC-470), the
-// Claude Code sandboxes run (SPEC-461),
-// whether sandboxes get Docker (SPEC-203), the leftovers on the disk (SPEC-215), and the Jev and
+// restart with the running version (pausing tasks → restarting → resuming), the address
+// and whether GitHub accepts it for sign-in, the move to another host, the
+// Claude Code sandboxes run,
+// whether sandboxes get Docker, the leftovers on the disk, and the Jev and
 // Vidoc keys.
 
-import { h, icon, setChildren, toast, errorToast, confirmDialog, badge, skeleton } from '../dom.js';
+import { h, icon, setChildren, errorToast, confirmDialog, badge, skeleton, act } from '../dom.js';
 import { relLong, dateTime, shortSha } from '../format.js';
 import { BRAND } from '../brand.js';
 import { pageFrame } from './common.js';
@@ -28,7 +28,7 @@ const STEPS = [
   ['restarting', 'Restart', 'Installs and starts the new version, after a database backup.'],
   ['resuming', 'Resume', 'Tasks continue one by one.'],
 ];
-/** A restart builds and installs nothing (SPEC-432 RST-002). */
+/** A restart builds and installs nothing. */
 const RESTART_STEPS = [
   ['pausing', 'Pause tasks', 'Tasks pause at once, mid-step. The agents don’t notice.'],
   ['restarting', 'Restart', 'Stops and starts the server with the version it runs.'],
@@ -50,7 +50,7 @@ function progressBar(progress, label) {
 }
 
 /** The deploys an update waits for, each linking where its run shows: CI/CD for a CD run, Git for
- * a delivery environment run (SPEC-342). */
+ * a delivery environment run. */
 function deploysLine(deploys) {
   return h('div', { class: 'muted xs' }, 'Deploys still running: ', deploys.map((d, n) => {
     const environment = d.kind === 'environment';
@@ -77,10 +77,10 @@ function stepper(run) {
           ? h('div', { class: 'muted xs' }, 'Still in a turn: ', t.waiting.map((w, n) => h('span', null, n ? ', ' : '',
             h('a', { href: `/s/${encodeURIComponent(w.sandbox)}/t/${w.number}`, dataset: { route: `/s/${encodeURIComponent(w.sandbox)}/t/${w.number}` } }, `#${w.number} ${w.title}`))))
           : null,
-        // Only a task that could not be frozen waits for its turn to end (SPEC-160 OPS-011).
+        // Only a task that could not be frozen waits for its turn to end.
         t.deadline && t.waiting.length ? h('div', { class: 'muted xs' }, `If a task is still in a turn at ${dateTime(t.deadline)}, the update is cancelled and nothing changes.`) : null);
     }
-    // Deploys running when the build is done finish before tasks pause and the restart (SPEC-342).
+    // Deploys running when the build is done finish before tasks pause and the restart.
     if (status === 'current' && (state === 'building' || state === 'pausing') && run.deploys && run.deploys.length) {
       extra = h('div', { class: 'stack-sm' }, extra, deploysLine(run.deploys));
     }
@@ -91,6 +91,30 @@ function stepper(run) {
         h('div', { class: 'muted xs' }, status === 'current' && run.message ? run.message : text),
         extra));
   }));
+}
+
+/** The update helper's check of the target commit's release signature (SPEC-700 SIG-007): a quiet
+ * line when Ed25519 and ML-DSA-65 both verify, a warning that says what is wrong otherwise, and
+ * whether the server installs it anyway (the switch off) or refused it. */
+function signatureLine(signature, state) {
+  if (!signature) return null;
+  if (signature.state === 'verified') {
+    return h('p', { class: 'muted small update-signature' }, icon('shield', { size: 14 }), ` Release signature: ${signature.reason}`);
+  }
+  const title = {
+    unsigned: 'This release is not hybrid-signed.',
+    invalid: 'This release’s signature does not verify.',
+    unchecked: 'This release’s signature could not be checked.',
+  }[signature.state] || 'This release’s signature is not verified.';
+  const then = signature.required
+    ? 'This server requires a verified release signature, so the build was refused.'
+    : state === 'succeeded'
+      ? 'It was installed anyway: this server does not require a verified signature yet.'
+      : OUTCOMES.has(state)
+        ? 'This server did not require a verified signature for this build.'
+        : 'This server does not require a verified signature yet, so the update goes on.';
+  return h('div', { class: 'banner banner-warn update-signature', role: 'status' }, icon('warn', { size: 16 }),
+    h('div', { class: 'banner-text' }, h('strong', null, title), ` ${signature.reason} ${then}`));
 }
 
 /** The outcome of the last update or restart. */
@@ -112,14 +136,15 @@ function outcome(run) {
       h('strong', null, title), h('span', { class: 'muted small' }, [when, run.requested_by ? `started by ${run.requested_by}` : null].filter(Boolean).join(' · '))),
     run.state === 'rolled_back' ? h('p', { class: 'small' }, 'The previous version and its database were restored and run again. Tasks continued.') : null,
     run.error ? h('p', { class: 'small' }, run.error) : null,
+    signatureLine(run.signature, run.state),
     dockerRecheck(run.docker),
     run.log_tail && run.log_tail.length
       ? h('details', null, h('summary', { class: 'muted small' }, 'Last lines of the helper’s output'), h('pre', { class: 'update-log mono' }, run.log_tail.join('\n')))
       : null);
 }
 
-/** The new version's re-check of sandboxes' Docker after the install (SPEC-203 HST-012), in one
- * line: its items are the Sandbox Docker card's, which shows the latest root check (#674). */
+/** The new version's re-check of sandboxes' Docker after the install, in one
+ * line: its items are the Sandbox Docker card's, which shows the latest root check. */
 function dockerRecheck(report) {
   if (!report) return null;
   if (report.ok) return h('p', { class: 'muted small' }, icon('check', { size: 14 }), ' Sandboxes still get Docker.');
@@ -150,7 +175,7 @@ export function mountInstancePage(ctx) {
   const move = moveCard(ctx);
   frame.body.append(updatesCard, address.el, move.el, claude.el, limitsCard(ctx), docker.el, leftovers.el, keySettingsCard(ctx, 'jev'), keySettingsCard(ctx, 'vidoc'));
 
-  /** Whether a cancel is on its way to the server (its button is busy, SPEC-439). */
+  /** Whether a cancel is on its way to the server (its button is busy). */
   let cancelling = false;
   /** The run outcome last rendered; `undefined` before the first render. */
   let shownOutcome;
@@ -159,7 +184,7 @@ export function mountInstancePage(ctx) {
     if (!view) return;
     const run = view.run;
     // An update that ends while the page is open wrote a new host check: the Sandbox Docker
-    // card, which the outcome points to, reads it again (#674).
+    // card, which the outcome points to, reads it again.
     const ended = run && OUTCOMES.has(run.state) ? `${run.id}:${run.state}:${run.docker ? 'checked' : ''}` : null;
     if (shownOutcome !== undefined && ended && ended !== shownOutcome) docker.refresh();
     shownOutcome = ended;
@@ -190,6 +215,7 @@ export function mountInstancePage(ctx) {
           ? h('div', { class: 'row' }, h('strong', null, `Restarting ${BRAND.name}`), h('span', { class: 'muted small' }, `with ${shortSha(run.target.commit) || 'unknown'}`))
           : h('div', { class: 'row' }, h('strong', null, `Updating to ${shortSha(run.target.commit) || 'unknown'}`), h('span', { class: 'muted small' }, run.summary)),
         stepper(run),
+        signatureLine(run.signature, run.state),
         h('div', { class: 'row' },
           run.can_proceed
             ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => proceed() }, 'Continue without waiting')
@@ -220,7 +246,7 @@ export function mountInstancePage(ctx) {
     setChildren(updatesBody, ...parts);
   }
 
-  /** Reads main now; `quiet` (the check on opening) keeps the last result if it fails (SPEC-149). */
+  /** Reads main now; `quiet` (the check on opening) keeps the last result if it fails. */
   async function checkNow({ quiet = false } = {}) {
     checkButton.disabled = true;
     checkButton.classList.add('busy');
@@ -242,7 +268,7 @@ export function mountInstancePage(ctx) {
     cancelling = true;
     render(ctx.updates.view());
     try {
-      // The answer is the cancelled run: shown at once, not after another read (SPEC-439).
+      // The answer is the cancelled run: shown at once, not after another read.
       const view = await ctx.api.post('/api/admin/update/cancel', {});
       cancelling = false;
       ctx.updates.apply(view);
@@ -266,13 +292,7 @@ export function mountInstancePage(ctx) {
       confirmLabel: 'Restart',
     });
     if (!ok) return;
-    try {
-      await ctx.api.post('/api/admin/restart', { confirm: true });
-      toast('Restarting. Tasks pause and continue right after.', { kind: 'ok' });
-      await ctx.updates.refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t restart');
-    }
+    if (await act(null, () => ctx.api.post('/api/admin/restart', { confirm: true }), { ok: 'Restarting. Tasks pause and continue right after.', fail: 'Couldn’t restart' })) await ctx.updates.refresh();
   }
 
   async function proceed() {
@@ -283,12 +303,7 @@ export function mountInstancePage(ctx) {
       danger: true,
     });
     if (!ok) return;
-    try {
-      await ctx.api.post('/api/admin/update/proceed', {});
-      await ctx.updates.refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t continue the update');
-    }
+    if (await act(null, () => ctx.api.post('/api/admin/update/proceed', {}), { fail: 'Couldn’t continue the update' })) await ctx.updates.refresh();
   }
 
   const off = ctx.updates ? ctx.updates.onChange(render) : () => {};

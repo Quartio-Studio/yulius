@@ -1,17 +1,15 @@
-//! What a task asks of a person, read and answered for them (SPEC-487 slice 4, QST-001 to
-//! QST-005; wall 7): why a task waits for a person, and two decisions for the person: deciding
-//! a prompt Yulius held (the card on the task's page) and dismissing the task's request to its
-//! person (`needs_you`, its agent's or one Yulius opened for it), which no page did: it ended
-//! only with a message to the task or by its agent.
+//! What a task asks of a person, read and answered for them: why a task waits for a person, and two
+//! decisions for the person: deciding a prompt Yulius held (the card on the task's page) and
+//! dismissing the task's request to its person (`needs_you`, its agent's or one Yulius opened for
+//! it), which no page did: it ended only with a message to the task or by its agent.
 //!
 //! Contract:
-//! - what a task says about itself (`App::waits_why`) is what its page shows: the list's
-//!   group, the task's request (`needs_you`), the reason of its flag, a held prompt, a pause,
-//!   and what a queued task waits for (`queue_reason`, SPEC-512 PRK-007; with `held_by` for a
-//!   supertask's hold, SPEC-689 QWT-003).
-//!   It is read by everyone who reads the task list, a task's agent included (without a held
-//!   prompt's words); the texts are an agent's, Claude Code's or a person's own words, each
-//!   shown as one bounded line without what hides or reverses text;
+//! - what a task says about itself (`App::waits_why`) is what its page shows: the list's group, the
+//!   task's request (`needs_you`), the reason of its flag, a held prompt, a pause, and what a
+//!   queued task waits for (`queue_reason`; with `held_by` for a supertask's hold). It is read by
+//!   everyone who reads the task list, a task's agent included (without a held prompt's words); the
+//!   texts are an agent's, Claude Code's or a person's own words, each shown as one bounded line
+//!   without what hides or reverses text;
 //! - the decisions are the task owner's: a person's function with their [`AuthContext`],
 //!   write access checked at the call;
 //! - a request is ended only while it still asks what was read: one asked meanwhile stays.
@@ -66,43 +64,39 @@ pub fn group_name(group: TaskGroup) -> &'static str {
     }
 }
 
-/// Explains a Needs you classification that has no stored question, flag, or held prompt.
+/// Explains a Needs you classification that has no stored question, flag, or held prompt. Every
+/// other fact that groups a task there (a held prompt, failing checks, open steps, an unfinished
+/// spec or goal, a park) has its own notice before this fallback.
 fn derived_wait_reason(facts: &AttentionFacts) -> Option<&'static str> {
-    if facts.browser_request {
-        Some("A request for a person was pending when the task list was read.")
-    } else if facts.held_prompt {
-        Some("A prompt was held for a decision when the task was checked.")
-    } else if facts.pull == Some(PullSignal::Failing) {
-        Some("The agent stopped and its pull request checks are failing.")
-    } else if facts.plan_open {
-        Some("The agent stopped with unfinished steps in its plan.")
-    } else if facts.spec_unfinished {
-        Some("The agent stopped before its spec was finished.")
-    } else if facts.goal_unfinished {
-        Some("The agent stopped before its goal was achieved.")
-    } else if facts.status == yulius_domain::task::TaskStatus::Parked {
-        match facts.pull {
-            Some(PullSignal::InReview) => {
-                Some("The parked task is waiting for its pull request checks.")
-            }
-            Some(PullSignal::Errored) => {
-                Some("CI could not complete the checks for the parked task's pull request.")
-            }
-            Some(PullSignal::Behind) => {
-                Some("The parked task's pull request needs to be updated with its base branch.")
-            }
-            Some(PullSignal::Conflicting) => {
-                Some("The parked task's pull request has a merge conflict.")
-            }
-            _ => None,
-        }
-    } else {
-        None
+    facts
+        .browser_request
+        .then_some("A request for a person was pending when the task list was read.")
+}
+
+/// A notice Yulius words from the task's state at `at_ms`: nothing asked, nothing to decide.
+fn state_notice(
+    episode: String,
+    happened: String,
+    action: String,
+    link: String,
+    at_ms: i64,
+) -> NeedsYouNoticeView {
+    NeedsYouNoticeView {
+        source: "system".to_owned(),
+        episode,
+        happened,
+        problem: None,
+        action,
+        link,
+        decision: false,
+        browser_tab: None,
+        at: rfc3339(Timestamp(at_ms)),
+        at_ms,
     }
 }
 
 impl App {
-    /// Redacts both sandbox vault secrets and generic credential shapes (SPEC-578).
+    /// Redacts both sandbox vault secrets and generic credential shapes.
     pub(crate) async fn redact_notice_text(
         &self,
         sandbox: &yulius_domain::ids::SandboxId,
@@ -130,9 +124,9 @@ impl App {
         (slug, link)
     }
 
-    /// Resolves the actionable Needs You notice for `task` under `facts` (SPEC-578): what
-    /// happened, what a person needs to do, and where to do it, redacted and single-line
-    /// bounded. Returns `None` whenever `facts.group() != TaskGroup::NeedsYou`.
+    /// Resolves the actionable Needs You notice for `task` under `facts`: what happened, what a
+    /// person needs to do, and where to do it, redacted and single-line bounded. Returns `None`
+    /// whenever `facts.group() != TaskGroup::NeedsYou`.
     ///
     /// Never includes a held prompt's typed excerpt so it is safe across all callers
     /// (including task agents).
@@ -145,8 +139,8 @@ impl App {
             .await
     }
 
-    /// Like [`Self::resolve_needs_you_notice`], with an optional verified pull request number
-    /// (e.g. from `parked_status`) used when `observed_pulls` and `delivery` lack it (SPEC-578).
+    /// Like [`Self::resolve_needs_you_notice`], with an optional verified pull request number (e.g.
+    /// from `parked_status`) used when `observed_pulls` and `delivery` lack it.
     #[allow(clippy::too_many_lines)]
     pub(crate) async fn resolve_needs_you_notice_with_pr(
         &self,
@@ -165,6 +159,7 @@ impl App {
             .ok()
             .flatten()
             .map_or(task.updated_at.0, |times| times.state_at.0);
+        let parked = task.status == TaskStatus::Parked;
 
         let raw = if facts.held_prompt {
             if let Ok(Some(held)) = store.pending_hold(&task.id).await {
@@ -185,17 +180,14 @@ impl App {
                 }
             } else {
                 NeedsYouNoticeView {
-                    source: "system".to_owned(),
-                    episode: format!("held:checked:{episode_at_ms}"),
-                    happened: "A prompt was held for a decision when the task was checked."
-                        .to_owned(),
-                    problem: None,
-                    action: "Open the task to review or send your prompt.".to_owned(),
-                    link: task_link,
                     decision: true,
-                    browser_tab: None,
-                    at: rfc3339(Timestamp(episode_at_ms)),
-                    at_ms: episode_at_ms,
+                    ..state_notice(
+                        format!("held:checked:{episode_at_ms}"),
+                        "A prompt was held for a decision when the task was checked.".to_owned(),
+                        "Open the task to review or send your prompt.".to_owned(),
+                        task_link,
+                        episode_at_ms,
+                    )
                 }
             }
         } else if let Some(req) = self.needs_you_view(task).await {
@@ -277,18 +269,13 @@ impl App {
                 .flatten()
                 .and_then(|c| c.blocked_reason)
                 .unwrap_or_else(|| "its predecessor did not finish".to_owned());
-            NeedsYouNoticeView {
-                source: "system".to_owned(),
-                episode: format!("chain:{}:{episode_at_ms}", episode_hash(&reason)),
-                happened: format!("This chained task cannot start automatically: {reason}."),
-                problem: None,
-                action: "Open the task to start it manually or adjust its dependency.".to_owned(),
-                link: task_link,
-                decision: false,
-                browser_tab: None,
-                at: rfc3339(Timestamp(episode_at_ms)),
-                at_ms: episode_at_ms,
-            }
+            state_notice(
+                format!("chain:{}:{episode_at_ms}", episode_hash(&reason)),
+                format!("This chained task cannot start automatically: {reason}."),
+                "Open the task to start it manually or adjust its dependency.".to_owned(),
+                task_link,
+                episode_at_ms,
+            )
         } else if facts.pull == Some(PullSignal::Failing) {
             let pr_num = pr_hint
                 .or_else(|| {
@@ -301,7 +288,7 @@ impl App {
                     Some(rec) => rec.pr_number,
                     None => None,
                 });
-            let verb = if task.status == TaskStatus::Parked {
+            let verb = if parked {
                 "The task is parked and"
             } else {
                 "The agent stopped and"
@@ -322,7 +309,7 @@ impl App {
                         None => task_link.clone(),
                     };
                     let at_ms = run.ended_at.unwrap_or(run.queued_at).0.max(episode_at_ms);
-                    let action = if task.status == TaskStatus::Parked {
+                    let action = if parked {
                         format!("Inspect CI run {} and resume the task or rerun CI.", run.id)
                     } else {
                         format!(
@@ -330,56 +317,41 @@ impl App {
                             run.id
                         )
                     };
-                    NeedsYouNoticeView {
-                        source: "system".to_owned(),
-                        episode: format!("pr_fail:{pr}:{}:{episode_at_ms}", run.id),
-                        happened: format!(
+                    state_notice(
+                        format!("pr_fail:{pr}:{}:{episode_at_ms}", run.id),
+                        format!(
                             "{verb} pull request #{pr} CI run {} failed: {failed}.",
                             run.id
                         ),
-                        problem: None,
                         action,
-                        link: ci_link,
-                        decision: false,
-                        browser_tab: None,
-                        at: rfc3339(Timestamp(at_ms)),
+                        ci_link,
                         at_ms,
-                    }
+                    )
                 } else {
-                    let action = if task.status == TaskStatus::Parked {
+                    let action = if parked {
                         format!("Review pull request #{pr} checks and resume the task to fix them.")
                     } else {
                         format!(
                             "Review pull request #{pr} checks and reply to the agent to fix them."
                         )
                     };
-                    NeedsYouNoticeView {
-                        source: "system".to_owned(),
-                        episode: format!("pr_fail:{pr}:{episode_at_ms}"),
-                        happened: format!("{verb} pull request #{pr} checks are failing."),
-                        problem: None,
+                    state_notice(
+                        format!("pr_fail:{pr}:{episode_at_ms}"),
+                        format!("{verb} pull request #{pr} checks are failing."),
                         action,
-                        link: task_link,
-                        decision: false,
-                        browser_tab: None,
-                        at: rfc3339(Timestamp(episode_at_ms)),
-                        at_ms: episode_at_ms,
-                    }
+                        task_link,
+                        episode_at_ms,
+                    )
                 }
             } else {
-                NeedsYouNoticeView {
-                    source: "system".to_owned(),
-                    episode: format!("pr_fail:unknown:{episode_at_ms}"),
-                    happened: format!("{verb} its pull request checks are failing."),
-                    problem: None,
-                    action: "Open the task to review the failing pull request checks and reply or resume."
+                state_notice(
+                    format!("pr_fail:unknown:{episode_at_ms}"),
+                    format!("{verb} its pull request checks are failing."),
+                    "Open the task to review the failing pull request checks and reply or resume."
                         .to_owned(),
-                    link: task_link,
-                    decision: false,
-                    browser_tab: None,
-                    at: rfc3339(Timestamp(episode_at_ms)),
-                    at_ms: episode_at_ms,
-                }
+                    task_link,
+                    episode_at_ms,
+                )
             }
         } else if facts.plan_open {
             let steps = store.steps(&task.id).await.unwrap_or_default();
@@ -394,7 +366,7 @@ impl App {
                 .or_else(|| open.iter().find(|s| s.status == "blocked"))
                 .or_else(|| open.first())
                 .copied();
-            let verb = if task.status == TaskStatus::Parked {
+            let verb = if parked {
                 "The task is parked with"
             } else {
                 "The agent stopped with"
@@ -409,74 +381,62 @@ impl App {
             let blocked = next_step.filter(|_| open.iter().all(|step| step.status == "blocked"));
             let action = if blocked.is_some() {
                 "Resolve the recorded dependency so the agent can finish this step."
-            } else if task.status == TaskStatus::Parked {
+            } else if parked {
                 "Open the task and resume it to continue the remaining plan steps, or close it if done."
             } else {
                 "Open the task and tell the agent to continue the remaining plan steps, or close it if done."
             };
             NeedsYouNoticeView {
-                source: "system".to_owned(),
-                episode: format!("plan_open:{open_count}:{episode_at_ms}"),
-                happened,
                 problem: blocked.and_then(|step| step.note.clone()),
-                action: action.to_owned(),
-                link: task_link,
-                decision: false,
-                browser_tab: None,
-                at: rfc3339(Timestamp(episode_at_ms)),
-                at_ms: episode_at_ms,
+                ..state_notice(
+                    format!("plan_open:{open_count}:{episode_at_ms}"),
+                    happened,
+                    action.to_owned(),
+                    task_link,
+                    episode_at_ms,
+                )
             }
         } else if facts.spec_unfinished {
             let spec_name = task.spec_path.as_deref().unwrap_or("its spec");
-            let verb = if task.status == TaskStatus::Parked {
+            let verb = if parked {
                 "The task is parked before"
             } else {
                 "The agent stopped before"
             };
-            let action = if task.status == TaskStatus::Parked {
+            let action = if parked {
                 format!("Open the task and resume it to finish {spec_name} or mark it done.")
             } else {
                 format!("Open the task and ask the agent to finish {spec_name} or mark it done.")
             };
-            NeedsYouNoticeView {
-                source: "system".to_owned(),
-                episode: format!(
+            state_notice(
+                format!(
                     "spec_unfinished:{}:{episode_at_ms}",
                     episode_hash(spec_name)
                 ),
-                happened: format!("{verb} {spec_name} was marked done."),
-                problem: None,
+                format!("{verb} {spec_name} was marked done."),
                 action,
-                link: task_link,
-                decision: false,
-                browser_tab: None,
-                at: rfc3339(Timestamp(episode_at_ms)),
-                at_ms: episode_at_ms,
-            }
+                task_link,
+                episode_at_ms,
+            )
         } else if facts.goal_unfinished {
-            let verb = if task.status == TaskStatus::Parked {
+            let verb = if parked {
                 "The task is parked before"
             } else {
                 "The agent stopped before"
             };
-            let action = if task.status == TaskStatus::Parked {
+            let action = if parked {
                 "Open the task and resume it to continue toward the goal, or close it."
             } else {
                 "Open the task and reply to guide the agent toward the goal, or close it."
             };
-            NeedsYouNoticeView {
-                source: "system".to_owned(),
-                episode: format!("goal_unfinished:{episode_at_ms}"),
-                happened: format!("{verb} its goal was achieved."),
-                problem: None,
-                action: action.to_owned(),
-                link: task_link,
-                decision: false,
-                browser_tab: None,
-                at: rfc3339(Timestamp(episode_at_ms)),
-                at_ms: episode_at_ms,
-            }
-        } else if task.status == TaskStatus::Parked {
+            state_notice(
+                format!("goal_unfinished:{episode_at_ms}"),
+                format!("{verb} its goal was achieved."),
+                action.to_owned(),
+                task_link,
+                episode_at_ms,
+            )
+        } else if parked {
             let (kind, happened, action) = match facts.pull {
                 Some(PullSignal::Conflicting) => (
                     "conflict",
@@ -504,18 +464,13 @@ impl App {
                     "Open the task and resume it to continue.",
                 ),
             };
-            NeedsYouNoticeView {
-                source: "system".to_owned(),
-                episode: format!("parked:{kind}:{episode_at_ms}"),
-                happened: happened.to_owned(),
-                problem: None,
-                action: action.to_owned(),
-                link: task_link,
-                decision: false,
-                browser_tab: None,
-                at: rfc3339(Timestamp(episode_at_ms)),
-                at_ms: episode_at_ms,
-            }
+            state_notice(
+                format!("parked:{kind}:{episode_at_ms}"),
+                happened.to_owned(),
+                action.to_owned(),
+                task_link,
+                episode_at_ms,
+            )
         } else if task.activity == Some(Activity::NeedsAttention) {
             NeedsYouNoticeView {
                 source: "terminal".to_owned(),
@@ -530,21 +485,15 @@ impl App {
                 at_ms: episode_at_ms,
             }
         } else {
-            let fallback = derived_wait_reason(facts)
-                .unwrap_or("The task is waiting for your attention.")
-                .to_owned();
-            NeedsYouNoticeView {
-                source: "system".to_owned(),
-                episode: format!("needs_you:state:{episode_at_ms}"),
-                happened: fallback,
-                problem: None,
-                action: "Open the task to review its status and reply or resume.".to_owned(),
-                link: task_link,
-                decision: false,
-                browser_tab: None,
-                at: rfc3339(Timestamp(episode_at_ms)),
-                at_ms: episode_at_ms,
-            }
+            state_notice(
+                format!("needs_you:state:{episode_at_ms}"),
+                derived_wait_reason(facts)
+                    .unwrap_or("The task is waiting for your attention.")
+                    .to_owned(),
+                "Open the task to review its status and reply or resume.".to_owned(),
+                task_link,
+                episode_at_ms,
+            )
         };
 
         let clean =
@@ -565,22 +514,16 @@ impl App {
         let link = clean(&raw.link);
 
         Some(NeedsYouNoticeView {
-            source: raw.source,
-            episode: raw.episode,
             happened,
             problem,
             action,
             link,
-            decision: raw.decision,
-            browser_tab: raw.browser_tab,
-            at: raw.at,
-            at_ms: raw.at_ms,
+            ..raw
         })
     }
 
-    /// Persists the current wait episode in `task_wait_messages` (idempotent across repeated
-    /// polls) or marks prior open episodes resolved when the task is no longer in Needs You
-    /// (SPEC-578).
+    /// Persists the current wait episode in `task_wait_messages` (idempotent across repeated polls)
+    /// or marks prior open episodes resolved when the task is no longer in Needs You.
     pub(crate) async fn sync_wait_message(
         &self,
         task: &TaskRecord,
@@ -613,7 +556,7 @@ impl App {
         }
     }
 
-    /// Timestamped Needs You wait-episode history for `task` (SPEC-578), redacted and bounded.
+    /// Timestamped Needs You wait-episode history for `task`, redacted and bounded.
     pub(crate) async fn wait_history_view(&self, task: &TaskRecord) -> Vec<WaitHistoryEntry> {
         let Ok(rows) = self
             .deps
@@ -649,14 +592,13 @@ impl App {
         out
     }
 
-    /// Why `task` waits for a person, or is held, as its page shows it (QST-001): the fields a
-    /// task's brief adds, each only when there is one. `needs_you`: what its agent asked;
-    /// `attention`: the reason of its flag; `held_prompt`: a typed prompt Yulius held for a
-    /// decision; `pause`: who paused it; `needs_you_notice`: actionable explanation whenever the
-    /// task is in Needs You (SPEC-578). The held prompt's words (what a person typed, which
-    /// never reached the agent or a transcript) go to `person`'s own callers only, their
-    /// Superagent and their own agent: a task's agent learns that a prompt is held, and of
-    /// which kind.
+    /// Why `task` waits for a person, or is held, as its page shows it: the fields a task's brief
+    /// adds, each only when there is one. `needs_you`: what its agent asked; `attention`: the
+    /// reason of its flag; `held_prompt`: a typed prompt Yulius held for a decision; `pause`: who
+    /// paused it; `needs_you_notice`: actionable explanation whenever the task is in Needs You. The
+    /// held prompt's words (what a person typed, which never reached the agent or a transcript) go
+    /// to `person`'s own callers only, their Superagent and their own agent: a task's agent learns
+    /// that a prompt is held, and of which kind.
     pub(crate) async fn waits_why(
         &self,
         task: &TaskRecord,
@@ -720,8 +662,7 @@ impl App {
                 .await
                 .and_then(|pause| serde_json::to_value(pause).ok()),
         );
-        // What a queued task waits for (SPEC-512 PRK-007), a supertask's hold too, with the
-        // numbers that hold it (SPEC-689 QWT-003).
+        // What a queued task waits for, a supertask's hold too, with the numbers that hold it.
         if task.status == yulius_domain::task::TaskStatus::Queued {
             let holders = self.supertask_holds(task).await.unwrap_or_default();
             add(
@@ -744,8 +685,8 @@ impl App {
                 .and_then(|r| r.outcome_label())
                 .map(Value::String),
         );
-        // Its armed merge waits only for the repair of the red after-merge gate (SPEC-688
-        // GHW-004): the tasks Yulius attributes the failures to. Nobody is asked.
+        // Its armed merge waits only for the repair of the red after-merge gate: the tasks Yulius
+        // attributes the failures to. Nobody is asked.
         add(
             "gate_wait",
             self.pr_gate_hold(&task.id)
@@ -784,11 +725,11 @@ impl App {
         why
     }
 
-    /// Dismisses what `task` asks of its person (`needs_you`: its agent's request, or one
-    /// Yulius opened for it, such as no subscription left), for the task's owner (QST-005):
-    /// the request ends without a word to the agent, as when the person has done it elsewhere
-    /// or it no longer matters. Only the request that was read is ended: one the
-    /// agent made meanwhile stays. Answers what was asked. Audited under the person's name.
+    /// Dismisses what `task` asks of its person (`needs_you`: its agent's request, or one Yulius
+    /// opened for it, such as no subscription left), for the task's owner: the request ends without
+    /// a word to the agent, as when the person has done it elsewhere or it no longer matters. Only
+    /// the request that was read is ended: one the agent made meanwhile stays. Answers what was
+    /// asked. Audited under the person's name.
     ///
     /// # Errors
     /// `Forbidden` for anyone but the owner; `Conflict` when nothing is asked (a flag says
@@ -806,7 +747,7 @@ impl App {
         }
         let Some(request) = store.task_needs_you(&task.id).await? else {
             // Legacy browser handoff: tab still holds an in-memory action request even though
-            // `tasks.needs_you` was never persisted (SPEC-578).
+            // `tasks.needs_you` was never persisted.
             if let Some((_tab_id, reason)) = self
                 .browser_tab_request_for(&task.sandbox_id, &task.id)
                 .await
@@ -879,9 +820,9 @@ impl App {
         Ok(crate::attention::shown_line(&request.action, SHOWN_TEXT_CHARS).unwrap_or_default())
     }
 
-    /// Withdraws `login` from the people `id`'s open request names (SPEC-512 ANS-005), for the
-    /// task's owner: they no longer answer it, and the request is its owner's and the people
-    /// still named. Audited `task.needs_you.withdrawn`. Answers the request's view.
+    /// Withdraws `login` from the people `id`'s open request names, for the task's owner: they no
+    /// longer answer it, and the request is its owner's and the people still named. Audited
+    /// `task.needs_you.withdrawn`. Answers the request's view.
     ///
     /// # Errors
     /// `Forbidden` for anyone but the owner; `Conflict` with no request open or one that does
@@ -936,9 +877,8 @@ impl App {
         Ok(request.view())
     }
 
-    /// Decides the prompt Yulius held in `task` (TSK-013), for the task's owner, as its card
-    /// does (QST-005): `action` is one of [`HELD_PROMPT_ACTIONS`]. The page's function runs,
-    /// with its checks and its audit.
+    /// Decides the prompt Yulius held in `task`, for the task's owner, as its card does: `action`
+    /// is one of [`HELD_PROMPT_ACTIONS`]. The page's function runs, with its checks and its audit.
     ///
     /// # Errors
     /// `Invalid` for another action; `Forbidden` for anyone but the owner; `Conflict` when the

@@ -1,7 +1,7 @@
-// The end-of-day digest (SPEC-512 part 3, #1413): the instance's setting (instance
+// The end-of-day digest: the instance's setting (instance
 // administrators, Settings) and the person's latest digest at /digest, which the bell opens.
 
-import { h, icon, setChildren, toast, errorToast } from './dom.js';
+import { h, icon, setChildren, act } from './dom.js';
 import { href } from './router.js';
 import { dateTime } from './format.js';
 import { pageFrame } from './pages/common.js';
@@ -88,13 +88,8 @@ export function digestSettingCard(ctx) {
       const value = hours.value.trim();
       const body = { enabled: enabled.checked, at: at.value, park_idle_hours: value ? Number(value) : null };
       save.disabled = true;
-      try {
-        render(await ctx.api.put('/api/admin/digest', body));
-        toast(body.enabled ? `Digest on, at ${body.at} UTC` : 'Digest off', { kind: 'ok' });
-      } catch (error) {
-        errorToast(error);
-        save.disabled = false;
-      }
+      const saved = await act(null, async () => render(await ctx.api.put('/api/admin/digest', body)), { ok: body.enabled ? `Digest on, at ${body.at} UTC` : 'Digest off' });
+      if (!saved) save.disabled = false;
     });
     setChildren(body, form);
   }

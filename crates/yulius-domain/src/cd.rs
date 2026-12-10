@@ -16,8 +16,9 @@
 
 use std::fmt;
 
-/// Most secrets one environment names.
-pub const MAX_CD_SECRETS: usize = 16;
+/// Most secrets one environment names (SPEC-694: 64, the session host's bound on a run's secret
+/// names, which a deploy's launch must fit).
+pub const MAX_CD_SECRETS: usize = 64;
 /// Most agent states one environment names (SPEC-278).
 pub const MAX_CD_STATES: usize = 8;
 /// Most project variables one environment names (SPEC-278).
@@ -141,6 +142,9 @@ pub struct CdTarget {
     pub verify: Option<String>,
     /// Agent secrets the commands get as environment variables.
     pub secrets: Vec<String>,
+    /// Agent secrets the commands get when they exist and are allowed for the stage, and run
+    /// without otherwise (`[cd_optional_secrets]`, SPEC-700 SIG-012); never also in `secrets`.
+    pub optional_secrets: Vec<String>,
     /// Agent states the run restores before its deploy and saves after it (SPEC-278).
     pub states: Vec<String>,
     /// Project variables a production-stage run gets (a dev-stage run gets them all; SPEC-278).
@@ -182,6 +186,7 @@ impl CdTarget {
             deploy: None,
             verify: None,
             secrets: Vec::new(),
+            optional_secrets: Vec::new(),
             states: Vec::new(),
             variables: Vec::new(),
             about: None,

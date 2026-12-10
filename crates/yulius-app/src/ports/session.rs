@@ -6,25 +6,7 @@ use async_trait::async_trait;
 
 use crate::error::AppResult;
 
-/// A file the run needs (configuration, hooks, credentials) written before spawn.
-#[derive(Clone, PartialEq, Eq)]
-pub struct PlannedFile {
-    /// Absolute path.
-    pub path: PathBuf,
-    /// Contents.
-    pub contents: Vec<u8>,
-    /// Unix mode (e.g. `0o600` for secrets).
-    pub mode: u32,
-}
-
-impl std::fmt::Debug for PlannedFile {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PlannedFile")
-            .field("path", &self.path)
-            .field("bytes", &self.contents.len())
-            .finish()
-    }
-}
+pub use yulius_domain::launch::PlannedFile;
 
 /// OS containment of a run (SPEC-002 ADR-03).
 #[derive(Debug, Clone, PartialEq, Eq)]

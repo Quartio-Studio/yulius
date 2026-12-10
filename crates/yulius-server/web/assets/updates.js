@@ -1,12 +1,12 @@
-// Instance updates (SPEC-001 OPS-006..OPS-009, SPEC-002 ADR-18): one calm banner — a pill in the
+// Instance updates: one calm banner — a pill in the
 // tab row, so it never covers a page — and the superadmin's notification. Everyone sees an update while it pauses tasks and restarts, and a
 // "Reload" once this page runs older code than the server; superadmins also see "Update
 // available" (dismissible per commit) and a failed or rolled-back update. Built from
 // GET /api/update, refreshed on the `update.updated` event and, while an update runs, every few
 // seconds (the event stream drops during the restart). The superadmin's Update button sits beside
-// the account button in the sidebar foot, whatever the pill shows (SPEC-133).
+// the account button in the sidebar foot, whatever the pill shows.
 
-import { h, icon, setChildren, toast, errorToast, confirmDialog } from './dom.js';
+import { h, icon, setChildren, confirmDialog, act } from './dom.js';
 import { readJson, writeJson } from './store.js';
 import { BRAND } from './brand.js';
 
@@ -51,17 +51,12 @@ export async function confirmAndStartUpdate(ctx, available) {
     confirmLabel: `Update to ${available.short}`,
   });
   if (!ok) return;
-  try {
-    await ctx.api.post('/api/admin/update', { commit: available.commit, confirm: true });
-    toast('Update started. Tasks keep working while it builds.', { kind: 'ok' });
-    await ctx.updates.refresh();
-  } catch (error) {
-    errorToast(error, 'Couldn’t start the update');
-  }
+  const started = await act(null, () => ctx.api.post('/api/admin/update', { commit: available.commit, confirm: true }), { ok: 'Update started. Tasks keep working while it builds.', fail: 'Couldn’t start the update' });
+  if (started) await ctx.updates.refresh();
 }
 
 /**
- * The superadmin's Update button for the sidebar foot (SPEC-133 UPB-001..UPB-006): "Update" when
+ * The superadmin's Update button for the sidebar foot: "Update" when
  * main moved on (one click to the confirmation), "Updating" while one runs, otherwise a quiet
  * "Version and updates". Everyone else gets a hidden element.
  */
@@ -187,7 +182,7 @@ export function createUpdateBanner(ctx) {
     if (!view || !superadmin() || !ctx.notifications) return;
     const available = view.available;
     if (available) {
-      // A newer update replaces the older one's entry (SPEC-624).
+      // A newer update replaces the older one's entry.
       ctx.notifications.add({ kind: 'info', title: 'Update available', detail: available.summary, route: INSTANCE_ROUTE, key: 'update', episode: available.commit, once: true, expires: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString() });
     }
     const run = view.run;
@@ -202,7 +197,7 @@ export function createUpdateBanner(ctx) {
     if (!destroyed && view && view.phase) timer = setTimeout(refresh, POLL_MS);
   }
 
-  /** Shows `fresh`, the answer to read `asked`, unless a newer one is shown already (#502). */
+  /** Shows `fresh`, the answer to read `asked`, unless a newer one is shown already. */
   function accept(fresh, asked) {
     if (asked < shown) return;
     shown = asked;
@@ -216,10 +211,10 @@ export function createUpdateBanner(ctx) {
   }
 
   async function refresh() {
-    // A playground's guest reads no instance state (SPEC-410): the banner stays empty.
+    // A playground's guest reads no instance state: the banner stays empty.
     if (ctx.guest && ctx.guest()) return;
     // Reads overlap (events, the reconnect, the poll, the instance page's actions): an answer to
-    // an older read than the one shown is dropped (#502).
+    // an older read than the one shown is dropped.
     const asked = ++reads;
     try {
       const fresh = await ctx.api.get('/api/update');
@@ -231,7 +226,7 @@ export function createUpdateBanner(ctx) {
     schedule();
   }
 
-  /** Shows the view an action answered with (a cancel, SPEC-439) at once, newer than any read
+  /** Shows the view an action answered with (a cancel) at once, newer than any read
    * still on its way. */
   function apply(fresh) {
     if (destroyed || !fresh) return;

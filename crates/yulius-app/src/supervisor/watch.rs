@@ -26,16 +26,16 @@ use crate::ports::session::RunEvent;
 
 /// Transcript poll interval.
 pub const WATCH_INTERVAL_MS: u64 = 1_000;
-/// How often a live run's steps are synced from its spec's Plan (SPEC-341 LSS-001).
+/// How often a live run's steps are synced from its spec's Plan.
 const SPEC_SYNC_INTERVAL: Duration = Duration::from_secs(5);
 /// Reattach attempts after an unexpected host disconnect.
 pub const REATTACH_ATTEMPTS: u32 = 3;
 
-/// Longest gap between live metrics saves of a run in progress (#31).
+/// Longest gap between live metrics saves of a run in progress.
 const LIVE_METRICS_MS: i64 = 30_000;
 
-/// Whether `observation` is a workflow agent's limit of another model family than `family`, the
-/// one the session's run was launched with (SPEC-486 WFL-002): that agent's alone.
+/// Whether `observation` is a workflow agent's limit of another model family than `family`, the one
+/// the session's run was launched with: that agent's alone.
 fn binds_another_model(observation: &Observation, family: ModelFamily) -> bool {
     matches!(
         observation,
@@ -89,7 +89,7 @@ impl App {
             .await?
             .ok_or(AppError::NotFound)?
             .sandbox_id;
-        // The terminal people see is redacted of agent secrets (SPEC-002 ADR-20).
+        // The terminal people see is redacted of agent secrets.
         let scrub = crate::vault::TerminalScrub::default();
         if let Ok(mut shown) = runtime.scrub.lock() {
             *shown = scrub.clone();
@@ -108,9 +108,9 @@ impl App {
                 welcome.snapshot.as_deref().unwrap_or_default(),
             )
             .await;
-        // The run takes input before anything of it shows: a viewer who sees the agent's screen
-        // can type into it (F 2026-10-13: input right after the banner was refused as "not
-        // running" on a fast machine).
+        // The run takes input before anything of it shows: a viewer who sees the agent's screen can
+        // type into it (input right after the banner was refused as "not running" on a fast
+        // machine).
         let codex = attempt.harness == Harness::Codex;
         let codex_input = codex.then(|| CodexInput::load(&attempt.run_dir));
         let repaint_size = codex_input.as_ref().and_then(|input| input.repaint_size);
@@ -125,8 +125,8 @@ impl App {
         let counters = self.limit_counters(&sandbox).await;
         runtime.set_start_counters(&attempt.id, counters);
         // A stop or close that came while the run was launching found no run to ask: it asks now,
-        // so the run ends as asked instead of at the escalation (SPEC-140 STP-001, #464). One that
-        // comes later finds the run itself; the host takes a second request as the first.
+        // so the run ends as asked instead of at the escalation. One that comes later finds the run
+        // itself; the host takes a second request as the first.
         let ending = runtime.intent.lock().is_ok_and(|intent| {
             matches!(
                 *intent,
@@ -140,14 +140,14 @@ impl App {
             request_shutdown(&runtime, None).await;
         }
         // A viewer who took the size while the run was starting (the PTY spawned at the size before
-        // it): the screen shows that viewer's size from the start, never the spawn size first,
-        // and the PTY follows (TSK-006, F 2026-10-10).
+        // it): the screen shows that viewer's size from the start, never the spawn size first, and
+        // the PTY follows.
         let (cols, rows) = runtime
             .hub
             .controller_size()
             .or(repaint_size)
             .unwrap_or((welcome.cols, welcome.rows));
-        // The hub shows this run from now on (SPEC-301 LRS-001).
+        // The hub shows this run from now on.
         runtime.show_screen_of(&attempt.id, |hub| {
             hub.restore(
                 welcome.seq,
@@ -226,8 +226,8 @@ impl App {
                                     let mut run = rt.run.lock().await;
                                     // A run replaced meanwhile whose host still answers takes
                                     // nothing of the task's: input stays the current run's, and
-                                    // this reader ends (#1692). A store that cannot say is no
-                                    // answer: the reattach is tried again.
+                                    // this reader ends. A store that cannot say is no answer: the
+                                    // reattach is tried again.
                                     let live = match app.deps.store.live_attempt(&tid).await {
                                         Ok(live) => live.map(|live| live.id),
                                         Err(err) => {
@@ -288,11 +288,10 @@ impl App {
     }
 
     /// Writes a running task's `activity`, as its session's work or turns decide it, unless the
-    /// task reads the flag its live run raised when its host could not be terminated ("Yulius
-    /// could not end this session"): no work of the session ends that cause, so the flag stays
-    /// until a person stops the task or the run ends (SPEC-635 EFL-001). Once something else
-    /// replaced that flag (a pause, another matter's), the session's activity rules again
-    /// (EFL-002). Whether it wrote.
+    /// task reads the flag its live run raised when its host could not be terminated ("Yulius could
+    /// not end this session"): no work of the session ends that cause, so the flag stays until a
+    /// person stops the task or the run ends. Once something else replaced that flag (a pause,
+    /// another matter's), the session's activity rules again. Whether it wrote.
     ///
     /// # Errors
     /// The store's.
@@ -358,8 +357,8 @@ impl App {
         );
         let launched =
             crate::leftovers::read_small_file(&run_dir.join(CLAUDE_CREDENTIAL_DIGEST), 64);
-        // Claude sign-in takes this lock too. Keep it from the credential check through the
-        // status write, which must also follow any usage write already under way (#1211).
+        // Claude sign-in takes this lock too. Keep it from the credential check through the status
+        // write, which must also follow any usage write already under way.
         let _writing = self.capacity.usage_writes.lock().await;
         let record = match self.deps.store.account(account).await {
             Ok(account) => account?,
@@ -457,7 +456,7 @@ impl App {
         runtime.background_waits.store(-1, Ordering::SeqCst);
         // `active_waits` is RAII-balanced by `ActiveWaitGuard` per live `/internal/agent/wait`
         // handler; resetting it here while an old attempt's long-poll is still dropping could
-        // desynchronize or underflow the counter (SPEC-580 review F1).
+        // desynchronize or underflow the counter.
         runtime.background_agents.store(0, Ordering::SeqCst);
         runtime.notice_attention_ms.store(0, Ordering::SeqCst);
         runtime.turn_record_ms.store(0, Ordering::SeqCst);
@@ -477,7 +476,7 @@ impl App {
             *end = None;
         }
         runtime.hold_polled_ms.store(0, Ordering::SeqCst);
-        // A new session has its own bridge, heard of afresh (SPEC-432 review round 1).
+        // A new session has its own bridge, heard of afresh.
         runtime.mcp_seen_ms.store(0, Ordering::SeqCst);
         runtime.mcp_pinged_ms.store(0, Ordering::SeqCst);
         if let Ok(mut reconnects) = runtime.mcp_reconnects.lock() {
@@ -508,10 +507,10 @@ impl App {
             return;
         };
         // A request for a goal pause that is still open (made before this server started) is
-        // answered by this run's work, like one made while it is watched (SPEC-469 GPW-004).
+        // answered by this run's work, like one made while it is watched.
         self.watch_goal_pause_request(&task_id).await;
         // So is a flag that the session's work answers (a notice's), raised before this server
-        // started: its reason says so (SPEC-472 ATN-010).
+        // started: its reason says so.
         self.watch_answerable_flag(&task_id).await;
         // The launched model stays the same for this attempt. For older run records, the
         // task already read for this watch supplies the model. Polling needs no store read.
@@ -525,12 +524,12 @@ impl App {
         let mut spec_synced = std::time::Instant::now();
         let mut saved: Option<UsageSnapshot> = None;
         let mut saved_at = Timestamp(0);
-        // The Claude Code version the run's lines name, as last recorded (SPEC-461 CCM-011).
+        // The Claude Code version the run's lines name, as last recorded.
         let mut cli_version: Option<String> = None;
         // After a restart, the transcript the reattached run already wrote is history until the
-        // first poll reaches its end: it is reduced to its final state, not replayed event by
-        // event (TSK-014; a replayed prompt used to put a finished task back to Working after
-        // every restart). A run started by this server is watched live from its first line.
+        // first poll reaches its end: it is reduced to its final state, not replayed event by event
+        // (a replayed prompt used to put a finished task back to Working after every restart). A
+        // run started by this server is watched live from its first line.
         let mut replay = self
             .runtime(&task_id)
             .replay_transcript
@@ -552,19 +551,17 @@ impl App {
             if !current() {
                 break;
             }
-            // A round begins: once the next one begins, every line written before this one was
-            // read and applied (a Stop hook deciding a switch waits for that, BGW-004).
+            // A round begins: once the next one begins, every line written before this one was read
+            // and applied (a Stop hook deciding a switch waits for that).
             self.runtime(&task_id)
                 .watch_polls
                 .fetch_add(1, Ordering::SeqCst);
             let now = self.now();
-            // Claude session-id drift (/clear, /resume inside the TUI): the TUI's SessionStart
-            // hook names its new session on the attempt; adopt it into the lineage. Never the
-            // newest transcript of the worktree: a `claude` the agent runs there writes one too
-            // (SPEC-281 SSN-002).
-            // Codex names its session itself: its SessionStart hook names it the same way, and
-            // without hooks the rollout started for the worktree since the run began does
-            // (SPEC-503 CDX-003).
+            // Claude session-id drift (/clear, /resume inside the TUI): the TUI's SessionStart hook
+            // names its new session on the attempt; adopt it into the lineage. Never the newest
+            // transcript of the worktree: a `claude` the agent runs there writes one too. Codex
+            // names its session itself: its SessionStart hook names it the same way, and without
+            // hooks the rollout started for the worktree since the run began does.
             if now.millis_since(last_drift_check) > 5_000 {
                 last_drift_check = now;
                 let mut named = self
@@ -588,8 +585,8 @@ impl App {
                     let _ = self.deps.store.set_attempt_session(&attempt.id, &id).await;
                     named = Some(id);
                 }
-                // An Antigravity run whose SessionStart named nothing: its CLI's last
-                // conversation of the worktree, written since the run began (SPEC-505 AGY-005).
+                // An Antigravity run whose SessionStart named nothing: its CLI's last conversation
+                // of the worktree, written since the run began.
                 if named.is_none()
                     && session_id.is_none()
                     && attempt.harness == Harness::Antigravity
@@ -619,13 +616,13 @@ impl App {
             }
             if watch.is_none()
                 && let Some(id) = &session_id
-                && let path = self.transcript_path(&sandbox, &worktree, attempt.harness, id)
+                && let path = self.transcript_path(&sandbox.id, &worktree, attempt.harness, id)
                 && path.exists()
             {
                 // A resumed session's transcript holds its earlier runs' lines: the run reads its
                 // own, from its start, whether it is watched from its launch or reattached after a
-                // restart (SPEC-087 MET-002). Reading from the end when the watch opened lost the
-                // lines written before it, and after a restart all of the run's figures.
+                // restart. Reading from the end when the watch opened lost the lines written before
+                // it, and after a restart all of the run's figures.
                 let from = match attempt.launch_kind {
                     LaunchKind::New => WatchFrom::Start,
                     LaunchKind::Resume => WatchFrom::Since(attempt.started_at),
@@ -636,8 +633,8 @@ impl App {
                 facts = TranscriptFacts::default();
                 replayed_limit = None;
             }
-            // The steps follow the spec's Plan while a turn runs, not only at its end (SPEC-341
-            // LSS-001): a long goal turn that grew its Plan showed the old list's progress.
+            // The steps follow the spec's Plan while a turn runs, not only at its end: a long goal
+            // turn that grew its Plan showed the old list's progress.
             if spec_synced.elapsed() >= SPEC_SYNC_INTERVAL {
                 spec_synced = std::time::Instant::now();
                 if let Ok(Some(fresh)) = self.deps.store.task(&task_id).await
@@ -646,7 +643,7 @@ impl App {
                     tracing::debug!(error = %err, task = %task_id, "step sync from the spec failed");
                 }
             }
-            // Background shells of an idle task, at most every SHELL_PROBE_MS (TSK-014).
+            // Background shells of an idle task, at most every SHELL_PROBE_MS.
             if now.millis_since(probed_at) >= SHELL_PROBE_MS {
                 probed_at = now;
                 self.probe_idle_shells(&task_id).await;
@@ -659,15 +656,15 @@ impl App {
                     continue;
                 }
             };
-            // A line's time is stamped on the host's wall clock: read on Yulius's clock, so a
-            // test clock that runs shifted orders it with the hooks (SPEC-636).
+            // A line's time is stamped on the host's wall clock: read on Yulius's clock, so a test
+            // clock that runs shifted orders it with the hooks.
             let observations: Vec<Observation> = observations
                 .into_iter()
                 .map(|observation| observation.with_record_times(|at| self.deps.clock.of_wall(at)))
                 .collect();
-            // A workflow agent's limit of another model than the session runs is not the
-            // session's (SPEC-486 WFL-002): it goes into the subscription's reading when it is
-            // read live, and never into what is known of the session.
+            // A workflow agent's limit of another model than the session runs is not the session's:
+            // it goes into the subscription's reading when it is read live, and never into what is
+            // known of the session.
             let (other_models, observations): (Vec<_>, Vec<_>) = observations
                 .into_iter()
                 .partition(|observation| binds_another_model(observation, family));
@@ -688,7 +685,7 @@ impl App {
                 *u = usage.clone();
             }
             // Which Claude Code runs this session is kept as soon as a line names it: the task's
-            // info shows it, and the turn's end moves a session on an older one (SPEC-461).
+            // info shows it, and the turn's end moves a session on an older one.
             if usage.cli_version.is_some() && usage.cli_version != cli_version {
                 cli_version.clone_from(&usage.cli_version);
                 if let Some(version) = &cli_version
@@ -711,8 +708,8 @@ impl App {
                 .any(|o| matches!(o, Observation::TurnComplete { .. }));
             if catching_up {
                 // What a review round's reviewer ran on, whether a limit cut it off and its report
-                // are facts to note however late (SPEC-493 REV-004): noting one again changes
-                // nothing. A report written while Yulius was down is only here (SPEC-633 RRE-002).
+                // are facts to note however late: noting one again changes nothing. A report
+                // written while Yulius was down is only here.
                 for observation in &observations {
                     if let Observation::SubagentAnswered { .. }
                     | Observation::SubagentCutOff { .. }
@@ -727,9 +724,8 @@ impl App {
                         .await;
                     }
                 }
-                // Turns, the goal and a usage limit are applied once, as the replay's final
-                // state: a limit that a later turn overtook (Claude Code continued by itself) is
-                // history (SPEC-072 LRS-001).
+                // Turns, the goal and a usage limit are applied once, as the replay's final state:
+                // a limit that a later turn overtook (Claude Code continued by itself) is history.
                 if let Some(limit) = observations.into_iter().rfind(|o| {
                     matches!(
                         o,
@@ -756,16 +752,16 @@ impl App {
                         self.cut_turn_continued(&task_id, facts.last_turn_at).await;
                     }
                     self.apply_transcript_facts(&task_id, facts.clone()).await;
-                    // A session left full while Yulius was down is recovered now (CTX-007).
+                    // A session left full while Yulius was down is recovered now.
                     if facts.context_full {
                         self.context_full_replayed(&task_id, &attempt).await;
                     }
                 }
             } else {
-                // A limit that cut off a subagent of the session's thread is the session's news
-                // as a workflow agent's is (SPEC-493 RLM-001), read live only, and after the
-                // thread's own lines of this read: a turn they start is under way by then, so a
-                // move for a reviewer waits for its end (review round 1 of fix 7).
+                // A limit that cut off a subagent of the session's thread is the session's news as
+                // a workflow agent's is, read live only, and after the thread's own lines of this
+                // read: a turn they start is under way by then, so a move for a reviewer waits for
+                // its end.
                 let cut_offs: Vec<Observation> = observations
                     .iter()
                     .filter(|o| matches!(o, Observation::SubagentCutOff { .. }))
@@ -780,9 +776,9 @@ impl App {
                         .await;
                 }
             }
-            // Live metrics (#31): the dashboard counts a run while it goes, saved after each turn
-            // and at most every 30 s while something changes (a turn in progress grows its
-            // active time with each line).
+            // Live metrics: the dashboard counts a run while it goes, saved after each turn and at
+            // most every 30 s while something changes (a turn in progress grows its active time
+            // with each line).
             let now = self.now();
             if saved.as_ref() != Some(&usage)
                 && (turn_ended || now.millis_since(saved_at) >= LIVE_METRICS_MS)
@@ -802,23 +798,22 @@ impl App {
         source: ObservationSource,
     ) {
         let runtime = self.runtime(task_id);
-        // The model answered: a later limit nothing says the end of is no repeat of an earlier
-        // one, and has its own retry (SPEC-464 UCL-010).
+        // The model answered: a later limit nothing says the end of is no repeat of an earlier one,
+        // and has its own retry.
         if model_answered(&observation)
             && let Ok(mut blind) = runtime.blind_limits.lock()
         {
             blind.answered();
         }
-        // A line of the model written after a hand-over is of the turn the hand-over started,
-        // which a prompt Claude Code scheduled for itself begins with no prompt record read
-        // here (SPEC-471 CCQ-003). Said to the queue once the line was applied below, as a
-        // prompt record's turn is: such a prompt has had its hook by then, so the task reads
-        // Working either way.
+        // A line of the model written after a hand-over is of the turn the hand-over started, which
+        // a prompt Claude Code scheduled for itself begins with no prompt record read here. Said to
+        // the queue once the line was applied below, as a prompt record's turn is: such a prompt
+        // has had its hook by then, so the task reads Working either way.
         let worked = match &observation {
             Observation::AgentWork { at } | Observation::TurnComplete { at } => *at,
             _ => None,
         };
-        // A workflow launched, ended, or met by a limit while unfinished (SPEC-486 WFL-003).
+        // A workflow launched, ended, or met by a limit while unfinished.
         runtime.with_workflows(|workflows| workflows.observe(&observation));
         match observation {
             Observation::LimitReached {
@@ -874,7 +869,7 @@ impl App {
                 tokio::spawn(async move {
                     app.rotate_limited_attempt(&tid, &attempt_id, account, false, None, source)
                         .await;
-                    // Said in one line, with a Needs you when nothing is left (SPEC-447 MOV-006).
+                    // Said in one line, with a Needs you when nothing is left.
                     if let Some(label) = refused {
                         let left = crate::moves::Left::Refused {
                             provider,
@@ -895,17 +890,17 @@ impl App {
                 }
                 // The retry's prompt (or a person's) starts the turn an armed retry waited for.
                 runtime.goal_retry_armed.store(false, Ordering::SeqCst);
-                // A new prompt: an achieved goal no longer makes the task done (TSK-014). Claude
-                // Code's own wake-ups (background work ended) keep it, as the prompt hook does.
+                // A new prompt: an achieved goal no longer makes the task done. Claude Code's own
+                // wake-ups (background work ended) keep it, as the prompt hook does.
                 if !wake {
                     runtime.goal_achieved.store(false, Ordering::SeqCst);
                 }
                 // A prompt of a turn whose clean Stop already came is not a new turn. Held until
                 // Working is set, so a clean Stop arriving meanwhile opens its verdict wait, or
-                // settles, after this prompt started its turn (SPEC-453 TPO-001).
+                // settles, after this prompt started its turn.
                 let _order = runtime.turn_order.lock().await;
                 if at.is_some_and(|at| at.0 <= runtime.last_stop_ms.load(Ordering::SeqCst)) {
-                    // Its turn came and went: what Claude Code handed on had it (SPEC-471).
+                    // Its turn came and went: what Claude Code handed on had it.
                     runtime.with_queue(yulius_domain::agent_cli::Queue::turn_seen);
                     return;
                 }
@@ -913,23 +908,23 @@ impl App {
                     crate::race::Point::UserTurnChecked,
                     Path::new(task_id.as_str()),
                 );
-                // A prompt reached the agent while its turn or prompt was held for capacity:
-                // the CLI gave the hold up (an interrupt, its own hook timeout), so the task
-                // runs again (F 2026-10-10: the task follows its session).
+                // A prompt reached the agent while its turn or prompt was held for capacity: the
+                // CLI gave the hold up (an interrupt, its own hook timeout), so the task runs again
+                // (the task follows its session).
                 self.hold_overtaken(task_id, at, Activity::Working).await;
                 runtime.at_limit.store(false, Ordering::SeqCst);
                 runtime.background_agents.store(0, Ordering::SeqCst);
                 runtime.notice_attention_ms.store(0, Ordering::SeqCst);
                 runtime.resumed_turn.store(false, Ordering::SeqCst);
-                // A new turn: the one that waited for its verdict goes on (BGW-005).
+                // A new turn: the one that waited for its verdict goes on.
                 runtime.verdict_stop_ms.clear();
                 let now = self.now();
                 runtime
                     .turn_began_ms
                     .store(at.map_or(now.0, |at| at.0), Ordering::SeqCst);
                 runtime.start_turn(now);
-                // Claude Code's own wake-up goes on with the stretch (SPEC-309 WSW-001), also when
-                // its prompt hook never reached Yulius.
+                // Claude Code's own wake-up goes on with the stretch, also when its prompt hook
+                // never reached Yulius.
                 let stretch = if wake {
                     self.continue_working_stretch(task_id).await
                 } else {
@@ -938,13 +933,13 @@ impl App {
                 let _ = self
                     .write_session_activity(task_id, Activity::Working)
                     .await;
-                // When this turn began after the pull request watch typed, it is that news'
-                // turn (SPEC-487 CHN-002); a prompt read late is another turn's.
+                // When this turn began after the pull request watch typed, it is that news' turn; a
+                // prompt read late is another turn's.
                 self.pr_news_turn_began(task_id, at.map(|at| at.0));
                 self.publish_task(task_id).await;
                 self.keep_working_stretch(task_id, stretch).await;
-                // Only now, with the task reading Working: the turn of what Claude Code handed
-                // on from its queue is known, so the hand-over is over (SPEC-471 CCQ-003).
+                // Only now, with the task reading Working: the turn of what Claude Code handed on
+                // from its queue is known, so the hand-over is over.
                 runtime.with_queue(yulius_domain::agent_cli::Queue::turn_seen);
             }
             Observation::TurnComplete { at } => {
@@ -988,8 +983,8 @@ impl App {
                 if let Some(at) = at {
                     runtime.turn_closed_ms.fetch_max(at.0, Ordering::SeqCst);
                 }
-                // What still waits in Claude Code's queue was left by this turn's end: it is
-                // not handed on at a later one (SPEC-479 SWQ-002).
+                // What still waits in Claude Code's queue was left by this turn's end: it is not
+                // handed on at a later one.
                 runtime.with_queue(yulius_domain::agent_cli::Queue::turn_closed);
                 self.background_agents_observed(task_id, background_agents.unwrap_or(0))
                     .await;
@@ -1004,7 +999,7 @@ impl App {
                     self.cut_turn_continued(task_id, at).await;
                 }
                 runtime.at_limit.store(false, Ordering::SeqCst);
-                // The agent works: a goal pause before it asks nobody any more (SPEC-469).
+                // The agent works: a goal pause before it asks nobody any more.
                 self.goal_pause_overtaken(task_id).await;
                 self.agent_worked(task_id, &attempt.id, at).await;
             }
@@ -1029,8 +1024,8 @@ impl App {
             }
             // Kept above; its background work is the `BackgroundStarted` beside it.
             Observation::WorkflowLaunched { .. } => {}
-            // What a review round's reviewer really ran on, and whether a limit cut it off
-            // (SPEC-493 REV-004): nothing else depends on it.
+            // What a review round's reviewer really ran on, and whether a limit cut it off: nothing
+            // else depends on it.
             Observation::SubagentAnswered {
                 agent_id,
                 model,
@@ -1045,8 +1040,8 @@ impl App {
                 )
                 .await;
             }
-            // A reviewer's report in the transcript ends its round when its `SubagentStop`
-            // never reached Yulius (SPEC-633 RRE-002).
+            // A reviewer's report in the transcript ends its round when its `SubagentStop` never
+            // reached Yulius.
             Observation::SubagentReported {
                 agent_id,
                 report,
@@ -1073,7 +1068,7 @@ impl App {
             // In the order of the lines: the count is ahead of nothing the watcher applied.
             Observation::Queue(change, at) => runtime.with_queue(|queue| queue.record(change, at)),
             Observation::Session { .. } => {}
-            // The account's windows as Codex saw them on its last response (SPEC-503 CDX-004).
+            // The account's windows as Codex saw them on its last response.
             Observation::RateLimits(usage) => {
                 if let Some(account) = &attempt.account_id {
                     self.rollout_usage(account, &usage).await;
@@ -1086,9 +1081,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-464 UCL-010: only the model's own records say it answered. A turn's work (a tool
-    /// call) and its end both do; a refusal Claude Code writes itself, a prompt and a
-    /// sub-agent's turn end (no time) do not, so a retry refused the same way stays a retry.
+    /// Only the model's own records say it answered. A turn's work (a tool call) and its end both
+    /// do; a refusal Claude Code writes itself, a prompt and a sub-agent's turn end (no time) do
+    /// not, so a retry refused the same way stays a retry.
     #[test]
     fn the_models_own_records_say_it_answered() {
         use super::{Observation, Timestamp, model_answered};

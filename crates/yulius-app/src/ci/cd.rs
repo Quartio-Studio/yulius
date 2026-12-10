@@ -22,8 +22,10 @@
 //!   outside it, on the host's read-only system with its own root, so nothing an agent installed
 //!   in the sandbox runs with production's secrets;
 //! - a run's environment has no task token, provider credential or GitHub token; it has the
-//!   real values of the secrets its table names that a person allowed for that environment (dev:
-//!   outside the proxy, ADR-0105; production: for production deploys, an allowance of its own);
+//!   real values of the secrets its table and its `[cd_optional_secrets]` line name that a person
+//!   allowed for that environment (dev: outside the proxy, ADR-0105; production: for production
+//!   deploys, an allowance of its own); a required one that is not allowed refuses the run, an
+//!   optional one is left out with a line;
 //! - stored output is redacted of every agent secret of the sandbox;
 //! - one running run per environment; an update waits for running runs before it restarts the
 //!   server and refuses new ones until it installed (SPEC-342); a run left running by another
@@ -72,6 +74,14 @@ pub const CD_RUN_LIST_LIMIT: u32 = 20;
 pub const CD_KEEP_RUNS: u32 = 50;
 /// Runs older than this are deleted (each environment's newest passed run stays).
 pub const CD_RETAIN_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+
+// A deploy's launch carries exactly its table's secrets and its optional ones (at most
+// MAX_CD_SECRETS together, the parser's bound) and nothing else, so every table the parser takes
+// must fit the session host's bound on a run's secret names (SPEC-694 CDS-003).
+const _: () = assert!(
+    yulius_domain::cd::MAX_CD_SECRETS <= yulius_contracts::ptyhost::MAX_SECRET_NAMES,
+    "a [cd.*] table may name more secrets than a run can take"
+);
 
 /// The fixed script of a run: output to the log, stdin closed, then the deploy command and, when
 /// it succeeded, the verify command, each as its own `/bin/sh -c` argument (the configured text
@@ -1232,7 +1242,7 @@ impl App {
         self.cd_start_spans(&run, requested, prepared.promoted, confirm_ms)
             .await;
         let detail = format!(
-            "run {} of {} at {}; {}: {}; verify: {}{}; secrets: [{}]; states: [{}]{}",
+            "run {} of {} at {}; {}: {}; verify: {}{}; secrets: [{}]; optional secrets: [{}]; states: [{}]{}",
             run.id,
             run.branch,
             run.source.as_deref().unwrap_or(&run.sha),
@@ -1249,6 +1259,7 @@ impl App {
                 format!("; to: {}", steps_text(&run.steps))
             },
             prepared.target.secrets.join(" "),
+            optional_given(&prepared.target, &prepared.secrets),
             prepared.target.states.join(" "),
             run.note
                 .as_deref()
@@ -1479,7 +1490,15 @@ impl App {
         self.cd_names_present(sandbox, &target).await?;
         // Secrets first: a refusal never comes after a promotion.
         let secrets = self
-            .cd_secret_values(sandbox, env, stage, &target.secrets, asker, &why)
+            .cd_secret_values(
+                sandbox,
+                env,
+                stage,
+                &target.secrets,
+                &target.optional_secrets,
+                asker,
+                &why,
+            )
             .await?;
         if !(stage == CdStage::Prod && target.promote) {
             return Ok(Prepared {
@@ -1803,7 +1822,15 @@ impl App {
         };
         self.cd_names_present(sandbox, &target).await?;
         let secrets = self
-            .cd_secret_values(sandbox, env, stage, &target.secrets, None, &why)
+            .cd_secret_values(
+                sandbox,
+                env,
+                stage,
+                &target.secrets,
+                &target.optional_secrets,
+                None,
+                &why,
+            )
             .await?;
         Ok(Prepared {
             stage,
@@ -1916,6 +1943,9 @@ impl App {
         let mut ring = OutputRing::new(OUTPUT_BYTES);
         if let Some(note) = &run.note {
             ring.push_str(&format!("[yulius] {note}\n"));
+        }
+        if let Some(line) = optional_left_out(&target, &secrets) {
+            ring.push_str(&line);
         }
         ring.push_str(&match run.kind {
             CdRunKind::Deploy => format!(
@@ -2994,6 +3024,44 @@ pub(crate) fn deploy_action(
         why,
         reason,
     }
+}
+
+/// The optional secrets of `target` a run was given, then those it runs without, for the audit
+/// line (names only).
+fn optional_given(target: &CdTarget, given: &[(String, String)]) -> String {
+    target
+        .optional_secrets
+        .iter()
+        .map(|name| {
+            if given.iter().any(|(n, _)| n == name) {
+                name.clone()
+            } else {
+                format!("{name} (left out)")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The run's line naming the optional secrets it runs without (SPEC-700 SIG-012), if any.
+fn optional_left_out(target: &CdTarget, given: &[(String, String)]) -> Option<String> {
+    let left: Vec<&str> = target
+        .optional_secrets
+        .iter()
+        .filter(|name| !given.iter().any(|(n, _)| n == *name))
+        .map(String::as_str)
+        .collect();
+    (!left.is_empty()).then(|| {
+        format!(
+            "[yulius] optional secrets left out of this run: {} (not an agent secret of this \
+             project, or not allowed for {} deploys); it runs without them\n",
+            left.join(", "),
+            match target.stage {
+                yulius_domain::cd::CdStage::Prod => "production",
+                yulius_domain::cd::CdStage::Dev => "dev",
+            }
+        )
+    })
 }
 
 #[cfg(test)]
