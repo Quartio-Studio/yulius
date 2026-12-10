@@ -33,9 +33,10 @@ pub const SYSTEM_PROMPT: &str = "You split a software change request into coding
     2, never more than 4. Group items by area into coherent workstreams that could be built \
     and reviewed independently (for example user-interface work and backend work); never make \
     one task per item or bullet, and keep items of the same area or thread together. Each \
-    task has a title of the form \"Area: what\" (for example \"UX: layout, terminal and messages \
-    fixes\"), at most 80 characters; a prompt that copies its items of the request word for \
-    word (keep their exact text and any shared context from the request); and \
+    task has a title in concise English whatever language the request is in, of the form \"Area: \
+    what\" (for example \"UX: layout, terminal and messages fixes\"), at most 80 characters; a \
+    prompt that copies its items of the request word for word, in the request's own language \
+    (keep their exact text and any shared context from the request, never translate them); and \
     after_previous = true only when it cannot start before the previous task is finished. \
     Every item of the request must appear in exactly one task. Answer with the JSON object \
     only.";
