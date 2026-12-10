@@ -401,6 +401,9 @@ pub struct TaskRuntime {
     /// Claude Code armed a goal retry after the turn an error ended: the turn that closes stays
     /// Working until the retry's prompt, or a person's, starts the next one.
     pub(crate) goal_retry_armed: AtomicBool,
+    /// When (ms, 0 = never) a Stop last ended the turn to wait for one change (SPEC-706 AWK-003):
+    /// a "not met" goal verdict of that turn does not make the task Working again.
+    pub(crate) parked_stop_ms: AtomicI64,
     /// Yulius asked a person because the session does not go on by itself (a goal Claude Code
     /// stopped retrying, or a usage limit nothing says the end of), and the session's agent has not
     /// worked since: its next work ends that request. It outlives the run: a session Yulius
@@ -895,6 +898,7 @@ impl TaskRuntime {
             turn_record_ms: AtomicI64::new(0),
             resumed_turn: AtomicBool::new(false),
             goal_retry_armed: AtomicBool::new(false),
+            parked_stop_ms: AtomicI64::new(0),
             goal_pause_asked: AtomicBool::new(false),
             launches: Mutex::new(std::collections::BTreeMap::new()),
             ended_stretch: Mutex::new(None),

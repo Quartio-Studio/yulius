@@ -142,7 +142,8 @@ pub struct PrFacts {
     pub idle: bool,
     /// Since when (ms) the session is quiet: its last turn closed, or its run started.
     pub quiet_since_ms: i64,
-    /// It may get a check-in: it does not wait for a person, its goal is not achieved.
+    /// It may get a check-in: it does not wait for a person, its goal is not achieved, and it
+    /// waits for no merge armed (SPEC-706 AWK-005).
     pub check_ins: bool,
     /// A person must act first (a permission prompt or question on screen, `needs_you`): nothing
     /// is typed, as the paste would answer it (review M1).
@@ -437,8 +438,10 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
         return (Some(message(facts.pr, &[&text])), next);
     }
     let quiet_since = facts.quiet_since_ms.max(next.typed_ms);
+    // A pending run's verdict is typed when it comes (SPEC-706 AWK-005): nothing to check in on.
     if facts.idle
         && facts.check_ins
+        && !facts.ci_busy
         && facts.now_ms.saturating_sub(quiet_since) >= bounds.check_in_after_ms
     {
         next.typed_ms = facts.now_ms;
@@ -1870,7 +1873,7 @@ impl App {
             progress,
             ci_busy,
             status,
-            check_ins: !needs_you,
+            check_ins: !needs_you && !armed,
             person_must_act,
             has_ci,
             head: own.map(|run| run.sha.clone()).unwrap_or_default(),
@@ -3325,6 +3328,27 @@ mod tests {
         Ok(())
     }
 
+    /// SPEC-706 AWK-005: a session whose run is pending gets no check-in, however long it
+    /// rests: the verdict is typed when it comes. Once the run ended the check-in is due again.
+    #[test]
+    fn no_check_in_while_the_run_is_pending() {
+        let bounds = WatchBounds::default();
+        let (_, told) = decide(&facts(Vec::new()), &Told::default(), &bounds);
+        for minutes in [55, 200, 2_000] {
+            let pending = PrFacts {
+                now_ms: minutes * MIN,
+                ..facts(Vec::new())
+            };
+            assert_eq!(decide(&pending, &told, &bounds).0, None, "{minutes} min");
+        }
+        let ended = PrFacts {
+            now_ms: 2_000 * MIN,
+            ci_busy: false,
+            ..facts(Vec::new())
+        };
+        assert!(decide(&ended, &told, &bounds).0.is_some());
+    }
+
     /// PRN-008: an idle session quiet for 45 minutes gets a check-in, then again 45 minutes after
     /// it; not while busy, waiting for a person or done.
     #[test]
@@ -3333,6 +3357,9 @@ mod tests {
         let (_, told) = decide(&facts(Vec::new()), &Told::default(), &bounds);
         let at = |minutes: i64| PrFacts {
             now_ms: minutes * MIN,
+            // No pending run, and no CI to stall on: the check-in alone.
+            ci_busy: false,
+            has_ci: false,
             ..facts(Vec::new())
         };
         assert_eq!(decide(&at(54), &told, &bounds).0, None, "44 quiet minutes");

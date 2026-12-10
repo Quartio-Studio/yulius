@@ -1,0 +1,564 @@
+//! A goal task that waits for one concrete change wakes once on it (SPEC-706 AWK-001..AWK-006),
+//! on Claude Code, Codex and Antigravity alike: while its pull request's Yulius CI run is pending
+//! nothing is typed into its session and no Stop continues, the run's verdict is typed exactly
+//! once, and a restart of Yulius in between neither repeats nor loses it. Synthetic hook calls
+//! over the internal API and a scripted session whose writer records every byte typed.
+
+use crate::support::{self, Creds, TestResult, call, git};
+
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
+
+use axum::http::Method;
+use serde_json::json;
+use yulius_app::ci::{CiRunRecord, CiRunUpdate};
+use yulius_app::context::App;
+use yulius_app::delivery::DeliveryRecord;
+use yulius_app::error::AppResult;
+use yulius_app::model::{
+    AttemptRecord, LaunchKind, SandboxRecord, TaskMode, TaskOrigin, TaskRecord, UserRecord,
+};
+use yulius_app::ports::session::{
+    AttachedRun, RunEvent, RunExit, RunReader, RunSignal, RunWelcome, RunWriter,
+};
+use yulius_app::ports::store_ext::CiStore as _;
+use yulius_app::pr_watch::WatchBounds;
+use yulius_domain::ci::{CiRef, GateSource, RunState};
+use yulius_domain::delivery::DeliveryStage;
+use yulius_domain::harness::Harness as Agent;
+use yulius_domain::ids::{AttemptId, SandboxId, TaskId, UserId};
+use yulius_domain::task::{Activity, AttemptState, TaskStatus};
+use yulius_domain::time::Timestamp;
+
+const TOKEN: &str = "task-token-awaited-wake-0123456789ab";
+const PR: u64 = 7;
+
+/// Everything typed into the session, in order.
+type Typed = Arc<Mutex<Vec<u8>>>;
+
+struct Fixture {
+    h: support::Harness,
+    agent: Agent,
+    task: TaskId,
+    sandbox: SandboxId,
+    worktree: std::path::PathBuf,
+    typed: Typed,
+    _repo: tempfile::TempDir,
+}
+
+/// A scripted host whose runs record what is typed into them and end only when told to.
+fn recording_host(typed: Typed) -> Arc<support::ScriptedHost> {
+    Arc::new(support::ScriptedHost {
+        attach: Some(Box::new(move |_| {
+            let (exit, events) = tokio::sync::oneshot::channel();
+            Ok(AttachedRun {
+                welcome: RunWelcome {
+                    child_pid: 2,
+                    seq: 0,
+                    cols: 80,
+                    rows: 24,
+                    rendered: true,
+                    snapshot: None,
+                },
+                reader: Box::new(Quiet(events)),
+                writer: Box::new(Recorder {
+                    typed: typed.clone(),
+                    exit: Some(exit),
+                }),
+            })
+        })),
+        ..support::ScriptedHost::default()
+    })
+}
+
+/// A running goal task of `agent` with a live run, an open step and an open pull request whose
+/// worktree head is pushed.
+async fn fixture(agent: Agent) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let typed: Typed = Arc::default();
+    let h = support::harness_with(support::HarnessOptions {
+        git: Some(Arc::new(support::confined_git())),
+        session_host: Some(recording_host(typed.clone())),
+        ..Default::default()
+    })?;
+    let repo = tempfile::tempdir()?;
+    let origin = repo.path().join("origin.git");
+    let worktree = repo.path().join("wt");
+    std::fs::create_dir_all(&origin)?;
+    std::fs::create_dir_all(&worktree)?;
+    git(&origin, &["init", "--bare", "-q", "-b", "dev"])?;
+    git(&worktree, &["init", "-q", "-b", "dev"])?;
+    std::fs::write(worktree.join("README.md"), "# fixture\n")?;
+    git(&worktree, &["add", "."])?;
+    git(&worktree, &["commit", "-q", "-m", "init"])?;
+    git(&worktree, &["remote", "add", "origin", &origin.to_string_lossy()])?;
+    git(&worktree, &["push", "-q", "origin", "dev"])?;
+    git(&worktree, &["checkout", "-q", "-b", "feat/1-wait"])?;
+    std::fs::write(worktree.join("README.md"), "# fixture\n\nThe change.\n")?;
+    git(&worktree, &["commit", "-q", "-am", "the change"])?;
+    git(&worktree, &["push", "-q", "origin", "feat/1-wait"])?;
+
+    let store = &h.app.deps.store;
+    let user = UserRecord {
+        id: UserId::parse("u1")?,
+        github_login: Some("alice".into()),
+        github_id: Some(1),
+        display_name: "Alice".into(),
+        avatar_url: None,
+        is_superadmin: true,
+        is_instance_admin: true,
+        password_hash: None,
+        created_at: Timestamp(1),
+        disabled_at: None,
+    };
+    store.insert_user(&user).await?;
+    let sandbox = SandboxRecord {
+        id: SandboxId::parse("s1")?,
+        slug: "fixture".into(),
+        repo_owner: "acme".into(),
+        repo_name: "fixture".into(),
+        github_repo_id: Some(1),
+        default_branch: "dev".into(),
+        profile_json: "{}".into(),
+        port_base: 42000,
+        port_count: 10,
+        onboarding_state: "not_needed".into(),
+        onboarding_task_id: None,
+        created_by: user.id.clone(),
+        created_at: Timestamp(1),
+        removed_at: None,
+    };
+    store.insert_sandbox(&sandbox).await?;
+    let now = h.app.now();
+    let task = TaskRecord {
+        resume_attempt_id: None,
+        id: TaskId::parse("t-wait")?,
+        sandbox_id: sandbox.id.clone(),
+        number: 1,
+        title: "Wait for CI".into(),
+        prompt: "Deliver the change".into(),
+        harness: agent,
+        model: None,
+        effort: None,
+        workflow_id: None,
+        status: TaskStatus::Running,
+        activity: Some(Activity::Working),
+        branch: Some("feat/1-wait".into()),
+        worktree_path: Some(worktree.to_string_lossy().into_owned()),
+        spec_path: None,
+        origin: TaskOrigin::Ui,
+        automation_run: None,
+        created_by: user.id.clone(),
+        owner: user.id.clone(),
+        created_at: now,
+        updated_at: now,
+        closed_at: None,
+        archived_at: None,
+        queued_at: None,
+        gate_blocks: 0,
+        wake_enabled: true,
+        mode: TaskMode::Goal,
+        supertask: false,
+    };
+    store.insert_task(&task).await?;
+    let account = yulius_domain::ids::AccountId::parse("acc-1")?;
+    store
+        .insert_account(&yulius_app::model::AccountRecord {
+            id: account.clone(),
+            provider: agent.provider(),
+            label: "Subscription #1".into(),
+            credential: Some(
+                h.app
+                    .deps
+                    .crypto
+                    .seal(concat!("sk-ant-oat01-", "awaited-wake").as_bytes())?,
+            ),
+            status: yulius_app::model::AccountStatus::Ok,
+            usage_json: None,
+            last_error: None,
+            created_at: now,
+            updated_at: now,
+            email: None,
+            email_checked_at: None,
+            email_typed: false,
+        })
+        .await?;
+    let run_dir = repo.path().join("run");
+    std::fs::create_dir_all(&run_dir)?;
+    store
+        .insert_attempt(&AttemptRecord {
+            id: AttemptId::parse("at1")?,
+            task_id: task.id.clone(),
+            seq: 1,
+            harness: agent,
+            account_id: Some(account),
+            provider_session_id: None,
+            launch_kind: LaunchKind::New,
+            model: None,
+            state: AttemptState::Live,
+            run_dir: run_dir.to_string_lossy().into_owned(),
+            token_hash: h.app.deps.crypto.sha256_hex(TOKEN.as_bytes()),
+            host_token: h.app.deps.crypto.seal(&[1u8; 32])?,
+            ptyhost_pid: None,
+            child_pid: None,
+            started_at: now,
+            ended_at: None,
+            exit_code: None,
+            exit_reason: None,
+        })
+        .await?;
+    store
+        .transition_delivery(
+            &DeliveryStage::None,
+            &DeliveryRecord {
+                task_id: task.id.clone(),
+                stage: DeliveryStage::PrOpen,
+                pr_number: Some(PR),
+                updated_at: now,
+            },
+        )
+        .await?;
+    let f = Fixture {
+        h,
+        agent,
+        task: task.id,
+        sandbox: sandbox.id,
+        worktree,
+        typed,
+        _repo: repo,
+    };
+    let ctx = f.h.app.agent_context(TOKEN).await?;
+    f.h.app
+        .tool_steps_set(
+            &ctx,
+            &json!({"steps": [{"title": "Merge on green Yulius CI", "status": "in_progress"}]}),
+        )
+        .await?;
+    Ok(f)
+}
+
+/// The worktree's head.
+fn head(f: &Fixture) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(git(&f.worktree, &["rev-parse", "HEAD"])?.trim().to_owned())
+}
+
+/// A Yulius CI run of the pull request at `sha`, queued and running.
+fn running_run(sandbox: &SandboxId, id: &str, sha: &str) -> CiRunRecord {
+    CiRunRecord {
+        id: id.to_owned(),
+        sandbox_id: sandbox.clone(),
+        reference: CiRef::PullRequest(PR),
+        sha: sha.to_owned(),
+        source: GateSource::ProjectConfig,
+        state: RunState::Running,
+        reason: None,
+        requested_by: "yulius".into(),
+        status_for: None,
+        status_note: None,
+        status_attempts: 0,
+        queued_at: Timestamp(1),
+        started_at: Some(Timestamp(2)),
+        ended_at: None,
+    }
+}
+
+/// The session of `f`'s live run, attached by `app` as a start of Yulius attaches it.
+async fn attach(f: &Fixture, app: &Arc<App>, internal: &axum::Router) -> TestResult {
+    app.reconcile().await?;
+    // The session started: what Yulius types is taken from now on.
+    let started = call(
+        internal,
+        Method::POST,
+        &format!("/hooks/{}/SessionStart", f.agent.as_str()),
+        Some(json!({"source": "startup"})),
+        &agent_creds(),
+    )
+    .await?;
+    assert_eq!(started.status, 200, "{}", started.body);
+    Ok(())
+}
+
+fn agent_creds() -> Creds {
+    Creds {
+        bearer: Some(TOKEN.into()),
+        ..Creds::default()
+    }
+}
+
+/// The agent ends a turn: the Stop hook's reply.
+async fn stop(
+    f: &Fixture,
+    internal: &axum::Router,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    f.h.clock.0.fetch_add(1_000, Ordering::SeqCst);
+    let reply = call(
+        internal,
+        Method::POST,
+        &format!("/hooks/{}/Stop", f.agent.as_str()),
+        Some(json!({"fully_idle": true})),
+        &agent_creds(),
+    )
+    .await?;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    Ok(reply.body)
+}
+
+/// How many messages were typed into the session (each one bracketed paste).
+fn messages_typed(f: &Fixture) -> usize {
+    let typed = f.typed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    typed.windows(6).filter(|w| *w == b"\x1b[200~").count()
+}
+
+/// A Stop that continues nothing: no block, and on Claude Code an explicit end of the turn,
+/// so its native goal judge's block starts no turn either (AWK-002).
+fn assert_rests(f: &Fixture, reply: &serde_json::Value, awaited: &str) {
+    assert!(reply["decision"].is_null(), "{:?}: {reply}", f.agent);
+    if f.agent == Agent::ClaudeCode {
+        assert_eq!(reply["continue"], false, "{reply}");
+        let why = reply["stopReason"].as_str().unwrap_or_default();
+        assert!(why.contains(awaited), "{why}");
+    } else {
+        assert!(reply["continue"].is_null(), "{:?}: {reply}", f.agent);
+    }
+}
+
+#[tokio::test]
+async fn a_task_waiting_on_its_ci_run_wakes_once_on_every_harness() -> TestResult {
+    let bounds = WatchBounds {
+        // Every time-based ping is due at once: none may be typed while the run is pending.
+        check_in_after_ms: 0,
+        stall_after_ms: 0,
+        stall_quiet_ms: 0,
+        ..WatchBounds::default()
+    };
+    for agent in Agent::ALL {
+        let f = fixture(agent).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        let sha = head(&f)?;
+        f.h.app
+            .deps
+            .store
+            .insert_ci_run(&running_run(&f.sandbox, "r1", &sha), &[])
+            .await?;
+
+        // The agent ends its turn again and again: no Stop continues, nothing is charged.
+        for _ in 0..4 {
+            let reply = stop(&f, &f.h.internal).await?;
+            assert_rests(&f, &reply, "r1");
+        }
+        let task = f.h.app.deps.store.task(&f.task).await?.ok_or("task")?;
+        assert_eq!(task.gate_blocks, 0, "{agent:?}");
+        // The turn rests idle at once, so the merge queue may take the task (AWK-003).
+        support::eventually(
+            "the parked turn settles idle",
+            std::time::Duration::from_secs(10),
+            || async {
+                f.h.app.deps.store.task(&f.task).await.ok().flatten().is_some_and(|t| {
+                    t.activity.is_some_and(Activity::is_idle)
+                })
+            },
+        )
+        .await?;
+        for _ in 0..3 {
+            let said = f.h.app.watch_prs(&bounds).await;
+            assert!(said.is_empty(), "{agent:?}: {said:?}");
+        }
+        assert_eq!(messages_typed(&f), 0, "{agent:?}");
+
+        // Yulius restarts while the run is still pending: another app over the same store and
+        // data directory, which attaches the same run.
+        let again = support::harness_with(support::HarnessOptions {
+            git: Some(Arc::new(support::confined_git())),
+            session_host: Some(recording_host(f.typed.clone())),
+            store: Some(f.h.store.clone()),
+            configure: Some(Box::new({
+                let data = f.h.app.config.data_dir.clone();
+                move |config| config.data_dir = data
+            })),
+            ..Default::default()
+        })?;
+        again
+            .clock
+            .0
+            .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+        attach(&f, &again.app, &again.internal).await?;
+        let reply = stop(&f, &again.internal).await?;
+        assert_rests(&f, &reply, "r1");
+        for _ in 0..3 {
+            let said = again.app.watch_prs(&bounds).await;
+            assert!(said.is_empty(), "{agent:?} after the restart: {said:?}");
+        }
+        assert_eq!(messages_typed(&f), 0, "{agent:?} after the restart");
+
+        // The verdict: one wake, and only one. From now on the agent has work: the time-based
+        // pings run on their own clocks again, which have not come round in this test.
+        let bounds = WatchBounds::default();
+        again
+            .store
+            .transition_ci_run("r1", &[RunState::Running], RunState::Passed, &CiRunUpdate {
+                ended_at: Some(again.app.now()),
+                ..CiRunUpdate::default()
+            })
+            .await?;
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            said.extend(again.app.watch_prs(&bounds).await);
+        }
+        assert_eq!(said.len(), 1, "{agent:?}: {said:?}");
+        assert!(
+            said[0].1.contains("passed its own Yulius CI run"),
+            "{agent:?}: {said:?}"
+        );
+        assert_eq!(messages_typed(&f), 1, "{agent:?}");
+
+        // A second restart after the verdict types it again neither.
+        let third = support::harness_with(support::HarnessOptions {
+            git: Some(Arc::new(support::confined_git())),
+            session_host: Some(recording_host(f.typed.clone())),
+            store: Some(f.h.store.clone()),
+            configure: Some(Box::new({
+                let data = f.h.app.config.data_dir.clone();
+                move |config| config.data_dir = data
+            })),
+            ..Default::default()
+        })?;
+        third
+            .clock
+            .0
+            .store(again.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+        attach(&f, &third.app, &third.internal).await?;
+        for _ in 0..3 {
+            let said = third.app.watch_prs(&bounds).await;
+            assert!(said.is_empty(), "{agent:?} after the second restart: {said:?}");
+        }
+        assert_eq!(messages_typed(&f), 1, "{agent:?} after the second restart");
+    }
+    Ok(())
+}
+
+/// An empty Claude Code transcript for `f`'s run, which the next attach replays and watches.
+async fn claude_transcript(f: &Fixture) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let session = "awaited-wake-session";
+    f.h.app
+        .deps
+        .store
+        .set_attempt_session(&AttemptId::parse("at1")?, session)
+        .await?;
+    let home = f
+        .h
+        .app
+        .config
+        .data_dir
+        .join("sandboxes")
+        .join(f.sandbox.as_str())
+        .join("home");
+    let path = f
+        .h
+        .app
+        .deps
+        .harness
+        .claude_transcript(&home, &f.worktree, session);
+    std::fs::create_dir_all(path.parent().ok_or("transcript directory")?)?;
+    std::fs::write(&path, "")?;
+    Ok(path)
+}
+
+/// AWK-003: Claude Code's goal judge still answers the turn that ended to wait, with "not met":
+/// that verdict starts no turn, so it leaves the task idle for the merge queue.
+#[tokio::test]
+async fn a_not_met_verdict_of_a_waiting_turn_leaves_the_task_idle() -> TestResult {
+    use std::io::Write as _;
+    let f = fixture(Agent::ClaudeCode).await?;
+    let transcript = claude_transcript(&f).await?;
+    attach(&f, &f.h.app, &f.h.internal).await?;
+    let sha = head(&f)?;
+    f.h.app
+        .deps
+        .store
+        .insert_ci_run(&running_run(&f.sandbox, "r1", &sha), &[])
+        .await?;
+    let reply = stop(&f, &f.h.internal).await?;
+    assert_rests(&f, &reply, "r1");
+    let idle = || async {
+        f.h.app
+            .deps
+            .store
+            .task(&f.task)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|t| t.activity)
+    };
+    support::eventually(
+        "the parked turn settles idle",
+        std::time::Duration::from_secs(10),
+        || async { idle().await.is_some_and(Activity::is_idle) },
+    )
+    .await?;
+    let runtime = f.h.app.runtime(&f.task);
+    let before = runtime.transcript_rounds();
+    let mut file = std::fs::OpenOptions::new().append(true).open(&transcript)?;
+    writeln!(
+        file,
+        "{}",
+        json!({"type": "attachment",
+            "attachment": {"type": "goal_status", "condition": "merged on green", "met": false}})
+    )?;
+    support::eventually(
+        "the verdict read",
+        std::time::Duration::from_secs(15),
+        || async { runtime.transcript_rounds() >= before + 2 },
+    )
+    .await?;
+    assert!(
+        idle().await.is_some_and(Activity::is_idle),
+        "{:?}",
+        idle().await
+    );
+    assert_eq!(messages_typed(&f), 0);
+    Ok(())
+}
+
+struct Quiet(tokio::sync::oneshot::Receiver<RunEvent>);
+
+#[async_trait::async_trait]
+impl RunReader for Quiet {
+    async fn next(&mut self) -> AppResult<Option<RunEvent>> {
+        Ok((&mut self.0).await.ok())
+    }
+}
+
+struct Recorder {
+    typed: Typed,
+    exit: Option<tokio::sync::oneshot::Sender<RunEvent>>,
+}
+
+#[async_trait::async_trait]
+impl RunWriter for Recorder {
+    async fn input(&mut self, bytes: &[u8]) -> AppResult<()> {
+        self.typed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(bytes);
+        Ok(())
+    }
+
+    async fn resize(&mut self, _: u16, _: u16) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn signal(&mut self, _: RunSignal) -> AppResult<()> {
+        self.shutdown(0).await
+    }
+
+    async fn shutdown(&mut self, _: u32) -> AppResult<()> {
+        if let Some(exit) = self.exit.take() {
+            let _ = exit.send(RunEvent::Exit(RunExit {
+                code: Some(0),
+                signal: None,
+                spawn_failed: false,
+                usage: None,
+            }));
+        }
+        Ok(())
+    }
+}

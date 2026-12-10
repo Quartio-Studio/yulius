@@ -2295,6 +2295,97 @@ fn short(sha: &str) -> &str {
     sha.get(..9).unwrap_or(sha)
 }
 
+/// The one change a goal task waits for, read from Yulius's own records (SPEC-706 AWK-001).
+/// Yulius tells the agent once when it comes, so a turn before it changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Awaited {
+    /// The outcome of its staging request.
+    Staging,
+    /// The decision of its armed merge at `head`.
+    Merge { head: String },
+    /// The verdict of Yulius CI run `run` of pull request `pr` at `sha`, the commit its worktree
+    /// is on.
+    Run { pr: u64, run: String, sha: String },
+    /// News of its pull request the watch has for it and has not typed yet.
+    News,
+}
+
+impl Awaited {
+    /// Why its Stop ends the turn: what it waits for, and that Yulius types it once.
+    pub(crate) fn stop_reason(&self) -> String {
+        let what = match self {
+            Self::Staging => "the outcome of this task's staging request".to_owned(),
+            Self::Merge { head } if head.is_empty() => {
+                "the decision of this task's armed merge".to_owned()
+            }
+            Self::Merge { head } => format!("the decision of the merge armed at {}", short(head)),
+            Self::Run { pr, run, sha } => format!(
+                "the verdict of Yulius CI run {run} of pull request #{pr} at {}",
+                short(sha)
+            ),
+            Self::News => "news of this task's pull request".to_owned(),
+        };
+        format!(
+            "Waiting for {what}. Yulius types it into this session once it comes; until then \
+             there is nothing to do."
+        )
+    }
+}
+
+impl App {
+    /// What `task` waits for (SPEC-706 AWK-001), from Yulius's own records and its worktree's
+    /// commit: never a GitHub request. A read that fails counts as nothing awaited.
+    pub(crate) async fn awaited_event(&self, task: &TaskRecord) -> Option<Awaited> {
+        use yulius_domain::ci::CiRef;
+        use yulius_domain::delivery::DeliveryStage;
+        if task.status != yulius_domain::task::TaskStatus::Running {
+            return None;
+        }
+        if matches!(self.deps.store.task_staging_wait(&task.id).await, Ok(Some(_))) {
+            return Some(Awaited::Staging);
+        }
+        if let Some(arm) = self.armed_or_deciding(&task.id) {
+            return Some(Awaited::Merge { head: arm.head });
+        }
+        // An arm saved before this server started and not put back yet.
+        if self.merge_is_armed(&task.id) {
+            return Some(Awaited::Merge {
+                head: String::new(),
+            });
+        }
+        let record = self.deps.store.delivery(&task.id).await.ok().flatten()?;
+        let (DeliveryStage::PrOpen, Some(pr), Some(worktree)) = (
+            &record.stage,
+            record.pr_number,
+            task.worktree_path.as_deref(),
+        ) else {
+            return None;
+        };
+        let head = self
+            .deps
+            .git
+            .resolve_commit(std::path::Path::new(worktree), "HEAD")
+            .await
+            .ok()
+            .flatten()?
+            .to_ascii_lowercase();
+        // The newest run of this pull request at this commit.
+        let run = self
+            .deps
+            .store
+            .ci_runs_for_sha(&task.sandbox_id, &head)
+            .await
+            .ok()?
+            .into_iter()
+            .find(|run| run.reference == CiRef::PullRequest(pr))?;
+        run.state.is_active().then(|| Awaited::Run {
+            pr,
+            run: run.id,
+            sha: head,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
