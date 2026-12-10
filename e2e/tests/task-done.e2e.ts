@@ -491,4 +491,3 @@ test('a mounted task clears the staging wait when the outcome is delivered', asy
   await expect(listed).toBeVisible();
   await expect(listed).toHaveAttribute('title', /Staging gate failed.*delivery::gate at 7713224a587f/);
 });
-

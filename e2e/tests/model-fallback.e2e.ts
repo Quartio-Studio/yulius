@@ -89,4 +89,3 @@ test('the status line of a pool out of Fable says that Fable tasks run on the fa
   await browser.locator('.btn-status').click();
   await expect(browser.locator('.status-pop .status-health')).toHaveText(LINE);
 });
-
