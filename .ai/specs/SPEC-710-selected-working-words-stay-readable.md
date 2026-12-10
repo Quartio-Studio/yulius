@@ -47,8 +47,8 @@ Selected text must stay readable wherever Yulius paints text that way. Fixes #19
 
 ## Acceptance criteria
 
-- `e2e/tests/watching.e2e.ts` "selected Working words stay readable…" fails on `dev` (the
-  selection's text colour is transparent) and passes with the fix.
+- `e2e/tests/watching.e2e.ts` "selected Working words stay readable…" fails on `dev` (no
+  `::selection` rule gives the transparent glyphs a colour) and passes with the fix.
 - The other Working-line tests in `watching.e2e.ts` pass unchanged.
 
 ## Test plan
