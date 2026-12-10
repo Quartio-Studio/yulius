@@ -92,7 +92,9 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   a person can ask to be asked first, and then control is requested and handed over.
 - **Needs your action** says why on the task: what is wrong, what to do and where. An agent's
   `needs_you` can name the people who should answer; asking the same thing again while it is open
-  notifies nobody a second time.
+  notifies nobody a second time. It is only for what a person must do (a credential, an access
+  change, a payment, production, something outside Yulius); a reversible choice is the agent's.
+  Several tasks asking the same access change show one card, and one answer answers them all.
 - **Handoffs** (off by default; an administrator picks Ask or Automatic): a task hands the part of
   its work that belongs elsewhere to another sandbox its owner can work in. Sandboxes can opt out.
 - Deleting a task keeps attachments other tasks still use and holds the rest in a 7-day trash.
