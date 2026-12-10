@@ -1577,8 +1577,10 @@ Yulius handles them:
   journal, `holder.log` and `docker-front.log` in `<data>/runtime/sandboxes/<sandbox-id>/`. A
   *connection trouble* (`connection trouble began`) notifies, naming the task whose run holds most;
   `GET /api/connections` lists them.
-- A Superagent that cannot reach Yulius twice in a row (`the Superagent's sandbox cannot reach
-  Yulius`) offers **Restart Superagent**, which resumes its conversation.
+- A sandbox Superagent that cannot reach Yulius twice in a row (`the Superagent's sandbox cannot
+  reach Yulius`) is restarted in place, resuming its conversation, by its person's
+  `POST /api/sandboxes/{sid}/cockpit/restart`; the web UI no longer shows it (SPEC-708), so no
+  button offers that.
 - **Restarts** need nothing from tasks: `yulius mcp` holds tool calls while Yulius is down, idle tasks
   get "Yulius is back; continue" (`<data>/alive-at`, `<data>/outage-pending`). "MCP server yulius is
   not connected" after a restart: `/mcp` in the terminal, or continue the task.
@@ -1613,11 +1615,12 @@ Stopping the task (or closing the Superagent) also ends its session's leftovers 
 
 #### A saturated sandbox relay
 
-Signs: a Superagent panel that cannot reach Yulius; `the Superagent's sandbox cannot reach Yulius` or
+Signs: a sandbox Superagent that cannot reach Yulius; `the Superagent's sandbox cannot reach Yulius` or
 `sandbox relay: a connection was dropped at the limit` in the journal or `holder.log`; agents' calls
 to `127.0.0.1:8081` reset. About 256 connections in the `nsenter … ss` count above means the relay is
-full. End the leftover processes that hold them (the `kill` recipe above), then press **Restart
-Superagent** if its tools stay disconnected. A Yulius restart does not free the relay: the holder
+full. End the leftover processes that hold them (the `kill` recipe above), then restart the sandbox
+Superagent (`POST /api/sandboxes/{sid}/cockpit/restart`, as its person) if its tools stay
+disconnected. A Yulius restart does not free the relay: the holder
 keeps running. A holder older than the relay that gives way (`ps -o lstart= -p "$H"` against the
 update's time) still refuses when full: end every process in the sandbox and the holder stops after
 `YULIUS_SANDBOX_IDLE_MINUTES`; the next run starts a new one.

@@ -179,8 +179,8 @@ Superagent's and each sandbox Superagent's, become chats.
 
 Delivered in three pull requests: #1942 (the chats server, CHT-001 to CHT-006 and CHT-008), #1959
 (sandbox Superagent conversations brought over, CHT-007, and the origin rule of CHT-005), and the
-chats panel (CHT-009 to CHT-011). Each merged on its own green Yulius CI run after an independent
-review approved its head.
+chats panel (CHT-009 to CHT-011, #1966). #1942 and #1959 merged on their own green Yulius CI runs
+after an independent review approved their heads; #1966 is delivered the same way.
 
 - Server (#1942, #1959): `cargo test -p yulius --test main` with `superagent_chats.rs` covering
   AC-CHT-1 to AC-CHT-4 through the router, the real ptyhost and the fake `claude`; the whole
@@ -188,13 +188,18 @@ review approved its head.
   of the origin checks (runtime chat, shell open, listing end, adoption, open's end, the viewer
   recheck, an unconfirmed loss counted as lost), of `opened_at`, the anchored walk and the cleanup
   each failed a test.
-- Panel: `npx e2e run` of `superagent-chats`, `agent-panel`, `global-superagent`,
-  `superagent-requests` and `places`: 82 passed (AC-CHT-5: chat bar without tabs, + New chat,
+- Panel: the full e2e suite passed (1321 tests in 108 files) at 36bd0fb0f; after review round 1,
+  `npx e2e run` of `superagent-chats` (18), `agent-panel`, `global-superagent`,
+  `superagent-requests` and `places` passed (95 tests; AC-CHT-5: chat bar without tabs, + New chat,
   rename, pin, switch, archive and restore, the chat in front and its conversation after a reload,
   a request of the sandbox's Superagent above the chat, a chat whose sandbox was lost not opened).
   Before the rewrite the full e2e run had 50 failures in those four files, all on the removed tabs.
   Mutations of `chats.js` (not remembering the chat in front, no lost-origin branch, the opened-last
-  choice taking a lost chat, pin not sent, archive keeping the chat listed) each failed a test.
+  choice taking a lost chat, pin not sent, archive keeping the chat listed) each failed a test, and
+  after review round 1 eleven more (opened last as the first listed, no busy guard on + New chat, no
+  release of the earlier terminal on a switch, Unpin sending `true`, no Undo, the chat shown on load
+  not stored, no re-read after an archive, no focus on + New chat, no refresh after a refused open,
+  the list opening after the keyboard moved on, the loading state inside the archived list).
 - `npm run unit` (e2e/unit): 95 passed. `cargo test -p yulius --test main -- superagent
   global_superagent cockpit ui_contract` after merging dev: 176 passed.
 - `python3 scripts/check_repository.py --sync-brand`, `--ui` and the default checks passed.
@@ -202,5 +207,7 @@ review approved its head.
   disabled"); it did not run.
 - Not tested: a live model session in a chat (the fake `claude` and the mock stand in for it) and a
   contained bubblewrap run of a chat on a real host.
+- Follow-up: chats do not get the scheduled-check tools of the sandbox Superagent, which the web UI
+  no longer opens; checks set earlier keep running. Managing checks again is issue #1968.
 - Unrelated flake met on the way: the `test_compile_cache` Ctrl+Z test failed one `quality` run of
   #1959 and passed on rerun (issue #1960).

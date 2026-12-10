@@ -259,11 +259,14 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 
 ### The Superagents
 
-- **Superagent**: each person's own Claude Code session per sandbox, running beside the sandbox
-  for quick work (questions, automations, steering tasks); code belongs in a task. `/clear` starts
-  over, and it keeps its conversation across restarts. Its panel tab gave way to the person's
-  chats (below); its requests still show above the chat in its sandbox. It has the project's MCP servers, the
-  vault's placeholders and the sandbox browser, as a task does.
+- **Superagent**: each person's own Claude Code session per sandbox, in the sandbox's containment.
+  Since its panel tab gave way to the person's chats (below, SPEC-708) nobody types into it from the
+  web UI: the scheduled checks set earlier keep being typed into it when due (starting it if
+  needed), and the requests it leaves show above the chat in its sandbox. Setting, listing or
+  deleting a check, and the merge, deploy and vault tools a chat withholds, are no longer offered
+  in the panel; merges and deploys stay on the project's pages. It keeps its conversation across
+  restarts and has the project's MCP servers, the vault's placeholders and the sandbox browser, as
+  a task does.
 - It does what its person may do on the project's pages, with their rights and audited as theirs:
   create, continue, pause, reorder, rename, stop, archive and delete tasks; edit a waiting task's
   request; message tasks; answer or dismiss their questions; read deliveries, CI runs and failing

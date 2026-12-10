@@ -393,8 +393,19 @@ test('Archived chats says when there are none and when they cannot be read', asy
   await openSuperagent(browser, screen);
   await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
   await bar(screen).getByRole('button', /^Chat: /).click();
-  await screen.getByRole('menuitem', 'Archived chats…').click();
+  const archivedItem = screen.getByRole('menuitem', 'Archived chats…');
+  await expect(archivedItem).toBeVisible();
+  // Held while it loads: the loading state is no WCAG violation either.
+  await browser.evaluate(() => {
+    const db = (window as unknown as ChatsMock).__yuliusMock;
+    db.holdPath = '/api/superagent/chats';
+    db.held = new Promise<void>((resolve) => { db.release = resolve; });
+  });
+  await archivedItem.click();
   const dialog = screen.getByRole('dialog', 'Archived chats');
+  await expect(dialog.getByRole('status')).toHaveText(/Loading archived chats/);
+  expect(await axeViolations(browser)).toEqual([]);
+  await browser.evaluate(() => { const db = (window as unknown as ChatsMock).__yuliusMock; db.holdPath = null; db.release(); });
   await expect(dialog).toHaveText(/No archived chats\./);
   expect(await axeViolations(browser)).toEqual([]);
   await browser.keyboard.press('Escape');
