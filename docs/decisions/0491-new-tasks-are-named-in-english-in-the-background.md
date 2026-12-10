@@ -28,16 +28,18 @@ of `tasks.rs`.
   into a concise English title (at most 80 characters) and a brief (at most 600 characters). The
   domain's `check_name` refuses anything else. It runs on a Claude subscription of the pool, like
   a split proposal, whatever harness the task itself runs on. At most two namer runs go at once;
-  later namings wait for a run in creation order.
+  later namings wait for a run in creation order, at most eight of them and each at most 15 s. A
+  naming refused at either bound is no name, like a failed run.
 - **Every new task but a fork is named in the background** right after it is stored. Creation
   never waits and never fails because of it. The title is replaced only while it is still the one
   derived from the request; a title a person or an agent gave stays, and gets only the brief. A
   person's new request (`task_edit`, or a message queued before the start) gets a new brief; its
   title stays. A newer naming of a task supersedes an older one still running, which then writes
   nothing, so the newest request's brief is kept whichever namer answers last.
-- **The start waits for the name** that may retitle its task, at most 45 s (the namer's own bound
-  is 30 s), before it takes the launch lock, so other starts go on meanwhile; a naming that only
-  briefs is not waited for. Under the lock, before the worktree is created, the task is read
+- **The start waits for the name** that may retitle its task, until 45 s after the task's first
+  naming began (the namer's own bound is 30 s), before it takes the launch lock, so other starts go
+  on meanwhile; it follows a newer naming of a replaced request, and a naming that only briefs is
+  not waited for. Under the lock, before the worktree is created, the task is read
   again: the branch and the spec are named after the English title. A naming still running then
   is marked abandoned under its lock, and a late namer changes the title and brief but never the
   branch.

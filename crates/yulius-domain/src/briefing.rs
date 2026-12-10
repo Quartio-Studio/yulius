@@ -1397,9 +1397,11 @@ pub fn build_briefing(input: &BriefingInput<'_>, budget_bytes: usize) -> String 
     out
 }
 
-/// The parts with the goal quote shrunk until they fit `budget_bytes` with room for the optional
-/// ones, and how many renderings that took. The quote starts at the goal's own length, so every
-/// pass shrinks it by the overflow or stops: the loop is bounded.
+/// The parts with the goal quote, then the English brief, shrunk until they fit `budget_bytes`
+/// with room for the optional ones, and how many renderings that took. The quote starts at the
+/// goal's own length and the brief at its own (at most [`BRIEF_BYTES`]), so every pass shrinks
+/// one of them by the overflow (the brief to nothing below [`BRIEF_MIN_BYTES`]) or stops: the loop
+/// is bounded.
 fn fitted_parts(
     input: &BriefingInput<'_>,
     source_cap: usize,
@@ -1455,7 +1457,7 @@ fn mandatory_len(parts: &[Part]) -> usize {
 fn briefing_parts(
     input: &BriefingInput<'_>,
     source_cap: usize,
-    goal_bytes: (usize, usize),
+    (goal_bytes, brief_bytes): (usize, usize),
 ) -> [Part; 16] {
     [
         Part::Mandatory(header(input)),
@@ -1464,7 +1466,7 @@ fn briefing_parts(
         Part::Mandatory(read_first(input)),
         Part::Mandatory(tools(input.playground)),
         Part::Mandatory(ports(input)),
-        Part::Mandatory(task_header(input, goal_bytes)),
+        Part::Mandatory(task_header(input, (goal_bytes, brief_bytes))),
         Part::Optional {
             text: task_steps(input),
             weight: 3,

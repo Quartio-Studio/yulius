@@ -79,13 +79,15 @@ Confirmed against `dev` at cbd38e0c7.
   person's own words quoted where they matter.
 - **ENG-007 Edited request.** When a person changes a task's request (`task_edit`, or a message
   queued before the start), its brief is made again from the new request; its title stays. The
-  newest request's naming wins whichever namer answers last. At most two namer runs go at once.
+  newest request's naming wins whichever namer answers last. At most two namer runs go at once;
+  at most eight namings wait for one, each at most 15 s, and a naming past either bound is no
+  name (AC-2).
 
 ## Plan
 
 - [x] Namer domain check and port, with a Polish answer test
 - [x] Headless Claude runner shared by the split proposer and the namer adapter
-- [x] Task brief storage (migration 0097) and store methods
+- [x] Task brief storage (the task_briefs table) and store methods
 - [x] Background naming at task creation, launch waits for it, branch follows the title
 - [x] Brief in task_get, the briefing and the task page; edited request renamed
 - [x] English titles in split proposals and in agent-created tasks
@@ -95,6 +97,7 @@ Confirmed against `dev` at cbd38e0c7.
 - [x] Launch waits for the name before the launch lock, tested at a real start
 - [x] Briefing brief yields to optional parts; review minors and nits
 - [x] Independent review approved and findings answered
+- [x] Bounded naming line, start follows a newer naming; round-2 minors
 
 ## Acceptance criteria
 
@@ -236,3 +239,31 @@ failed without it:
   `done_when`, as on dev). `npx e2e run`: 107 files, 1422 tests passed. `scripts/dev quick`
   passed. Clippy is clean on yulius-domain, yulius-app and yulius. The security scan is disabled
   for this project (Vidoc off), so it was not run.
+
+### Review round 2 (head 62a340e47, request changes) and its answers
+
+The reviewer confirmed five of the six round-1 findings fixed and found no deadlock. Its
+findings, all in this change's own code:
+- **Major, the line of waiting namings was unbounded and untested**: at most
+  `MAX_WAITING_NAMINGS` (8) namings wait for a run, each at most `naming_queue_ms` (15 s); past
+  either bound the task keeps its derived title and has no brief (AC-2). A waiting naming whose
+  request was replaced never reaches the namer. Tests:
+  `namings_wait_for_a_run_in_order_and_a_replaced_one_never_runs` (two runs at once, creation
+  order, the replaced request never asked) and `past_the_line_or_its_bound_a_task_keeps_its_title`
+  (the ninth waiting naming refused; a naming past a 200 ms bound ends unnamed).
+- **The start woke when its naming was superseded**: `wait_for_naming` follows the newer naming
+  until `NAMING_WAIT` after the task's first naming began, so a later start (a queue pass after a
+  wait ran out) does not wait again. Test: `a_start_follows_the_naming_of_a_replaced_request`.
+- **A late brief of a started task never showed**: the overview also reads the detail again for a
+  task created in the last two minutes without a brief (new e2e `a started task created a moment
+  ago shows its late brief too`, which failed before).
+- **The migration header and the Plan said 0097**: both say the table and file 0099 (schema
+  version 98 after dev's 0096_superagent_chats took 97).
+- **Nits**: the abandon log is only for a naming that may retitle; the task is published after
+  the naming's locks are released; a drop guard ends a naming that panics (slot removed, waits
+  released); `fitted_parts`' comment and parameter name the brief; the process-group test waits
+  up to 10 s for the script's pid file. `brief["brief"]` in `coordination.rs` keeps its name: it
+  is the `task_get` field, and `App::task_brief` (the whole JSON answer) predates this change.
+- **Mutation check** (`target/mut/run.py`): no cap on waiting, no queue bound, a superseded naming
+  that still runs, a start that waits for one naming only, and a wait restarted by a replaced
+  request each fail a test.

@@ -74,3 +74,19 @@ test('a brief that comes after the overview opened shows without a reload', asyn
   }, { number, brief: BRIEF });
   await expect.poll(() => card(browser)).toEqual({ brief: BRIEF, summary: 'Original request', open: false, request: POLISH });
 });
+
+test('a started task created a moment ago shows its late brief too', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/tasks', '&ambient=0'));
+  const number = await created(browser, POLISH, null);
+  // It started at once (a title was given, so its start did not wait for the namer).
+  await browser.evaluate(({ number }) => {
+    (window as unknown as Mocked).__yuliusMock.touchTask('sb_studio', number, { status: 'running', activity: 'working', started: true });
+  }, { number });
+  await app.open(mock(`/s/studio/tasks/${number}`, '&ambient=0'));
+  await firstShown(screen.getByRole('heading', { level: 2, name: 'Request' }));
+  await expect.poll(async () => (await card(browser))?.summary).toBe('As written');
+  await browser.evaluate(({ number, brief }) => {
+    (window as unknown as Mocked).__yuliusMock.touchTask('sb_studio', number, { brief });
+  }, { number, brief: BRIEF });
+  await expect.poll(async () => (await card(browser))?.brief).toBe(BRIEF);
+});

@@ -364,8 +364,10 @@ namer, a headless Claude Code run that shares the split proposer's runner (`wiri
 `wiring/naming.rs`), turns the request in any language into a concise English title and brief. The
 brief goes to `task_briefs`; the title replaces only the one derived from the request, with its
 branch while the task has no worktree. The request stays as written. At most `MAX_NAMINGS` (2)
-namer runs go at once, and a newer naming of a task supersedes an older one. A start waits for a
-naming that may retitle its task (at most `NAMING_WAIT`, 45 s) before it takes the launch lock, so
+namer runs go at once; at most `MAX_WAITING_NAMINGS` (8) wait for one, each up to 15 s, and a
+naming past either bound is no name. A newer naming of a task supersedes an older one. A start
+waits for a naming that may retitle its task (until `NAMING_WAIT`, 45 s, after its first naming
+began) before it takes the launch lock, so
 the branch and the spec are named in English while other starts go on; under the lock a naming
 still running is abandoned, and the branch stays as the launch read it.
 

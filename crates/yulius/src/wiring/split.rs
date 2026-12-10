@@ -468,7 +468,15 @@ mod tests {
         let proposer = ClaudeSplitProposer::new(&script, dir.path().join("runtime"))
             .with_timeout(Duration::from_millis(500));
         assert!(proposer.propose(&secret(), "request").await.is_err());
-        let pid: i32 = std::fs::read_to_string(&pid_file)?.trim().parse()?;
+        // The script writes the pid before it sleeps; a loaded lane may be slow to get there.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let pid: i32 = loop {
+            match std::fs::read_to_string(&pid_file).map(|text| text.trim().parse()) {
+                Ok(Ok(pid)) => break pid,
+                _ if std::time::Instant::now() < deadline => tokio::task::yield_now().await,
+                _ => return Err("the run never started its child".into()),
+            }
+        };
         // Gone, or a zombie its new parent has not reaped yet.
         let alive = || {
             std::fs::read_to_string(format!("/proc/{pid}/stat"))

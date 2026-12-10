@@ -315,8 +315,10 @@ export function mountTaskInfoView(ctx, sandbox, task) {
       // fallback, SPEC-482), and is a new entry of the sessions: the detail is read again.
       const restarted = t.status !== current.status;
       // The task namer's English title and brief come a few seconds after creation (SPEC-709):
-      // an unstarted task without a brief, or a new title, reads the detail again.
-      const named = t.title !== current.title || Boolean(detail && !detail.brief && !detail.started);
+      // a new title, or a task without a brief that has not started or was created in the
+      // last two minutes, reads the detail again.
+      const young = Date.now() - Date.parse(t.created_at) < 2 * 60 * 1000;
+      const named = t.title !== current.title || Boolean(detail && !detail.brief && (!detail.started || young));
       // TaskSummary is a complete snapshot. Omitted owner notices and PRs have cleared.
       current = t;
       if (moved || restarted || named) load();
