@@ -1,7 +1,7 @@
 //! A provider outage waits without a card and resumes once (SPEC-712, ADR-0493).
 //!
 //! Claude Code retries a goal turn an API error ended three times, then pauses the goal ("Goal
-//! paused after 3 automatic retries · <cause>") and does nothing more (ADR-0225). Such a pause is
+//! paused after 3 automatic retries · …") and does nothing more (ADR-0225). Such a pause is
 //! an outage of the provider, not a person's matter: the task waits for the provider, asks nobody,
 //! and is woken once when the provider answers again, by the one-wake rule of ADR-0492.
 //!
