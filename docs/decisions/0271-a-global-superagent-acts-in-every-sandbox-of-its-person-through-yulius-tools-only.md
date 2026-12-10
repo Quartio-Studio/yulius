@@ -14,6 +14,10 @@ sandbox Superagent's approved cross-sandbox requests) as it is, and reuses the t
 Extended by [0281](0281-the-superagents-use-the-project-browser.md): it is also served a
 project's browser tools, with `project`.
 
+One per person is changed by
+[0490](0490-superagent-chats-are-global-superagent-sessions-with-own-folders.md): a person has
+several, their Superagent chats, each in a folder of its own.
+
 Its message-only input is superseded by
 [0274](0274-the-global-superagent-takes-its-persons-keys.md): the person types into its terminal.
 

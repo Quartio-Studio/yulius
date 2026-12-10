@@ -157,30 +157,6 @@ test('a short menu has no filter and jumps by first letter', async ({ app, scree
   await expect(screen.getByRole('menuitemradio', /^Prompt/)).toBeFocused();
 });
 
-test('an item matches when its label, description or hint holds every typed word (unit, in the page)', async ({ app, browser }) => {
-  await app.open(mock('/s/studio'));
-  const result = await browser.evaluate(async () => {
-    const url = '/assets/dom.js';
-    const { menuMatches } = await import(url);
-    const item = { label: '#12 Checkout API', description: 'Starts when done', hint: 'Working' };
-    return [
-      menuMatches(item, ''),
-      menuMatches(item, '  '),
-      menuMatches(item, 'checkout'),
-      menuMatches(item, 'API  #12'),
-      menuMatches(item, 'starts working'),
-      menuMatches(item, 'checkout merged'),
-      menuMatches({ label: 'Settings' }, 'set'),
-      menuMatches({ label: 'Settings' }, 'x'),
-      // The tooltip is not searched: "Starts by itself when #N is done" is on every task row.
-      menuMatches({ label: '#12 Checkout API', title: 'Starts by itself when #12 is done' }, 'starts'),
-      // A disabled item's reason is its shown second line, so it is searched.
-      menuMatches({ label: 'MCP for every sandbox', disabled: true, title: 'Open a sandbox first' }, 'sandbox first'),
-    ];
-  });
-  expect(result).toEqual([true, true, true, true, true, false, true, false, false, true]);
-});
-
 test('"Run after" lists each task on one line under one heading, every live task offered', async ({ app, browser, screen }) => {
   // `tasks=many`: 30 more queued tasks in studio, more than the menu used to show.
   await app.open(mock('/s/studio', '&tasks=many'));

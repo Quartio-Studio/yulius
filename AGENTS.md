@@ -70,7 +70,8 @@ The other gates are `scripts/dev doctor`, `quality`, `check`, `fmt`, `lint`, `ma
   code goes to Vidoc.** Exit codes, ignores and switches: [Security scan](docs/engineering/development.md#security-scan).
 - Mutation checks are by hand (bundled skill `test-driven-development`); `scripts/dev mutants` only
   when a request asks for it by name ([Mutation testing](docs/engineering/development.md#mutation-testing)).
-- Web UI changes: also run the end-to-end suite, `cd e2e && npm ci --ignore-scripts && npx e2e run`
+- Web UI changes: also run the end-to-end suite and its unit tests,
+  `cd e2e && npm ci --ignore-scripts && npm run unit && npx e2e run`
   (Node, test-only; version and setup in [e2e/README.md](e2e/README.md)).
 - `scripts/dev` selects the pinned Rust even if Homebrew Cargo is first in PATH; on the instance,
   `scripts/dev` and `scripts/cargo` share compiled Rust across this sandbox's worktrees and CI

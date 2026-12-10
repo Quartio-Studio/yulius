@@ -226,8 +226,9 @@ failed without it:
   wait → the real-start test fails; the wait moved under the launch lock → the real-start test
   fails (the other task's worktree waits); removal by id, or no current-slot check → the
   either-order test fails; no queued re-brief → the detail test fails.
-- **Dev merges**: dev took schema version 96 (`0098_sandbox_backlog.sql`), so the brief table is
-  file 0099 (`record_number`), schema version 97. Dev's SPEC-702 now requires `done_when` on
+- **Dev merges**: dev took schema versions 96 (`0098_sandbox_backlog.sql`) and 97
+  (`0096_superagent_chats.sql`), so the brief table is file 0099 (`record_number`), schema
+  version 98. Dev's SPEC-702 now requires `done_when` on
   `task_create`; the agent test gives one and expects the request with its "Done when:" line.
 - **Runs at the merged head 72f07aef7**: `scripts/cargo nextest run --no-fail-fast -p
   yulius-domain -p yulius-store -p yulius-app -p yulius-contracts -p yulius -p yulius-server`:

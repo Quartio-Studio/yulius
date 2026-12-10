@@ -74,7 +74,8 @@ The web UI has end-to-end tests in [`e2e/`](../../e2e/README.md): flows, accessi
 and page errors, run in a browser against the UI's mock mode. They need Node
 ([version](../../e2e/README.md#run); test-only; the UI has no Node at runtime) and are not part of
 `scripts/dev ci`: Yulius CI runs them as its `e2e` job. Run them after UI changes:
-`cd e2e && npm ci --ignore-scripts && npx e2e run`.
+`cd e2e && npm ci --ignore-scripts && npm run unit && npx e2e run` (`npm run unit` runs the
+UI-free unit tests under `e2e/unit/` with `node --test`, no browser).
 No provider login, database, Docker daemon or paid model call is part of ordinary CI.
 The gate runs the doctests of every library crate.
 
