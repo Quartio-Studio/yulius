@@ -638,8 +638,17 @@ async fn an_agent_created_task_is_named_in_english_too() -> TestResult {
     support::seed_task(&n.h, "t-agent", "s1", "u-alice", TaskStatus::Running, None).await?;
     support::seed_live_attempt(&n.h, "t-agent", "tok-agent").await?;
 
-    let result =
-        support::mcp_tool(&n.h, "tok-agent", "task_create", json!({"prompt": POLISH})).await?;
+    // The agent writes the person's Polish words as they are; the line on how the result is
+    // accepted is added to the request (SPEC-702's `done_when`).
+    let done_when = "Stopka pokazuje \"Wszelkie prawa zastrzeżone\".";
+    let request = format!("{POLISH}\n\nDone when: {done_when}");
+    let result = support::mcp_tool(
+        &n.h,
+        "tok-agent",
+        "task_create",
+        json!({"prompt": POLISH, "done_when": done_when}),
+    )
+    .await?;
     assert_ne!(result["isError"], true, "{result}");
     let created = support::tool_text(&result);
     let id = created["task"]["task_id"]
@@ -648,7 +657,7 @@ async fn an_agent_created_task_is_named_in_english_too() -> TestResult {
         .to_owned();
     let task = named(&n, &id).await?;
     assert_eq!(task.title, ENGLISH_TITLE);
-    assert_eq!(task.prompt, POLISH);
+    assert_eq!(task.prompt, request);
     assert!(
         task.branch
             .as_deref()
@@ -659,7 +668,8 @@ async fn an_agent_created_task_is_named_in_english_too() -> TestResult {
         &n.h,
         "tok-agent",
         "task_create",
-        json!({"prompt": "Align docs/ with the latest changes", "title": "Align docs"}),
+        json!({"prompt": "Align docs/ with the latest changes", "title": "Align docs",
+            "done_when": "scripts/dev quick passes"}),
     )
     .await?;
     let created = support::tool_text(&result);
@@ -677,7 +687,7 @@ async fn an_agent_created_task_is_named_in_english_too() -> TestResult {
     let got = support::mcp_tool(&n.h, "tok-agent", "task_get", json!({"task_id": id})).await?;
     let got = support::tool_text(&got);
     assert_eq!(got["brief"], ENGLISH_BRIEF, "{got}");
-    assert_eq!(got["prompt"], POLISH, "{got}");
+    assert_eq!(got["prompt"], request.as_str(), "{got}");
     Ok(())
 }
 
