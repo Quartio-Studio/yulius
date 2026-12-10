@@ -280,7 +280,8 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   Superagent when due, starting it if needed; a check a script can decide is a script watch. A
   check waits only for an open turn or its person's text in the prompt box, says what it waits
   for and how many runs it missed, and tells its person once when it is overdue by more than
-  its interval.
+  its interval. A check on task changes ("tell me when a task finishes") is typed only when a
+  task of the project changed state, with what changed, and never while nothing did.
 - **Superagent chats** (the Superagent panel, the same in every sandbox and page, or
   `/superagent`): a person's independent conversations, each working in every sandbox they can
   access with their rights at each call. They start, name, pin, switch, archive and restore

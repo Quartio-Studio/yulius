@@ -55,6 +55,15 @@ re-prompt after an API error that ADR-0225 relies on.
    maximum, so its own background check-ins do not come while ADR-0225's re-prompt stays.
 6. `scripts/measure_wakes.py` counts these wakes in Claude Code, Codex and Antigravity
    transcripts, printing counts only.
+7. **A Superagent check may wait for task changes** (`superagent_check_set` with
+   `on: "task_changes"`, extending ADR-0335). At each interval the minute's tick compares the
+   project's tasks (number, status, a goal reached, an open needs-you request, pull request
+   stage, all read from the store) with what the check last typed. Unchanged: the next interval counts from then, nothing is typed and no
+   run is missed. Changed: the change is kept with the check in `superagent-checks.json` and
+   typed once, listed ('#12 "…": running → closed, pull request merged_integration'), by the
+   same path as a timed
+   check, which starts a Superagent that is not running. One due rule serves typing, starting
+   and the overdue notice. A check without `on` is typed every interval, as before.
 
 ## Alternatives
 
@@ -70,7 +79,10 @@ re-prompt after an API error that ADR-0225 relies on.
 
 - A waiting task costs no model turn and no typed message until its event; then one.
 - To reverse: drop `StopGate::Await` (the gate's old Handoff/Declared paths come back), the
-  environment variable, and the three watch rules; nothing persistent changes shape.
+  environment variable, and the four watch rules. Two kept shapes change: a pass with no merge
+  armed is told as `{head}:unarmed:{run}` (an older Yulius reads it as untold and types that pass
+  once more), and a check may hold `on`, `seen` and `change` (an older Yulius ignores them and
+  types such a check every interval).
 - A restart between a `yulius wait` returning a merge and the watch's next pass (20 s) can type
   that merge once more; the mark is in memory until that pass writes it. Likewise the parked
   Stop's mark: a restart between it and the judge's verdict (seconds) lets that "not met" make the
@@ -78,6 +90,19 @@ re-prompt after an API error that ADR-0225 relies on.
 - A run that ends cancelled with no run after it types nothing: the parked session hears of it
   at the quiet check-in. A pass at a head whose receipt an older Yulius wrote without the run
   counts as told for that head, so an update retypes nothing.
+- A task-change check lists at most 40 changed tasks and counts the rest. A task that is archived
+  or deleted is a change too ("archived or deleted"). It looks once per interval, so a task that
+  changes and changes back between two looks is no change, and a change found is kept as found
+  until it is typed: later changes come with the next look after it. A look reads every task's
+  record and delivery, once per project and interval.
+- The compared state is not the task list's group: that group is derived from what a process
+  has seen (background work, pull request readings), which a restart forgets, so it would change
+  with no task changing. A goal reached is recorded (activity done) and told; a prompt task
+  that answered is told when it is parked or closed, or its pull request moves; a permission
+  prompt on screen is not told. A switch of subscription counts as running, so a look during
+  it tells nothing. The check does not look for
+  a person who may no longer work in the project, as their Superagent's tools refuse them, and
+  task titles are typed quoted, as data. A kept check of a kind a later Yulius wrote is dropped on reading, not the whole file.
 - A Stop with a run pending parks also an agent that stopped early with work left (a dirty
   worktree, an open step besides the delivery): it gets ADR-0428's continuation or the judge's
   block once the verdict is typed, or with the stall notice, not at that Stop.

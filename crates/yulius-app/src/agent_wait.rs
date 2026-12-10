@@ -386,6 +386,18 @@ pub struct WaitState {
     pub staging_cd_run: Option<String>,
 }
 
+/// How the line of a wait whose delivery moved begins.
+const DELIVERY_MOVED: &str = "Delivery moved: ";
+
+/// Whether the line a wait ends with on `now` (after `before`) is the merge's: its armed merge's
+/// outcome, or the delivery's move; not another line (a CD run's end, a staging outcome) the
+/// same answer brought first (SPEC-706 AWK-004).
+fn says_the_merge(now: &WaitState, before: Option<&WaitState>) -> bool {
+    settled(now, before).is_some_and(|line| {
+        now.merge_outcome.as_deref() == Some(line.as_str()) || line.starts_with(DELIVERY_MOVED)
+    })
+}
+
 /// The line to end with when the wait is over, or `None` to keep waiting (`before` is the state
 /// the wait last saw, `None` when it starts).
 #[must_use]
@@ -463,7 +475,7 @@ pub fn settled(now: &WaitState, before: Option<&WaitState>) -> Option<String> {
         && now.stage != before.stage
     {
         return Some(format!(
-            "Delivery moved: {} -> {}. Check `delivery_status` for what is left.",
+            "{DELIVERY_MOVED}{} -> {}. Check `delivery_status` for what is left.",
             before.stage, now.stage
         ));
     }
@@ -2247,12 +2259,7 @@ impl App {
             // A client that sends what this server cannot read: nothing is known of its line.
             Some(Err(_)) => return,
         };
-        let Some(line) = settled(state, before.as_ref()) else {
-            return;
-        };
-        let merge_line = state.merge_outcome.as_deref() == Some(line.as_str())
-            || line.starts_with("Delivery moved: ");
-        if !merge_line {
+        if !says_the_merge(state, before.as_ref()) {
             return;
         }
         if let Ok(Some(record)) = self.deps.store.delivery(&task.id).await
@@ -2587,6 +2594,49 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-706 AWK-004: a merge is heard when the wait's line is its armed merge's outcome or
+    /// the delivery's move, not when another line (a CD run's end) comes first or nothing does.
+    #[test]
+    fn a_wait_says_the_merge_only_by_its_own_line() {
+        let armed = WaitState {
+            head: "0123456789abcdef".into(),
+            checks: "passed".into(),
+            stage: "merged_integration".into(),
+            merge_armed: true,
+            ..WaitState::default()
+        };
+        let decided = WaitState {
+            merge_armed: false,
+            merge_outcome: Some("Merged #7 into dev.".into()),
+            merge_outcome_head: Some("0123456789abcdef".into()),
+            ..armed.clone()
+        };
+        assert!(says_the_merge(&decided, Some(&armed)), "the outcome");
+        let open = WaitState {
+            stage: "pr_open".into(),
+            ..armed.clone()
+        };
+        let merged = WaitState {
+            merge_armed: false,
+            ..armed.clone()
+        };
+        assert!(says_the_merge(
+            &merged,
+            Some(&WaitState {
+                merge_armed: false,
+                ..open
+            })
+        ));
+        let cd_first = WaitState {
+            cd_run: Some("cd1".into()),
+            cd_state: Some("passed".into()),
+            cd_unreported: true,
+            ..decided.clone()
+        };
+        assert!(!says_the_merge(&cd_first, Some(&armed)), "a CD run's line");
+        assert!(!says_the_merge(&armed, Some(&armed)), "no line");
+    }
 
     /// A `yulius wait` older than the staging fields sends `since` without them: the state is
     /// unchanged for it, so the long poll holds instead of answering at once again and again.
