@@ -718,8 +718,8 @@ fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
         .await?;
         assert!(app.deps.store.attempts(&id).await?.is_empty());
         // The capacity loop's first pass sees the task and leaves it waiting (no room on the
-        // subscription); it then sleeps for minutes, so only the model change's wake-up starts
-        // the task within the bound below.
+        // subscription), then sleeps for minutes. That pass may still read the task after the
+        // model change, so the wake-up counter, not the start's timing, proves the wake.
         let observed = Arc::new(tokio::sync::Notify::new());
         {
             let observed = observed.clone();
@@ -1054,6 +1054,81 @@ fn a_sandbox_says_when_asari_models_can_run_there() -> TestResult {
         assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
         add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
         assert!(shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-005, review round 3 of slice 2: a held run set to Asari AI's model that the pool
+/// moves by itself (another subscription has room again) goes onto Asari, and the session and
+/// Task details say so: no "another Claude subscription", no subscription in the move's inputs.
+#[test]
+fn a_pool_move_of_a_held_run_set_to_asari_says_asari() -> TestResult {
+    use crate::support::live::pool::{HOUR, refresh, usage};
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let probe = Arc::new(ScriptedUsage::default());
+        let agent = FakeAgentOptions {
+            transcript: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, probe.clone(), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-one", "a-two"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let claude = CreateTask {
+            model: None,
+            ..asari_task("Hold")
+        };
+        let created = app.create_task(&ctx, sandbox.as_str(), &claude).await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the run", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("FAKE-AGENT READY") }
+        })
+        .await?;
+        for account in ["a-one", "a-two"] {
+            probe.set(account, usage(98.5, HOUR, 40.0, 100));
+            refresh(&app, &user, account).await?;
+        }
+        app.send_input(&id, b"first turn\r").await?;
+        eventually(
+            "the hold at the turn's end",
+            Duration::from_secs(30),
+            || async {
+                task(&app, &id)
+                    .await
+                    .is_ok_and(|t| t.status == TaskStatus::WaitingCapacity)
+            },
+        )
+        .await?;
+        app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await?;
+        let mut watch = app.runtime(&id).hub.watch();
+        probe.set("a-two", usage(10.0, HOUR, 10.0, 100));
+        refresh(&app, &user, "a-two").await?;
+        let _ = app.resume_round().await;
+        eventually("the run on Asari", Duration::from_secs(30), || async {
+            app.deps.store.live_attempt(&id).await.is_ok_and(|run| {
+                run.is_some_and(|run| {
+                    run.account_id.is_none() && run.model.as_deref() == Some(ASARI_MODEL)
+                })
+            })
+        })
+        .await
+        .map_err(|err| format!("{err}\n{}", screen(&app, &id)))?;
+        let said = notices(&mut watch);
+        assert!(
+            said.iter().all(|n| !n.contains("subscription…")),
+            "{said:?}"
+        );
+        assert!(said.iter().any(|n| n.contains("on Asari AI")), "{said:?}");
+        let switches = app.deps.store.switches(&id).await?;
+        let moved = switches.last().ok_or("switch")?;
+        assert_eq!(moved.to_desc, "Asari AI", "{switches:?}");
+        assert_eq!(moved.inputs, r#"{"account":null}"#, "{switches:?}");
+        app.stop_task_now(&id).await?;
         Ok(())
     })
 }

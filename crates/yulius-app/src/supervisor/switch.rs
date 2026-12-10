@@ -194,6 +194,10 @@ impl App {
             .status
             .apply(TaskEvent::SwitchStarted)
             .map_err(|_| AppError::Conflict(format!("task is {}", task.status.as_str())))?;
+        // A task set to Asari AI's model runs on no subscription, whichever the pool chose
+        // (SPEC-704 ASR-005): its move names none.
+        let onto_asari = crate::account_gate::task_on_asari(&task);
+        let account = account.filter(|_| !onto_asari);
         // A restart that only keeps its subscription lets the pool place the run when that
         // subscription cannot take it and another can.
         let account = match account {
@@ -300,6 +304,11 @@ impl App {
         } else {
             let line = if fresh {
                 "↻ Yulius starts a fresh session for this task…".to_owned()
+            } else if onto_asari && !attempt.as_ref().is_some_and(super::on_asari) {
+                format!(
+                    "↻ Yulius continues this session on {}…",
+                    yulius_domain::asari::NAME
+                )
             } else if elsewhere {
                 format!(
                     "↻ Yulius continues this session on another {} subscription…",

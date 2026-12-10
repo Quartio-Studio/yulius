@@ -95,13 +95,16 @@ providers.
   session's own next request meets the same refusal. A task its person sets to an Asari model
   (which needs ASR-004's key) leaves the pool: a Switch with no subscription named restarts its
   run on Asari (Task details names Asari AI), and a task waiting for Claude capacity with no run
-  starts there at once; one held with a live run waits as the pool decides until that Switch,
-  so a prompt in Claude Code's queue is never lost. A review round on Asari names and records
+  starts there at once; one held with a live run waits as the pool decides until that Switch or
+  until the pool moves it (another subscription has room again), which then goes onto Asari,
+  so a prompt in Claude Code's queue is never lost; the session and Task details name Asari AI. A review round on Asari names and records
   the Asari model its reviewer runs on.
-- **ASR-006** The composer and Settings list an "Asari AI" group with DeepSeek V4.1 Flash (no
-  effort levels) only in a sandbox where ASR-004's secret is configured; choosing it sends
-  `model: deepseek-v4.1-flash-1017`. A saved Asari choice in a sandbox without the key falls back
-  to the default model as an unknown model does.
+- **ASR-006** A sandbox's view says `asari: true` when the project's own ASR-004 secret is
+  configured (a person's own key is not read, so every member sees the same list). The composer
+  lists an "Asari AI" group with DeepSeek V4.1 Flash (no effort levels) only in such a sandbox,
+  and Settings when one of the person's sandboxes is one; choosing it sends
+  `model: deepseek-v4.1-flash-1017` and no harness, and the page asks for no subscription. A
+  saved Asari choice in a sandbox without the key starts on the default model and stays saved.
 - **ASR-007** The product, architecture and API documents, the changes log and ADR-0489 describe
   the provider; no key value is written anywhere in the repository, tests use placeholders only.
 
@@ -144,12 +147,15 @@ providers.
   healthy Claude subscription and run without one; a move, Continue on or fork onto a
   subscription answers 409. A Claude task set to the Asari model is switched onto Asari, one
   waiting for capacity with no run starts there, and one held with a live run stays held until
-  its person's Switch; the model change without the key answers 409 `asari_key_required`.
+  its person's Switch or the pool's own move, each onto Asari and named so; the model change
+  without the key answers 409 `asari_key_required`.
   Continue and a typed wake of a parked Asari task, and Start now of a chained or prepared one,
   run on Asari on an instance with no Claude subscription.
-- **AC-6** (ASR-006) In the browser mock, a sandbox without the key shows no Asari group; with it
-  the group shows DeepSeek V4.1 Flash, and a started task submits the model and no harness or
-  effort.
+- **AC-6** (ASR-006) The sandbox list and view say `asari` only once `ASARI_API_KEY` is bound to
+  `api.asari.ai`. In the browser mock, a sandbox without the key shows no Asari group; with it
+  the group shows DeepSeek V4.1 Flash with no effort choice and no Connect Claude, and a started
+  task submits the model and no harness or effort; a saved choice shows Opus 5.5 where the key
+  is missing. `models.js` lists exactly the server's `asari::MODELS`.
 - **AC-7** (ASR-007) The repository's secret scan and `git grep` find no key value; docs updated.
 
 ## Test plan
