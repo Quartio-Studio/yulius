@@ -188,3 +188,135 @@ test('each provider group lists its reasoning models with the tiers the CLI acce
     await screen.getByRole('menuitemradio', /^Random/).click();
   }
 });
+
+// SPEC-704 ASR-006: Asari AI's DeepSeek V4.1 Flash is offered only where the project's
+// ASARI_API_KEY is bound to api.asari.ai (the mock's product sandbox holds one); it runs in
+// Claude Code on that key, with no effort level and no Claude subscription.
+test('DeepSeek V4.1 Flash is offered only where the Asari key is configured, and starts with no subscription', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio', '&claude=0'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+  // The first Escape clears the filter, the second closes the menu: none is left over the next
+  // page, whose layout differs (its random quote).
+  await screen.getByRole('searchbox', 'Filter').press('Escape');
+  await screen.getByRole('searchbox', 'Filter').press('Escape');
+  await expect(browser.locator('.menu')).toHaveCount(0);
+  await app.open(mock('/s/product', '&claude=0'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await screen.getByRole('menuitemradio', /^DeepSeek V4\.1 Flash/).click();
+  await expect(screen.getByRole('button', /^Model:/)).toContainText('DeepSeek V4.1 Flash');
+  await expect(screen.getByRole('button', /^Effort:/)).toBeHidden();
+  // No subscription is needed for it: the page offers none.
+  await expect(screen.getByRole('link', 'Connect Claude')).toHaveCount(0);
+  const prompt = screen.getByRole('textbox', 'Task prompt');
+  await prompt.fill('Say hello');
+  await prompt.press('ControlOrMeta+Enter');
+  await expect(browser).toHaveURL(/#\/s\/product\/t\/\d+$/);
+  const submitted = await browser.evaluate(() => (window as unknown as Mocked).__yuliusMock.lastTaskCreate);
+  expect(submitted.model).toBe('deepseek-v4.1-flash-1017');
+  expect(Object.hasOwn(submitted, 'harness')).toBe(false);
+  expect(Object.hasOwn(submitted, 'effort')).toBe(false);
+  const task = await browser.evaluate(() => (window as unknown as Mocked).__yuliusMock.tasks.at(-1));
+  expect(task).toMatchObject({ harness: 'claude', model: 'deepseek-v4.1-flash-1017' });
+});
+
+test('a saved DeepSeek V4.1 Flash starts on Opus 5.5 where the Asari key is not configured', async ({ app, browser, screen }) => {
+  await app.open(mock('/settings'));
+  await screen.getByRole('button', /^Model for new tasks:/).click();
+  await screen.getByRole('menuitemradio', /^DeepSeek V4\.1 Flash/).click();
+  await expect(screen.getByRole('button', /^Model for new tasks:/)).toContainText('DeepSeek V4.1 Flash');
+  await expect(screen.getByRole('button', /^Effort for new tasks:/)).toBeHidden();
+  await app.open(mock('/s/product'));
+  await expect(screen.getByRole('button', /^Model:/)).toContainText('DeepSeek V4.1 Flash');
+  await app.open(mock('/s/studio'));
+  await expect(screen.getByRole('button', /^Model:/)).toContainText('Opus 5.5');
+  // The saved choice stays for the sandboxes that have the key.
+  const saved = await browser.evaluate(() => localStorage.getItem('yulius.composer.model'));
+  expect(saved).toBe(JSON.stringify('deepseek-v4.1-flash-1017'));
+});
+
+type Vaulted = { __yuliusMock: { vault: { agent: { name: string }[] } } };
+type Counted = { __yuliusMock: { asked: Record<string, number>; unanswered: number } };
+
+test('deleting the Asari key takes DeepSeek V4.1 Flash out of the composer without a reload', async ({ app, browser, screen }) => {
+  // No ambient task events: only the deletion's own announcement reads the sandboxes again.
+  await app.open(mock('/s/product/secrets', '&ambient=0'));
+  // The moment the mock's vault loses the key, the page notes how many sandboxes reads were
+  // asked: a later one reads the deletion (the announcement's refresh comes 1.5 s after it).
+  await browser.evaluate(() => {
+    const page = window as unknown as Counted & Vaulted & { afterDelete?: number };
+    const watch = setInterval(() => {
+      const db = page.__yuliusMock;
+      if (!db.vault || db.vault.agent.some((secret) => secret.name === 'ASARI_API_KEY')) return;
+      page.afterDelete = db.asked['/api/sandboxes'] || 0;
+      clearInterval(watch);
+    }, 5);
+  });
+  await screen.getByRole('button', 'Delete ASARI_API_KEY').click();
+  await screen.getByRole('dialog', 'Delete ASARI_API_KEY?').getByRole('button', 'Delete').click();
+  await expect(screen.getByText('ASARI_API_KEY')).toHaveCount(0);
+  await expect.poll(() => browser.evaluate(() => {
+    const page = window as unknown as Counted & { afterDelete?: number };
+    const db = page.__yuliusMock;
+    return page.afterDelete !== undefined && (db.asked['/api/sandboxes'] || 0) > page.afterDelete && db.unanswered === 0;
+  })).toBe(true);
+  await app.open(mock('/s/product', '&ambient=0'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+});
+
+test('Settings offers no Asari model when no project has its key', async ({ app, screen }) => {
+  await app.open(mock('/settings', '&asari=0'));
+  await screen.getByRole('button', /^Model for new tasks:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+});
+
+test('a DeepSeek V4.1 Flash start after the key went away says what to add', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/product'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await screen.getByRole('menuitemradio', /^DeepSeek V4\.1 Flash/).click();
+  // Removed elsewhere while this page still offers the model.
+  await browser.evaluate(() => {
+    const vault = (window as unknown as Vaulted).__yuliusMock.vault;
+    vault.agent = vault.agent.filter((secret) => secret.name !== 'ASARI_API_KEY');
+  });
+  const prompt = screen.getByRole('textbox', 'Task prompt');
+  await prompt.fill('Say hello');
+  await prompt.press('ControlOrMeta+Enter');
+  await expect(browser.locator('.toast-error')).toContainText("Add Asari AI's key first");
+  await expect(browser.locator('.toast-error')).toContainText('ASARI_API_KEY');
+  await expect(browser).toHaveURL(/#\/s\/product$/);
+});
+
+type Announcing = Vaulted & Counted & { __yuliusMock: { announceSecrets(sandboxId: string | null): void } };
+
+// A key removed elsewhere (another member, another tab) reaches this page through the server's
+// secrets.updated: the store reads the sandboxes again. Settings watches no sandbox, so no other
+// read would bring the change (ambient task events off).
+test('a key removed elsewhere takes DeepSeek V4.1 Flash out of Settings once announced', async ({ app, browser, screen }) => {
+  await app.open(mock('/settings', '&ambient=0'));
+  await screen.getByRole('button', /^Model for new tasks:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek V4\.1 Flash/)).toBeVisible();
+  await screen.getByRole('searchbox', 'Filter').press('Escape');
+  await screen.getByRole('searchbox', 'Filter').press('Escape');
+  await expect(browser.locator('.menu')).toHaveCount(0);
+  const before = await browser.evaluate(() => {
+    const db = (window as unknown as Announcing).__yuliusMock;
+    db.vault.agent = db.vault.agent.filter((secret) => secret.name !== 'ASARI_API_KEY');
+    db.announceSecrets('sb_product');
+    return db.asked['/api/sandboxes'] || 0;
+  });
+  await expect.poll(() => browser.evaluate((asked: number) => {
+    const db = (window as unknown as Announcing).__yuliusMock;
+    return (db.asked['/api/sandboxes'] || 0) > asked && db.unanswered === 0;
+  }, before)).toBe(true);
+  await screen.getByRole('button', /^Model for new tasks:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+});

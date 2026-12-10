@@ -432,13 +432,23 @@ impl App {
     ) -> AppResult<Sandbox> {
         let tasks = self.deps.store.tasks(&record.id, false).await?;
         let groups = self.list_groups(&tasks, false).await?;
-        Ok(Self::sandbox_with_groups(record, access, groups))
+        let asari = self.asari_offered(&record.id).await?;
+        Ok(Self::sandbox_with_groups(record, access, groups, asari))
+    }
+
+    /// Whether the composer offers Asari AI's models in `sandbox`: the project's own
+    /// `ASARI_API_KEY` is bound to Asari's host (SPEC-704 ASR-006). A person's own key is not
+    /// read here, so every member sees the same list.
+    async fn asari_offered(&self, sandbox: &yulius_domain::ids::SandboxId) -> AppResult<bool> {
+        self.asari_key_bound(sandbox, crate::vault::Holder::Nobody)
+            .await
     }
 
     fn sandbox_with_groups(
         record: &SandboxRecord,
         access: AccessLevel,
         groups: Vec<TaskGroup>,
+        asari: bool,
     ) -> Sandbox {
         let mut counts = SandboxCounts::default();
         for group in groups {
@@ -479,6 +489,7 @@ impl App {
             port_count: record.port_count,
             counts,
             admin_grant: None,
+            asari,
         }
     }
 
@@ -981,7 +992,8 @@ impl App {
             let groups = self
                 .groups_with_parked(&tasks, &requests, &parked, false)
                 .await?;
-            out.push(Self::sandbox_with_groups(&record, level, groups));
+            let asari = self.asari_offered(&record.id).await?;
+            out.push(Self::sandbox_with_groups(&record, level, groups, asari));
         }
         Ok(out)
     }

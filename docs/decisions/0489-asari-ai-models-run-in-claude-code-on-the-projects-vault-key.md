@@ -50,7 +50,13 @@ egress proxy replaces in requests to the hosts a person bound the secret to.
 
 - An Asari task needs the agent secret `ASARI_API_KEY` bound to `api.asari.ai`, not a Claude
   subscription; without it, it cannot authenticate.
-- Asari usage is not read, priced or limited by Yulius; Asari's own refusals reach the task.
+- Asari usage is not read, priced or limited by Yulius; Asari's own refusals reach the task. The
+  pool never places, holds or moves an Asari run: Asari's 429, 402, 401 or 403 (Claude Code
+  records them without Claude's limit structure, in the session's or a subagent's transcript)
+  keep the session and ask a person in Asari's words, and no subscription is marked.
+- The composer offers Asari's models only in a sandbox whose project key is bound (the sandbox's
+  `asari` flag); a person's own key is not read there, so every member sees the same list.
 - A Claude Code release that changes how it approves an API key, or Asari moving its Anthropic
   route, needs this launch revisited; a new Asari model is one catalog entry in
-  `yulius_domain::asari::MODELS`.
+  `yulius_domain::asari::MODELS` and its twin in the web UI's `models.js` (a contract test holds
+  the two equal).

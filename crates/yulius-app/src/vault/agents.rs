@@ -461,6 +461,8 @@ impl App {
                 env_files,
             })
             .await?;
+        // The open pages read it, and the sandboxes (their models follow a key, SPEC-704).
+        self.announce_request(&record);
         // Switched on for the sandbox it was added in (SCP-003).
         let here = Here {
             enabled: true,
@@ -774,6 +776,7 @@ impl App {
             )
             .await?;
         }
+        self.announce_request(&record);
         Ok(Revealed::Values(self.agent_view(&record, true).await?))
     }
 
@@ -795,6 +798,7 @@ impl App {
             &record.name,
         )
         .await?;
+        self.announce_request(&record);
         // Its requests went with it (SPEC-213).
         self.settle_secret_waits(record.sandbox_id.as_ref()).await;
         Ok(())

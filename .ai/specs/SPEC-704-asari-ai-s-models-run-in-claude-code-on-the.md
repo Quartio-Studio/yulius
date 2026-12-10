@@ -1,6 +1,6 @@
 ---
 yulius-task: 43eee2ef-8d94-4f1e-a19e-0c8e462c893e
-status: in-progress
+status: done
 ---
 
 # SPEC-704: Asari AI's models run in Claude Code on the project's ASARI_API_KEY
@@ -95,13 +95,20 @@ providers.
   session's own next request meets the same refusal. A task its person sets to an Asari model
   (which needs ASR-004's key) leaves the pool: a Switch with no subscription named restarts its
   run on Asari (Task details names Asari AI), and a task waiting for Claude capacity with no run
-  starts there at once; one held with a live run waits as the pool decides until that Switch,
-  so a prompt in Claude Code's queue is never lost. A review round on Asari names and records
-  the Asari model its reviewer runs on.
-- **ASR-006** The composer and Settings list an "Asari AI" group with DeepSeek V4.1 Flash (no
-  effort levels) only in a sandbox where ASR-004's secret is configured; choosing it sends
-  `model: deepseek-v4.1-flash-1017`. A saved Asari choice in a sandbox without the key falls back
-  to the default model as an unknown model does.
+  starts there at once; one held with a live run waits as the pool decides until that Switch or
+  until the pool moves it (another subscription has room again), which then goes onto Asari,
+  so a prompt in Claude Code's queue is never lost; the session and Task details name Asari AI.
+  The pool's idle move of such a run lands on Asari too and counts as a move, not as a failed
+  move to the subscription it aimed at. A review round on Asari names and records the Asari
+  model its reviewer runs on.
+- **ASR-006** A sandbox's view says `asari: true` when the project's own ASR-004 secret, or a
+  global one switched on for it, is configured (a person's own key is not read, so every member
+  sees the same list); a person's create, change or delete of an agent secret is announced
+  (`secrets.updated`, as an agent's request is), and every open page reads it again. The composer
+  lists an "Asari AI" group with DeepSeek V4.1 Flash (no effort levels) only in such a sandbox,
+  and Settings when one of the person's sandboxes is one; choosing it sends
+  `model: deepseek-v4.1-flash-1017` and no harness, and the page asks for no subscription. A
+  saved Asari choice in a sandbox without the key starts on the default model and stays saved.
 - **ASR-007** The product, architecture and API documents, the changes log and ADR-0489 describe
   the provider; no key value is written anywhere in the repository, tests use placeholders only.
 
@@ -115,11 +122,11 @@ providers.
 - [x] An Asari task is created and started without a Claude subscription when ASARI_API_KEY is bound
 - [x] An Asari run's refusals and limits stay off the Claude pool
 - [x] A fake-agent integration test runs an Asari task end to end and reads its answer
-- [ ] Slice 2 reviewed, findings fixed test-first, and merged
-- [ ] The composer and Settings offer DeepSeek V4.1 Flash where the sandbox's Asari key is configured
-- [ ] Product, architecture, API documents, ADR-0489 and the changes log describe Asari AI
-- [ ] Independent review in a fresh session, findings fixed test-first
-- [ ] Every gate green, docs and the changes log updated
+- [x] Slice 2 reviewed, findings fixed test-first, and merged
+- [x] The composer and Settings offer DeepSeek V4.1 Flash where the sandbox's Asari key is configured
+- [x] Product, architecture, API documents, ADR-0489 and the changes log describe Asari AI
+- [x] Independent review in a fresh session, findings fixed test-first
+- [x] Every gate green, docs and the changes log updated
 
 ## Acceptance criteria
 
@@ -144,12 +151,20 @@ providers.
   healthy Claude subscription and run without one; a move, Continue on or fork onto a
   subscription answers 409. A Claude task set to the Asari model is switched onto Asari, one
   waiting for capacity with no run starts there, and one held with a live run stays held until
-  its person's Switch; the model change without the key answers 409 `asari_key_required`.
+  its person's Switch or the pool's own move, each onto Asari and named so; the model change
+  without the key answers 409 `asari_key_required`.
   Continue and a typed wake of a parked Asari task, and Start now of a chained or prepared one,
   run on Asari on an instance with no Claude subscription.
-- **AC-6** (ASR-006) In the browser mock, a sandbox without the key shows no Asari group; with it
-  the group shows DeepSeek V4.1 Flash, and a started task submits the model and no harness or
-  effort.
+- **AC-6** (ASR-006) The sandbox list and view say `asari` only once `ASARI_API_KEY` is bound to
+  `api.asari.ai`. In the browser mock, a sandbox without the key shows no Asari group; with it
+  the group shows DeepSeek V4.1 Flash with no effort choice and no Connect Claude, and a started
+  task submits the model and no harness or effort; a saved choice shows Opus 5.5 where the key
+  is missing; deleting the key in Secrets, or its announced removal elsewhere, takes the group
+  away without a reload; Settings shows none when no sandbox has the key; a start after the key
+  went away says to add it. A person's create, change and delete of an agent secret each
+  publish one `secrets.updated`. A person's
+  own `ASARI_API_KEY` leaves `asari` false. `models.js` lists exactly the server's
+  `asari::MODELS`.
 - **AC-7** (ASR-007) The repository's secret scan and `git grep` find no key value; docs updated.
 
 ## Test plan
@@ -267,3 +282,66 @@ providers.
   - the switch record's `to_desc` (`Claude Code` before) and the balance wording failed first.
   `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius-server
   -p fake-agent -p yulius`: 5608 passed; clippy `-D warnings` and `cargo fmt --check` clean.
+- Slice 3 (after slice 2 merged as `bd442aed1`), test-first:
+  - `a_sandbox_says_when_asari_models_can_run_there` failed (`asari` false) before the sandbox
+    list and view read the project's key;
+  - `e2e/tests/model-choices.e2e.ts`: "DeepSeek V4.1 Flash is offered only where the Asari key is
+    configured, and starts with no subscription" and "a saved DeepSeek V4.1 Flash starts on Opus
+    5.5 where the Asari key is not configured" failed before `models.js`, the composer, Settings
+    and the mock; then 11 of 11, and `codex`, `intake`, `drafts`, `antigravity` specs: 82 of 82;
+    `npm run unit` passed;
+  - `ui_contract::the_composer_offers_asaris_models_as_the_server_knows_them`: a changed Asari id in
+    `models.js` fails it;
+  - slice 2 review round 3's minor finding: `a_pool_move_of_a_held_run_set_to_asari_says_asari`
+    failed ("on another Claude subscription", inputs naming `a-two`) before `switch_from` dropped
+    the pool's account for a task set to Asari; restoring the account fails it again.
+  `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius-server
+  -p yulius-contracts -p fake-agent -p yulius`: 5697 passed. `scripts/dev docs`, `scripts/dev
+  lint`, `scripts/dev quality` (325 passed) and `python3 scripts/repository_tests.py` (38 passed)
+  exit 0. The security scan is disabled for this project (Vidoc off), not passed. The key's value
+  was never read in this task: the repository holds only its name and the placeholder
+  `yulius-secret-ASARI_API_KEY`, and tests use a made-up value.
+- Slice 3 review round 1 (request changes: one major, three minors, one finding marked
+  pre-existing, four nits), each answered test-first:
+  - major, the new e2e test left the Model menu open across the page change (one Escape clears
+    the filter only) and failed when the random quote moved the next button under it (the
+    reviewer: 6 of 29 runs): the test closes the menu and checks it is gone; then 20 of 20 runs
+    of that test alone;
+  - the `asari` flag after a key change: "deleting the Asari key takes DeepSeek V4.1 Flash out of
+    the composer without a reload" failed (the group stayed) before the Secrets page and the
+    `secrets.updated` event read the sandboxes again; the mock now derives `asari` from its vault;
+  - a person's own key: `a_sandbox_says_when_asari_models_can_run_there` adds a personal
+    `ASARI_API_KEY`; reading the caller's key in `asari_offered` fails it;
+  - Settings with no keyed sandbox (`asari=0`) and the mock's `asari_key_required` toast: two new
+    e2e tests;
+  - the idle move booked as a failed move (marked pre-existing, but slice 2 of this task caused
+    it, so fixed here): `an_idle_move_of_a_task_set_to_asari_lands_on_asari` failed
+    (`kept: 1, moved: 0`) before the pass counted a landing on Asari as a move;
+  - nits: the docs and the contract say a global key switched on for the sandbox counts, the
+    proxy puts the key in for its bound hosts, ADR-0489 names `models.js`'s twin entry, the mock's
+    409 wording matches the server's.
+  Touched binaries: 5703 passed; e2e `secrets`, `model-choices` (14), `model-fallback`, `codex`,
+  `intake`, `drafts`, `antigravity`: 121 passed; `npm run unit` passed.
+- Slice 3 review round 2 (request changes: three majors, two minors, three nits), answered:
+  - the Secrets page's own sandboxes read made its quiet live read loud (a failed read replaced
+    the list): that read is gone; "a live secrets read that fails keeps the agent secrets shown"
+    (`secrets.e2e.ts`) fails with the loud wrapper put back;
+  - a person's create, change and delete announced nothing:
+    `asari::a_persons_change_of_an_agent_secret_is_announced` failed (no event) before
+    `create_agent_secret`, `update_agent_secret` and `delete_agent_secret` called
+    `announce_request`; the mock announces the same, and the store's one debounced refresh is the
+    only sandboxes read (also answers the duplicate, unserialised read);
+  - the store's `secrets.updated` refresh had no test: "a key removed elsewhere takes DeepSeek V4.1
+    Flash out of Settings once announced" fails with it removed (Settings reads nothing else; the
+    composer's Git read refreshes the sandboxes by itself);
+  - the delete-key test's flake (the menu opened before the sandboxes answered): it waits for a
+    sandboxes read asked after the deletion to be answered; the six Asari tests with
+    `--repeat-each 30`: 180 of 180;
+  - nits: the contract test's comment and constants, the e2e README row. Not changed: a landing on
+    Asari that is not running is a failed move, so the pass keeps skipping that subscription, at
+    most one pass (`rebalance.rs`).
+- Slice 3 review round 3 approved `2e7151c67` (one minor, one nit). The minor, the delete-key
+  test's baseline read after the deletion's refresh could already be asked: the page now notes
+  the count the moment the mock's vault loses the key (test only); 40 of 40 with
+  `--repeat-each 40`, `model-choices.e2e.ts` 15 of 15. The nit (a failed quiet read after a
+  person's own change keeps the previous list until the next event) needs no change.
