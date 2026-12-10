@@ -131,7 +131,7 @@ with `needs_you` null, task #677's and task #696's):
 - [x] needs_you and person_ask name the human-only action, so a reversible choice raises no card
 - [x] The same owner-only access change from several tasks is one shared request
 - [ ] The web UI shows the shared access request as one card
-- [ ] Thirty task and thirty Superagent synthetic card cases keep the boundaries
+- [x] Thirty task and thirty Superagent synthetic card cases keep the boundaries
 - [ ] Docs, tool descriptions and the changes log describe the card rules
 - [ ] Independent review in a fresh session, findings fixed test-first
 - [ ] A blocked step left undone by a person's decision stays visible and raises no card
