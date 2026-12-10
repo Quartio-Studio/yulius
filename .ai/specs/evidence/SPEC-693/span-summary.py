@@ -4,7 +4,8 @@ import collections, re, sys
 
 w = sys.argv[1]
 # A switch window: from a proxy's stop to the next one serving, and the 2 s before (a client
-# line's time is when its round of requests began).
+# line's time is when its round of requests began). Only a refused connection is excused there:
+# a TLS or certificate error counts wherever it happens.
 phases, windows, stopping = [], [], None
 for line in open(f"{w}/phases.log"):
     t, text = line.split(" ", 1)
@@ -31,7 +32,8 @@ for box in "AB":
         entry[0] += ok
         if not ok:
             global outside
-            inside = any(a <= t <= b for a, b in windows)
+            refused = re.search(r"refused|ECONNREFUSED|Couldn't connect|Failed to connect|errno=111", detail)
+            inside = refused and any(a <= t <= b for a, b in windows)
             outside += not inside
             entry[1][("" if inside else "OUTSIDE A SWITCH: ") + detail] += 1
     for line in open(f"{w}/{box}/log/clients.log"):
@@ -43,7 +45,7 @@ for box in "AB":
             note(t, client, ok, value[:90])
         leaf = fields.get("leaf", "")
         ok = leaf.endswith("Verify return code: 0")
-        issuer = re.sub(r" [0-9a-f]{8}, O = Yulius", "", leaf.split(" Verify")[0])
+        issuer = re.sub(r" [0-9a-f]{8}, O = Yulius", "", leaf.split(" Verify")[0]).strip()
         note(t, "leaf " + issuer if ok else "leaf", ok, leaf[:90])
     for line in open(f"{w}/{box}/log/node.log"):
         t, rest = line.split(" ", 1)

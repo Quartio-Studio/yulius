@@ -1,6 +1,6 @@
 //! SPEC-693 spanning fixture: one Yulius release's egress proxy, built from that release's own
 //! `yulius-egress` (copied into `crates/yulius-egress/examples/` of a checkout of the release;
-//! `span.sh` keeps the `OLD` or the `NEW` lines). It does what a server start does with the
+//! `span-build.sh` keeps the `OLD` or the `NEW` lines). It does what a server start does with the
 //! instance's egress CAs: loads them from `<state>` (the sealed rows' stand-in), makes a
 //! missing one as that release's wiring does, and writes what a run launched under it gets
 //! (`launch-<release>.bundle`, `launch-<release>.user`). Then it serves on `<listen>`, the
