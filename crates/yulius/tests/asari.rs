@@ -723,3 +723,80 @@ fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
         Ok(())
     })
 }
+
+/// SPEC-704 ASR-003, review round 1: on an instance with no Claude subscription, a prepared Asari
+/// task's "Start now" is refused with `asari_key_required` until the project's key is bound,
+/// then starts on Asari, and a stopped one is continued there too, each run on no subscription.
+#[test]
+fn an_asari_task_starts_now_and_continues_with_no_claude_subscription() -> TestResult {
+    use yulius_contracts::api::tasks::{ChangeStart, ContinueTask};
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            transcript: true,
+            answers_first_message: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, Arc::new(ScriptedUsage::default()), agent)?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        let prepared = app
+            .create_task(
+                &ctx,
+                sandbox.as_str(),
+                &CreateTask {
+                    prepared: true,
+                    ..asari_task("Say hello")
+                },
+            )
+            .await?;
+        let id = yulius_domain::ids::TaskId::parse(&prepared.id)?;
+        let refused = app
+            .change_task_start(&ctx, id.as_str(), &ChangeStart::default())
+            .await
+            .map_err(|err| err.code())
+            .err();
+        assert_eq!(refused, Some("asari_key_required"));
+        assert_eq!(task(&app, &id).await?.status, TaskStatus::Prepared);
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        app.change_task_start(&ctx, id.as_str(), &ChangeStart::default())
+            .await?;
+        eventually("the answer on Asari", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("ECHO: Say hello") }
+        })
+        .await
+        .map_err(|err| format!("{err}\n{}", screen(&app, &id)))?;
+        app.stop_task_now(&id).await?;
+        eventually("the stop", Duration::from_secs(30), || async {
+            app.deps
+                .store
+                .live_attempt(&id)
+                .await
+                .is_ok_and(|run| run.is_none())
+        })
+        .await?;
+        app.continue_task(&ctx, id.as_str(), &ContinueTask::default())
+            .await?;
+        eventually("the continued run", Duration::from_secs(30), || async {
+            app.deps
+                .store
+                .live_attempt(&id)
+                .await
+                .is_ok_and(|run| run.is_some())
+        })
+        .await?;
+        let attempts = app.deps.store.attempts(&id).await?;
+        assert_eq!(attempts.len(), 2, "{attempts:?}");
+        assert!(
+            attempts
+                .iter()
+                .all(|a| a.account_id.is_none() && a.model.as_deref() == Some(ASARI_MODEL)),
+            "{attempts:?}"
+        );
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
