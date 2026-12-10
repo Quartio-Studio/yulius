@@ -94,9 +94,9 @@ Superagent's and each sandbox Superagent's, become chats.
   once (an archived or renamed one is not brought back). The sandbox's Superagent itself is not
   changed: its scheduled checks and requests (SPEC-335, SPEC-487) work as before.
 - CHT-008: `POST /api/superagent` (the `/superagent` link, earlier clients) opens the person's
-  chat opened last, starting "New chat" when they have none; `POST /api/superagent/attachments`
-  takes `chat` and uploads into that chat's folder (default: the one `POST /api/superagent`
-  opens).
+  chat opened last, starting "New chat" when they have none (concurrent calls start one);
+  `POST /api/superagent/attachments` takes images while any chat of the caller runs, into the
+  person's Global Superagent folder, which every chat of theirs reads at the same path.
 - CHT-009: the web UI: the Superagent panel (title "Superagent") has no tabs any more, in a
   sandbox or outside one. Its head is a chat bar: the chat in front's title as a button that
   opens the chat list (pinned chats first with a pin icon, then the others by last opened, and
@@ -115,11 +115,11 @@ Superagent's and each sandbox Superagent's, become chats.
 ## Plan
 
 - [x] Read the product context and related work, then write and validate the spec
-- [ ] A person's chats are stored with title, pin and archive and served by the chats API
-- [ ] Each chat runs its own Global Superagent session in its own folder and resumes its conversation
-- [ ] Chat sessions survive restarts, usage limits and updates, at most three per person
-- [ ] The Global Superagent's conversation is the person's first chat, and /api/superagent opens the chat opened last
-- [ ] Archiving a chat ends its session and refuses its bearer; chat tools check current access
+- [x] A person's chats are stored with title, pin and archive and served by the chats API
+- [x] Each chat runs its own Global Superagent session in its own folder and resumes its conversation
+- [x] Chat sessions survive restarts, usage limits and updates, at most three per person
+- [x] The Global Superagent's conversation is the person's first chat, and /api/superagent opens the chat opened last
+- [x] Archiving a chat ends its session and refuses its bearer; chat tools check current access
 - [ ] Independent review of the chats server in a fresh session, findings fixed test-first
 - [ ] Each sandbox Superagent's conversation is brought over as a chat while its person can work there
 - [ ] Independent review of the brought-over conversations in a fresh session, findings fixed test-first
