@@ -84,6 +84,18 @@ pub enum Observed {
         /// When Claude Code recorded it (the record's `timestamp`), if parseable.
         at: Option<Timestamp>,
     },
+    /// The API refused a request with a status that is neither a Claude usage limit nor a refused
+    /// credential: a third-party endpoint's rate limit (429) or unpaid balance (402), recorded
+    /// without Claude's limit structure. Whose limit it is, the run's provider says: a run on a
+    /// Claude subscription goes on as before, one on Asari AI stops at it (SPEC-704 ASR-005).
+    ApiRefused {
+        /// The HTTP status (`apiErrorStatus`).
+        status: u16,
+        /// Provider text describing the refusal (shortened).
+        message: String,
+        /// When Claude Code recorded it (the record's `timestamp`), if parseable.
+        at: Option<Timestamp>,
+    },
     /// The agent finished a turn. Claude emits this for each line of an `end_turn` message, so
     /// consumers treat it idempotently; the Stop hook remains the authoritative turn boundary.
     TurnComplete {

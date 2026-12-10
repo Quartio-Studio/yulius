@@ -242,7 +242,10 @@ impl TranscriptFacts {
             | Observation::SubagentReported { .. }
             | Observation::BackgroundStarted { .. }
             | Observation::BackgroundEnded { .. }
-            | Observation::BackgroundResumable { .. } => {}
+            | Observation::BackgroundResumable { .. }
+            // Read for its run before the facts see it (`supervisor::of_the_run`).
+            | Observation::ApiRefused { .. }
+            | Observation::SubagentApiRefused { .. } => {}
             // An assistant line that is not a turn's end after a recorded end: a Stop hook
             // continued the turn (STA-005).
             Observation::AgentWork { at } => {

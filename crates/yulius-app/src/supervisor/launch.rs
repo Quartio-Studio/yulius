@@ -351,7 +351,20 @@ impl App {
         // A fork's first launch continues a copy of its source's session.
         let fork = self.fork_to_launch(&task, &worktree).await?;
         let harness = task.harness;
-        let placement = if let Some(crate::capacity::ContinuationAdmission::Named {
+        // A task on an Asari AI model runs on the project's key and on no subscription (SPEC-704
+        // ASR-004): nothing is placed, so nothing falls back to a Claude model either. The key may
+        // have gone since the start was accepted: refused, never launched to fail at Asari.
+        let on_asari = crate::account_gate::task_on_asari(&task);
+        if on_asari
+            && !self
+                .asari_key_bound(&task.sandbox_id, crate::vault::Holder::of_task(&task))
+                .await?
+        {
+            return Err(crate::account_gate::asari_key_required());
+        }
+        let placement = if on_asari {
+            Some((None, None))
+        } else if let Some(crate::capacity::ContinuationAdmission::Named {
             account,
             model,
             fallback,
@@ -359,19 +372,18 @@ impl App {
         {
             // A later model edit is for the next start. This run uses the accepted placement.
             task.model = model;
-            Some(Placed {
-                account: *account,
-                fallback,
-            })
+            Some((Some(*account), fallback))
         } else {
             // If a subscription disappeared after a switch's preflight, the pool chooses again.
             let requested = match requested {
                 Some(id) if store.account(&id).await?.is_none() => None,
                 other => other,
             };
-            self.choose_account(&task, requested.as_ref()).await?
+            self.choose_account(&task, requested.as_ref())
+                .await?
+                .map(|Placed { account, fallback }| (Some(account), fallback))
         };
-        let Some(Placed { account, fallback }) = placement else {
+        let Some((account, fallback)) = placement else {
             // No subscription has capacity: the task waits before starting, without a process; the
             // resume loop starts it when capacity returns. A turn a limit cut keeps its `limit`
             // pause, so it still resumes past the limit.
@@ -394,7 +406,10 @@ impl App {
         // start the full queue refused, and one that finds no capacity after all (the branch above,
         // where an open pause keeps its kind and its text), leave it as it was.
         self.end_pause(&task.id, pause_outcome).await;
-        let credential = self.open_credential(&account)?;
+        let credential = account
+            .as_ref()
+            .map(|account| self.open_credential(account))
+            .transpose()?;
         crate::race::reached(
             crate::race::Point::AccountChosen,
             Path::new(task.id.as_str()),
@@ -404,9 +419,9 @@ impl App {
         // A Codex run has the account's own Codex home in the sandbox. Another run of the account
         // may have refreshed its tokens there: that copy is kept, never overwritten with the
         // vault's older one.
-        let codex_home = match harness {
-            Harness::Codex => Some(self.codex_home(&sandbox.id, &account.id)?),
-            Harness::ClaudeCode | Harness::Antigravity => None,
+        let codex_home = match (harness, &account) {
+            (Harness::Codex, Some(account)) => Some(self.codex_home(&sandbox.id, &account.id)?),
+            _ => None,
         };
         // The Antigravity CLI Yulius provides, by its absolute path; under the launch lock only
         // what the install before it left.
@@ -420,13 +435,14 @@ impl App {
             Harness::Codex => self.deps.harness.provide_cli(harness, false).await?,
             Harness::ClaudeCode | Harness::Antigravity => None,
         };
-        let credential = match &codex_home {
-            Some(_) => self
-                .keep_codex_refresh(&self.sandbox_dir(&sandbox.id), &account.id)
-                .await
-                .holds
-                .unwrap_or(credential),
-            None => credential,
+        let credential = match (&codex_home, &account, credential) {
+            (Some(_), Some(account), Some(credential)) => Some(
+                self.keep_codex_refresh(&self.sandbox_dir(&sandbox.id), &account.id)
+                    .await
+                    .holds
+                    .unwrap_or(credential),
+            ),
+            (_, _, credential) => credential,
         };
         self.prepare_run_extras(&sandbox, &home).await;
 
@@ -649,7 +665,7 @@ impl App {
         let run_dir = self.config.data_dir.join("runs").join(attempt_id.as_str());
         std::fs::create_dir_all(&run_dir).map_err(AppError::internal)?;
         if harness == Harness::ClaudeCode
-            && let Some(sealed) = &account.credential
+            && let Some(sealed) = account.as_ref().and_then(|a| a.credential.as_ref())
         {
             let digest = self.deps.crypto.sha256_hex(&sealed.0);
             write_private_file(&run_dir.join(CLAUDE_CREDENTIAL_DIGEST), digest.as_bytes())
@@ -697,7 +713,7 @@ impl App {
             effort: task.effort.clone(),
             contained: self.config.contained,
             mcp,
-            credential: Some(credential),
+            credential,
             codex_home: codex_home.as_ref().map(|(path, _)| path.clone()),
             codex_program: codex_cli.as_ref().map(|cli| cli.program.clone()),
             antigravity_home: antigravity_home.clone(),
@@ -711,7 +727,7 @@ impl App {
         // The Codex home's files (its `auth.json` among them) are written through the home's
         // handle, never by a path the agent could have turned into a link.
         let mut codex_leftover = None;
-        if let Some((path, dir)) = &codex_home {
+        if let (Some((path, dir)), Some(account)) = (&codex_home, &account) {
             // Written now: a launch that ends before its run is live takes them away again.
             codex_leftover = Some(CodexLeftover::new(self, &task.id, &account.id));
             write_codex_files(dir, path, &mut launch.files)?;
@@ -731,7 +747,7 @@ impl App {
             antigravity_token = Some(AntigravityToken(Some(antigravity_token_path(&run_dir))));
             // What this run was given, beside its home (out of the bound `.gemini`): its end
             // takes back a refresh only of this, and only while the account still holds it.
-            if let Some(given) = &account.credential {
+            if let Some(given) = account.as_ref().and_then(|a| a.credential.as_ref()) {
                 write_private(&crate::ports::session::PlannedFile {
                     path: run_dir.join(ANTIGRAVITY_GIVEN),
                     contents: given.0.clone(),
@@ -880,7 +896,7 @@ impl App {
             task_id: task.id.clone(),
             seq,
             harness,
-            account_id: Some(account.id.clone()),
+            account_id: account.as_ref().map(|a| a.id.clone()),
             provider_session_id: plan.session_id.clone(),
             launch_kind,
             model: Some(model.to_owned()),
@@ -899,12 +915,15 @@ impl App {
         crate::race::reached(crate::race::Point::RunRecorded, Path::new(task.id.as_str()));
         // A pin ends once the task runs on another subscription, however it was placed there; a
         // person's move pins the new one after this.
-        if matches!(store.task_pin(&task.id).await, Ok(Some(pin)) if pin != account.id) {
+        if matches!(store.task_pin(&task.id).await, Ok(Some(pin)) if Some(&pin) != account.as_ref().map(|a| &a.id))
+        {
             self.pin_task(&task.id, None).await;
         }
         // Removed since it was chosen: the removal looked for runs on it before this one was
         // recorded, so this launch never starts on it and chooses again.
-        if store.account(&account.id).await?.is_none() {
+        if let Some(account) = &account
+            && store.account(&account.id).await?.is_none()
+        {
             let update = AttemptUpdate {
                 ended_at: Some(self.now()),
                 exit_reason: Some("account_removed".into()),
@@ -1074,7 +1093,7 @@ impl App {
             .is_some_and(|owner| crate::vault::Holder::of_task(&owner_now).person() != Some(&owner))
         {
             let app = Arc::clone(self);
-            let (task_id, account) = (task.id.clone(), Some(account.id.clone()));
+            let (task_id, account) = (task.id.clone(), account.as_ref().map(|a| a.id.clone()));
             tokio::spawn(async move { app.restart_for_new_owner(&task_id, account).await });
         }
         if goal_in_prompt {

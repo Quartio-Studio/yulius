@@ -162,7 +162,7 @@ async fn a_codex_goal_stop_is_held_only_for_actionable_work() -> TestResult {
         &h,
         Agent::Codex,
         TaskMode::Goal,
-        &only,
+        Some(&only),
         "/nonexistent/run",
         None,
         None,
