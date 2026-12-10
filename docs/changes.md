@@ -4,6 +4,11 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-10
+
+- "Needs you" reaches people once per request: an agent that asks again exactly what it already asked, while that request is still open, changes nothing and notifies nobody again (the tool answers `already_open: true`). A different request, or the same one after it was answered or resolved, is asked as before.
+- A task an agent creates is briefed short and says when it is done: a task's agent and a Superagent give `task_create` (and `sandbox_task_create`) `done_when`, one line saying how the result is accepted ("cargo test -p web passes"), and keep the prompt within 400 characters, linking details (a path, a spec, an issue, a task) instead of copying them. The new task's request ends with "Done when: …", and a Superagent's request to another sandbox shows it on the card before the person approves. A brief without it, or longer, is refused and creates nothing. The remote MCP and Telegram, which carry a person's own words, are unchanged.
+
 ## 2026-12-06
 
 - A new top-level table of `yulius.toml`, `[cd_optional_secrets]`, names per environment the agent secrets its CD runs get only when they exist and are allowed for that stage (`prod = "A B"`). A secret that is not allowed is left out without refusing the run, and the run's output says which ("[yulius] optional secrets left out of this run: …; it runs without them"); a secret in `[cd.<name>]`'s `secrets` still refuses the run as before. Yulius's own production names the two release-signing secrets there, so signing starts once a person allows them for production deploys, and nothing waits until then.

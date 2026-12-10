@@ -111,7 +111,7 @@ Pull request 2, zero unnecessary cards:
 - [x] A repeated identical needs_you request keeps the open one and notifies nobody again
 - [x] A child task of a task or Superagent is briefed short with its acceptance criterion
 - [x] Thirty task and thirty Superagent synthetic brief cases keep the boundaries
-- [ ] Docs, tool descriptions and the changes log describe the brief rules
+- [x] Docs, tool descriptions and the changes log describe the brief rules
 - [ ] Independent review of the brief rules, findings fixed test-first
 - [ ] needs_you and person_ask name the human-only action, so a reversible choice raises no card
 - [ ] The same owner-only access change from several tasks is one shared request

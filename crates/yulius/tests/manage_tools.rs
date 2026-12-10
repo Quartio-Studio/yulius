@@ -181,9 +181,10 @@ async fn a_superagent_briefs_and_a_persons_own_agent_need_not() -> TestResult {
     use yulius_app::coordination::{Channel, ProjectCaller};
     let h = world().await?;
     let sid = SandboxId::parse("s1")?;
+    let alice = UserId::parse("u-alice")?;
     let caller = |channel| ProjectCaller {
         sandbox: sid.clone(),
-        user: UserId::parse("u-alice").expect("id"),
+        user: alice.clone(),
         task: None,
         channel,
         actor: "alice".into(),
