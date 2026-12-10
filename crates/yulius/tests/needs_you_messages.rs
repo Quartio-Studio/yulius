@@ -67,6 +67,7 @@ fn make_step(
         title: title.to_owned(),
         status: status.to_owned(),
         effort: 1,
+        decided: false,
         note: None,
         updated_by: Some("agent".into()),
         updated_at: Some(Timestamp(1_000)),

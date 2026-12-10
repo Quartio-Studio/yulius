@@ -528,6 +528,8 @@ impl App {
                 updated_by: Some(ctx.actor()),
                 updated_at: Some(now),
                 effort: step.effort,
+                // A person's decision on a kept step stays (SPEC-702 FB-001).
+                decided: previous.is_some_and(|p| p.decided),
             });
         }
         self.deps

@@ -509,6 +509,7 @@ fn failed_publication_and_superseded_repair_notices_in_pr_watch() -> TestResult 
                     updated_by: None,
                     updated_at: None,
                     effort: 1,
+                    decided: false,
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;

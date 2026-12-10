@@ -25,10 +25,12 @@ fn step_from_row(row: &Row<'_>) -> rusqlite::Result<StepRecord> {
         updated_by: row.get("updated_by")?,
         updated_at: opt_ts(row, "updated_at")?,
         effort: u8::try_from(row.get::<_, i64>("effort")?.clamp(1, 3)).unwrap_or(1),
+        decided: row.get::<_, i64>("decided")? != 0,
     })
 }
 
-const STEP_COLS: &str = "id, task_id, ordinal, title, status, note, updated_by, updated_at, effort";
+const STEP_COLS: &str =
+    "id, task_id, ordinal, title, status, note, updated_by, updated_at, effort, decided";
 
 fn opt_task(text: Option<String>) -> rusqlite::Result<Option<TaskId>> {
     text.as_deref()
@@ -158,8 +160,8 @@ impl CoordinationStore for SqliteStore {
             tx.execute("DELETE FROM steps WHERE task_id = ?1", [&task])?;
             for s in &steps {
                 tx.execute(
-                    &format!("INSERT INTO steps ({STEP_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
-                    params![s.id.as_str(), task, i64::from(s.ordinal), s.title, s.status, s.note, s.updated_by, s.updated_at.map(|t| t.0), i64::from(s.effort.clamp(1, 3))],
+                    &format!("INSERT INTO steps ({STEP_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
+                    params![s.id.as_str(), task, i64::from(s.ordinal), s.title, s.status, s.note, s.updated_by, s.updated_at.map(|t| t.0), i64::from(s.effort.clamp(1, 3)), s.decided && s.status == "blocked"],
                 )?;
                 let previous = old.get(s.id.as_str());
                 if previous.map(String::as_str) != Some(s.status.as_str()) {
@@ -270,7 +272,7 @@ impl CoordinationStore for SqliteStore {
                 .optional()?
                 .ok_or(AppError::NotFound)?;
             tx.execute(
-                "UPDATE steps SET status = ?1, note = COALESCE(?2, note), updated_by = ?3, updated_at = ?4 WHERE id = ?5",
+                "UPDATE steps SET status = ?1, note = COALESCE(?2, note), updated_by = ?3, updated_at = ?4, decided = 0 WHERE id = ?5",
                 params![status, note, actor, at.0, id],
             )?;
             tx.execute(

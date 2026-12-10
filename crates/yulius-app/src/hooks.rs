@@ -2223,6 +2223,7 @@ impl App {
                     Some(now)
                 },
                 effort: previous.map_or(1, |p| p.effort),
+                decided: false,
             });
         }
         let same = steps.len() == existing.len()

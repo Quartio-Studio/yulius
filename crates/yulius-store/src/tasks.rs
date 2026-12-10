@@ -727,6 +727,7 @@ impl TaskStore for SqliteStore {
                 "UPDATE prompt_holds SET new_task_id = NULL WHERE new_task_id = ?1",
                 "DELETE FROM task_auto_choices WHERE task_id = ?1",
                 "DELETE FROM task_briefs WHERE task_id = ?1",
+                "DELETE FROM task_delivered_by WHERE task_id = ?1",
                 "UPDATE automation_runs SET task_id = NULL WHERE task_id = ?1",
                 "UPDATE sandboxes SET onboarding_task_id = NULL WHERE onboarding_task_id = ?1",
             ];

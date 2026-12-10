@@ -301,6 +301,7 @@ mod tests {
             updated_by: None,
             updated_at: None,
             effort,
+            decided: false,
         })
     }
 

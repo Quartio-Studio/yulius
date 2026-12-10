@@ -885,6 +885,7 @@ async fn untracked_work_is_nudged_once() -> TestResult {
             updated_by: Some("system".into()),
             updated_at: Some(now),
             effort: 1,
+            decided: false,
         })
     };
     f.h.app

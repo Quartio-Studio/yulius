@@ -1774,6 +1774,7 @@ mod tests {
             updated_by: None,
             updated_at: None,
             effort: 1,
+            decided: false,
         }];
         let body = pull_request_body("LINK", &spec, &steps, None);
         assert!(body.starts_with("## Goal\n\nCustomers pay."), "{body}");
