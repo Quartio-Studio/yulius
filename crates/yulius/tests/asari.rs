@@ -1020,3 +1020,40 @@ fn a_chained_asari_task_starts_now_with_no_claude_subscription() -> TestResult {
         Ok(())
     })
 }
+
+/// SPEC-704 ASR-006: a sandbox says whether Asari AI's models can run there (the composer lists
+/// them only then): once the project's `ASARI_API_KEY` is bound to `api.asari.ai`, in the list
+/// and in the one sandbox's view, and not for another secret bound to that host.
+#[test]
+fn a_sandbox_says_when_asari_models_can_run_there() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let app = build_with(
+            &data,
+            &fake,
+            Arc::new(ScriptedUsage::default()),
+            FakeAgentOptions::default(),
+        )?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        let shown = |app: Arc<App>, ctx: AuthContext, sandbox: SandboxId| async move {
+            let listed = app.list_sandboxes(&ctx).await?;
+            let listed = listed
+                .iter()
+                .find(|s| s.id == sandbox.as_str())
+                .ok_or("listed")?
+                .asari;
+            let one = app.get_sandbox(&ctx, sandbox.as_str()).await?.asari;
+            assert_eq!(listed, one);
+            Ok::<_, Box<dyn std::error::Error>>(one)
+        };
+        assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        add_key(&app, &ctx, &sandbox, "OTHER_KEY", &["api.asari.ai"]).await?;
+        assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        assert!(shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        Ok(())
+    })
+}

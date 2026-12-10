@@ -30,6 +30,10 @@ pub struct Sandbox {
     pub port_count: u16,
     /// Live task counters.
     pub counts: SandboxCounts,
+    /// Asari AI's models can run here: the project's agent secret `ASARI_API_KEY` is bound to
+    /// `api.asari.ai` (SPEC-704 ASR-006), so the composer lists them.
+    #[serde(default)]
+    pub asari: bool,
     /// Only in the answer to creating a project in an organization, when its creator is not made
     /// its admin on GitHub by it (ADR-0476): `invited` (once they accept GitHub's invitation),
     /// `refused` (by GitHub or the organization) or `failed`.

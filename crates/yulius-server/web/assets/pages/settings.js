@@ -43,7 +43,10 @@ export function mountSettingsPage(ctx) {
   const open = (path, what) => h('a', { class: 'btn btn-sm', href: href(path), dataset: { route: path }, 'aria-label': `Open ${what}` }, 'Open');
 
   // Preferences: the composer's defaults, the tools rail and the notification history.
-  const picks = modelPreferences();
+  // Asari AI's model is offered when one of the person's sandboxes has its key (SPEC-704); the
+  // composer of a sandbox without it starts on the default instead.
+  const place = () => ({ asari: ctx.store.state.sandboxes.some((sandbox) => sandbox.asari) });
+  const picks = modelPreferences(place());
   const modelButton = h('button', { type: 'button', class: 'chip-btn', 'aria-haspopup': 'menu' });
   const effortButton = h('button', { type: 'button', class: 'chip-btn', 'aria-haspopup': 'menu' });
   const effortRow = row('pulse', 'Default effort for new tasks', 'How hard the agent thinks by default', effortButton);
@@ -54,7 +57,7 @@ export function mountSettingsPage(ctx) {
     const effort = findEffort(picks.effort);
     effortButton.replaceChildren(h('span', { class: 'sr-only' }, 'Effort for new tasks: '), h('span', { class: 'chip-label' }, effort ? effort.name : 'Default effort'), icon('down', { size: 12 }));
   };
-  modelButton.addEventListener('click', () => openMenu(modelButton, modelMenuItems(picks.model, (id) => { picks.setModel(id); renderPicks(); })));
+  modelButton.addEventListener('click', () => openMenu(modelButton, modelMenuItems(picks.model, (id) => { picks.setModel(id); renderPicks(); }, place())));
   effortButton.addEventListener('click', () => openMenu(effortButton, effortMenuItems(picks.model, picks.effort, (id) => { picks.setEffort(id); renderPicks(); })));
   renderPicks();
 

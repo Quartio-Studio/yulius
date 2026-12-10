@@ -979,3 +979,49 @@ fn literal_scanner_handles_templates_methods_and_partial_segments() -> TestResul
     );
     Ok(())
 }
+
+/// SPEC-704 ASR-006: the composer's Asari AI group lists exactly the models the server runs on
+/// Asari (`asari::MODELS`), each with its name and no effort level, as a Claude Code model only a
+/// sandbox with the project's key offers; the mock's sandbox flag has the server's name.
+#[test]
+fn the_composer_offers_asaris_models_as_the_server_knows_them() -> TestResult {
+    use yulius_domain::asari;
+    let models = std::fs::read_to_string(web_dir().join("assets/models.js"))?;
+    let group = models
+        .split_once("    id: 'asari',")
+        .and_then(|(_, rest)| rest.split_once("\n  },"))
+        .map(|(group, _)| group)
+        .ok_or("models.js has no asari provider")?;
+    assert!(
+        group.starts_with(&format!(
+            "\n    name: '{}',\n    harness: 'claude',\n    efforts: [],\n",
+            asari::NAME
+        )),
+        "{group}"
+    );
+    assert!(group.contains("needsAsariKey: true"), "{group}");
+    let listed: Vec<&str> = group
+        .split("{ id: '")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('\'').map(|(id, _)| id))
+        .collect();
+    let known: Vec<&str> = asari::MODELS.iter().map(|m| m.id).collect();
+    assert_eq!(listed, known);
+    for model in asari::MODELS {
+        assert!(
+            group.contains(&format!("{{ id: '{}', name: '{}',", model.id, model.name)),
+            "{group}"
+        );
+    }
+    // The flag the composer reads is the contract's field (`Sandbox::asari`).
+    let contract =
+        std::fs::read_to_string(web_dir().join("../../yulius-contracts/src/api/sandboxes.rs"))?;
+    assert!(contract.contains("    pub asari: bool,"));
+    let composer = std::fs::read_to_string(web_dir().join("assets/composer.js"))?;
+    assert!(
+        composer.contains(".asari)"),
+        "the composer reads the sandbox's flag"
+    );
+    assert!(mock_text()?.contains("asari: true"));
+    Ok(())
+}

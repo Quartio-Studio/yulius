@@ -1,7 +1,7 @@
 // Task routes.
 
 import { taskInfo } from '../../status.js';
-import { DEFAULT_EFFORT } from '../../models.js';
+import { DEFAULT_EFFORT, findModel } from '../../models.js';
 import { agentOfHarness, agentOfProvider, aName } from '../../agents.js';
 import { parsePrompt } from '../../promptparts.js';
 import { clone, delay, fail, ID, json, LIVE, MOCK_GONE, MOCK_PNG, MOCK_SANDBOXES, MOCK_UPLOADS, route } from '../base.js';
@@ -44,7 +44,10 @@ route('POST', `/api/sandboxes/${ID}/tasks`, async ({ db, p, body }) => {
   const prepared = body.prepared === true || Boolean(body.start_at);
   if (prepared && (body.after_task_id || body.supertask || (body.start_rule && body.start_rule.trim()))) fail(422, 'invalid', 'a prepared task starts when you decide or at its time: it cannot also run after a task, by a rule or as a supertask');
   const startAt = body.start_at ? mockStartAt(body.start_at) : null;
-  if (!prepared) needClaude(db, agentOfHarness(harness).provider);
+  // A model of Asari AI runs on the project's key, never on a subscription (SPEC-704 ASR-004).
+  const asari = findModel(model)?.provider.id === 'asari';
+  if (!prepared && asari && !sandbox.asari) fail(409, 'asari_key_required', "Add Asari AI's key first: a task on DeepSeek V4.1 Flash runs on the project's agent secret ASARI_API_KEY bound to api.asari.ai, and none is set up. A person who manages this project's secrets adds it in Secrets.");
+  if (!prepared && !asari) needClaude(db, agentOfHarness(harness).provider);
   let rule = null;
   if (body.start_rule && body.start_rule.trim()) {
     if (body.after_task_id) fail(422, 'invalid', 'give a task to run after or a start rule, not both');

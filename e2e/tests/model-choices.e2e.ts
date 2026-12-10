@@ -188,3 +188,47 @@ test('each provider group lists its reasoning models with the tiers the CLI acce
     await screen.getByRole('menuitemradio', /^Random/).click();
   }
 });
+
+// SPEC-704 ASR-006: Asari AI's DeepSeek V4.1 Flash is offered only where the project's
+// ASARI_API_KEY is bound to api.asari.ai (the mock's product sandbox, `asari: true`); it runs in
+// Claude Code on that key, with no effort level and no Claude subscription.
+test('DeepSeek V4.1 Flash is offered only where the Asari key is configured, and starts with no subscription', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio', '&claude=0'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+  await screen.getByRole('searchbox', 'Filter').press('Escape');
+  await app.open(mock('/s/product', '&claude=0'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await screen.getByRole('menuitemradio', /^DeepSeek V4\.1 Flash/).click();
+  await expect(screen.getByRole('button', /^Model:/)).toContainText('DeepSeek V4.1 Flash');
+  await expect(screen.getByRole('button', /^Effort:/)).toBeHidden();
+  // No subscription is needed for it: the page offers none.
+  await expect(screen.getByRole('link', 'Connect Claude')).toHaveCount(0);
+  const prompt = screen.getByRole('textbox', 'Task prompt');
+  await prompt.fill('Say hello');
+  await prompt.press('ControlOrMeta+Enter');
+  await expect(browser).toHaveURL(/#\/s\/product\/t\/\d+$/);
+  const submitted = await browser.evaluate(() => (window as unknown as Mocked).__yuliusMock.lastTaskCreate);
+  expect(submitted.model).toBe('deepseek-v4.1-flash-1017');
+  expect(Object.hasOwn(submitted, 'harness')).toBe(false);
+  expect(Object.hasOwn(submitted, 'effort')).toBe(false);
+  const task = await browser.evaluate(() => (window as unknown as Mocked).__yuliusMock.tasks.at(-1));
+  expect(task).toMatchObject({ harness: 'claude', model: 'deepseek-v4.1-flash-1017' });
+});
+
+test('a saved DeepSeek V4.1 Flash starts on Opus 5.5 where the Asari key is not configured', async ({ app, browser, screen }) => {
+  await app.open(mock('/settings'));
+  await screen.getByRole('button', /^Model for new tasks:/).click();
+  await screen.getByRole('menuitemradio', /^DeepSeek V4\.1 Flash/).click();
+  await expect(screen.getByRole('button', /^Model for new tasks:/)).toContainText('DeepSeek V4.1 Flash');
+  await expect(screen.getByRole('button', /^Effort for new tasks:/)).toBeHidden();
+  await app.open(mock('/s/product'));
+  await expect(screen.getByRole('button', /^Model:/)).toContainText('DeepSeek V4.1 Flash');
+  await app.open(mock('/s/studio'));
+  await expect(screen.getByRole('button', /^Model:/)).toContainText('Opus 5.5');
+  // The saved choice stays for the sandboxes that have the key.
+  const saved = await browser.evaluate(() => localStorage.getItem('yulius.composer.model'));
+  expect(saved).toBe(JSON.stringify('deepseek-v4.1-flash-1017'));
+});
