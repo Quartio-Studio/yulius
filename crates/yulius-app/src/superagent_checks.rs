@@ -932,7 +932,14 @@ impl App {
             .collect();
         let mut found = TaskStates::default();
         for task in self.deps.store.tasks(sandbox, false).await? {
-            let mut state = task.status.as_str().to_owned();
+            // A switch of subscription is the same run going on; a goal reached is recorded.
+            let mut state = match task.status {
+                yulius_domain::task::TaskStatus::Switching => "running".to_owned(),
+                status => status.as_str().to_owned(),
+            };
+            if task.activity == Some(yulius_domain::task::Activity::Done) {
+                state.push_str(", done");
+            }
             if asking.contains(&task.id) {
                 state.push_str(", needs you");
             }

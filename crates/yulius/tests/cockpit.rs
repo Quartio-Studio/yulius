@@ -9117,8 +9117,8 @@ async fn a_task_change_check_compares_what_yulius_recorded_across_a_restart() ->
     let again = shown(&g.h.app)?;
     assert_eq!(again["changes"][0], line.as_str(), "{again}");
 
-    // A person who may no longer work in the project is not looked for; once they may, it looks.
-    let fresh = |g: &Fixture| {
+    // A switch of subscription is no change; a goal reached is one (review round 3).
+    let caught = |g: &Fixture| {
         let (caller, args) = (caller.clone(), args.clone());
         let app = Arc::clone(&g.h.app);
         async move {
@@ -9127,6 +9127,35 @@ async fn a_task_change_check_compares_what_yulius_recorded_across_a_restart() ->
             app.tool_superagent_check_set(&caller, &args).await
         }
     };
+    caught(&g).await?;
+    g.h.clock.0.fetch_add(31 * 60_000, Ordering::SeqCst);
+    task_to(&g, &task, TaskStatus::Switching).await?;
+    assert_eq!(g.h.app.settle_task_change_checks().await, 0, "switching");
+    task_to(&g, &task, TaskStatus::Running).await?;
+    {
+        use yulius_app::ports::store::TaskStore as _;
+        g.h.store
+            .transition_task(
+                &task,
+                None,
+                TaskStatus::Running,
+                Some(yulius_domain::task::Activity::Done),
+                g.h.app.now(),
+            )
+            .await?;
+    }
+    g.h.clock.0.fetch_add(31 * 60_000, Ordering::SeqCst);
+    assert_eq!(g.h.app.settle_task_change_checks().await, 1);
+    let done = shown(&g.h.app)?;
+    assert_eq!(
+        done["changes"][0],
+        "#1 \"Fix the login page\": running, needs you, pull request merged_integration → \
+         running, done, needs you, pull request merged_integration",
+        "{done}"
+    );
+
+    // A person who may no longer work in the project is not looked for; once they may, it looks.
+    let fresh = caught;
     fresh(&g).await?;
     g.h.store
         .update_user_flags(&alice, Some(Some(g.h.app.now())), None)

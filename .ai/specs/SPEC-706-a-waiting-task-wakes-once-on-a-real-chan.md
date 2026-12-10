@@ -112,13 +112,14 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
   still cannot end before its goal holds: a parked turn is not Done.
 - **SAW-001 Task-change check.** `superagent_check_set` takes `on: "task_changes"`. When such a
   check is due, it compares the states of its project's tasks with the snapshot it kept: each
-  task's number, its status, whether it waits for a person (an open needs-you request), and its
+  task's number, its status, whether its goal was reached, whether it waits for a person (an
+  open needs-you request), and its
   pull request's stage, all as Yulius recorded them, never what a process has seen since its
   start (a restart forgets that, and a state derived from it would change with no task
   changing). If
   nothing changed, nothing is typed and the next interval counts from then; that is not a missed
-  run. If a state changed, its prompt is typed once with the changes listed ("#12 working →
-  done"). The snapshot is taken when the check is set and kept with the check in
+  run. If a state changed, its prompt is typed once with the changes listed ('#12 "Fix login":
+  running → closed, pull request merged_integration'). The snapshot is taken when the check is set and kept with the check in
   `superagent-checks.json`, with a change found and not typed yet, so a restart neither repeats
   nor loses a change.
 - **SAW-002 Time-based checks unchanged.** A check without `on` is typed every interval as
@@ -280,4 +281,7 @@ session added to it.
   in the first test, a terminal that takes no input keeps the change until it is typed once.
   `a_later_kind_is_dropped_and_titles_are_cleaned` covers the unknown kind and the title
   filter. Mutations each failed a test: the clamp removed; a failed write dropping the change.
+- Review round 3 (`yulius-reviewer-opus`, 14b8b719f): approved, 2 minors and 1 nit, fixed after
+  it within the approval's bound: a goal reached (activity done) is a change and a subscription
+  switch is not (the restart test's last part failed without it); the spec's example.
 - Security scan: Vidoc is turned off for this project (disabled, not passed).
