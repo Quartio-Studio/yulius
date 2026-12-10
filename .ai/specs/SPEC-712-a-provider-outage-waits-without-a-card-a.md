@@ -60,10 +60,11 @@ after a simulated recovery, also across a restart.
   wait ends. A wake the session cannot take yet (a person's draft, input not ready) is tried again
   at the next question's time without asking again.
 - **PWT-004 Ends without a wake.** A prompt anyone submits (its prompt hook or its record; a
-  person's, Claude Code's own), the
-  agent's work, an interrupt, the run's end or the task leaving Running end the wait with nothing
-  typed. While it waits, Yulius's machine notices to the task (the PR watch, a gate repair) are
-  held, as for a task a person must answer, and the outage wake after a restart of Yulius skips it.
+  person's, Claude Code's own), the agent's work, an interrupt, a new run, the goal's end
+  (achieved, failed or cleared) or the task leaving Running end the wait with nothing typed. While
+  it waits, nothing of Yulius's own but the wake is typed into the session (the PR watch, a gate
+  repair, a staging or handoff outcome, a reviewer note): each is held untold, never recorded as
+  told, and comes after the wake; the outage wake after a restart of Yulius skips it.
 - **PWT-005 Bounds.** One wake per pause: a spent-retries pause that follows Yulius's wake with no
   agent work since opens ADR-0225's request (the provider answers Yulius, the session still
   fails). A sign-in the provider refuses opens it at once, and so does a wait older than 24 hours.
@@ -102,10 +103,11 @@ after a simulated recovery, also across a restart.
 
 ## Test plan
 
-- `crates/yulius/tests/provider_wait.rs` (new, in the one test binary): a fake Claude Code run
-  whose transcript gets the synthetic notice, a fake `UsageProbe` whose answer the test switches,
-  a paused clock driven by the test, and the typing recorder the other wake tests use; AC-1 to
-  AC-5, the restart by rebuilding the app over the same store.
+- `crates/yulius/tests/task_done.rs` (beside the goal-retry tests, in the one test binary): the
+  fake Claude Code run spends its goal retries and writes the synthetic notice, a `UsageProbe`
+  whose answer the test switches (`SwitchedProvider`), short wait times instead of a paused
+  clock; AC-1 to AC-5, the restart by three servers over the same data and port, and a staging
+  outcome held untold during the wait.
 - Unit tests for the backoff and for which pauses wait.
 - The existing `goal_retry`, `usage_credits`, `model_fallback` and `awaited_wake` tests pass;
   e2e unit tests for the new status line. Each touched test binary in full; `scripts/dev quick`.
@@ -127,4 +129,14 @@ after a simulated recovery, also across a restart.
 - **D4 Shown as a wait in the Working group**, like `gate_wait`, not as a pause of the run: a
   person may still type, move or stop the task. Rejected: a `pause` with `by: provider` (the pause
   actions and the update path treat a pause as frozen input).
+- **D5 One hold where Yulius types, its own sender for the wake** (review round 1).
+  `type_into_session` refuses every message of Yulius's own while the task waits, except the
+  wake (`Sender::YuliusProviderWake`, with an admission check that the wait is still current, no
+  person's pause and no update hold); the callers that read "no machine notice" as "finished"
+  (staging, handoff, gate repair, reviewer note) hold such a task first. Rejected: making
+  `accepts_machine_notice` say no (those callers then mark the outcome told without typing it),
+  and a check in each caller only (a new caller would type into the wait).
+- **D6 Known limits.** A refusal other than 401 or a usage limit (a 403, say) reads as "no answer"
+  and waits up to the 24-hour bound before a person is asked; the mark "woken, no work since"
+  lives in memory (ADR-0493 Consequences).
 - Reversible choices recorded in ADR-0493.
