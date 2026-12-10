@@ -1,20 +1,8 @@
 // The UI-free tests of parked.e2e.ts: they import web modules and check what those return.
 
-import { beforeEach, test } from 'node:test';
+import { test } from 'node:test';
 import { expect } from 'e2e';
-
-// store.js keeps its caches in the page's storage, pauses while the page is hidden and reads
-// again when it is shown or focused: a visible page's worth of them, with storage emptied before
-// each test as a new page's is.
-class PageStorage {
-  getItem(key: string) { return Object.hasOwn(this, key) ? (this as Record<string, string>)[key] : null; }
-  setItem(key: string, value: unknown) { (this as Record<string, string>)[key] = String(value); }
-  removeItem(key: string) { delete (this as Record<string, string>)[key]; }
-}
-const listeners = { addEventListener() {}, removeEventListener() {} };
-const page = globalThis as Record<string, unknown>;
-page.document = { hidden: false, ...listeners };
-beforeEach(() => { page.window = { localStorage: new PageStorage(), ...listeners }; });
+import './page.ts';
 
 test('a parked task reads as it did, marked parked, and resumes from its menu', async () => {
   const read = await (async () => {

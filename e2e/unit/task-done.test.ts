@@ -2,6 +2,7 @@
 
 import { test } from 'node:test';
 import { expect } from 'e2e';
+import './page.ts';
 
 // SPEC-688 GHW-004: the held merge keeps its wait whatever its pull request says: a green, open
 // pull request of an achieved goal is not "Done", and the row's second line says what happens.
