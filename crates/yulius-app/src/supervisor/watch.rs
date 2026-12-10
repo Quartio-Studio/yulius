@@ -861,7 +861,7 @@ impl App {
                 self.limit_met(task_id, attempt, limit, at, source).await;
             }
             // Read for its run before it gets here (`super::of_the_run`).
-            Observation::ApiRefused { .. } => {}
+            Observation::ApiRefused { .. } | Observation::SubagentApiRefused { .. } => {}
             Observation::AccessLost { message, at } => {
                 // The refused turn moves on like a limit's, including after another sign-in.
                 tracing::warn!(task = %task_id, %message, "the provider refused the session's credential");

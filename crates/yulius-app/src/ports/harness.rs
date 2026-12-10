@@ -311,6 +311,18 @@ pub enum Observation {
         /// When the CLI recorded it, if known.
         at: Option<Timestamp>,
     },
+    /// [`Observation::ApiRefused`] in a subagent's own transcript: the cut-off of a subagent
+    /// of a run on Asari AI, nothing for one on a subscription (SPEC-704 ASR-005).
+    SubagentApiRefused {
+        /// Claude Code's id of the subagent.
+        agent_id: String,
+        /// The HTTP status.
+        status: u16,
+        /// Provider text.
+        message: String,
+        /// When the CLI recorded it, if known.
+        at: Option<Timestamp>,
+    },
 }
 
 impl Observation {
@@ -413,6 +425,17 @@ impl Observation {
                 message,
                 at,
             } => Self::ApiRefused {
+                status,
+                message,
+                at: map(at),
+            },
+            Self::SubagentApiRefused {
+                agent_id,
+                status,
+                message,
+                at,
+            } => Self::SubagentApiRefused {
+                agent_id,
                 status,
                 message,
                 at: map(at),

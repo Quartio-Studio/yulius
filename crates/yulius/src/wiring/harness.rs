@@ -835,6 +835,18 @@ impl Watch {
                     scope,
                 })
             }
+            // Whose it is (a run on Asari AI or on a subscription) is the application's to read
+            // (SPEC-704 ASR-005).
+            Observed::ApiRefused {
+                status,
+                message,
+                at,
+            } => Some(Observation::SubagentApiRefused {
+                agent_id: id.to_owned(),
+                status: *status,
+                message: message.clone(),
+                at: *at,
+            }),
             _ => None,
         }
     }

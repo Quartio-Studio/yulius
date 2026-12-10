@@ -492,7 +492,9 @@ pub(super) fn resume(
 /// `/reviewer-limit <kind>`: the Agent tool starts reviewer `kind` (its `PreToolUse`, then
 /// `SubagentStart` for the agent the answer runs), the reviewer answers once on Fable 5.2, and
 /// then its own transcript gets the refusal of its model's usage credits, as at `/credits-out`.
-/// No `SubagentStop` follows, as with Claude Code 2.1.325 (SPEC-493 RLM-002).
+/// No `SubagentStop` follows, as with Claude Code 2.1.325 (SPEC-493 RLM-002). With
+/// `--api-error-status` the session stands for one on Asari AI: the reviewer answers on Asari's
+/// model and is refused with that status, as at `--limit-after` (SPEC-704).
 pub(super) fn reviewer_cut_off(
     options: &Options,
     line: &str,
@@ -535,9 +537,14 @@ pub(super) fn reviewer_cut_off(
         .session
         .join("subagents")
         .join(format!("agent-{agent}.jsonl"));
+    let model = if options.api_error_status.is_some() {
+        ASARI_MODEL
+    } else {
+        REVIEWER_MODEL
+    };
     let message = json!({
         "id": format!("msg_fake_{agent}"), "type": "message", "role": "assistant",
-        "model": REVIEWER_MODEL, "content": [{"type": "text", "text": "Reading the diff."}],
+        "model": model, "content": [{"type": "text", "text": "Reading the diff."}],
         "stop_reason": "end_turn",
         "usage": {"input_tokens": 7, "cache_creation_input_tokens": 0,
             "cache_read_input_tokens": 0, "output_tokens": 3},
@@ -548,7 +555,9 @@ pub(super) fn reviewer_cut_off(
     }
     // `/reviewer-limit-all <kind>`: the subscription's five-hour limit, as at `/limit`.
     let mut side = Transcript::open(file, &session)?;
-    if line.starts_with("/reviewer-limit-all ") {
+    if let Some(status) = options.api_error_status {
+        side.api_error(status)?;
+    } else if line.starts_with("/reviewer-limit-all ") {
         side.limit()?;
     } else {
         side.credits_out(options.credits_reset_s)?;
@@ -574,6 +583,9 @@ pub(super) fn reviewer_cut_off(
 
 /// The model the reviewer of `/reviewer-limit` answers on.
 const REVIEWER_MODEL: &str = "claude-fable-5-2";
+
+/// The model a reviewer of a session on Asari AI answers on (its agent definition names it).
+const ASARI_MODEL: &str = "deepseek-v4.1-flash-1017";
 
 #[cfg(test)]
 mod tests {

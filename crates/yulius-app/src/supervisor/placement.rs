@@ -326,8 +326,17 @@ impl App {
             LimitScope::Model(Some(other)) if other != family
         );
         tracing::info!(task = %task_id, %message, ?scope, binds_session, "usage limit reached by a subagent");
-        // On Asari AI every agent runs the session's model: any limit is Asari's (SPEC-704).
-        if binds_session || on_asari(attempt) {
+        // On Asari AI every agent runs the session's model: any limit is Asari's, said in its
+        // words (SPEC-704 ASR-005).
+        if on_asari(attempt) {
+            let runtime = self.runtime(task_id);
+            runtime.end_turn();
+            runtime.limit_cut_the_turn(&attempt.id, *at, None);
+            self.asari_stopped(task_id, crate::moves::AsariStop::Limit(Some(message)))
+                .await;
+            return;
+        }
+        if binds_session {
             self.limit_met(task_id, attempt, limit, *at, ObservationSource::Live)
                 .await;
             return;
@@ -544,6 +553,19 @@ pub(crate) fn of_the_run(observation: Observation, asari: bool) -> Option<Observ
             scope: yulius_domain::usage::LimitScope::Account,
             at,
         }),
+        Observation::SubagentApiRefused {
+            agent_id,
+            message,
+            at,
+            ..
+        } => asari.then_some(Observation::SubagentCutOff {
+            agent_id,
+            at,
+            resets_at: None,
+            message,
+            window_minutes: None,
+            scope: yulius_domain::usage::LimitScope::Account,
+        }),
         other => Some(other),
     }
 }
@@ -574,6 +596,24 @@ mod tests {
             })
         );
         assert_eq!(of_the_run(refused(), false), None);
+        let reviewer = || Observation::SubagentApiRefused {
+            agent_id: "arev1".into(),
+            status: 429,
+            message: "API Error: Request rejected (429)".into(),
+            at: None,
+        };
+        assert_eq!(
+            of_the_run(reviewer(), true),
+            Some(Observation::SubagentCutOff {
+                agent_id: "arev1".into(),
+                at: None,
+                resets_at: None,
+                message: "API Error: Request rejected (429)".into(),
+                window_minutes: None,
+                scope: LimitScope::Account,
+            })
+        );
+        assert_eq!(of_the_run(reviewer(), false), None);
         let work = Observation::AgentWork { at: None };
         assert_eq!(of_the_run(work.clone(), true), Some(work.clone()));
         assert_eq!(of_the_run(work.clone(), false), Some(work));

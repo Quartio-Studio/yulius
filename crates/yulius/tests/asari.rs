@@ -542,6 +542,8 @@ fn a_cut_off_reviewer_on_asari_moves_nothing() -> TestResult {
         let agent = FakeAgentOptions {
             transcript: true,
             hooks: true,
+            // The reviewer answers on Asari's model and gets Asari's 429 in its own transcript.
+            api_error_status: Some(429),
             ..FakeAgentOptions::default()
         };
         let (app, _) = crate::support::live::pool::pool_live(&fake, agent)
@@ -588,8 +590,9 @@ fn a_cut_off_reviewer_on_asari_moves_nothing() -> TestResult {
         assert!(app.deps.store.switches(&id).await?.is_empty());
         let said = notices(&mut watch);
         assert!(
-            said.iter()
-                .any(|n| n.contains("Asari AI") && n.contains("usage limit")),
+            said.iter().any(|n| n.contains("Asari AI")
+                && n.contains("usage limit")
+                && n.contains("Rate limit exceeded for this key")),
             "{said:?}"
         );
         app.stop_task_now(&id).await?;
