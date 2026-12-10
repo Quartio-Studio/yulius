@@ -894,12 +894,20 @@ async fn a_chat_cut_by_a_limit_while_it_waits_for_the_room_is_moved_not_ended() 
             ready(g.h.app.chat_room_holders(&alice) >= 2)
         })
         .await?;
-        // One's turn is cut by a limit; its move queues for the room after Four.
+        // One's turn is cut by a limit, and closed after it as Claude Code closes a turn its
+        // own limit ended (review round 4); its move queues for the room after Four.
         let dir = project(&g, &chats_[0])?;
         std::fs::create_dir_all(&dir)?;
+        let closed = support::cockpit::transcript_record(
+            "system",
+            "closed",
+            Some("new-limit"),
+            6,
+            &json!({"subtype": "turn_duration", "durationMs": 1000, "isMeta": false}),
+        );
         std::fs::write(
             dir.join("conv-1.jsonl"),
-            limited_conversation(1_791_400_000),
+            [limited_conversation(1_791_400_000), closed].concat(),
         )?;
         eventually(
             "One's move waits for the room",
@@ -926,10 +934,12 @@ async fn a_chat_cut_by_a_limit_while_it_waits_for_the_room_is_moved_not_ended() 
         .filter(|chat| g.h.app.chat_mcp_token(&alice, chat).is_some())
         .cloned()
         .collect();
-    assert_eq!(
-        running,
-        vec![chats_[0].clone(), chats_[2].clone(), chats_[3].clone()],
-        "Two, idle again after its restart and opened before Three, made room"
+    // One moved and Four started; one of Two and Three made room (which one depends on whether
+    // Two's restarted session has read its history yet: unread, it counts as in a turn).
+    assert_eq!(running.len(), 3, "{running:?}");
+    assert!(
+        running.contains(&chats_[0]) && running.contains(&chats_[3]),
+        "{running:?}"
     );
     g.h.app.end_all_shells().await;
     Ok(())

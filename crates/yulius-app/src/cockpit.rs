@@ -1018,11 +1018,13 @@ impl App {
             });
             let limit = limit.next_back();
             history_read = history_read || watch.caught_up();
-            // A turn a usage limit cut stays open (`TurnState::close`): a chat waiting for its
-            // room to move is not ended to make room (SPEC-708 CHT-004).
-            runtime
-                .turn_open
-                .store(!(history_read && turn.idle(now)), Ordering::SeqCst);
+            // A turn a usage limit cut is open until its move redoes it, although Claude Code
+            // closes it after the limit's record: a chat waiting for its room to move is not
+            // ended to make room (SPEC-708 CHT-004).
+            runtime.turn_open.store(
+                !(history_read && turn.idle(now)) || limit.is_some(),
+                Ordering::SeqCst,
+            );
             // SPEC-355 SLR-004: an idle Cockpit's leftover processes, as an idle task's.
             if history_read
                 && turn.idle(now)
