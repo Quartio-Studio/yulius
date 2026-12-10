@@ -88,7 +88,12 @@ providers.
   is marked signed-out or limited, and the task is not moved to a subscription: the pool neither
   holds an Asari prompt nor moves the run at a turn's end, and a person's move, "Continue on" a
   subscription or a fork onto one is refused (409). A fork runs the model it is given, so a fork
-  without one needs a Claude subscription.
+  without one needs a Claude subscription. Claude Code records Asari's 429 and 402 without
+  Claude's limit structure: a run on Asari reads them as its limit, a run on a subscription
+  ignores them as before, and the request quotes Asari's words. A task its person sets to an
+  Asari model (which needs ASR-004's key) leaves the pool: a Switch with no subscription named
+  restarts its run on Asari, and a task waiting for Claude capacity starts there at once. A
+  review round on Asari names and records the Asari model its reviewer runs on.
 - **ASR-006** The composer and Settings list an "Asari AI" group with DeepSeek V4.1 Flash (no
   effort levels) only in a sandbox where ASR-004's secret is configured; choosing it sends
   `model: deepseek-v4.1-flash-1017`. A saved Asari choice in a sandbox without the key falls back
@@ -129,10 +134,13 @@ providers.
   secret, or with the secret but not bound to `api.asari.ai`, creation answers 409
   `asari_key_required` naming `ASARI_API_KEY` and `api.asari.ai`, and an automation's start fails
   as a precondition with no run.
-- **AC-5** (ASR-005) A transcript with Asari's 401 or 429, or a reviewer cut off, leaves every
-  account's state unchanged, keeps the one run, and asks a person naming Asari; turns end without
-  a move beside a healthy Claude subscription and run without one; a move, Continue on or fork
-  onto a subscription answers 409.
+- **AC-5** (ASR-005) A transcript with Asari's 401, 402 or 429 (the records Claude Code 2.1.337
+  writes for Asari's route), or a reviewer cut off, leaves every account's state unchanged, keeps
+  the one run, and asks a person naming Asari in Asari's words; turns end without a move beside a
+  healthy Claude subscription and run without one; a move, Continue on or fork onto a
+  subscription answers 409. A Claude task set to the Asari model is switched onto Asari, and one
+  waiting for capacity starts there; the model change without the key answers 409
+  `asari_key_required`.
 - **AC-6** (ASR-006) In the browser mock, a sandbox without the key shows no Asari group; with it
   the group shows DeepSeek V4.1 Flash, and a started task submits the model and no harness or
   effort.
@@ -222,3 +230,18 @@ providers.
   check, the launch's key check, skipping placement, the creation gate, the prompt hook's and the
   Stop hook's guards, the limit, refusal and subagent paths, the stalled-request actions, the
   move, Continue-on and fork refusals, and the fork's model.
+- Slice 2 review round 1 (request changes) answered test-first in `32b8e8700..fba933773`:
+  - real Claude Code 2.1.337 against a stub answering 429, 402, 401 and 403 on Asari's route
+    (`target/spec-704/probe-err/*.jsonl`): 429 is `error: "rate_limit"`, 402 `error: "unknown"`,
+    both with `apiErrorStatus` and no `apiError`; 401/403 are `authentication_failed`. The
+    harness test `a_third_party_429_or_402_is_an_api_refusal` holds these shapes; the fake agent's
+    `--api-error-status` writes them, and the 429, 402 and 401 cases of `asari.rs` failed before
+    the reader reported them (no request);
+  - `a_claude_task_set_to_asari_is_switched_onto_it` (the key check of the model change, the
+    Switch refused) and `a_task_waiting_for_capacity_set_to_asari_starts_on_it` failed first;
+    hand mutation of `paused_decision`'s Asari branch fails the latter;
+  - `an_asari_task_starts_now_and_continues_with_no_claude_subscription` passes on the slice's
+    code; the start-now key check removed fails it;
+  - `a_round_on_asari_moves_nothing` failed on the round's model (`claude-fable-5-2`).
+  `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius-server
+  -p fake-agent -p yulius`: 5577 passed. Clippy clean.
