@@ -1214,8 +1214,12 @@ export function createSidebar(ctx) {
   // One Needs you card per sandbox-level problem (SPEC-494): the tasks whose request names the
   // same cause are grouped under one card that names them all, first asker first; each keeps
   // its own row (its link, menu and place in the counts).
+  // The same access change asked by several tasks shares one too (SPEC-702 ZC-003): its cause is
+  // `access:` and a digest of the change, whose words are each request's action.
   const CAUSES = { docker: 'This project’s Docker' };
-  const causeOf = (task) => (task.needs_you && Object.hasOwn(CAUSES, task.needs_you.cause || '') ? task.needs_you.cause : null);
+  const ACCESS = 'access:';
+  const causeName = (cause) => (Object.hasOwn(CAUSES, cause) ? CAUSES[cause] : cause.startsWith(ACCESS) ? 'An access change' : null);
+  const causeOf = (task) => (task.needs_you && causeName(task.needs_you.cause || '') ? task.needs_you.cause : null);
   const askedAt = (task) => Date.parse(task.needs_you.at) || 0;
   const sharedCards = new Map();
 
@@ -1229,9 +1233,14 @@ export function createSidebar(ctx) {
       return h('a', { href: href(path), dataset: { route: path }, title: `Task #${t.number} ${t.title || ''}`.trim() }, `#${t.number}`);
     });
     const list = links.flatMap((link, at) => (at ? [', ', link] : [link]));
-    const el = h('div', { class: 'task-shared', role: 'listitem', title: `${CAUSES[cause]}: ${tasks.length} tasks asked a person about it. A person’s answer to one of them, the end of the Docker trouble, or a restart asked through the Superagent answers them all.` },
+    const access = cause.startsWith(ACCESS);
+    const name = access ? `${causeName(cause)}: ${tasks[0].needs_you.action}` : causeName(cause);
+    const answers = access
+      ? 'A person’s answer to one of them answers them all.'
+      : 'A person’s answer to one of them, the end of the Docker trouble, or a restart asked through the Superagent answers them all.';
+    const el = h('div', { class: 'task-shared', role: 'listitem', title: `${name}: ${tasks.length} tasks asked a person about it. ${answers}` },
       statusMark({ icon: 'st-attention', tone: 'attention' }, 16),
-      h('span', { class: 'task-shared-text' }, `${CAUSES[cause]} · asked by `, ...list));
+      h('span', { class: 'task-shared-text' }, `${name} · asked by `, ...list));
     card = { key, el };
     sharedCards.set(cause, card);
     return el;

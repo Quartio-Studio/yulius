@@ -77,3 +77,26 @@ test('one notification per shared problem, also seen from another project (SPEC-
   });
   expect(await state()).toEqual([false, null]);
 });
+
+test('tasks asking for the same access change share one card and one entry (SPEC-702 ZC-003)', async ({ app, browser }) => {
+  await app.open(mock('/s/studio', '&ambient=0'));
+  const access = (at: number, action: string, cause: string) => ({ action, decision: false, at: new Date(at).toISOString(), cause, episode: new Date(1_000).toISOString() });
+  const infra = 'access:0123456789abcdef';
+  await touchTask(browser, 'sb_studio', 12, { needs_you: access(1_000, 'Give the deploy bot write access to acme/infra', infra) });
+  await touchTask(browser, 'sb_studio', 4, { status: 'running', needs_you: access(2_000, 'GIVE THE DEPLOY BOT WRITE ACCESS TO ACME/INFRA', infra) });
+  await touchTask(browser, 'sb_studio', 7, { status: 'running', needs_you: access(3_000, 'Give the deploy bot read access to acme/docs', 'access:fedcba9876543210') });
+  const CARD = '.sidebar .task-group.group-needs .task-shared:has-text("acme/infra")';
+  await expect(browser.locator(CARD)).toHaveCount(1);
+  // The first asker's words name the change; both tasks are linked, first asker first.
+  expect(await browser.locator(`${CARD} .task-shared-text`).textContent()).toContain('An access change: Give the deploy bot write access to acme/infra · asked by');
+  await expect(browser.locator(`${CARD} a`)).toHaveCount(2);
+  expect(await browser.locator(`${CARD} a`).first().textContent()).toBe('#12');
+  // Another change is a card of its own (one task asking: no group card, its own row says it).
+  await expect(browser.locator('.sidebar .task-group.group-needs .task-link[data-route="/s/studio/t/7"]')).toHaveCount(1);
+  // One entry per change in the notification center, none per task.
+  await expect.poll(async () => (await entries(browser)).sort()).toEqual([`needs-you:sb_studio:${infra}`, 'needs-you:sb_studio:access:fedcba9876543210'].sort());
+  // Answered: the card goes.
+  await touchTask(browser, 'sb_studio', 12, { needs_you: null });
+  await touchTask(browser, 'sb_studio', 4, { needs_you: null });
+  await expect(browser.locator(CARD)).toHaveCount(0);
+});
