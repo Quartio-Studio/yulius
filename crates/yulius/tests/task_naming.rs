@@ -558,7 +558,9 @@ async fn past_the_line_or_its_bound_a_task_keeps_its_title() -> TestResult {
         entered(&namer).await?;
     }
     let late = untitled(&n, "Popraw nagłówek").await?;
-    let task = named(&n, &late).await?;
+    let at = namings_ended(&late, 1);
+    ended(&at).await?;
+    let task = record(&n, &late).await?;
     assert_eq!(task.title, "Popraw nagłówek");
     assert_eq!(n.h.store.task_brief(&task.id).await?, None);
     assert_eq!(namer.requests().len(), 2, "{:?}", namer.requests());
@@ -615,12 +617,25 @@ async fn a_start_follows_the_naming_of_a_replaced_request() -> TestResult {
         read.branch
     );
 
-    // The wait counts from the first naming: once it ran out, a start goes on at once.
-    let other = TaskId::parse(&untitled(&n, "Popraw nagłówek").await?)?;
+    // The wait counts from the first naming: once it ran out, a start goes on at once, also
+    // when the request was replaced since.
+    let other_id = untitled(&n, "Popraw nagłówek").await?;
+    let other = TaskId::parse(&other_id)?;
     entered(&namer).await?;
     n.h.app
         .wait_for_naming(&other, Duration::from_millis(300))
         .await;
+    n.h.app
+        .edit_task(
+            &alice_ctx(&n).await?,
+            &other_id,
+            &yulius_app::task_edit::EditTask {
+                title: None,
+                prompt: Some("Zmień nagłówek.".into()),
+            },
+        )
+        .await?;
+    entered(&namer).await?;
     let again = std::time::Instant::now();
     n.h.app
         .wait_for_naming(&other, Duration::from_millis(300))
@@ -631,6 +646,7 @@ async fn a_start_follows_the_naming_of_a_replaced_request() -> TestResult {
         again.elapsed()
     );
     namer.release("Popraw");
+    namer.release("Zmień");
     Ok(())
 }
 
