@@ -7,6 +7,7 @@ import { enc } from './api.js';
 import { act, h, icon, setChildren, skeleton } from './dom.js';
 import { draftFor, newDraft, saveDraft } from './drafts.js';
 import { relLong } from './format.js';
+import { currentLocation, refreshRoute } from './router.js';
 import { allows } from './status.js';
 
 /** Longest item, as the server takes it (BKL-002). */
@@ -44,13 +45,18 @@ export function createBacklogView(ctx, sandbox) {
 
   function startTask(item) {
     const userId = ctx.store.state.me && ctx.store.state.me.user ? ctx.store.state.me.user.id : null;
-    // A draft of its own, so a prompt already being written in this sandbox stays as it is.
-    const current = draftFor(userId, sandbox.id);
-    if (current.text.trim() || current.attached.length) newDraft(current);
+    // Always a draft of its own: a prompt already being written stays as another draft, and a
+    // composer showing the current one gives way to it (it is keyed by its draft).
+    newDraft(draftFor(userId, sandbox.id));
     const draft = draftFor(userId, sandbox.id);
     draft.text = item.text;
+    // Stored at once (a pending write first, which `now` then makes), so a reload keeps it.
+    saveDraft(draft);
     saveDraft(draft, { now: true });
-    ctx.navigate(`/s/${encodeURIComponent(sandbox.slug)}`);
+    const composer = `/s/${encodeURIComponent(sandbox.slug)}`;
+    // Already on the composer: show the new draft there without a second history entry.
+    if (currentLocation().path === composer) refreshRoute();
+    else ctx.navigate(composer);
   }
 
   async function remove(item, button) {

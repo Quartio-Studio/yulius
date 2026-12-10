@@ -1,4 +1,4 @@
-import { test, type Browser } from '@e2e-dev/web';
+import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import { axeViolations, eventsConnected, failOnPageErrors, mock, openTool } from './support.ts';
 
@@ -71,6 +71,59 @@ test('Start task puts a Backlog item into a new draft of the composer and keeps 
   await expect(browser).toHaveURL(/#\/s\/studio$/);
   await expect(browser.locator('.composer-prompt')).toHaveText('Add rate limits to the checkout API');
   expect(await itemTexts(browser)).toEqual(['Add rate limits to the checkout API']);
+});
+
+const prompt = (browser: Browser) => browser.evaluate(() => document.querySelector('.composer-prompt')?.textContent ?? null);
+async function draftNames(browser: Browser, screen: Screen) {
+  await screen.getByRole('button', 'Drafts').click();
+  await expect(screen.getByRole('menu')).toBeVisible();
+  const names = await browser.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')].map((n) => n.textContent?.trim()).sort());
+  await browser.keyboard.press('Escape');
+  return names;
+}
+async function addItem(screen: Screen, text: string) {
+  await openTool(screen, 'Backlog');
+  const field = screen.getByRole('textbox', 'New backlog item');
+  await field.fill(text);
+  await field.press('Enter');
+  await expect(screen.getByRole('button', `Start a task from “${text}”`)).toBeVisible();
+}
+
+// Review of #689 round 1: on the sandbox's own composer page Start task did nothing.
+test('Start task on the composer page puts the item in the composer without a history entry, and keeps it after a reload', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio', '&ambient=0&browserask=0'));
+  await expect(screen.getByRole('textbox', 'Task prompt')).toBeVisible();
+  await addItem(screen, 'Write the release notes');
+  const entries = await browser.evaluate(() => history.length);
+  await screen.getByRole('button', 'Start a task from “Write the release notes”').click();
+  await expect.poll(() => prompt(browser)).toBe('Write the release notes');
+  expect(await browser.evaluate(() => history.length)).toBe(entries);
+  await browser.reload();
+  await expect.poll(() => prompt(browser)).toBe('Write the release notes');
+});
+
+test('Start task on the composer page keeps the prompt being written as another draft', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio', '&ambient=0&browserask=0'));
+  await screen.getByRole('textbox', 'Task prompt').fill('My own prompt');
+  await addItem(screen, 'Write the release notes');
+  await screen.getByRole('button', 'Start a task from “Write the release notes”').click();
+  await expect.poll(() => prompt(browser)).toBe('Write the release notes');
+  expect(await draftNames(browser, screen)).toEqual(['My own prompt', 'Write the release notes']);
+});
+
+test('Start task from a task page keeps an earlier draft as another one', async ({ app, browser, screen }) => {
+  await browser.addInitScript(() => {
+    if (sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.setItem('yulius.draft.usr_1.sb_studio', JSON.stringify({ text: 'Earlier prompt' }));
+  });
+  await app.open(mock('/s/studio/t/12', '&ambient=0&browserask=0'));
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('#12 Checkout API');
+  await addItem(screen, 'Write the release notes');
+  await screen.getByRole('button', 'Start a task from “Write the release notes”').click();
+  await expect(browser).toHaveURL(/#\/s\/studio$/);
+  await expect.poll(() => prompt(browser)).toBe('Write the release notes');
+  expect(await draftNames(browser, screen)).toEqual(['Earlier prompt', 'Write the release notes']);
 });
 
 test('a reader sees the Backlog without adding or removing, and a teammate’s item shows at once', async ({ app, browser, screen }) => {
