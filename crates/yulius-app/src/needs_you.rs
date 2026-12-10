@@ -126,6 +126,13 @@ pub(crate) fn human_kind(kind: Option<&str>) -> AppResult<&'static str> {
 /// followed by a digest of its action: the same change asked by several tasks is one request.
 pub const ACCESS_CAUSE: &str = "access:";
 
+/// Told to a task whose shared access request a person answered through another task that asked
+/// the same change (SPEC-702 ZC-003); a parked one is resumed with it.
+pub const ACCESS_ANSWERED: &str = "Yulius: a person answered the access request this task \
+     shared with another task of this project that asked for the same change, so yours is \
+     answered as well. Retry what needed the access; if it still fails, call needs_you again \
+     with kind access.";
+
 /// The sandbox-level causes a request may name: `docker`, the sandbox's Docker does not answer.
 pub const CAUSES: &[&str] = &["docker"];
 
@@ -224,17 +231,19 @@ pub(crate) fn line(text: &str, max: usize, what: &str) -> AppResult<Option<Strin
 }
 
 impl App {
-    /// The shared cause of a request for the access change `action` (SPEC-702 ZC-003): the same
-    /// words, case and spacing aside, give the same cause. A digest, so no words of the action
-    /// (which may hold a secret) are kept in a key that is not redacted.
+    /// The shared cause of a request for the access change `action` by a task of `owner`
+    /// (SPEC-702 ZC-003): the same words, case and spacing aside, from the same owner's tasks
+    /// give the same cause, so only the people who may answer each of them share it. A digest,
+    /// so no words of the action (which may hold a secret) are kept in a key that is not redacted.
     #[must_use]
-    pub fn access_cause(&self, action: &str) -> String {
+    pub fn access_cause(&self, owner: &yulius_domain::ids::UserId, action: &str) -> String {
         let words = action
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        let digest = self.deps.crypto.sha256_hex(words.as_bytes());
+        let keyed = format!("{}\n{words}", owner.as_str());
+        let digest = self.deps.crypto.sha256_hex(keyed.as_bytes());
         format!("{ACCESS_CAUSE}{}", &digest[..16])
     }
 
@@ -280,11 +289,12 @@ impl App {
         })?;
         // A sandbox-level cause is Yulius's own contract (SPEC-494); any other request names
         // what only a person can do, before anything is written (SPEC-702 ZC-001).
-        let kind = if args.cause.as_deref().is_none_or(|c| c.trim().is_empty()) {
-            Some(human_kind(args.kind.as_deref())?)
-        } else {
-            None
-        };
+        let kind =
+            if args.cause.as_deref().is_none_or(|c| c.trim().is_empty()) || args.kind.is_some() {
+                Some(human_kind(args.kind.as_deref())?)
+            } else {
+                None
+            };
         let happened = line(
             args.happened.as_deref().unwrap_or_default(),
             MAX_HAPPENED_CHARS,
@@ -324,7 +334,9 @@ impl App {
         };
         // The same access change asked by several tasks of the sandbox is one request
         // (SPEC-702 ZC-003): it shares a cause, as the sandbox's Docker does.
-        let cause = cause.or_else(|| (kind == Some("access")).then(|| self.access_cause(&action)));
+        let cause = cause.or_else(|| {
+            (kind == Some("access")).then(|| self.access_cause(&ctx.task.owner, &action))
+        });
         let who = self
             .named_people(&ctx.task, args.who.as_deref().unwrap_or_default())
             .await?;
@@ -622,8 +634,16 @@ impl App {
                 .await;
             if cause == "docker" {
                 self.tell_docker_answered(record.sandbox_id.as_str(), others);
+            } else if cause.starts_with(ACCESS_CAUSE) {
+                self.tell_access_answered(record.sandbox_id.as_str(), others);
             }
         }
+    }
+
+    /// The tasks whose access request was answered through another (SPEC-702 ZC-003) hear it at
+    /// the next pass of the shared notices: a running one typed, a parked one resumed with it.
+    fn tell_access_answered(&self, sandbox: &str, others: Vec<TaskId>) {
+        self.tell_shared_answered(sandbox, others, ACCESS_ANSWERED);
     }
 
     /// [`Self::end_needs_you`] for the request asked at `asked_at` only (SPEC-512 ANS-004): one

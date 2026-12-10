@@ -1,6 +1,7 @@
-//! SPEC-702 ZC-003, AC-6: tasks of one sandbox asking for the same access change are one
-//! request, answered together: a person's answer to one ends the others, which are told so in
-//! the audit; a request for another change stays. Real processes: a fake agent echoes prompts.
+//! SPEC-702 ZC-003, AC-6: one owner's tasks asking for the same access change are one request,
+//! answered together: a person's answer to one ends the others, audited, and they hear it (a
+//! running one typed, a parked one resumed with it); a request for another change stays. Real
+//! processes: a fake agent echoes prompts.
 
 use std::time::Duration;
 
@@ -24,11 +25,12 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
     let rt = runtime()?;
     rt.block_on(async {
         let app = pool(pool_live(&fake, agent), &data, UNSERVED, |config| {
-            config.goal_ready_ms = 2_000
+            config.goal_ready_ms = 2_000;
+            config.park_after_ms = 1;
         })?;
         let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
         let mut tasks = Vec::new();
-        for title in ["First", "Second", "Third", "Other"] {
+        for title in ["Parked", "First", "Second", "Third", "Other"] {
             let id = new_task(&app, &sandbox, &user, title).await?;
             eventually("the first answer", Duration::from_secs(30), || {
                 let shown = screen(&app, &id);
@@ -36,8 +38,27 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
                 async move { shown.contains(&expected) }
             })
             .await?;
+            if title == "Parked" {
+                // Parked before the others start, so they stay running; its agent waits.
+                app.deps
+                    .store
+                    .set_activity(&id, Some(yulius_domain::task::Activity::Waiting), app.now())
+                    .await?;
+                eventually("parked", Duration::from_secs(30), || async {
+                    app.park_idle_sessions_now().await;
+                    app.deps
+                        .store
+                        .task(&id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|t| t.status == yulius_domain::task::TaskStatus::Parked)
+                })
+                .await?;
+            }
             tasks.push(id);
         }
+        let parked = tasks.remove(0);
         // As `needs_you {kind: "access"}` records them (the tool's mapping is tested in
         // telegram.rs): the same change, case and spacing aside, shares one cause.
         let wanted = "Give the deploy bot write access to acme/infra";
@@ -49,7 +70,7 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
                 decision: false,
                 link: None,
                 at,
-                cause: Some(app.access_cause(action)),
+                cause: Some(app.access_cause(&user, action)),
                 named: Default::default(),
             };
             let (app, id) = (std::sync::Arc::clone(&app), id.clone());
@@ -61,6 +82,7 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
             }
         };
         let now = app.now().0;
+        ask(&parked, wanted, now - 4_000).await?;
         ask(&tasks[0], wanted, now - 3_000).await?;
         ask(&tasks[1], &wanted.to_uppercase(), now - 2_000).await?;
         ask(&tasks[2], &format!(" {wanted} "), now - 1_000).await?;
@@ -109,7 +131,7 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
             }
         };
         assert_eq!(sent["delivered"], "sent", "{sent}");
-        for id in &tasks[..3] {
+        for id in tasks[..3].iter().chain([&parked]) {
             assert!(!open(id).await?, "answered together");
         }
         assert!(open(&tasks[3]).await?, "another change stays");
@@ -123,7 +145,48 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
             assert!(rows[0].starts_with("access:"), "{rows:?}");
             assert!(!rows[0].contains("deploy bot"), "{rows:?}");
         }
-        for id in &tasks {
+        // The others hear it: the running ones typed, the parked one resumed with it.
+        let answered = yulius_app::needs_you::ACCESS_ANSWERED;
+        let mut heard = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let waited = [tasks[0].clone(), tasks[2].clone(), parked.clone()];
+        while waited
+            .iter()
+            .any(|id| !heard.contains(&(id.clone(), answered)))
+            && std::time::Instant::now() < deadline
+        {
+            heard.extend(app.tell_docker_troubles().await);
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        for id in &waited {
+            assert_eq!(
+                heard.iter().filter(|(t, _)| t == id).count(),
+                1,
+                "{heard:?}"
+            );
+        }
+        assert!(
+            !heard.iter().any(|(t, _)| *t == tasks[1] || *t == tasks[3]),
+            "{heard:?}"
+        );
+        // The parked one runs again: the answer is its resume prompt (as a person's answer to a
+        // parked task is, SPEC-512 PRK-005).
+        eventually(
+            "the parked task resumed",
+            Duration::from_secs(30),
+            || async {
+                app.deps
+                    .store
+                    .task(&parked)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.status != yulius_domain::task::TaskStatus::Parked)
+                    && matches!(app.deps.store.live_attempt(&parked).await, Ok(Some(_)))
+            },
+        )
+        .await?;
+        for id in tasks.iter().chain([&parked]) {
             stop(&app, id).await?;
         }
         Ok(())
