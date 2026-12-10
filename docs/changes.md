@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-10
+
+- A Markdown file opened from the Editor's Files explorer shows formatted: headings by level, bulleted and numbered lists, bold text, following edits as they arrive. The eye button in the Editor's toolbar (or a double-click on the preview) shows the source to edit it, and back; a terminal link to a line opens the source at that line. Other files open in the code editor as before.
+
 ## 2026-12-06
 
 - A new top-level table of `yulius.toml`, `[cd_optional_secrets]`, names per environment the agent secrets its CD runs get only when they exist and are allowed for that stage (`prod = "A B"`). A secret that is not allowed is left out without refusing the run, and the run's output says which ("[yulius] optional secrets left out of this run: …; it runs without them"); a secret in `[cd.<name>]`'s `secrets` still refuses the run as before. Yulius's own production names the two release-signing secrets there, so signing starts once a person allows them for production deploys, and nothing waits until then.

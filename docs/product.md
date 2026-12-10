@@ -316,7 +316,8 @@ agent secret's placeholder; Test does not run such a server's command until a pe
 - **Editor**: Monaco over the sandbox's files for writers, shared live (teammates see each other's
   keystrokes before saving), saving by itself, following what agents write to disk, and offering
   Keep mine or Take disk version over unsaved text. It opens the sandbox repository or any task's
-  worktree; another person's opens read-only.
+  worktree; another person's opens read-only. A Markdown file opens formatted (headings, lists,
+  bold text), its source one switch away.
 - **Browser panel**: the sandbox's real Chrome streamed as video, so people pass captchas and
   sign-ins for the agent, which hands them a tab with a link. Pastes arrive as real pastes, and
   text a page copies can be copied to the person's own clipboard. Agents and Superagents drive it
