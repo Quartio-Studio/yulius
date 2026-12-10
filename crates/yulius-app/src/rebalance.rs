@@ -269,16 +269,21 @@ impl App {
             store.task(&task.id).await,
             Ok(Some(t)) if t.status == TaskStatus::Running
         );
-        let on_target = matches!(
-            store.live_attempt(&task.id).await,
-            Ok(Some(live)) if live.account_id.as_ref() == Some(&account)
-        );
-        if !(running && on_target) {
+        let live = store.live_attempt(&task.id).await.ok().flatten();
+        // A task its person set to Asari AI lands there, on no subscription (SPEC-704 ASR-005):
+        // a move all the same, and the target keeps its room for the rest of the pass.
+        let on_asari = live.as_ref().is_some_and(crate::supervisor::on_asari);
+        let on_target = live.is_some_and(|live| live.account_id.as_ref() == Some(&account));
+        if !(running && (on_target || on_asari)) {
             failed.insert(account);
             return kept(&task.id, "the move did not leave it running on the target");
         }
         self.end_no_room(&task.id);
-        let to = self.account_label(&account).await;
+        let to = if on_asari {
+            yulius_domain::asari::NAME.to_owned()
+        } else {
+            self.account_label(&account).await
+        };
         self.tell_moved(task, (&label, &to), &from).await;
         Looked::Moved
     }

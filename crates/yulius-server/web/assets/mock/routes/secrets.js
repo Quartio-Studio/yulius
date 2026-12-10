@@ -36,6 +36,9 @@ function vaultOf(db) {
         { id: 'as_olddeploy', sandbox: 'sb_studio', scope: 'sandbox', name: 'OLD_DEPLOY_KEY', description: 'Deploy key for the staging server', hosts: [], injection: 'none', header_name: null, username: null, value: '-----BEGIN MOCK OPENSSH PRIVATE KEY----- bW9jay1mbGF0LTAx bW9jay1mbGF0LTAy -----END MOCK OPENSSH PRIVATE KEY-----', created_by: 'mkarp', updated_at: iso(2 * DAY), value_updated_at: iso(2 * DAY), last_used_at: null, requested_hosts: [], requested_by: null, env_files: 'no', env_requested_by: null }],
       activity: [{ at: iso(HOUR), actor: 'mkarp', action: 'vault.team.reveal', secret_id: 'ts_gmail', detail: 'Shared Gmail (value)' }],
     };
+    // SPEC-704: the product project's Asari AI key, bound to Asari's host, so Asari's models run
+    // there (`asari=0` leaves it out: no sandbox offers them).
+    if (db.asariKey) db.vault.agent.push({ id: 'as_asari', sandbox: 'sb_product', scope: 'sandbox', name: 'ASARI_API_KEY', description: 'Asari AI API key', hosts: ['api.asari.ai'], injection: 'none', header_name: null, username: null, value: 'mock-agent-value-asari', created_by: 'mkarp', updated_at: iso(DAY), value_updated_at: iso(DAY), last_used_at: null, requested_hosts: [], requested_by: null, env_files: 'no', env_requested_by: null });
   }
   return db.vault;
 }

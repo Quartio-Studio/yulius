@@ -179,6 +179,7 @@ route('PUT', `/api/sandboxes/${ID}/agent-secrets/${ID}/enabled`, ({ db, p, body 
     else on.delete(sandbox.id);
     secret.on = [...on];
     audit(db, body.enabled ? 'vault.agent.enable' : 'vault.agent.disable', secret.id, `${secret.name} → ${sandbox.slug}`);
+    db.announceSecrets(secret.sandbox);
   }
   return agentView(db, secret, sandbox);
 });
@@ -195,6 +196,8 @@ route('POST', `/api/sandboxes/${ID}/agent-secrets`, ({ db, p, body }) => {
   const secret = { id: `as_${db.nextId++}`, sandbox: scope === 'sandbox' ? sandbox.id : null, scope, owner: scope === 'personal' ? me : undefined, on: scope === 'sandbox' ? undefined : [sandbox.id], name: body.name, description: body.description || '', hosts: body.hosts || [], rules: body.rules || [], injection: body.injection || 'none', header_name: body.header_name || null, username: body.username || null, value: body.value, created_by: db.me.user.login, updated_at: new Date().toISOString(), value_updated_at: new Date().toISOString(), last_used_at: null, requested_hosts: [], requested_by: null, auto_allow: body.auto_allow !== false };
   vaultOf(db).agent.push(secret);
   audit(db, 'vault.agent.create', secret.id, `${secret.name} → ${secret.hosts.join(', ') || 'no hosts yet'}`);
+  // Announced like the server: open pages read their lists and the sandboxes again (SPEC-704).
+  db.announceSecrets(secret.sandbox);
   return json(201, agentView(db, secret, sandbox));
 });
 route('PATCH', `/api/agent-secrets/${ID}`, ({ db, p, body }) => {
@@ -219,6 +222,7 @@ route('PATCH', `/api/agent-secrets/${ID}`, ({ db, p, body }) => {
   for (const key of ['name', 'description', 'hosts', 'rules', 'injection', 'header_name', 'username', 'value', 'auto_allow']) if (body[key] !== undefined) secret[key] = body[key];
   secret.updated_at = new Date().toISOString();
   audit(db, 'vault.agent.update', secret.id, secret.name);
+  db.announceSecrets(secret.sandbox);
   return agentView(db, secret, sandbox);
 });
 route('POST', `/api/agent-secrets/${ID}/reveal`, ({ db, p, body }) => {
@@ -313,6 +317,7 @@ route('DELETE', `/api/agent-secrets/${ID}`, ({ db, p }) => {
   if (secret.scope === 'sandbox') need(sandboxOf(db, secret.sandbox), 'write');
   vaultOf(db).agent = vaultOf(db).agent.filter((s) => s !== secret);
   audit(db, 'vault.agent.delete', secret.id, secret.name);
+  db.announceSecrets(secret.sandbox);
   return json(204);
 });
 

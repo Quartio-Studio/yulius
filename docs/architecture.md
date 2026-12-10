@@ -22,7 +22,13 @@ namespace holder its runs join. Three agent harnesses run there: Claude Code (`c
 (`codex`) and Antigravity (`agy`). Their adapters live in `yulius-harness`: each plans a run, reads
 the harness's transcript or rollout and checks its sign-ins. Yulius provides the pinned Codex and
 Antigravity CLIs and keeps Claude Code current in its data directory ([decision
-0355](decisions/0355-codex-returns-as-a-second-harness-with-a-pinned-cli.md)).
+0355](decisions/0355-codex-returns-as-a-second-harness-with-a-pinned-cli.md)). A Claude Code run
+on an Asari AI model (`yulius_domain::asari`) is placed on no subscription: its plan points
+Claude Code at Asari's Anthropic route with the placeholder of the project's `ASARI_API_KEY`,
+which the egress proxy replaces only in requests to the key's bound hosts (`api.asari.ai`), and
+the supervisor reads Asari's refusals (a plain 429, 402, 401 or 403, the session's or a
+subagent's) as Asari's, never a subscription's ([decision
+0489](decisions/0489-asari-ai-models-run-in-claude-code-on-the-projects-vault-key.md)).
 
 ```mermaid
 flowchart LR
@@ -68,6 +74,7 @@ flowchart LR
   APP -->|"long poll getUpdates, sendMessage, getFile"| TG["Telegram Bot API"]
   AG <--> AN["Anthropic"]
   AG <--> OA["OpenAI (Codex), Google (Antigravity)"]
+  INT -->|"ASARI_API_KEY put in for its bound hosts (api.asari.ai)"| AS["Asari AI (Anthropic route)"]
   APP <-->|"DevTools pipe (fds 3/4)"| CH["Chrome on Xvfb"]
   CH -->|"its own proxy listener"| INT
 ```

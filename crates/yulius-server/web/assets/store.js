@@ -606,7 +606,8 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
       case 'file.presence': emit('file-presence', event); break;
       case 'file.live': emit('file-live', event); break;
       case 'pulls.updated': pullsChanged(event.sandbox_id); break;
-      case 'secrets.updated': emit('secrets', event); break;
+      // A sandbox's offered models follow its agent secrets (SPEC-704): read them again.
+      case 'secrets.updated': emit('secrets', event); scheduleCountsRefresh(); break;
       case 'superagent.requests': emit('superagent-requests', event); break;
       case 'resync': emit('resync'); break;
       default: break;

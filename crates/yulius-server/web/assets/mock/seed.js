@@ -154,6 +154,8 @@ function seed(params) {
     holdPath: params.get('hold') || null,
     holdPostPath: params.get('holdpost') || null,
     vaultUnlocked: params.get('vault') === 'unlocked',
+    // asari=0: no project holds an Asari AI key (SPEC-704).
+    asariKey: params.get('asari') !== '0',
 
     nextId: 100,
     // Account sign-ins by login id, and the ids a person cancelled (SPEC-243).

@@ -203,7 +203,9 @@ export function mountComposer(ctx, sandbox, draft) {
   // `{ at: iso }` starts by itself then; null starts as chosen above.
   let prepare = draft.prepare || null;
   let split = null; // the split card while it shows
-  const picks = modelPreferences();
+  // Asari AI's model is offered where the project's key is configured (SPEC-704 ASR-006).
+  const place = () => ({ asari: Boolean((ctx.store.sandboxById(sandbox.id) || sandbox).asari) });
+  const picks = modelPreferences(place());
 
   const chip = (label, onOpen, extra = {}) => {
     // The visible value is the accessible name, with a hidden "Mode: " prefix (WCAG 2.5.3).
@@ -447,7 +449,7 @@ export function mountComposer(ctx, sandbox, draft) {
   }
 
   function openModelMenu(anchor) {
-    openMenu(anchor, modelMenuItems(picks.model, (id) => { picks.setModel(id); renderChips(); renderBanner(); prompt.focus(); }));
+    openMenu(anchor, modelMenuItems(picks.model, (id) => { picks.setModel(id); renderChips(); renderBanner(); prompt.focus(); }, place()));
   }
 
   function openEffortMenu(anchor) {
@@ -554,8 +556,8 @@ export function mountComposer(ctx, sandbox, draft) {
     card.hidden = preparing;
     el.classList.toggle('gated', preparing);
     if (!write) items.push(h('div', { class: 'banner' }, icon('lock'), h('span', { class: 'banner-text' }, 'Read-only (GitHub: read). You can watch tasks but not start them.')));
-    // With an empty pool, offer the subscription the current model needs.
-    else if (!connected && !codexConnected(me) && !antigravityConnected(me) && !preparing) {
+    // With an empty pool, offer the subscription the current model needs (Asari's needs none).
+    else if (!connected && !codexConnected(me) && !antigravityConnected(me) && !preparing && !onAsari()) {
       items.push(connectAccountStep(me, 'Tasks start once one is usable.', findModel(picks.model)?.provider.harness));
     }
     setChildren(banner, items);
@@ -706,6 +708,11 @@ export function mountComposer(ctx, sandbox, draft) {
     if (target) target.focus();
   }
 
+  /** Whether the chosen model runs on Asari AI, on the project's key and no subscription. */
+  function onAsari() {
+    return findModel(picks.model)?.provider.id === 'asari';
+  }
+
   /**
    * The request body of a new task with the composer's choices (`auto`: Jev decides);
    * `text` is the prompt as sent, its files in it.
@@ -795,7 +802,7 @@ export function mountComposer(ctx, sandbox, draft) {
       close: () => clearSplit(),
       // A task of another agent runs without a Claude account, and so does a
       // Random one while Codex or Antigravity is usable.
-      codex: Boolean(bodyFor(value).harness) || (!findModel(picks.model) && (codexConnected(ctx.store.state.me) || antigravityConnected(ctx.store.state.me))),
+      codex: Boolean(bodyFor(value).harness) || onAsari() || (!findModel(picks.model) && (codexConnected(ctx.store.state.me) || antigravityConnected(ctx.store.state.me))),
     });
     setChildren(intakeSlot, split.el);
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;

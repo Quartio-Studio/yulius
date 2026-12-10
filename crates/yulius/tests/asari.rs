@@ -718,8 +718,8 @@ fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
         .await?;
         assert!(app.deps.store.attempts(&id).await?.is_empty());
         // The capacity loop's first pass sees the task and leaves it waiting (no room on the
-        // subscription); it then sleeps for minutes, so only the model change's wake-up starts
-        // the task within the bound below.
+        // subscription), then sleeps for minutes. That pass may still read the task after the
+        // model change, so the wake-up counter, not the start's timing, proves the wake.
         let observed = Arc::new(tokio::sync::Notify::new());
         {
             let observed = observed.clone();
@@ -1017,6 +1017,251 @@ fn a_chained_asari_task_starts_now_with_no_claude_subscription() -> TestResult {
         app.stop_task_now(&id).await?;
         app.stop_task_now(&yulius_domain::ids::TaskId::parse(&first.id)?)
             .await?;
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-006: a sandbox says whether Asari AI's models can run there (the composer lists
+/// them only then): once the project's `ASARI_API_KEY` is bound to `api.asari.ai`, in the list
+/// and in the one sandbox's view, and not for another secret bound to that host nor for a
+/// person's own key.
+#[test]
+fn a_sandbox_says_when_asari_models_can_run_there() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let app = build_with(
+            &data,
+            &fake,
+            Arc::new(ScriptedUsage::default()),
+            FakeAgentOptions::default(),
+        )?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        let shown = |app: Arc<App>, ctx: AuthContext, sandbox: SandboxId| async move {
+            let listed = app.list_sandboxes(&ctx).await?;
+            let listed = listed
+                .iter()
+                .find(|s| s.id == sandbox.as_str())
+                .ok_or("listed")?
+                .asari;
+            let one = app.get_sandbox(&ctx, sandbox.as_str()).await?.asari;
+            assert_eq!(listed, one);
+            Ok::<_, Box<dyn std::error::Error>>(one)
+        };
+        assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        // A person's own key, switched on here as it starts, is not read: every member sees the
+        // same list.
+        app.create_agent_secret(
+            &ctx,
+            sandbox.as_str(),
+            &AgentSecretInput {
+                scope: Some("personal".into()),
+                name: "ASARI_API_KEY".into(),
+                hosts: vec!["api.asari.ai".into()],
+                value: KEY.into(),
+                ..AgentSecretInput::default()
+            },
+        )
+        .await?;
+        assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        add_key(&app, &ctx, &sandbox, "OTHER_KEY", &["api.asari.ai"]).await?;
+        assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        assert!(shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-005, review round 3 of slice 2: a held run set to Asari AI's model that the pool
+/// moves by itself (another subscription has room again) goes onto Asari, and the session and
+/// Task details say so: no "another Claude subscription", no subscription in the move's inputs.
+#[test]
+fn a_pool_move_of_a_held_run_set_to_asari_says_asari() -> TestResult {
+    use crate::support::live::pool::{HOUR, refresh, usage};
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let probe = Arc::new(ScriptedUsage::default());
+        let agent = FakeAgentOptions {
+            transcript: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, probe.clone(), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-one", "a-two"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let claude = CreateTask {
+            model: None,
+            ..asari_task("Hold")
+        };
+        let created = app.create_task(&ctx, sandbox.as_str(), &claude).await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the run", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("FAKE-AGENT READY") }
+        })
+        .await?;
+        for account in ["a-one", "a-two"] {
+            probe.set(account, usage(98.5, HOUR, 40.0, 100));
+            refresh(&app, &user, account).await?;
+        }
+        app.send_input(&id, b"first turn\r").await?;
+        eventually(
+            "the hold at the turn's end",
+            Duration::from_secs(30),
+            || async {
+                task(&app, &id)
+                    .await
+                    .is_ok_and(|t| t.status == TaskStatus::WaitingCapacity)
+            },
+        )
+        .await?;
+        app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await?;
+        let mut watch = app.runtime(&id).hub.watch();
+        probe.set("a-two", usage(10.0, HOUR, 10.0, 100));
+        refresh(&app, &user, "a-two").await?;
+        let _ = app.resume_round().await;
+        eventually("the run on Asari", Duration::from_secs(30), || async {
+            app.deps.store.live_attempt(&id).await.is_ok_and(|run| {
+                run.is_some_and(|run| {
+                    run.account_id.is_none() && run.model.as_deref() == Some(ASARI_MODEL)
+                })
+            })
+        })
+        .await
+        .map_err(|err| format!("{err}\n{}", screen(&app, &id)))?;
+        let said = notices(&mut watch);
+        assert!(
+            said.iter().all(|n| !n.contains("subscription…")),
+            "{said:?}"
+        );
+        assert!(said.iter().any(|n| n.contains("on Asari AI")), "{said:?}");
+        let switches = app.deps.store.switches(&id).await?;
+        let moved = switches.last().ok_or("switch")?;
+        assert_eq!(moved.to_desc, "Asari AI", "{switches:?}");
+        assert_eq!(moved.inputs, r#"{"account":null}"#, "{switches:?}");
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-005: the pool's idle move of a run on a subscription whose task its person set
+/// to Asari AI lands on Asari, which has no subscription: the pass counts it a move, not a
+/// failed move to the subscription it aimed at, and says "Asari AI".
+#[test]
+fn an_idle_move_of_a_task_set_to_asari_lands_on_asari() -> TestResult {
+    use crate::support::live::pool::{HOUR, refresh, usage};
+    use yulius_domain::task::Activity;
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let probe = Arc::new(ScriptedUsage::default());
+        let agent = FakeAgentOptions {
+            transcript: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, probe.clone(), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-first", "b-second"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        probe.set("b-second", usage(99.0, 4 * HOUR, 30.0, 100));
+        refresh(&app, &user, "b-second").await?;
+        let claude = CreateTask {
+            model: None,
+            ..asari_task("Idle")
+        };
+        let created = app.create_task(&ctx, sandbox.as_str(), &claude).await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the run", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("FAKE-AGENT READY") }
+        })
+        .await?;
+        let first = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
+        assert_eq!(
+            first.account_id.as_ref().map(|a| a.as_str()),
+            Some("a-first")
+        );
+        probe.set("b-second", usage(30.0, 5 * HOUR, 30.0, 100));
+        refresh(&app, &user, "b-second").await?;
+        probe.set("a-first", usage(96.0, 4 * HOUR, 30.0, 100));
+        refresh(&app, &user, "a-first").await?;
+        app.deps
+            .store
+            .set_activity(&id, Some(Activity::Waiting), app.now())
+            .await?;
+        app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await?;
+        let mut watch = app.runtime(&id).hub.watch();
+        let pass = app.rebalance_now().await;
+        assert_eq!((pass.moved, pass.kept), (1, 0), "{pass:?}");
+        let run = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
+        assert_eq!(
+            (run.account_id, run.model.as_deref()),
+            (None, Some(ASARI_MODEL))
+        );
+        let said = notices(&mut watch);
+        assert!(
+            said.iter()
+                .any(|n| n.contains("this idle session continues on Asari AI.")),
+            "{said:?}"
+        );
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-006: a person's create, change and delete of an agent secret are announced to
+/// the open pages (scoped like the secret), which read the sandboxes again: every browser's
+/// `asari` flag follows the key, not only the page that changed it.
+#[test]
+fn a_persons_change_of_an_agent_secret_is_announced() -> TestResult {
+    use crate::support::SecretAnnouncements;
+    use yulius_contracts::api::secrets::AgentSecretPatch;
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let app = build_with(
+            &data,
+            &fake,
+            Arc::new(ScriptedUsage::default()),
+            FakeAgentOptions::default(),
+        )?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        let mut told = SecretAnnouncements::new(&app);
+        let here = Some(sandbox.as_str().to_owned());
+        let created = app
+            .create_agent_secret(
+                &ctx,
+                sandbox.as_str(),
+                &AgentSecretInput {
+                    name: "ASARI_API_KEY".into(),
+                    hosts: vec!["api.asari.ai".into()],
+                    value: KEY.into(),
+                    ..AgentSecretInput::default()
+                },
+            )
+            .await?;
+        assert_eq!(told.take(), std::slice::from_ref(&here));
+        app.update_agent_secret(
+            &ctx,
+            &created.id,
+            &AgentSecretPatch {
+                description: Some("Asari AI".into()),
+                ..AgentSecretPatch::default()
+            },
+        )
+        .await?;
+        assert_eq!(told.take(), std::slice::from_ref(&here));
+        app.delete_agent_secret(&ctx, &created.id).await?;
+        assert_eq!(told.take(), [here]);
         Ok(())
     })
 }
