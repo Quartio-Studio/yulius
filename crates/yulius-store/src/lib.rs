@@ -2365,11 +2365,11 @@ mod tests {
         let path = dir.path().join("y.db");
         {
             let conn = Connection::open(&path)?;
-            conn.pragma_update(None, "user_version", 99)?;
+            conn.pragma_update(None, "user_version", 100)?;
         }
         assert!(matches!(
             SqliteStore::open(&path),
-            Err(OpenError::TooNew { found: 99, .. })
+            Err(OpenError::TooNew { found: 100, .. })
         ));
         Ok(())
     }
