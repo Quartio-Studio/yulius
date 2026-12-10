@@ -275,6 +275,17 @@ export async function openSuperagent(browser: Browser, screen: Screen): Promise<
 }
 
 /**
+ * A Markdown file opens formatted (SPEC-705): switches the Editor's file in front, a Markdown one
+ * in its preview, to its source in Monaco, for a test that types into it or reads Monaco's view.
+ */
+export async function showSource(screen: Screen): Promise<void> {
+  const toggle = screen.getByRole('button', 'Markdown preview');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+}
+
+/**
  * Presses tool `name` in the tools rail: shows the rail when it is hidden and, for Editor, Shell
  * and Notes, opens the rail's More group first when it is closed (SPEC-703 MOR-001).
  */

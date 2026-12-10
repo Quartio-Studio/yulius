@@ -1309,6 +1309,22 @@ test('file paths in the task terminal open the editor at the file and line', asy
   await expect
     .poll(() => browser.evaluate(() => (window as unknown as { monaco?: Monaco }).monaco?.editor.getEditors()[0]?.getPosition() ?? null))
     .toEqual({ lineNumber: 2, column: 5 });
+
+  // A Markdown file shown formatted (SPEC-705 R4): a link to one of its lines shows its source there.
+  await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
+  await expect(screen.getByRole('region', 'Markdown preview')).toBeVisible();
+  const toggle = screen.getByRole('button', 'Markdown preview');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // The panel closed, the whole terminal shows again; the Editor keeps the file in its preview.
+  await screen.getByRole('button', 'Close panel').click();
+  await hoverLink(browser, 'README.md#L3');
+  await press(browser);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(browser.locator('.ed-host')).toBeVisible();
+  await expect(screen.getByRole('region', 'Markdown preview')).toBeHidden();
+  await expect
+    .poll(() => browser.evaluate(() => (window as unknown as { monaco?: Monaco }).monaco?.editor.getEditors()[0]?.getPosition() ?? null))
+    .toEqual({ lineNumber: 3, column: 1 });
 });
 
 test('file names a shell prints open the editor', async ({ app, browser, screen }) => {
