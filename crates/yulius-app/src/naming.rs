@@ -4,10 +4,13 @@
 //! replaces the one derived from the request (and that title's branch, while the task has no
 //! worktree), never a title a person or the task's creator gave.
 //!
-//! Creation never waits for the namer. A launch does, before it creates the task's worktree, at
-//! most [`NAMING_WAIT`]: the branch and the spec file are then named after the English title.
-//! A launch that stopped waiting marks the naming abandoned under the slot's lock, so a late
-//! namer no longer moves the branch (its title and brief still land).
+//! Creation never waits for the namer. At most [`MAX_NAMINGS`] runs at once; later namings wait
+//! for a permit in creation order. A start waits for a naming that may retitle its task, at most
+//! [`NAMING_WAIT`], before it takes the launch lock (other starts go on meanwhile); under the
+//! lock, before the worktree is created, a naming still running is abandoned: a late namer then
+//! sets the title and brief but never the branch, so the branch read there stays the task's.
+//! A newer naming of the same task (its request was replaced) supersedes an older one, which then
+//! writes nothing; writes are serialized, so the newest request's brief is the one kept.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -24,20 +27,37 @@ use crate::model::TaskRecord;
 use crate::ports::store::TaskNaming;
 use crate::supervisor::branch_for;
 
-/// How long a launch waits for its task's naming before it names the worktree's branch: past
+/// How long a start waits for its task's naming before it names the worktree's branch: past
 /// the namer's own bound (30 s) and its reaping.
 pub const NAMING_WAIT: Duration = Duration::from_secs(45);
+/// Namer runs at once (each one `claude -p` process), as many as split proposals.
+pub const MAX_NAMINGS: usize = 2;
 
-/// The namings running in this process, by task.
-#[derive(Default)]
+/// The namings of this process, by task.
 pub struct Namings {
     slots: Mutex<HashMap<TaskId, Arc<Slot>>>,
+    /// Bounds the headless runs; a naming waits for a permit.
+    permits: Arc<tokio::sync::Semaphore>,
+    /// Serializes the namers' check-and-write, so a superseded naming never writes after a newer one.
+    writes: tokio::sync::Mutex<()>,
+}
+
+impl Default for Namings {
+    fn default() -> Self {
+        Self {
+            slots: Mutex::new(HashMap::new()),
+            permits: Arc::new(tokio::sync::Semaphore::new(MAX_NAMINGS)),
+            writes: tokio::sync::Mutex::new(()),
+        }
+    }
 }
 
 struct Slot {
-    /// `true` once the naming ended (applied, failed or abandoned).
+    /// The title derived from the request, which this naming may replace; `None` for a brief only.
+    derived_title: Option<String>,
+    /// `true` once the naming ended (applied, failed, superseded or abandoned).
     done: tokio::sync::watch::Sender<bool>,
-    /// Held while the namer writes; a launch that stopped waiting sets it, so the branch stays.
+    /// Held while the namer writes; a start that stopped waiting sets it, so the branch stays.
     abandoned: tokio::sync::Mutex<bool>,
 }
 
@@ -50,30 +70,48 @@ impl Namings {
             .cloned()
     }
 
-    fn insert(&self, task: &TaskId) -> Arc<Slot> {
+    /// Registers a naming of `task`, superseding a running one: a title that one could still
+    /// replace stays replaceable by this one.
+    fn insert(&self, task: &TaskId, derived_title: Option<String>) -> Arc<Slot> {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let derived_title = derived_title.or_else(|| {
+            slots
+                .get(task)
+                .and_then(|older| older.derived_title.clone())
+        });
         let slot = Arc::new(Slot {
+            derived_title,
             done: tokio::sync::watch::channel(false).0,
             abandoned: tokio::sync::Mutex::new(false),
         });
-        self.slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(task.clone(), Arc::clone(&slot));
+        if let Some(older) = slots.insert(task.clone(), Arc::clone(&slot)) {
+            older.done.send_replace(true);
+        }
         slot
     }
 
-    fn remove(&self, task: &TaskId) {
-        self.slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(task);
+    fn is_current(&self, task: &TaskId, slot: &Arc<Slot>) -> bool {
+        self.slot(task)
+            .is_some_and(|current| Arc::ptr_eq(&current, slot))
+    }
+
+    /// Removes `slot` if it is still the task's, never a newer one.
+    fn remove(&self, task: &TaskId, slot: &Arc<Slot>) {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if slots
+            .get(task)
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            slots.remove(task);
+        }
     }
 }
 
 impl App {
-    /// Starts naming a new task in the background (SPEC-709 ENG-002) when a namer is configured:
-    /// `derived` says its title was derived from the request, so the English title may replace
-    /// it. The slot is registered before this returns, so a launch that follows waits for it.
+    /// Starts naming a task in the background (SPEC-709 ENG-002, ENG-007) when a namer is
+    /// configured: `derived` says its title was derived from the request, so the English title
+    /// may replace it. The slot is registered before this returns, so a start that follows waits
+    /// for it.
     pub(crate) fn begin_naming(self: &Arc<Self>, task: &TaskRecord, derived: bool) {
         let Some(services) = self.intake.get() else {
             return;
@@ -85,16 +123,26 @@ impl App {
         if request.trim().is_empty() {
             return;
         }
-        let slot = services.namings.insert(&task.id);
+        let slot = services
+            .namings
+            .insert(&task.id, derived.then(|| task.title.clone()));
+        let permits = Arc::clone(&services.namings.permits);
         let app = Arc::clone(self);
-        let (id, number, title) = (task.id.clone(), task.number, task.title.clone());
+        let (id, number) = (task.id.clone(), task.number);
         tokio::spawn(async move {
-            let name = app.ask_name(namer.as_ref(), &request).await;
-            {
+            let name = match permits.acquire_owned().await {
+                // A superseded naming does not run at all.
+                Ok(_permit) if !slot.done.borrow().to_owned() => {
+                    app.ask_name(namer.as_ref(), &request).await
+                }
+                _ => None,
+            };
+            if let (Some(name), Some(services)) = (name, app.intake.get()) {
+                let _writing = services.namings.writes.lock().await;
                 let abandoned = slot.abandoned.lock().await;
-                if let Some(name) = name {
+                if services.namings.is_current(&id, &slot) {
                     let naming = TaskNaming {
-                        derived_title: derived.then(|| title.clone()),
+                        derived_title: slot.derived_title.clone(),
                         branch: (!*abandoned).then(|| branch_for(number, &name.title)),
                         title: name.title,
                         brief: name.brief,
@@ -112,10 +160,14 @@ impl App {
                     }
                 }
             }
-            if let Some(services) = app.intake.get() {
-                services.namings.remove(&id);
-            }
             slot.done.send_replace(true);
+            if let Some(services) = app.intake.get() {
+                services.namings.remove(&id, &slot);
+            }
+            crate::race::reached(
+                crate::race::Point::NamingEnded,
+                std::path::Path::new(id.as_str()),
+            );
         });
     }
 
@@ -155,31 +207,53 @@ impl App {
         }
     }
 
-    /// The task as it stands once its naming ended, waiting at most `wait` (ENG-003); a wait
-    /// that ran out abandons the naming's branch, so the one read here stays the task's.
-    ///
-    /// # Errors
-    /// Store failures; `NotFound` for a task deleted meanwhile.
-    pub async fn after_naming(&self, task: &TaskRecord, wait: Duration) -> AppResult<TaskRecord> {
+    /// Waits, at most `wait`, for a running naming that may retitle `task` (ENG-003). A start
+    /// calls it before the launch lock; a naming that only briefs is not waited for.
+    pub async fn wait_for_naming(&self, task: &TaskId, wait: Duration) {
+        self.wait_naming(task, wait, false).await;
+    }
+
+    /// Waits, at most `wait`, for any running naming of `task`, one that only briefs too.
+    pub async fn wait_for_any_naming(&self, task: &TaskId, wait: Duration) {
+        self.wait_naming(task, wait, true).await;
+    }
+
+    async fn wait_naming(&self, task: &TaskId, wait: Duration, any: bool) {
         let Some(slot) = self
             .intake
             .get()
-            .and_then(|services| services.namings.slot(&task.id))
+            .and_then(|services| services.namings.slot(task))
+            .filter(|slot| any || slot.derived_title.is_some())
         else {
-            return Ok(task.clone());
+            return;
         };
         let mut done = slot.done.subscribe();
         if tokio::time::timeout(wait, done.wait_for(|done| *done))
             .await
             .is_err()
         {
-            *slot.abandoned.lock().await = true;
-            tracing::info!(task = %task.id, "the launch stopped waiting for the task's name");
+            tracing::info!(task = %task, "the start stopped waiting for the task's name");
         }
-        self.deps
-            .store
-            .task(&task.id)
-            .await?
-            .ok_or(AppError::NotFound)
+    }
+
+    /// The task as it stands now, its naming abandoned if it still runs: a late namer no longer
+    /// moves the branch read here (ENG-003). The launch calls it, under the launch lock, before
+    /// it names the worktree's branch.
+    ///
+    /// # Errors
+    /// Store failures; `NotFound` for a task deleted meanwhile.
+    pub async fn after_naming(&self, task: &TaskId) -> AppResult<TaskRecord> {
+        if let Some(slot) = self
+            .intake
+            .get()
+            .and_then(|services| services.namings.slot(task))
+        {
+            let mut abandoned = slot.abandoned.lock().await;
+            if !*slot.done.borrow() {
+                *abandoned = true;
+                tracing::info!(task = %task, "the launch names the branch before the task's name came");
+            }
+        }
+        self.deps.store.task(task).await?.ok_or(AppError::NotFound)
     }
 }

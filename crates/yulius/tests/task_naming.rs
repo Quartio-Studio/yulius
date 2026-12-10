@@ -1,6 +1,6 @@
 //! English task titles and briefs (SPEC-709, ADR-0491): a new task is named by the task namer in
 //! the background, whatever language its request is in; the request stays word for word; the
-//! branch follows the English title until a launch stops waiting for it; a given or edited
+//! branch follows the English title unless its start stopped waiting for it; a given or edited
 //! title stays. The namer is a fake: no real Claude call is made.
 
 use crate::support;
@@ -34,16 +34,26 @@ pub(crate) const ENGLISH_TITLE: &str = "Fix the typo in the home page footer";
 pub(crate) const ENGLISH_BRIEF: &str = "Fix the misspelt \"Wszelkie prawa zastrzeżone\" in the \
     home page footer, on desktop and mobile.";
 
-/// A fake namer: answers by the request's first word, keeps every request, and can be held
-/// (each call says it `entered`, then answers once `release`d) or fail.
+/// A fake namer: answers by the request's first word and keeps every request and credential.
+/// `held`, each call says it `entered` and answers once its first word is `release`d; or it fails.
 #[derive(Default)]
 pub(crate) struct FakeNamer {
     pub answers: Mutex<HashMap<String, (String, String)>>,
     pub requests: Mutex<Vec<String>>,
+    pub credentials: Mutex<Vec<String>>,
     pub held: AtomicBool,
     pub failing: AtomicBool,
-    pub entered: tokio::sync::Notify,
-    pub release: tokio::sync::Notify,
+    pub entered: Entered,
+    gates: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
+}
+
+/// One permit per held call that began.
+pub(crate) struct Entered(tokio::sync::Semaphore);
+
+impl Default for Entered {
+    fn default() -> Self {
+        Self(tokio::sync::Semaphore::new(0))
+    }
 }
 
 impl FakeNamer {
@@ -63,6 +73,23 @@ impl FakeNamer {
     pub(crate) fn requests(&self) -> Vec<String> {
         self.requests.lock().map(|r| r.clone()).unwrap_or_default()
     }
+
+    fn gate(&self, first_word: &str) -> Arc<tokio::sync::Semaphore> {
+        let mut gates = self
+            .gates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(
+            gates
+                .entry(first_word.to_owned())
+                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(0))),
+        )
+    }
+
+    /// Lets one held call for a request starting with `first_word` answer.
+    pub(crate) fn release(&self, first_word: &str) {
+        self.gate(first_word).add_permits(1);
+    }
 }
 
 #[async_trait]
@@ -72,28 +99,32 @@ impl TaskNamer for FakeNamer {
         credential: &Secret,
         request: &str,
     ) -> Result<(String, String), ProposerFailure> {
-        assert_eq!(
-            credential.expose(),
-            "oauth-token",
-            "the pool's own subscription"
-        );
+        if let Ok(mut credentials) = self.credentials.lock() {
+            credentials.push(credential.expose().to_owned());
+        }
         if let Ok(mut requests) = self.requests.lock() {
             requests.push(request.to_owned());
         }
+        let first = request
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
         if self.held.load(Ordering::SeqCst) {
-            self.entered.notify_one();
-            self.release.notified().await;
+            self.entered.0.add_permits(1);
+            if let Ok(permit) = self.gate(&first).acquire_owned().await {
+                permit.forget();
+            }
         }
         if self.failing.load(Ordering::SeqCst) {
             return Err(ProposerFailure(
                 "Claude Code exited with exit status: 1".into(),
             ));
         }
-        let first = request.split_whitespace().next().unwrap_or_default();
         self.answers
             .lock()
             .ok()
-            .and_then(|answers| answers.get(first).cloned())
+            .and_then(|answers| answers.get(&first).cloned())
             .ok_or_else(|| ProposerFailure("no answer".into()))
     }
 }
@@ -160,18 +191,52 @@ pub(crate) async fn record(n: &Naming, id: &str) -> Result<TaskRecord, Box<dyn s
     Ok(n.h.store.task(&TaskId::parse(id)?).await?.ok_or("task")?)
 }
 
-/// The task once its naming ended (as a launch waits for it, but without a bound that matters).
+/// The task once its naming ended (a bound that never matters here).
 pub(crate) async fn named(n: &Naming, id: &str) -> Result<TaskRecord, Box<dyn std::error::Error>> {
-    let task = record(n, id).await?;
-    Ok(n.h.app.after_naming(&task, Duration::from_secs(30)).await?)
+    let task = TaskId::parse(id)?;
+    n.h.app
+        .wait_for_any_naming(&task, Duration::from_secs(30))
+        .await;
+    record(n, id).await
 }
 
-/// Waits (bounded) until the held namer was called.
+/// Waits (bounded) until the held namer was called once more.
 pub(crate) async fn entered(namer: &FakeNamer) -> Result<(), Box<dyn std::error::Error>> {
-    tokio::time::timeout(Duration::from_secs(10), namer.entered.notified())
+    tokio::time::timeout(Duration::from_secs(10), namer.entered.0.acquire())
         .await
-        .map_err(|_| "the namer was never called")?;
+        .map_err(|_| "the namer was never called")??
+        .forget();
     Ok(())
+}
+
+/// Counts the next `count` namings of `id` that end (a hook fires once); [`ended`] waits for one.
+fn namings_ended(id: &str, count: usize) -> std::sync::mpsc::Receiver<()> {
+    let (ended, at) = std::sync::mpsc::channel();
+    for _ in 0..count {
+        let ended = ended.clone();
+        yulius_app::race::on(
+            yulius_app::race::Point::NamingEnded,
+            std::path::Path::new(id),
+            move || {
+                let _ = ended.send(());
+            },
+        );
+    }
+    at
+}
+
+async fn ended(at: &std::sync::mpsc::Receiver<()>) -> TestResult {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match at.try_recv() {
+            Ok(()) => return Ok(()),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err("no hook".into()),
+            Err(std::sync::mpsc::TryRecvError::Empty) if std::time::Instant::now() < deadline => {
+                tokio::task::yield_now().await;
+            }
+            Err(_) => return Err("the naming never ended".into()),
+        }
+    }
 }
 
 /// SPEC-709 AC-1 (ENG-002, ENG-003, ENG-004): a task created from a Polish request is titled
@@ -201,6 +266,15 @@ async fn a_polish_request_gets_an_english_title_brief_and_branch() -> TestResult
         Some(ENGLISH_BRIEF)
     );
     assert_eq!(n.namer.requests(), vec![POLISH.to_owned()]);
+    assert_eq!(
+        n.namer
+            .credentials
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default(),
+        vec!["oauth-token".to_owned()],
+        "the pool's own subscription"
+    );
     Ok(())
 }
 
@@ -254,56 +328,13 @@ async fn a_given_title_is_kept_and_only_briefed() -> TestResult {
     Ok(())
 }
 
-/// SPEC-709 AC-3 (ENG-003): a launch waits for the naming before it names the branch; one that
-/// stopped waiting keeps the branch it read, though the late English title and brief still land;
-/// a title a person set while the namer ran is never overwritten.
+/// SPEC-709 ENG-002: a title a person set while the namer ran is never overwritten; the brief
+/// still lands.
 #[tokio::test]
-async fn a_launch_waits_for_the_name_and_a_late_one_leaves_the_branch() -> TestResult {
-    let namer = FakeNamer::answering(&[
-        ("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF),
-        ("Dodaj", "Add a dark mode", "Add a dark colour scheme."),
-    ]);
+async fn a_title_set_while_the_namer_runs_stays() -> TestResult {
+    let namer = FakeNamer::answering(&[("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF)]);
     namer.held.store(true, Ordering::SeqCst);
     let n = naming_with(namer.clone()).await?;
-
-    // A launch that waits long enough gets the English branch.
-    let r = create(&n, json!({"prompt": POLISH})).await?;
-    let id = r.body["id"].as_str().ok_or("id")?.to_owned();
-    entered(&namer).await?;
-    let before = record(&n, &id).await?;
-    assert!(before.title.starts_with("Popraw"), "not named yet");
-    let app = n.h.app.clone();
-    let waiting =
-        tokio::spawn(async move { app.after_naming(&before, Duration::from_secs(30)).await });
-    namer.release.notify_one();
-    let task = waiting.await??;
-    assert_eq!(task.title, ENGLISH_TITLE);
-    assert!(
-        task.branch
-            .as_deref()
-            .is_some_and(|b| b.ends_with("-fix-the-typo-in-the-home-page-footer"))
-    );
-
-    // A launch that stopped waiting keeps its branch; the title and brief still come.
-    let r = create(&n, json!({"prompt": "Dodaj tryb ciemny do ustawień"})).await?;
-    let id = r.body["id"].as_str().ok_or("id")?.to_owned();
-    entered(&namer).await?;
-    let before = record(&n, &id).await?;
-    let read =
-        n.h.app
-            .after_naming(&before, Duration::from_millis(50))
-            .await?;
-    assert_eq!(read.branch, before.branch);
-    namer.release.notify_one();
-    let task = named(&n, &id).await?;
-    assert_eq!(task.title, "Add a dark mode");
-    assert_eq!(
-        task.branch, before.branch,
-        "the branch the launch read stays"
-    );
-    assert!(n.h.store.task_brief(&task.id).await?.is_some());
-
-    // A person renames the task while the namer runs: their title stays.
     let r = create(&n, json!({"prompt": "Popraw stopkę"})).await?;
     let id = r.body["id"].as_str().ok_or("id")?.to_owned();
     entered(&namer).await?;
@@ -317,7 +348,7 @@ async fn a_launch_waits_for_the_name_and_a_late_one_leaves_the_branch() -> TestR
             Timestamp(2),
         )
         .await?;
-    namer.release.notify_one();
+    namer.release("Popraw");
     let task = named(&n, &id).await?;
     assert_eq!(task.title, "Footer, by alice");
     assert_eq!(
@@ -325,6 +356,90 @@ async fn a_launch_waits_for_the_name_and_a_late_one_leaves_the_branch() -> TestR
         Some(ENGLISH_BRIEF)
     );
     Ok(())
+}
+
+/// SPEC-709 ENG-007 (review round 1): a request replaced while its first naming runs is named
+/// once more; whichever namer answers last, the newest request's title and brief are the task's,
+/// and the older naming's end does not let a start stop waiting for the newer one.
+#[tokio::test]
+async fn a_replaced_request_is_named_after_the_newest_request_in_either_order() -> TestResult {
+    for older_first in [true, false] {
+        let namer = FakeNamer::answering(&[
+            ("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF),
+            (
+                "Zmień",
+                "Change the footer colour",
+                "Make the home page footer dark blue.",
+            ),
+        ]);
+        namer.held.store(true, Ordering::SeqCst);
+        let n = naming_with(namer.clone()).await?;
+        let r = create(&n, json!({"prompt": "Popraw stopkę"})).await?;
+        let id = r.body["id"].as_str().ok_or("id")?.to_owned();
+        let at = namings_ended(&id, 2);
+        entered(&namer).await?;
+        let edit = yulius_app::task_edit::EditTask {
+            title: None,
+            prompt: Some("Zmień kolor stopki na ciemnoniebieski.".into()),
+        };
+        n.h.app.edit_task(&alice_ctx(&n).await?, &id, &edit).await?;
+        entered(&namer).await?;
+        let before = record(&n, &id).await?;
+        let (first, second) = if older_first {
+            ("Popraw", "Zmień")
+        } else {
+            ("Zmień", "Popraw")
+        };
+        namer.release(first);
+        ended(&at).await?;
+        // A start reads the branch now: with the newer naming still running, it is abandoned
+        // and the branch stays, so the newer naming must still be registered.
+        let read = n.h.app.after_naming(&TaskId::parse(&id)?).await?;
+        namer.release(second);
+        ended(&at).await?;
+        let task = record(&n, &id).await?;
+        assert_eq!(
+            task.title, "Change the footer colour",
+            "older first: {older_first}"
+        );
+        assert_eq!(
+            n.h.store.task_brief(&task.id).await?.as_deref(),
+            Some("Make the home page footer dark blue."),
+            "older first: {older_first}"
+        );
+        if older_first {
+            assert_eq!(read.branch, before.branch);
+            assert_eq!(
+                task.branch, before.branch,
+                "the branch the start read stays"
+            );
+        } else {
+            assert!(
+                read.branch
+                    .as_deref()
+                    .is_some_and(|b| b.ends_with("-change-the-footer-colour")),
+                "{:?}",
+                read.branch
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn alice_ctx(
+    n: &Naming,
+) -> Result<yulius_app::auth::AuthContext, Box<dyn std::error::Error>> {
+    Ok(yulius_app::auth::AuthContext {
+        user: n
+            .h
+            .store
+            .user(&UserId::parse("u-alice")?)
+            .await?
+            .ok_or("alice")?,
+        csrf_token: None,
+        session_hash: None,
+        token: None,
+    })
 }
 
 /// SPEC-709 AC-6 (ENG-004) and ENG-007: the task's detail carries the English brief beside the
@@ -357,17 +472,7 @@ async fn the_detail_shows_the_brief_and_a_new_request_is_briefed_again() -> Test
     assert_eq!(detail.body["brief"], ENGLISH_BRIEF);
     assert_eq!(detail.body["request"], POLISH);
 
-    let ctx = yulius_app::auth::AuthContext {
-        user: n
-            .h
-            .store
-            .user(&UserId::parse("u-alice")?)
-            .await?
-            .ok_or("alice")?,
-        csrf_token: None,
-        session_hash: None,
-        token: None,
-    };
+    let ctx = alice_ctx(&n).await?;
     let edit = yulius_app::task_edit::EditTask {
         title: None,
         prompt: Some("Zmień kolor stopki na ciemnoniebieski.".into()),
@@ -379,6 +484,25 @@ async fn the_detail_shows_the_brief_and_a_new_request_is_briefed_again() -> Test
     assert_eq!(
         n.h.store.task_brief(&task.id).await?.as_deref(),
         Some("Make the home page footer dark blue.")
+    );
+
+    // A message queued before the start joins the request, which is briefed again.
+    let queued = call(
+        &n.h.router,
+        Method::POST,
+        &format!("/api/tasks/{id}/queued-messages"),
+        Some(json!({"text": "I ramkę też."})),
+        &n.alice,
+    )
+    .await?;
+    assert_eq!(queued.status, StatusCode::OK, "{:?}", queued.body);
+    let task = named(&n, &id).await?;
+    assert_eq!(task.title, ENGLISH_TITLE, "the title stays");
+    let asked = n.namer.requests();
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(
+        asked.last().is_some_and(|r| r.contains("I ramkę też.")),
+        "{asked:?}"
     );
     Ok(())
 }
@@ -555,4 +679,192 @@ async fn an_agent_created_task_is_named_in_english_too() -> TestResult {
     assert_eq!(got["brief"], ENGLISH_BRIEF, "{got}");
     assert_eq!(got["prompt"], POLISH, "{got}");
     Ok(())
+}
+
+mod at_a_real_start {
+    //! The start of a new task, launched for real (the fake agent, a real worktree): it waits for
+    //! the task's English name before it creates the worktree, without holding other starts.
+
+    use super::{ENGLISH_BRIEF, ENGLISH_TITLE, FakeNamer, POLISH, entered};
+    use crate::support::agents::FakeAgentOptions;
+    use crate::support::live::first_message::{data_dir, new_task, runtime, start_with, stop};
+    use crate::support::live::pool::{ScriptedUsage, seed};
+    use crate::support::{TestResult, eventually};
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use yulius_app::context::App;
+    use yulius_app::intake::IntakeServices;
+    use yulius_app::lifecycle::NewTask;
+    use yulius_app::model::{TaskMode, TaskOrigin, TaskRecord};
+    use yulius_app::ports::intake::TaskNamer;
+    use yulius_domain::harness::Harness;
+    use yulius_domain::ids::{SandboxId, TaskId, UserId};
+    use yulius_ptyhost::test_support::locate_fake_agent;
+
+    type Error = Box<dyn std::error::Error>;
+
+    /// A server whose starts wait `wait_ms` for a name, the fake namer held, and its user.
+    async fn server(
+        data: &std::path::Path,
+        wait_ms: u64,
+    ) -> Result<(Arc<App>, Arc<FakeNamer>, SandboxId, UserId), Error> {
+        let fake =
+            locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+        let (app, _) = start_with(
+            data,
+            &fake,
+            FakeAgentOptions::default(),
+            0,
+            Arc::new(ScriptedUsage::default()),
+            |config| config.naming_wait_ms = wait_ms,
+        )
+        .await?;
+        let (sandbox, user) = seed(&app, data, &["a-only"]).await?;
+        let namer = FakeNamer::answering(&[
+            ("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF),
+            (
+                "Budget:",
+                "Unused: a given title stays",
+                "Answer with an echo.",
+            ),
+        ]);
+        namer.held.store(true, Ordering::SeqCst);
+        app.set_intake(
+            IntakeServices::new(None, None).with_namer(namer.clone() as Arc<dyn TaskNamer>),
+        );
+        Ok((app, namer, sandbox, user))
+    }
+
+    /// A started task from the Polish request, its title left to Yulius.
+    async fn polish_task(
+        app: &Arc<App>,
+        sandbox: &SandboxId,
+        user: &UserId,
+    ) -> Result<TaskId, Error> {
+        Ok(app
+            .create_task_internal(NewTask {
+                sandbox: sandbox.clone(),
+                created_by: user.clone(),
+                prompt: POLISH.into(),
+                harness: Harness::ClaudeCode,
+                title: None,
+                workflow_id: None,
+                steps: Vec::new(),
+                model: None,
+                effort: None,
+                origin: TaskOrigin::Ui,
+                automation_run: None,
+                start: true,
+                mode: TaskMode::Prompt,
+                supertask: false,
+            })
+            .await?
+            .id)
+    }
+
+    async fn task(app: &App, id: &TaskId) -> Result<TaskRecord, Error> {
+        Ok(app.deps.store.task(id).await?.ok_or("task")?)
+    }
+
+    async fn worktree_made(app: &App, id: &TaskId) -> Result<TaskRecord, Error> {
+        eventually("the task's worktree", Duration::from_secs(30), || async {
+            app.deps
+                .store
+                .task(id)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|t| t.worktree_path.is_some())
+        })
+        .await?;
+        task(app, id).await
+    }
+
+    /// The branch checked out in the task's worktree.
+    fn checked_out(task: &TaskRecord) -> Result<String, Error> {
+        let path = task.worktree_path.as_deref().ok_or("worktree")?;
+        let out = std::process::Command::new("git")
+            .args(["-C", path, "branch", "--show-current"])
+            .output()?;
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    }
+
+    /// SPEC-709 AC-3 (ENG-003, review round 1): the start of a Polish task waits for its English
+    /// name, and its worktree is on the English branch; meanwhile another task (its title given,
+    /// so only briefed) starts and gets its worktree: the wait holds no launch lock.
+    #[test]
+    fn a_start_waits_for_the_name_and_other_starts_go_on() -> TestResult {
+        let (_dir, data) = data_dir()?;
+        let rt = runtime()?;
+        rt.block_on(async {
+            let (app, namer, sandbox, user) = server(&data, 45_000).await?;
+            let polish = polish_task(&app, &sandbox, &user).await?;
+            entered(&namer).await?;
+            let other = new_task(
+                &app,
+                &sandbox,
+                &user,
+                "Budget: answer with an echo",
+                TaskMode::Prompt,
+            )
+            .await?;
+            entered(&namer).await?;
+            let started = worktree_made(&app, &other).await?;
+            assert_eq!(started.title, "First message", "a given title stays");
+            let waiting = task(&app, &polish).await?;
+            assert!(
+                waiting.worktree_path.is_none(),
+                "still waiting for its name"
+            );
+            assert!(waiting.title.starts_with("Popraw"), "{}", waiting.title);
+
+            namer.release("Popraw");
+            let named = worktree_made(&app, &polish).await?;
+            assert_eq!(named.title, ENGLISH_TITLE);
+            let branch = named.branch.clone().ok_or("branch")?;
+            assert!(
+                branch.ends_with("-fix-the-typo-in-the-home-page-footer"),
+                "{branch}"
+            );
+            assert_eq!(checked_out(&named)?, branch);
+            assert_eq!(named.prompt, POLISH);
+            namer.release("Budget:");
+            stop(&app, &polish).await?;
+            stop(&app, &other).await
+        })
+    }
+
+    /// SPEC-709 AC-3 (ENG-003, review round 1): a start whose wait ran out creates the worktree on
+    /// the branch it read; the late English title and brief still land, the branch stays.
+    #[test]
+    fn a_start_that_stopped_waiting_keeps_its_branch() -> TestResult {
+        let (_dir, data) = data_dir()?;
+        let rt = runtime()?;
+        rt.block_on(async {
+            let (app, namer, sandbox, user) = server(&data, 200).await?;
+            let polish = polish_task(&app, &sandbox, &user).await?;
+            entered(&namer).await?;
+            let made = worktree_made(&app, &polish).await?;
+            let branch = made.branch.clone().ok_or("branch")?;
+            assert!(branch.contains("-popraw-"), "{branch}");
+
+            namer.release("Popraw");
+            app.wait_for_any_naming(&polish, Duration::from_secs(30))
+                .await;
+            let named = task(&app, &polish).await?;
+            assert_eq!(named.title, ENGLISH_TITLE);
+            assert_eq!(
+                named.branch.as_deref(),
+                Some(branch.as_str()),
+                "the branch stays"
+            );
+            assert_eq!(checked_out(&named)?, branch);
+            assert_eq!(
+                app.deps.store.task_brief(&polish).await?.as_deref(),
+                Some(ENGLISH_BRIEF)
+            );
+            stop(&app, &polish).await
+        })
+    }
 }
