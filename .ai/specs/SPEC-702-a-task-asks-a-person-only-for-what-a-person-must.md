@@ -112,7 +112,7 @@ Pull request 2, zero unnecessary cards:
 - [x] A child task of a task or Superagent is briefed short with its acceptance criterion
 - [x] Thirty task and thirty Superagent synthetic brief cases keep the boundaries
 - [x] Docs, tool descriptions and the changes log describe the brief rules
-- [ ] Independent review of the brief rules, findings fixed test-first
+- [x] Independent review of the brief rules, findings fixed test-first
 - [ ] needs_you and person_ask name the human-only action, so a reversible choice raises no card
 - [ ] The same owner-only access change from several tasks is one shared request
 - [ ] The web UI shows the shared access request as one card
@@ -224,6 +224,7 @@ Pull request 1 (#1943), briefs and once:
   `scripts/dev quick` and `cargo clippy -p yulius-app -p yulius --all-targets -D warnings` pass.
 - Review round 1 (Fable 5.2) requested changes: three majors (no test of the request-time check,
   a saved request refused after approval, the open-issues automation asking for briefs the rule
-  refuses) and four minors, each fixed above in 2003d7fba.
+  refuses) and four minors, each fixed above in 2003d7fba. Round 2 approved 1b3ed2964; its one nit
+  (the cycled refusals in `manage_tools` accept either reason) is left: `cross_sandbox` pins each.
 - Measurements for task #690: D5.
 - Vidoc: turned off for this project; not run, not passed.
