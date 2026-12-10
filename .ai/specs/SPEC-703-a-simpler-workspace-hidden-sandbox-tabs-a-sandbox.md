@@ -84,6 +84,7 @@ saved across a reload and that the tools under More are still reachable.
 - [x] Browser test: the Backlog keeps its items across a reload, tools under More open
 - [x] Independent review in a fresh session, findings fixed test-first
 - [x] Every gate green, docs and the changes log updated
+- [x] Dev's after-merge gate green again: the live cross-sandbox test gives done_when
 
 ## Acceptance criteria
 
@@ -150,6 +151,13 @@ Second pull request, #1945 (Backlog):
 - yulius-reviewer round 2 approved 0c6aafe89. Round 1 found Start task doing nothing on the
   composer page and guests refused the Backlog. Round 2 found two focus cases (the only item
   removed, the field focused during a removal). Each was fixed with a test that failed before.
+
+Dev's after-merge gate at 65db00977 (the Backlog merge, run 2147fb04) failed in
+`cross_sandbox_live::a_prepared_task_of_another_sandbox_is_started_and_messaged_from_a_superagent`.
+The cause was not the Backlog: 53c2da111 (#1943) made a Superagent's Create require `done_when`
+and updated `cross_sandbox.rs` but not this live test. A probe showed the request refused with
+"give done_when". The test now gives it; it failed on every run before and passed 3/3 with
+`--stress-count 3`, and `test(/cross_sandbox|cd_rollback/)` passed 56/56.
 
 Not tested:
 - The CI security job is skipped: Vidoc is switched off for this project. It did not pass.
