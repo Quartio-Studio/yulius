@@ -2387,9 +2387,9 @@ a.dl-task:hover { text-decoration: underline; }
   .rail-btn.active::before { top: auto; bottom: 2px; left: 8px; right: 8px; width: auto; height: 3px; }
   .rail-label { display: none; }
   .rail-foot, .rail-more { flex-direction: row; gap: 0; margin-top: 0; }
-  /* The top bar has no room for every tool: the open More group takes the place of the tools
-     above it, except the one open (SPEC-703, review round 1). */
-  .rail:has(.rail-more:not([hidden])) > .rail-btn:not(.active) { display: none; }
+  /* The top bar has no room for every tool: in a sandbox the open More group takes the place of
+     the tools above it, except the one open and one with a request for the person (SPEC-703). */
+  .app:not(.no-sandbox) .rail:has(.rail-more:not([hidden])) > .rail-btn:not(.active):not(:has(> .rail-dot:not([hidden]))) { display: none; }
   .rail .rail-dot { position: absolute; top: 4px; right: 4px; margin: 0; box-shadow: 0 0 0 2px var(--bg); }
 
   .sidebar {

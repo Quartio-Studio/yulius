@@ -108,6 +108,36 @@ for (const [width, moreOpen] of [[390, false], [390, true], [360, true]] as cons
   });
 }
 
+// Review of #689 round 2: More left open on a phone hid the Superagent outside a sandbox, where it
+// is the rail's only tool.
+test('on a phone with More left open the rail outside a sandbox still has the Superagent', async ({ app, browser, screen }) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open(mock('/s/studio/t/12', '&browserask=0'));
+  await screen.getByRole('button', /^Show tools/).click();
+  await screen.getByRole('navigation', 'Tools').getByRole('button', 'More tools').click();
+  await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes')).toBeVisible();
+  const shown = () => browser.evaluate(() => [...document.querySelectorAll<HTMLElement>('nav.rail button')].filter((b) => b.offsetParent).map((b) => b.getAttribute('aria-label')));
+  await browser.evaluate(() => { window.location.hash = '#/settings'; });
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('Settings');
+  await expect.poll(shown).toEqual(['Superagent']);
+  await browser.reload();
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('Settings');
+  await expect.poll(shown).toEqual(['Superagent']);
+  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent').click();
+  await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'true');
+});
+
+// A request for the person's action shows on the Browser also while More is open on a phone.
+test('on a phone with More open the Browser stays while an agent needs the person there', async ({ app, browser, screen }) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open(mock('/s/studio/t/12'));
+  await screen.getByRole('button', /^Show tools/).click();
+  await screen.getByRole('navigation', 'Tools').getByRole('button', 'More tools').click();
+  // The mock's sign-in request about 5 s after the start.
+  await expect(screen.getByRole('navigation', 'Tools').getByRole('button', /^Browser, an agent needs your action/)).toBeVisible({ timeout: 15_000 });
+  expect(await phoneLayout(browser)).toEqual({ topBarClearOfRail: true, railInWindow: true, itemsCentred: true, pageScrollsSideways: false });
+});
+
 function phoneLayout(browser: Browser) {
   return browser.evaluate(() => {
     const rail = document.querySelector('nav.rail')!.getBoundingClientRect();
