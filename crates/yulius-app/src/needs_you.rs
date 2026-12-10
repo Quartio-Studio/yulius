@@ -22,6 +22,15 @@ use crate::coordination::AgentContext;
 use crate::error::{AppError, AppResult};
 use crate::model::TaskRecord;
 
+/// Whether `a` and `b` name the same people, in any order (SPEC-702 ONC-001).
+fn same_people(a: &[String], b: &[String]) -> bool {
+    let mut a = a.to_vec();
+    let mut b = b.to_vec();
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
+}
+
 /// Longest `action`, in characters.
 pub const MAX_ACTION_CHARS: usize = 200;
 /// Longest `happened`, in characters.
@@ -163,7 +172,7 @@ struct Args {
 /// One line of at most `max` characters: control characters become spaces, characters that
 /// hide or reverse text are dropped (as in a flag's reason: the words reach people and the
 /// Superagent, SPEC-487 QST-001), the rest is trimmed.
-fn line(text: &str, max: usize, what: &str) -> AppResult<Option<String>> {
+pub(crate) fn line(text: &str, max: usize, what: &str) -> AppResult<Option<String>> {
     let clean: String = text
         .chars()
         .filter(|c| !crate::attention::hidden_format(*c))
@@ -260,6 +269,27 @@ impl App {
             .named_people(&ctx.task, args.who.as_deref().unwrap_or_default())
             .await?;
         self.refuse_a_disabled_deploy(ctx, &action, &who).await?;
+        // The open request asked again unchanged is not asked again (SPEC-702 ONC-001): its time
+        // keys the people's notification, so a new time would tell them twice.
+        if let Some(open) = store.task_needs_you(&ctx.task.id).await?
+            && open.action == action
+            && open.happened == happened
+            && open.problem == problem
+            && open.decision == args.decision
+            && open.link == link
+            && open.cause == cause
+            && same_people(&open.named.who, &who)
+        {
+            return Ok(json!({
+                "asked": action,
+                "already_open": true,
+                "who": who,
+                "print": open.printed(),
+                "link": link,
+                "cause": cause,
+                "next": "This request is already open and people were told once; it was not asked again. Go on with other work; call needs_you again only when what a person must do changes.",
+            }));
+        }
         let record = NeedsYouRecord {
             action: action.clone(),
             happened,
@@ -780,6 +810,22 @@ fn names_button(text: &str, label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-702 ONC-001 (review round 1): the same people in another order are the same request.
+    #[test]
+    fn the_same_people_in_any_order_are_the_same() {
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert!(same_people(
+            &names(&["bob", "carol"]),
+            &names(&["carol", "bob"])
+        ));
+        assert!(same_people(&[], &[]));
+        assert!(!same_people(&names(&["bob"]), &names(&["bob", "carol"])));
+        assert!(!same_people(
+            &names(&["bob", "bob"]),
+            &names(&["bob", "carol"])
+        ));
+    }
 
     #[test]
     fn a_button_is_named_by_its_whole_label() {

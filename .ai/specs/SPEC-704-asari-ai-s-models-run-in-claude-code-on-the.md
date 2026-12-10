@@ -1,0 +1,199 @@
+---
+yulius-task: 43eee2ef-8d94-4f1e-a19e-0c8e462c893e
+status: in-progress
+---
+
+# SPEC-704: Asari AI's models run in Claude Code on the project's ASARI_API_KEY
+
+ADR: [0489](../../docs/decisions/0489-asari-ai-models-run-in-claude-code-on-the-projects-vault-key.md)
+
+## Goal
+
+A person can start a task on an Asari AI model from the composer of a sandbox whose project holds
+the agent secret `ASARI_API_KEY` bound to Asari's API host. The task runs Claude Code against
+Asari's Anthropic-compatible route, authenticated by that secret through Yulius's egress proxy,
+without a Claude subscription and without the key's value ever reaching code, logs, the task's
+text or the agent. The request of task #687 (MrFishPL, 2026-12-09): "Dodaj Asari AI do modeli w
+Yuliusie", with DeepSeek Fast as the model to try first.
+
+## Context
+
+Source observations (2026-12-10):
+
+- Asari AI's official documentation (`https://docs.asari.ai/llms.txt`, pages `models`,
+  `api-reference/introduction`, `integrations/claude-code`, `inference/fast-mode`) lists exactly
+  one model: **DeepSeek V4.1 Flash**, id `deepseek-v4.1-flash-1017`, context 1,048,576 tokens,
+  max output 393,216. The serving base URL is `https://api.asari.ai/api/v1/serving`; the
+  Anthropic Messages route is `/anthropic/v1/messages`. The Claude Code integration sets
+  `ANTHROPIC_BASE_URL=https://api.asari.ai/api/v1/serving/anthropic`, `ANTHROPIC_API_KEY`, and
+  `ANTHROPIC_MODEL` plus `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` to the model id, because
+  "any request that still names a Claude model fails".
+- "Fast mode" is a request option (`service_tier: "priority"`, twice the price), not a model; the
+  models page says it "isn't offered on this model yet".
+- `GET https://api.asari.ai/api/v1/serving/models` with the project's key (host `api.asari.ai`
+  bound by a person on 2026-12-10) answered 200 in 0.64 s with one model:
+  `deepseek-v4.1-flash-1017`, `root: deepseek-ai/DeepSeek-V4.1-Flash-1017`. **No DeepSeek Fast
+  variant exists in the docs or the key's catalog**, so, as the requester asked, no variant is
+  guessed or substituted and the live end-to-end prompt was not run (Decisions).
+- Yulius today: a task runs one of three harnesses (`Harness`, `crates/yulius-domain/src/harness.rs`),
+  each bound one-to-one to a subscription provider (`Provider`). Every Claude Code launch needs a
+  Claude account: `plan_claude` takes only `Credential::ClaudeOauthToken` and sets
+  `CLAUDE_CODE_OAUTH_TOKEN` (`crates/yulius-harness/src/launch.rs`); task creation refuses without
+  one (`ensure_agent_account`, `account_gate.rs`); `launch_attempt` places the run on an account
+  (`supervisor/launch.rs`, `placement.rs`).
+- Agent secrets reach a run as placeholders `NAME=yulius-secret-NAME` (`vault_run_setup`); the
+  egress proxy replaces a placeholder in any request header, path or query only for the hosts a
+  person bound to that secret (`vault/runtime.rs` `decide`). `api.asari.ai` is not in the proxy's
+  bypass list, so Claude Code's requests to it are intercepted.
+- Claude Code 2.1.337 asks once whether to use an `ANTHROPIC_API_KEY` it finds and remembers the
+  answer in its config as `customApiKeyResponses.approved`, keyed by the key's last 20
+  characters (`yEe(e){return e.trim().slice(-20)}` in its binary).
+- The composer's models are a static list grouped by provider (`web/assets/models.js`), and the
+  server accepts any well-formed model id; `Harness::implied_by` already gives Claude Code to an
+  id without a known prefix.
+
+In scope: the Asari provider and its one documented model in the domain, the Claude Code launch,
+task creation and start, the selector, tests and documents. Non-goals: Asari through Codex (its
+Responses route is stateless and forbids Codex's web search), Asari's fast mode (not offered on
+the model), Asari usage or cost readings, a per-person Asari key, other OpenAI-compatible
+providers.
+
+## Requirements
+
+- **ASR-001** The domain knows Asari AI: its display name, its Anthropic base URL,
+  the secret name `ASARI_API_KEY`, the host `api.asari.ai`, and its models as the docs list them
+  (now only `deepseek-v4.1-flash-1017`, "DeepSeek V4.1 Flash"). A model of Asari implies Claude
+  Code and runs on Asari; any other model keeps today's harness and provider.
+- **ASR-002** A Claude Code launch of an Asari model sets `ANTHROPIC_BASE_URL` to Asari's
+  Anthropic route, `ANTHROPIC_API_KEY` to the placeholder `yulius-secret-ASARI_API_KEY`, and
+  `ANTHROPIC_MODEL`, the four `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU,FABLE}_MODEL` aliases and,
+  forced (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`), `CLAUDE_CODE_SUBAGENT_MODEL` to the model, so no
+  subagent names a Claude id; it sends no
+  `--effort`, carries no `CLAUDE_CODE_OAUTH_TOKEN` and no other secret environment, and its
+  reviewer agents run on the same Asari model (a Claude id would fail on Asari). The key's value
+  never enters the launch plan.
+- **ASR-003** The agent's Claude config approves the placeholder key (its last 20 characters in
+  `customApiKeyResponses.approved`) before an Asari launch, so the session never stops at Claude
+  Code's "use this API key?" question; an existing approved or rejected list is otherwise kept.
+- **ASR-004** Creating or starting a task on an Asari model needs no Claude subscription. It needs
+  the agent secret `ASARI_API_KEY` applying to the task's runs and bound to `api.asari.ai`;
+  without it the creation is refused (409) with a sentence naming the secret, the host and the
+  Secrets page. The run records no account, so no subscription's capacity, rotation, limit or
+  sign-in state is read or changed by it.
+- **ASR-005** An Asari run that Asari refuses (401/403) or limits (429, 402) ends its turn with
+  the task paused or failed under a sentence naming Asari and the reason; no Claude account is
+  marked signed-out or limited, and the task is not moved to a subscription.
+- **ASR-006** The composer and Settings list an "Asari AI" group with DeepSeek V4.1 Flash (no
+  effort levels) only in a sandbox where ASR-004's secret is configured; choosing it sends
+  `model: deepseek-v4.1-flash-1017`. A saved Asari choice in a sandbox without the key falls back
+  to the default model as an unknown model does.
+- **ASR-007** The product, architecture and API documents, the changes log and ADR-0489 describe
+  the provider; no key value is written anywhere in the repository, tests use placeholders only.
+
+## Plan
+
+- [x] Read the product context and related work, then write and validate the spec
+- [x] The domain knows Asari AI and its DeepSeek V4.1 Flash, which implies Claude Code
+- [x] A Claude Code launch on Asari: base URL, key placeholder, model aliases, no subscription token
+- [x] The agent's Claude config approves Asari's key placeholder, checked on the real Claude Code
+- [ ] Slice 1 reviewed, findings fixed test-first, and merged
+- [ ] An Asari task is created and started without a Claude subscription when ASARI_API_KEY is bound
+- [ ] An Asari run's refusals and limits stay off the Claude pool
+- [ ] A fake-agent integration test runs an Asari task end to end and reads its answer
+- [ ] Slice 2 reviewed, findings fixed test-first, and merged
+- [ ] The composer and Settings offer DeepSeek V4.1 Flash where the sandbox's Asari key is configured
+- [ ] Product, architecture, API documents, ADR-0489 and the changes log describe Asari AI
+- [ ] Independent review in a fresh session, findings fixed test-first
+- [ ] Every gate green, docs and the changes log updated
+
+## Acceptance criteria
+
+- **AC-1** (ASR-001) `deepseek-v4.1-flash-1017` resolves to Asari and Claude Code; `claude-opus-5-5`,
+  `gpt-6.2-astra`, `gemini-4-neon` and an unknown id resolve as before.
+- **AC-2** (ASR-002) The launch plan of an Asari task has the seven `ANTHROPIC_*` variables with the
+  placeholder and the two forced subagent-model variables, `--model deepseek-v4.1-flash-1017`, no `--effort`, empty secret environment, and
+  reviewer agents on the Asari model; a Claude task's plan is unchanged. A launch request that
+  pairs an Asari model with a subscription credential, or a Claude model with Asari, is refused.
+- **AC-3** (ASR-003) After the config step the config holds the placeholder's last 20 characters
+  in `approved`, once, beside earlier entries; a real Claude Code 2.1.337 started with that config
+  against a local stub of the Anthropic route sends its first request with
+  `x-api-key: yulius-secret-ASARI_API_KEY` and shows no key question.
+- **AC-4** (ASR-004) With the secret bound, an Asari task starts on an instance without any Claude
+  account, its attempt has no account, and its run environment holds the placeholder. Without the
+  secret, or with the secret but not bound to `api.asari.ai`, creation answers 409 naming
+  `ASARI_API_KEY` and `api.asari.ai`.
+- **AC-5** (ASR-005) A transcript with Asari's 401 or 429 leaves every account's state unchanged
+  and the task paused or failed with a sentence naming Asari.
+- **AC-6** (ASR-006) In the browser mock, a sandbox without the key shows no Asari group; with it
+  the group shows DeepSeek V4.1 Flash, and a started task submits the model and no harness or
+  effort.
+- **AC-7** (ASR-007) The repository's secret scan and `git grep` find no key value; docs updated.
+
+## Test plan
+
+- Unit: `yulius-domain` (catalog, implication), `yulius-harness/tests/launch.rs` (Asari plan,
+  mismatches), `claude_config` (approval merge).
+- Integration (`crates/yulius/tests`, fake agent): creation refused without the secret, an Asari
+  task starting without a Claude account with the placeholder in its environment, the fake
+  agent's answer read back as the task's reply, refusals and limits kept off accounts.
+- Real CLI: Claude Code 2.1.337 in a PTY against a local stub of `/v1/messages`, recording the
+  request headers (no real key, no Asari call).
+- e2e: `model-choices.e2e.ts` cases for the Asari group shown and hidden.
+- Live: one neutral prompt on Asari only if a DeepSeek Fast id is confirmed (it was not).
+
+## Decisions
+
+- **DeepSeek Fast is not added.** Neither the docs nor `GET /models` name a Fast variant, and fast
+  mode is not offered on the one model. The requester asked to report this rather than
+  substitute; the person who bound the host repeated it ("only if the id or docs unambiguously
+  confirm DeepSeek Fast"). The documented model, DeepSeek V4.1 Flash, is added as itself, never
+  labelled Fast, as the request's first part asks for Asari's supported models. When Asari lists a
+  Fast variant, adding it is one catalog entry.
+- **Claude Code, not Codex, runs Asari models.** Both are documented by Asari. Claude Code is
+  Yulius's default harness with goal mode, hooks and reviewers; Asari's Responses route is
+  stateless (no `previous_response_id`) and refuses Codex's web search. A Codex path can follow.
+- **The project's vault secret, not a subscription account, authenticates.** The request names the
+  vault's `ASARI_API_KEY`; accounts are instance-wide and hold their credential, which would copy
+  the key out of the vault. The proxy already substitutes placeholders for bound hosts only, so
+  the agent never holds the value. Recorded in ADR-0489 with the rejected alternatives.
+- **`ANTHROPIC_API_KEY` as documented, pre-approved, rather than `ANTHROPIC_AUTH_TOKEN`.** The
+  docs configure `ANTHROPIC_API_KEY` (`x-api-key`); a Bearer token on the Anthropic route is
+  undocumented and could not be tried without a live call.
+- **No effort levels.** Claude Code's `--effort` maps to Claude reasoning settings that Asari does
+  not document for this model, so Yulius passes none and a task's effort does not apply. Claude
+  Code 2.1.337 still sends its own default (`output_config: {"effort": "high"}`, `thinking:
+  {"type": "adaptive"}`, the effort beta; review round 1, measured against the stub), and a
+  reviewer agent's `effort` is sent as given. Whether Asari's Anthropic route accepts those
+  fields is unverified: no live model call was made (Context).
+
+## Evidence
+
+- 2026-12-10 `curl -H "Authorization: Bearer yulius-secret-ASARI_API_KEY"
+  https://api.asari.ai/api/v1/serving/models` (placeholder substituted by the egress proxy):
+  HTTP 200 in 0.64 s, one model `deepseek-v4.1-flash-1017`.
+- 2026-12-10 real Claude Code 2.1.337 in a PTY (probe kept in `target/spec-704/probe/drive.py`),
+  configured as an Asari run (`ANTHROPIC_BASE_URL=http://127.0.0.1:<stub>/api/v1/serving/anthropic`,
+  `ANTHROPIC_API_KEY=yulius-secret-ASARI_API_KEY`, the model for all four model variables) against a
+  local stub of the Messages API, no Asari call:
+  - without an approval the session opens on "Detected a custom API key in your environment …
+    Do you want to use this API key? Yes / ❯ No (recommended)"; typing a prompt answers No, the key
+    lands in `rejected` and no request is sent;
+  - with `customApiKeyResponses.approved = ["secret-ASARI_API_KEY"]` no question shows; the first
+    request is `POST /api/v1/serving/anthropic/v1/messages model=deepseek-v4.1-flash-1017
+    stream=True tools=13 x-api-key='yulius-secret-ASARI_API_KEY' authorization=None`, and the
+    stub's streamed answer shows in the session.
+- `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius --lib`:
+  2393 passed on `a0cc6a156`. `yulius-harness` tests: 282 passed. Mutation by hand: the wiring's
+  approval disabled fails `an_asari_run_is_planned_without_an_account_and_its_key_is_approved`.
+- Review round 1 (request changes) answered in `addfc3ffe`: `-p yulius-domain -p yulius-harness
+  -p yulius-app` 1750 passed, `-p yulius --lib` 770 passed. Hand mutations: the approval bypass
+  removed from `claude_model_args` fails 4 launch tests, the Asari effort filter removed fails
+  `an_asari_launch_points_claude_code_at_asari_with_the_key_placeholder`.
+- Review round 2 (request changes: no Fable alias). Real Claude Code 2.1.337 `-p` against a stub
+  that answers with an Agent tool call (`target/spec-704/probe/sub_run.sh`): the Agent tool's
+  `model` enum is `[sonnet, opus, haiku, fable]`; with `ANTHROPIC_DEFAULT_FABLE_MODEL` set, a
+  `fable` subagent's request names `deepseek-v4.1-flash-1017` (the reviewer saw
+  `claude-fable-5-2` without it); a subagent whose definition pins `claude-opus-5-5` still sends
+  `claude-opus-5-5` with `CLAUDE_CODE_SUBAGENT_MODEL` alone, and `deepseek-v4.1-flash-1017` once
+  `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` is added. The launch test lists all nine variables and
+  failed before `asari_env` set the three new ones.

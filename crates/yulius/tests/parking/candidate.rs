@@ -21,7 +21,7 @@ fn after_all_tasks_includes_the_owner_of_the_current_failed_candidate() -> TestR
             .set_activity(&id, Some(yulius_domain::task::Activity::Done), app.now())
             .await?;
         let caller = super::superagent(&owner.sandbox_id, &owner.owner, "admin");
-        let created = app.tool_task_create(&caller, &json!({"prompt":"When current tasks finish", "harness":"claude", "after_all_tasks":true})).await?;
+        let created = app.tool_task_create(&caller, &json!({"done_when": "the change is merged", "prompt":"When current tasks finish", "harness":"claude", "after_all_tasks":true})).await?;
         let rule = created["task"]["start_rule"].as_str().unwrap_or("");
         assert!(
             rule.split(" and ")

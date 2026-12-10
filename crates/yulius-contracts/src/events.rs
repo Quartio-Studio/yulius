@@ -157,6 +157,13 @@ pub enum UiEvent {
         /// Its total bytes.
         total: Option<u64>,
     },
+    /// A sandbox's Backlog changed (SPEC-703): an item was added or removed. Reaches the people
+    /// who can view that sandbox; an open Backlog lists its items again.
+    #[serde(rename = "backlog.changed")]
+    BacklogChanged {
+        /// The sandbox.
+        sandbox_id: String,
+    },
     /// A notepad was saved (SPEC-041): open notepads with nothing unsaved fetch the note again.
     /// A sandbox note's event reaches only the people who can view that sandbox, a personal
     /// note's only its owner (SPEC-103).

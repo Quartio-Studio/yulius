@@ -79,6 +79,53 @@ impl ToolTaskWindow {
     }
 }
 
+/// Longest brief an agent writes for a task it creates, in characters (SPEC-702 DEL-004): a few
+/// sentences with the outcome, the details linked rather than copied.
+pub const MAX_BRIEF_CHARS: usize = 400;
+/// Longest `done_when`, in characters (SPEC-702 DEL-001).
+pub const MAX_DONE_WHEN_CHARS: usize = 200;
+
+/// Whether `caller` is an agent briefing a task it creates: a task's agent or a Superagent, not
+/// a person's own words through the remote MCP or their chat (SPEC-702 DEL-001, DEL-003).
+pub(crate) fn briefs_a_child(caller: &ProjectCaller) -> bool {
+    caller.task.is_some() || caller.channel == crate::coordination::Channel::Superagent
+}
+
+/// The new task's request: `prompt`, followed by its acceptance criterion when `done_when` is
+/// given (SPEC-702 DEL-002). An agent briefing a child (`child`) must give one and keep the
+/// prompt within [`MAX_BRIEF_CHARS`] (DEL-001, DEL-004); a person's own words need neither
+/// (DEL-003). A blank prompt is left as it is, for New task to refuse.
+///
+/// # Errors
+/// `Invalid`, saying what to give, when `done_when` is not text or longer than
+/// [`MAX_DONE_WHEN_CHARS`], or for a child when it is missing or the prompt is too long.
+pub(crate) fn child_request(prompt: &str, child: bool, args: &Value) -> AppResult<String> {
+    // Cleaned as a `needs_you` line is (control characters, hidden and reversing ones).
+    let done_when = match opt_str(args, "done_when")? {
+        Some(text) => crate::needs_you::line(&text, MAX_DONE_WHEN_CHARS, "done_when")?,
+        None => None,
+    };
+    let brief = prompt.trim().chars().count();
+    if child && brief > MAX_BRIEF_CHARS {
+        return Err(AppError::Invalid(format!(
+            "the prompt has {brief} characters; a task an agent creates gets at most \
+             {MAX_BRIEF_CHARS}: say the outcome in a few sentences and link the details (a \
+             repository path, a spec, an issue, a task number to read with session_read) \
+             instead of copying them; nothing was created"
+        )));
+    }
+    match done_when {
+        Some(text) if brief > 0 => Ok(format!("{}\n\nDone when: {text}", prompt.trim_end())),
+        Some(_) => Ok(prompt.to_owned()),
+        None if child => Err(AppError::Invalid(
+            "give done_when: one line saying how the new task's result is accepted (a command \
+             that passes, a behavior a test shows); nothing was created"
+                .into(),
+        )),
+        None => Ok(prompt.to_owned()),
+    }
+}
+
 /// What `after_all_tasks` answers when no task is left to wait for (SPEC-487 CHN-005).
 const NOTHING_LEFT: &str = "No task of this project is left to wait for: it starts now.";
 
@@ -304,7 +351,32 @@ impl App {
         caller: &ProjectCaller,
         args: &Value,
     ) -> AppResult<Value> {
-        let prompt = text_arg(args, "prompt")?;
+        self.create_for_tool(caller, args, briefs_a_child(caller))
+            .await
+    }
+
+    /// [`Self::tool_task_create`] for a request its person approved on the Superagent's panel:
+    /// the brief's rules were checked when it was asked or amended (SPEC-702 DEL-001), so a
+    /// request saved before them is created as its card showed, not refused after approval.
+    ///
+    /// # Errors
+    /// As [`Self::tool_task_create`], without the brief's rules.
+    pub(crate) async fn approved_task_create(
+        self: &Arc<Self>,
+        caller: &ProjectCaller,
+        args: &Value,
+    ) -> AppResult<Value> {
+        self.create_for_tool(caller, args, false).await
+    }
+
+    /// Creates the task `args` describe for `caller`; `child`: an agent briefs it (SPEC-702).
+    async fn create_for_tool(
+        self: &Arc<Self>,
+        caller: &ProjectCaller,
+        args: &Value,
+        child: bool,
+    ) -> AppResult<Value> {
+        let prompt = child_request(text_arg(args, "prompt")?, child, args)?;
         // Before anything is read for the caller: what `after_all_tasks` answers says how
         // many tasks the project has.
         let user = self.manage_authority(caller).await?;
@@ -366,7 +438,7 @@ impl App {
                 .to_owned(),
         };
         let request = CreateTask {
-            prompt: prompt.to_owned(),
+            prompt,
             harness,
             workflow_id,
             model,

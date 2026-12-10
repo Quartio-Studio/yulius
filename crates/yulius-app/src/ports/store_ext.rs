@@ -1766,6 +1766,25 @@ pub trait SuperagentChatStore: Send + Sync {
     async fn superagent_chat_imported(&self, user: &UserId, source: &str) -> AppResult<bool>;
 }
 
+/// A sandbox's Backlog (SPEC-703): items in `backlog_items`, oldest first.
+#[async_trait]
+pub trait BacklogStore: Send + Sync {
+    /// The sandbox's items, oldest first.
+    async fn backlog_items(
+        &self,
+        sandbox: &SandboxId,
+    ) -> AppResult<Vec<crate::backlog::BacklogRecord>>;
+    /// Stores an item unless its sandbox holds `max_per_sandbox` already (`false`, nothing
+    /// stored), checked in the statement that inserts.
+    async fn insert_backlog_item(
+        &self,
+        item: &crate::backlog::BacklogRecord,
+        max_per_sandbox: u32,
+    ) -> AppResult<bool>;
+    /// Removes the sandbox's item `id`; `false` when it has none.
+    async fn delete_backlog_item(&self, sandbox: &SandboxId, id: &str) -> AppResult<bool>;
+}
+
 /// Spans: the measured stages of tasks, CI runs and CD runs (SPEC-137, table `spans`). The
 /// store's triggers write the spans that follow a state; these methods write the rest.
 #[async_trait]
@@ -1855,6 +1874,7 @@ pub trait ExtensionStores:
     + crate::ports::session_docs::SessionDocStore
     + NoteStore
     + SuperagentChatStore
+    + BacklogStore
     + SpanStore
     + crate::ports::notify::ChatLinkStore
 {
@@ -1887,6 +1907,7 @@ impl<T> ExtensionStores for T where
         + crate::ports::session_docs::SessionDocStore
         + NoteStore
         + SuperagentChatStore
+        + BacklogStore
         + SpanStore
         + crate::ports::notify::ChatLinkStore
 {

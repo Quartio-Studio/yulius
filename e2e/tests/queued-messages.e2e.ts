@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, firstShown, mock, promptText } from './support.ts';
+import { axeViolations, failOnPageErrors, firstShown, mock, promptText, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -116,7 +116,7 @@ test('a Shell opened while the task terminal loads gets the keyboard when it sho
   // Task #12's page first: a tool opened before the page has its sandbox waits for it (SPEC-450).
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
 
   // The task terminal shows first (the keyboard moved to the Shell button since it was asked for:
   // it leaves it there, SPEC-641), then the Shell asked for afterwards shows: it gets the keys.
@@ -139,7 +139,7 @@ test('the Shell asked for last takes the keyboard from the task terminal that to
   await app.open(mock('/s/studio/t/12'));
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect.poll(() => browser.evaluate(() => document.querySelectorAll('.term-views .term-slot .term-pending').length)).toBe(1);
   // The keyboard goes to the page (as after a click on nothing).
   await browser.evaluate(() => (document.activeElement as HTMLElement).blur());
@@ -161,7 +161,7 @@ test('a Shell that took the keyboard keeps it when the task terminal asked earli
   // Task #12's page first: a tool opened before the page has its sandbox waits for it (SPEC-450).
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
 
   // The Shell, asked for after the task terminal, shows first and takes the keys (#323).
   await browser.evaluate(() => (window as unknown as Holds).__releaseShell?.());

@@ -2320,3 +2320,167 @@ fn a_same_named_server_variable_still_goes_through_the_shell() -> TestResult {
     assert_eq!(mcp["mcpServers"]["yulius"]["args"], json!(["mcp"]), "{mcp}");
     Ok(())
 }
+
+const ASARI_MODEL: &str = "deepseek-v4.1-flash-1017";
+
+fn asari_request() -> LaunchRequest {
+    LaunchRequest {
+        model: Some(ASARI_MODEL.into()),
+        credential: Credential::AsariKey,
+        ..claude_request(
+            SessionMode::New {
+                session_id: Some(SESSION.into()),
+                prompt: Some("Say hello".into()),
+            },
+            true,
+        )
+    }
+}
+
+/// SPEC-704 ASR-002: an Asari run points Claude Code at Asari's Anthropic route with the vault
+/// secret's placeholder, names the model for every alias, sends no effort and holds no
+/// subscription token; its reviewers run on the same model.
+#[test]
+fn an_asari_launch_points_claude_code_at_asari_with_the_key_placeholder() -> TestResult {
+    let plan = plan_launch(&asari_request())?;
+    let at = plan
+        .argv
+        .iter()
+        .position(|a| a == "--model")
+        .ok_or("--model")?;
+    assert_eq!(plan.argv[at + 1], ASARI_MODEL);
+    assert!(
+        !plan.argv.iter().any(|a| a == "--effort"),
+        "{:?}",
+        plan.argv
+    );
+    // Contained, it bypasses approvals as a Claude run does; uncontained it never does.
+    assert!(
+        plan.argv
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions"),
+        "{:?}",
+        plan.argv
+    );
+    let uncontained = plan_launch(&LaunchRequest {
+        contained: false,
+        ..asari_request()
+    })?;
+    assert!(
+        !uncontained
+            .argv
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions"),
+        "{:?}",
+        uncontained.argv
+    );
+    assert_eq!(plan.argv.last().map(String::as_str), Some("Say hello"));
+    let env: Vec<(&str, &str)> = plan
+        .env
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .filter(|(k, _)| k.starts_with("ANTHROPIC_") || k.starts_with("CLAUDE_CODE_SUBAGENT_"))
+        .collect();
+    // Every alias Claude Code 2.1.337 knows (its Agent tool offers sonnet, opus, haiku and fable),
+    // and every subagent, even one whose definition names a full Claude id, runs the Asari model
+    // (review round 2, measured against a stub).
+    assert_eq!(
+        env,
+        [
+            (
+                "ANTHROPIC_BASE_URL",
+                "https://api.asari.ai/api/v1/serving/anthropic"
+            ),
+            ("ANTHROPIC_API_KEY", "yulius-secret-ASARI_API_KEY"),
+            ("ANTHROPIC_MODEL", ASARI_MODEL),
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", ASARI_MODEL),
+            ("ANTHROPIC_DEFAULT_SONNET_MODEL", ASARI_MODEL),
+            ("ANTHROPIC_DEFAULT_HAIKU_MODEL", ASARI_MODEL),
+            ("ANTHROPIC_DEFAULT_FABLE_MODEL", ASARI_MODEL),
+            ("CLAUDE_CODE_SUBAGENT_MODEL", ASARI_MODEL),
+            ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "1"),
+        ]
+    );
+    assert!(plan.secret_env.is_empty(), "{:?}", plan.secret_env);
+    assert!(
+        plan.env
+            .iter()
+            .any(|(k, v)| k == "CLAUDE_CONFIG_DIR" && v == "/data/sandboxes/s1/home/.claude")
+    );
+    let agents: Value = serde_json::from_str(
+        &plan.argv[plan
+            .argv
+            .iter()
+            .position(|a| a == "--agents")
+            .ok_or("--agents")?
+            + 1],
+    )?;
+    let agents = agents.as_object().ok_or("an object")?;
+    assert_eq!(agents.len(), 2);
+    for (name, agent) in agents {
+        assert_eq!(agent["model"], ASARI_MODEL, "{name}");
+        assert!(
+            agent["description"]
+                .as_str()
+                .is_some_and(|d| d.contains("DeepSeek V4.1 Flash")),
+            "{name}"
+        );
+    }
+    // A Claude run is untouched by it: no Asari variable.
+    let claude = plan_launch(&claude_request(
+        SessionMode::New {
+            session_id: None,
+            prompt: None,
+        },
+        true,
+    ))?;
+    assert!(
+        !claude
+            .env
+            .iter()
+            .any(|(k, _)| k.starts_with("ANTHROPIC_") || k.starts_with("CLAUDE_CODE_SUBAGENT_"))
+    );
+    Ok(())
+}
+
+/// SPEC-704 ASR-002: a subscription's token never goes to Asari, and Asari's key never stands in
+/// for a Claude model or another harness.
+#[test]
+fn asari_and_subscription_credentials_never_cross() {
+    let token_to_asari = LaunchRequest {
+        credential: Credential::ClaudeOauthToken(Secret::new(CLAUDE_TOKEN)),
+        ..asari_request()
+    };
+    assert_eq!(
+        plan_launch(&token_to_asari).map(|_| ()),
+        Err(LaunchError::CredentialMismatch(Harness::ClaudeCode))
+    );
+    for model in [Some("claude-opus-5-5".to_owned()), None] {
+        let key_to_claude = LaunchRequest {
+            model,
+            ..asari_request()
+        };
+        assert_eq!(
+            plan_launch(&key_to_claude).map(|_| ()),
+            Err(LaunchError::CredentialMismatch(Harness::ClaudeCode))
+        );
+    }
+    let key_to_codex = LaunchRequest {
+        harness: Harness::Codex,
+        codex_home: Some(PathBuf::from("/data/sandboxes/s1/codex/a1")),
+        ..asari_request()
+    };
+    assert_eq!(
+        plan_launch(&key_to_codex).map(|_| ()),
+        Err(LaunchError::CredentialMismatch(Harness::Codex))
+    );
+    let key_to_antigravity = LaunchRequest {
+        harness: Harness::Antigravity,
+        antigravity_home: Some(PathBuf::from("/data/sandboxes/s1/antigravity/a1")),
+        ..asari_request()
+    };
+    assert_eq!(
+        plan_launch(&key_to_antigravity).map(|_| ()),
+        Err(LaunchError::CredentialMismatch(Harness::Antigravity))
+    );
+}

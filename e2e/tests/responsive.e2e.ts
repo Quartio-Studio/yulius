@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { drag, eventsConnected, failOnPageErrors, firstShown, mock, openSuperagent } from './support.ts';
+import { drag, eventsConnected, failOnPageErrors, firstShown, mock, openSuperagent, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -95,7 +95,7 @@ for (const [name, path, heading] of pages) {
 test('the Tasks page with a tool panel open wraps its state tabs instead of overlapping', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/tasks'));
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
   await expect(screen.getByRole('radio', /^Closed/)).toBeVisible();
@@ -119,7 +119,7 @@ test('the Git page beside a tool panel keeps its board columns and summary cards
   await expect.poll(async () => (await gitRoom(browser)).count).toBeGreaterThan(2);
   await screen.getByRole('button', /^Show tools/).click();
   for (const tool of ['Editor', 'Shell']) {
-    await screen.getByRole('navigation', 'Tools').getByRole('button', new RegExp(`^${tool}`)).click();
+    await openTool(screen, tool as 'Editor' | 'Shell' | 'Browser');
     await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
     for (const width of [1920, 1440, 1024]) {
       await browser.setViewport({ width, height: 900 });
@@ -259,7 +259,7 @@ test('a task with a tool panel open keeps its step strip and the panel head apar
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
   for (const tool of ['Editor', 'Browser', 'Shell']) {
-    await screen.getByRole('navigation', 'Tools').getByRole('button', new RegExp(`^${tool}`)).click();
+    await openTool(screen, tool as 'Editor' | 'Shell' | 'Browser');
     await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
     await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
   }
@@ -293,7 +293,7 @@ test('a task with a long state keeps its step count clear of the progress bar', 
   }
   await browser.setViewport({ width: 1440, height: 900 });
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', /^Shell/).click();
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   await expect.poll(() => layoutProblems(browser)).toEqual({ overlaps: [], sideways: false });
   await expect.poll(async () => (await stripRoom(browser)).countInside).toBe(true);
@@ -311,7 +311,7 @@ test('a task beside a tool panel keeps room for its step count in a narrow strip
   await app.open(mock('/s/studio/t/13'));
   await firstShown(screen.getByRole('heading', { level: 1 }), /^#13 /);
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', /^Shell/).click();
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   const narrow = new Set<number>();
   for (const task of [13, 14, 7]) {
@@ -397,7 +397,7 @@ test('the step strip gives way whole chips by priority and never passes its edge
   // 770-960 px windows) also drop the bar and the pull request chip.
   await browser.setViewport({ width: 1800, height: 900 });
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', /^Shell/).click();
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   let dropped = false;
   for (const width of [1800, 1700, 1640, 1560, 1540, 1520, 1500, 1480]) {
@@ -444,7 +444,7 @@ test('a narrow strip beside a panel shows no chip even when one fits', async ({ 
   await touchTask(browser, 12, { nextLinks: [{ task_id: 'tsk_studio_14', number: 14, title: 'Start the preview server', status: 'chained', blocked: null }] });
   await expect.poll(async () => (await stripFit(browser)).shown).toEqual(['Then #14', 'Claude #2']);
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', /^Shell/).click();
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   await browser.setViewport({ width: 1440, height: 900 });
   await expect.poll(() => browser.evaluate(() => document.querySelector('.taskview .stepstrip')!.getBoundingClientRect().width)).toBeLessThanOrEqual(560);
@@ -536,7 +536,7 @@ test('the new-task composer squeezed keeps its controls in the box, the last row
   // The reported screen: a tool panel beside the composer.
   await browser.setViewport({ width: 1440, height: 900 });
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', /^Shell/).click();
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   for (const width of [1920, 1440, 1280, 1024]) {
     await browser.setViewport({ width, height: 900 });

@@ -169,7 +169,7 @@ async fn a_task_is_created_prepared_or_scheduled() -> TestResult {
         &h,
         "tok-agent",
         "task_create",
-        json!({"prompt": "Follow-up for later", "prepared": true}),
+        json!({"done_when": "the change is merged", "prompt": "Follow-up for later", "prepared": true}),
     )
     .await?;
     let text = tool_text(&result);
@@ -180,7 +180,7 @@ async fn a_task_is_created_prepared_or_scheduled() -> TestResult {
         &h,
         "tok-agent",
         "task_create",
-        json!({"prompt": "Later", "start_at": rfc3339(at)}),
+        json!({"done_when": "the change is merged", "prompt": "Later", "start_at": rfc3339(at)}),
     )
     .await?;
     let text = tool_text(&result);
@@ -194,7 +194,7 @@ async fn a_task_is_created_prepared_or_scheduled() -> TestResult {
         &h,
         "tok-agent",
         "task_create",
-        json!({"prompt": "x", "prepared": "yes"}),
+        json!({"done_when": "the change is merged", "prompt": "x", "prepared": "yes"}),
     )
     .await?;
     assert_eq!(refused["isError"], json!(true), "{refused}");

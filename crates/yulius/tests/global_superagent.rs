@@ -303,7 +303,7 @@ async fn the_global_superagent_works_in_every_sandbox_of_its_person() -> TestRes
         &f,
         &token,
         "task_create",
-        json!({"project": "acme/website", "prompt": "Update the API client after the fixture change"}),
+        json!({"done_when": "the change is merged", "project": "acme/website", "prompt": "Update the API client after the fixture change"}),
     )
     .await?;
     assert!(!is_error, "{created}");

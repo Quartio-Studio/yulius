@@ -493,3 +493,4 @@ out of date.
 - [0485](0485-post-quantum-migration-is-hybrid-first-and-additive.md): The post-quantum migration is hybrid-first and additive
 - [0488](0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md): Releases carry a hybrid signature tag, checked by the update helper
 - [0490](0490-superagent-chats-are-global-superagent-sessions-with-own-folders.md): Superagent chats are Global Superagent sessions, each in a folder of its own
+- [0489](0489-asari-ai-models-run-in-claude-code-on-the-projects-vault-key.md): Asari AI models run in Claude Code on the project's vault key
