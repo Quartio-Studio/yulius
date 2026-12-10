@@ -1555,7 +1555,7 @@ impl App {
 
     /// The folder an adopted shell started in: its task's worktree, else the repository, with only
     /// the sandbox directory resolved ([`named_folder`]).
-    async fn shell_folder(&self, sandbox: &SandboxId, task: Option<&TaskId>) -> PathBuf {
+    pub(crate) async fn shell_folder(&self, sandbox: &SandboxId, task: Option<&TaskId>) -> PathBuf {
         let worktree = match task {
             Some(task) => self
                 .deps

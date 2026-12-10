@@ -16,12 +16,14 @@ use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 use yulius_domain::ids::{SandboxId, UserId};
+use yulius_domain::permission::Action;
 use yulius_domain::time::Timestamp;
 
 use crate::auth::{AuthContext, rfc3339};
 use crate::cockpit::Seat;
 use crate::context::App;
 use crate::error::{AppError, AppResult};
+use crate::model::UserRecord;
 use crate::shells::{ShellInfo, ShellRuntime};
 
 /// The most chats not archived one person has (CHT-001).
@@ -38,6 +40,8 @@ pub const GLOBAL_CHAT_TITLE: &str = "Global Superagent";
 pub const GLOBAL_CHAT_FOLDER: &str = "work";
 /// The import mark of that chat.
 pub const GLOBAL_SOURCE: &str = "global";
+/// The largest sandbox Superagent transcript brought over as a chat (CHT-007).
+pub const MAX_BROUGHT_OVER_BYTES: u64 = 16 * 1024 * 1024;
 
 /// One chat as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +96,14 @@ pub fn clean_title(title: &str) -> AppResult<String> {
     Ok(title.to_owned())
 }
 
-/// The folder of a chat started in Yulius (not brought over): `chats/<id>`.
+/// The title of the chat a sandbox's Superagent conversation becomes (CHT-007).
+fn sandbox_chat_title(slug: &str) -> String {
+    let suffix = " Superagent";
+    let room = MAX_TITLE_CHARS - suffix.chars().count();
+    format!("{}{suffix}", slug.chars().take(room).collect::<String>())
+}
+
+/// The folder of a chat: `chats/<id>`.
 #[must_use]
 pub fn new_chat_folder(id: &str) -> String {
     format!("chats/{id}")
@@ -103,6 +114,8 @@ const ALL_WORKING: &str =
     "Three chats are working: wait for one to finish its turn, or archive one";
 /// What opening an archived chat says (CHT-002).
 pub(crate) const ARCHIVED: &str = "Restore this chat first";
+/// What opening a chat brought over from a sandbox its person no longer sees says (CHT-005).
+const LOST_ORIGIN: &str = "You no longer have access to the sandbox this conversation began in";
 /// What an open says when the session that would make room could not be ended (CHT-004).
 const NOT_ENDED: &str = "Another chat could not be ended to make room: try again";
 
@@ -117,6 +130,8 @@ pub struct ChatView {
     pub pinned: bool,
     /// The sandbox its conversation was brought over from (CHT-007).
     pub origin_sandbox: Option<String>,
+    /// Whether its person still sees that sandbox, so it opens (CHT-005); true without one.
+    pub origin_access: bool,
     /// When it was started (RFC 3339).
     pub created_at: String,
     /// When it was opened last (RFC 3339).
@@ -260,13 +275,22 @@ impl App {
         Ok(())
     }
 
-    /// `chat` as the API shows it; `running` names the chats of its person with a session.
-    fn chat_view(chat: &ChatRecord, running: &HashSet<String>) -> ChatView {
+    /// `chat` as the API shows it; `running` names the chats of its person with a session,
+    /// `seen` the sandboxes they see.
+    fn chat_view(
+        chat: &ChatRecord,
+        running: &HashSet<String>,
+        seen: &HashSet<SandboxId>,
+    ) -> ChatView {
         ChatView {
             id: chat.id.clone(),
             title: chat.title.clone(),
             pinned: chat.pinned,
             origin_sandbox: chat.origin_sandbox.as_ref().map(|s| s.as_str().to_owned()),
+            origin_access: chat
+                .origin_sandbox
+                .as_ref()
+                .is_none_or(|s| seen.contains(s)),
             created_at: rfc3339(chat.created_at),
             opened_at: rfc3339(chat.opened_at),
             archived_at: chat.archived_at.map(rfc3339),
@@ -280,6 +304,8 @@ impl App {
     /// `Conflict` without a sandbox the caller can work in.
     pub async fn chats_list(&self, ctx: &AuthContext, archived: bool) -> AppResult<Vec<ChatView>> {
         self.chat_person(ctx).await?;
+        self.bring_over_sandbox_chats(&ctx.user).await?;
+        let seen = self.seen_sandboxes(&ctx.user).await?;
         let chats = self
             .deps
             .store
@@ -288,7 +314,7 @@ impl App {
         let running = self.running_chat_ids(&ctx.user.id);
         Ok(chats
             .iter()
-            .map(|chat| Self::chat_view(chat, &running))
+            .map(|chat| Self::chat_view(chat, &running, &seen))
             .collect())
     }
 
@@ -301,7 +327,7 @@ impl App {
         let title = title.map(clean_title).transpose()?;
         self.chat_person(ctx).await?;
         let chat = self.new_chat(&ctx.user.id, title).await?;
-        Ok(Self::chat_view(&chat, &HashSet::new()))
+        Ok(Self::chat_view(&chat, &HashSet::new(), &HashSet::new()))
     }
 
     async fn new_chat(&self, user: &UserId, title: Option<String>) -> AppResult<ChatRecord> {
@@ -376,7 +402,12 @@ impl App {
             })
             .await?;
         }
-        Ok(Self::chat_view(&chat, &self.running_chat_ids(&ctx.user.id)))
+        let seen = self.seen_sandboxes(&ctx.user).await?;
+        Ok(Self::chat_view(
+            &chat,
+            &self.running_chat_ids(&ctx.user.id),
+            &seen,
+        ))
     }
 
     /// Ends the session of `user`'s archived chat `id`, after a start of it under way: a start
@@ -411,6 +442,11 @@ impl App {
             .ok_or(AppError::NotFound)?;
         if chat.archived_at.is_some() {
             return Err(AppError::Conflict(ARCHIVED.into()));
+        }
+        if let Some(origin) = &chat.origin_sandbox
+            && !self.seen_sandboxes(&ctx.user).await?.contains(origin)
+        {
+            return Err(AppError::Forbidden(LOST_ORIGIN.into()));
         }
         let opened = ChatChange {
             opened_at: Some(self.now()),
@@ -447,8 +483,15 @@ impl App {
             .store
             .superagent_chats(&ctx.user.id, false)
             .await?;
+        // Not one brought over from a sandbox they no longer see (CHT-005).
+        let seen = self.seen_sandboxes(&ctx.user).await?;
         match chats
             .into_iter()
+            .filter(|chat| {
+                chat.origin_sandbox
+                    .as_ref()
+                    .is_none_or(|s| seen.contains(s))
+            })
             .max_by_key(|chat| (chat.opened_at.0, chat.created_at.0))
         {
             Some(chat) => Ok(chat),
@@ -517,6 +560,95 @@ impl App {
     pub fn cockpit_turn_open(&self, shell: &str) -> Option<bool> {
         self.shell(shell)
             .map(|runtime| runtime.turn_open.load(Ordering::SeqCst))
+    }
+
+    /// The live sandboxes `user` sees now (CHT-005).
+    async fn seen_sandboxes(&self, user: &UserRecord) -> AppResult<HashSet<SandboxId>> {
+        Ok(self
+            .visible_sandboxes(user)
+            .await?
+            .into_iter()
+            .filter(|(sandbox, _)| sandbox.removed_at.is_none())
+            .map(|(sandbox, _)| sandbox.id)
+            .collect())
+    }
+
+    /// Brings `user`'s sandbox Superagent conversations over as chats (CHT-007): for each live
+    /// sandbox they can work in, not brought over before, whose Superagent has a conversation
+    /// of theirs, its newest transcript is copied into a new chat "<sandbox> Superagent", which
+    /// resumes it. The sandbox's own Superagent is left as it is.
+    ///
+    /// # Errors
+    /// Store failures; a transcript that cannot be read or copied is skipped and tried again on
+    /// a later listing.
+    async fn bring_over_sandbox_chats(&self, user: &UserRecord) -> AppResult<()> {
+        let home = self.users_dir().join(user.id.as_str()).join("home");
+        if !home.is_dir() {
+            return Ok(());
+        }
+        let store = &self.deps.store;
+        for (sandbox, level) in self.visible_sandboxes(user).await? {
+            if sandbox.removed_at.is_some() || !level.allows(Action::Work) {
+                continue;
+            }
+            let source = format!("sandbox:{}", sandbox.id);
+            if store.superagent_chat_imported(&user.id, &source).await? {
+                continue;
+            }
+            let from = self.shell_folder(&sandbox.id, None).await;
+            let now = self.now();
+            let id = self.new_shell_id();
+            let chat = ChatRecord {
+                folder: new_chat_folder(&id),
+                id,
+                user: user.id.clone(),
+                title: sandbox_chat_title(&sandbox.slug),
+                pinned: false,
+                origin_sandbox: Some(sandbox.id.clone()),
+                created_at: now,
+                opened_at: now,
+                archived_at: None,
+            };
+            let copied = self.chat_folder(&user.id, &chat).and_then(|work| {
+                let own = std::fs::canonicalize(self.global_superagent_dir(&user.id))
+                    .map_err(AppError::internal)?;
+                let work = std::fs::canonicalize(&work).map_err(AppError::internal)?;
+                let copied = self.deps.harness.copy_newest_claude_session(
+                    &home,
+                    &from,
+                    &own,
+                    &work,
+                    MAX_BROUGHT_OVER_BYTES,
+                )?;
+                Ok((work, copied))
+            });
+            let (work, copied) = match copied {
+                Ok(found) => found,
+                Err(err) => {
+                    tracing::warn!(error = %err, user = %user.id, sandbox = %sandbox.id, "a sandbox Superagent conversation could not be brought over");
+                    continue;
+                }
+            };
+            let stored = match &copied {
+                Some(_) => {
+                    store
+                        .insert_superagent_chat(&chat, MAX_OPEN_CHATS, Some(&source))
+                        .await?
+                }
+                None => false,
+            };
+            if !stored {
+                // Nothing to bring over, the bound reached, or another listing brought it.
+                if let Some((_, path)) = &copied {
+                    let _ = std::fs::remove_file(path);
+                    if let Some(dir) = path.parent() {
+                        let _ = std::fs::remove_dir(dir);
+                    }
+                }
+                let _ = std::fs::remove_dir(&work);
+            }
+        }
+        Ok(())
     }
 
     /// The ids of `user`'s chats with a running session.

@@ -591,6 +591,20 @@ pub trait HarnessPort: Send + Sync {
         worktree: &Path,
         since: Timestamp,
     ) -> AppResult<Option<(String, PathBuf)>>;
+    /// Copies the newest Claude conversation of `from_worktree` in `from_home` (a regular file,
+    /// not a link, of at most `max_bytes`) into the conversations of `to_worktree` in `to_home`
+    /// (SPEC-708 CHT-007); its session id and the copy's path, `None` when there is none to copy.
+    ///
+    /// # Errors
+    /// I/O failures.
+    fn copy_newest_claude_session(
+        &self,
+        from_home: &Path,
+        from_worktree: &Path,
+        to_home: &Path,
+        to_worktree: &Path,
+        max_bytes: u64,
+    ) -> AppResult<Option<(String, PathBuf)>>;
     /// Opens a transcript observer.
     ///
     /// # Errors

@@ -1139,6 +1139,22 @@ impl HarnessPort for RecordingHarness {
     ) -> AppResult<Option<(String, PathBuf)>> {
         self.inner.newest_claude_session(home, worktree, since)
     }
+    fn copy_newest_claude_session(
+        &self,
+        from_home: &Path,
+        from_worktree: &Path,
+        to_home: &Path,
+        to_worktree: &Path,
+        max_bytes: u64,
+    ) -> AppResult<Option<(String, PathBuf)>> {
+        self.inner.copy_newest_claude_session(
+            from_home,
+            from_worktree,
+            to_home,
+            to_worktree,
+            max_bytes,
+        )
+    }
     fn watch(
         &self,
         harness: yulius_domain::harness::Harness,
