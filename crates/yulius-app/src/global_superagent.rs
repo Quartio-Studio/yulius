@@ -1,17 +1,19 @@
-//! The Global Superagent (SPEC-427, ADR-0271): every person's one Superagent outside every
-//! sandbox, which sees every sandbox they can see and keeps them in sync through Yulius.
+//! The Global Superagent (SPEC-427, ADR-0271): a person's Superagent outside every sandbox,
+//! which sees every sandbox they can see and keeps them in sync through Yulius. Each of their
+//! Superagent chats is one (SPEC-708, ADR-0490, `superagent_chats`).
 //!
 //! Contract:
-//! - one per person, a Cockpit shell marked `global` (its seat is `Seat::Global`):
-//!   [`App::global_superagent_open`] returns the running one or starts it, resuming its newest
-//!   conversation; it shares the sandbox Superagent's start lock, usage-limit moves and update
-//!   refreshes (GSA-001, GSA-005);
+//! - one per chat, a Cockpit shell marked `global` (its seat is `Seat::Chat`):
+//!   [`App::chat_open`] returns the running one or starts it, resuming the newest
+//!   conversation of the chat's folder; it shares the sandbox Superagent's start lock,
+//!   usage-limit moves and update refreshes (GSA-001, GSA-005);
 //! - it is hosted (registered) by a sandbox its person can work in, which only keeps the shell
 //!   machinery (private terminal, idle end, removal); a lost or removed host ends it and the next
 //!   open starts it under another, resuming the same conversation (GSA-005);
-//! - it is plain Claude Code without built-in tools and with only the Yulius MCP, its folder and
-//!   config in `users/<id>/superagent`, which no run binds; contained, in a bubblewrap root of
-//!   that folder, without a sandbox holder, repository, agent secrets or egress proxy (GSA-002);
+//! - it is plain Claude Code without built-in tools and with only the Yulius MCP, its config in
+//!   `users/<id>/superagent` and its working folder its chat's there, which no run binds;
+//!   contained, in a bubblewrap root of that folder, without a sandbox holder, repository, agent
+//!   secrets or egress proxy (GSA-002);
 //! - its `gs_` bearer is served the remote MCP's tools for its person in every project, without
 //!   [`WITHHELD_TOOLS`], checked per call as an operate token's (GSA-003), and a project's browser
 //!   ([`GLOBAL_ONLY_TOOLS`], SPEC-437).

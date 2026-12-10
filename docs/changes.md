@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-10
+
+- A person's Global Superagent becomes their **Superagent chats**: `GET`/`POST /api/superagent/chats`, `PATCH /api/superagent/chats/{id}` (rename, pin, archive, restore) and `POST …/{id}/open`. Each chat works in every sandbox its owner can access, like the Global Superagent, and resumes its own conversation from its own folder; up to three run at once, and a fourth ends the idle one opened least recently. The earlier Global Superagent conversation is the chat "Global Superagent", and `/superagent` opens the chat opened last. An archived chat's session ends and its Yulius tools stop answering.
+
 ## 2026-12-06
 
 - A new top-level table of `yulius.toml`, `[cd_optional_secrets]`, names per environment the agent secrets its CD runs get only when they exist and are allowed for that stage (`prod = "A B"`). A secret that is not allowed is left out without refusing the run, and the run's output says which ("[yulius] optional secrets left out of this run: …; it runs without them"); a secret in `[cd.<name>]`'s `secrets` still refuses the run as before. Yulius's own production names the two release-signing secrets there, so signing starts once a person allows them for production deploys, and nothing waits until then.
