@@ -4,7 +4,7 @@ import { axeViolations, failOnPageErrors, mock, touchTask } from './support.ts';
 
 failOnPageErrors();
 
-// The mock's studio sandbox: its GitHub App lacks "Commit statuses" (assets/mock.js, checksAccess).
+// The mock's studio sandbox: its GitHub App lacks "Commit statuses" (assets/mock/helpers.js, checksAccess).
 const MISSING = /can't read commit statuses for Quartio-Studio\/studio: the GitHub App needs the 'Commit statuses: read' permission/;
 
 // F 2026-10-10 (#111): "bruh" at a yellow "GitHub: checks cannot be read: GitHub: GitHub refused

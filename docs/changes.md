@@ -7,6 +7,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 ## 2026-12-10
 
 - New tasks are named in concise English whatever language the request is in: a small Claude model on a subscription of the pool writes the title and a short brief in the background a few seconds after the task is created, and the branch and spec file follow the English title (a task's first start waits up to 45 s for it). The request stays exactly as the person wrote it: the agent gets it as before, the briefing quotes it after a `Brief:` line, `task_get` shows `brief` beside `prompt`, and the task overview has a Request card with the brief and the original request under it. A title given by a person or an agent is kept and only briefed; without a Claude subscription, or when the model fails, the title comes from the request's first line as before. Split proposals now have English titles with each item kept word for word, and `task_create` asks agents for English titles and prompts.
+- Selecting the "Working…" line of a task you watch no longer makes its words disappear: they show in the transcript's text colour on the selection highlight, in both themes.
 
 ## 2026-12-06
 
