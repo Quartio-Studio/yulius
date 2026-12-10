@@ -86,7 +86,8 @@ after a simulated recovery, also across a restart.
 - [x] The wait and its single wake hold across a restart of Yulius
 - [x] The task list and task page show Waiting for the provider
 - [x] ADR-0493, architecture, API and changes docs describe the provider wait
-- [ ] Independent review of the provider wait, findings fixed test-first
+- [x] Review rounds 1 and 2: held notices, gate repair, bounded sleep and steadier tests
+- [ ] Review round 3 of the provider wait, findings fixed test-first
 
 ## Acceptance criteria
 
