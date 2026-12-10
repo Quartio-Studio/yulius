@@ -407,6 +407,19 @@ async fn a_personal_tasks_free_text_stays_with_tasks_holding_the_same_secrets() 
     .await?;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
     let number = w.number("t1");
+    // The namer's English brief of her request is her request's words too (SPEC-709).
+    w.h.store
+        .apply_task_naming(
+            &yulius_domain::ids::TaskId::parse("t1")?,
+            &yulius_app::ports::store::TaskNaming {
+                derived_title: None,
+                title: String::new(),
+                branch: None,
+                brief: "Send the PRIVATE report.".into(),
+            },
+            yulius_domain::time::Timestamp(5),
+        )
+        .await?;
 
     for reader in [BOB, AUTOMATION] {
         let (peer, error) = tool(&w, reader, "task_get", json!({"number": number})).await?;

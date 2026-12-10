@@ -163,6 +163,8 @@ pub struct TaskBrief {
     pub title: String,
     /// Goal (the user's request; may be long and multi-line).
     pub goal: String,
+    /// The request's concise English brief by the task namer (SPEC-709), when it has one.
+    pub brief: Option<String>,
     /// Repository path of the task spec.
     pub spec_path: String,
     /// Current steps, in order, with their effort and timing.
@@ -1049,10 +1051,15 @@ fn security_scan(input: &BriefingInput<'_>) -> String {
 const GOAL_QUOTE_BYTES: usize = 600;
 /// The least a shrunk goal quote keeps.
 const GOAL_QUOTE_MIN_BYTES: usize = 40;
+/// The longest English brief line (SPEC-709 ENG-004); the namer's brief is at most 600
+/// characters, so a long one ends in a marker. Once the goal quote is at its least, a tight
+/// budget shrinks the brief, then drops it below [`BRIEF_MIN_BYTES`].
+const BRIEF_BYTES: usize = 300;
+const BRIEF_MIN_BYTES: usize = 60;
 /// Room kept for the optional parts when the goal quote shrinks, so each keeps its heading.
 const OPTIONAL_HEADROOM_BYTES: usize = 600;
 
-fn task_header(input: &BriefingInput<'_>, goal_bytes: usize) -> String {
+fn task_header(input: &BriefingInput<'_>, (goal_bytes, brief_bytes): (usize, usize)) -> String {
     let task = &input.task;
     let goal = if task.goal.trim().is_empty() {
         "> (no goal given; ask the user)\n".to_owned()
@@ -1060,6 +1067,14 @@ fn task_header(input: &BriefingInput<'_>, goal_bytes: usize) -> String {
         // The whole request (and its attached files) is in the task's request file (SPEC-011).
         quoted(task.goal.trim(), goal_bytes)
     };
+    // The English brief before the person's own words (SPEC-709 ENG-004).
+    let brief = task
+        .brief
+        .as_deref()
+        .filter(|brief| brief_bytes > 0 && !brief.trim().is_empty())
+        .map_or_else(String::new, |brief| {
+            format!("Brief: {}\n", inline(brief, brief_bytes))
+        });
     let workflow = task
         .workflow
         .as_deref()
@@ -1085,7 +1100,7 @@ fn task_header(input: &BriefingInput<'_>, goal_bytes: usize) -> String {
          Task #{}: {}\n\
          Task id: `{}` · Branch: {} · Workflow: {workflow}\n\
          Spec: {} ({spec})\n\n\
-         Goal:\n{goal}\n{files}",
+         {brief}Goal:\n{goal}\n{files}",
         task.number,
         inline(&task.title, 200),
         task.id,
@@ -1382,19 +1397,26 @@ pub fn build_briefing(input: &BriefingInput<'_>, budget_bytes: usize) -> String 
     out
 }
 
-/// The parts with the goal quote shrunk until they fit `budget_bytes` with room for the optional
-/// ones, and how many renderings that took. The quote starts at the goal's own length, so every
-/// pass shrinks it by the overflow or stops: the loop is bounded.
+/// The parts with the goal quote, then the English brief, shrunk until they fit `budget_bytes`
+/// with room for the optional ones, and how many renderings that took. The quote starts at the
+/// goal's own length and the brief at its own (at most [`BRIEF_BYTES`]), so every pass shrinks
+/// one of them by the overflow (the brief to nothing below [`BRIEF_MIN_BYTES`]) or stops: the loop
+/// is bounded.
 fn fitted_parts(
     input: &BriefingInput<'_>,
     source_cap: usize,
     budget_bytes: usize,
 ) -> ([Part; 16], usize) {
     let mut goal_bytes = GOAL_QUOTE_BYTES.min(input.task.goal.trim().len());
+    let mut brief_bytes = input
+        .task
+        .brief
+        .as_deref()
+        .map_or(0, |brief| BRIEF_BYTES.min(brief.trim().len()));
     let mut passes = 0;
     loop {
         passes += 1;
-        let parts = briefing_parts(input, source_cap, goal_bytes);
+        let parts = briefing_parts(input, source_cap, (goal_bytes, brief_bytes));
         let optional: usize = parts
             .iter()
             .map(|part| match part {
@@ -1403,8 +1425,16 @@ fn fitted_parts(
             })
             .sum();
         let wanted = mandatory_len(&parts) + optional.min(OPTIONAL_HEADROOM_BYTES);
-        if wanted <= budget_bytes || goal_bytes <= GOAL_QUOTE_MIN_BYTES {
+        if wanted <= budget_bytes || (goal_bytes <= GOAL_QUOTE_MIN_BYTES && brief_bytes == 0) {
             return (parts, passes);
+        }
+        if goal_bytes <= GOAL_QUOTE_MIN_BYTES {
+            // The brief yields next (SPEC-709): shorter, then gone; the request file is whole.
+            brief_bytes = brief_bytes.saturating_sub(wanted - budget_bytes);
+            if brief_bytes < BRIEF_MIN_BYTES {
+                brief_bytes = 0;
+            }
+            continue;
         }
         goal_bytes = goal_bytes
             .saturating_sub(wanted - budget_bytes)
@@ -1422,8 +1452,13 @@ fn mandatory_len(parts: &[Part]) -> usize {
         .sum()
 }
 
-/// The briefing's parts in order, with the goal quoted in at most `goal_bytes`.
-fn briefing_parts(input: &BriefingInput<'_>, source_cap: usize, goal_bytes: usize) -> [Part; 16] {
+/// The briefing's parts in order, with the goal quoted in at most `goal_bytes` and the brief in
+/// at most `brief_bytes` (none at 0).
+fn briefing_parts(
+    input: &BriefingInput<'_>,
+    source_cap: usize,
+    (goal_bytes, brief_bytes): (usize, usize),
+) -> [Part; 16] {
     [
         Part::Mandatory(header(input)),
         Part::Mandatory(discipline(input)),
@@ -1431,7 +1466,7 @@ fn briefing_parts(input: &BriefingInput<'_>, source_cap: usize, goal_bytes: usiz
         Part::Mandatory(read_first(input)),
         Part::Mandatory(tools(input.playground)),
         Part::Mandatory(ports(input)),
-        Part::Mandatory(task_header(input, goal_bytes)),
+        Part::Mandatory(task_header(input, (goal_bytes, brief_bytes))),
         Part::Optional {
             text: task_steps(input),
             weight: 3,
@@ -1488,6 +1523,7 @@ mod tests {
                 number: 12,
                 title: "Checkout API".to_owned(),
                 goal: "Customers can pay by card.\nUse the hosted page.".to_owned(),
+                brief: None,
                 spec_path: "docs/specs/2026-10-07-checkout-api.md".to_owned(),
                 steps: vec![
                     step("Spec for card payments", StepStatus::Done, 1),
@@ -2803,6 +2839,87 @@ mod tests {
             DEFAULT_BUDGET_BYTES,
         );
         assert!(!plain.contains("## Containers"), "{plain}");
+        Ok(())
+    }
+
+    /// SPEC-709 ENG-004: a Polish request is quoted as the goal, word for word, after its
+    /// English brief; the longest brief is cut to one line and the briefing still fits a tight
+    /// budget with every mandatory part.
+    #[test]
+    fn the_english_brief_comes_before_the_persons_own_request() -> TestResult {
+        let profile = DeliveryProfile::standard();
+        for layout in decision_layouts() {
+            let mut input = base(&profile, &layout)?;
+            input.task.goal = "Popraw literówkę w stopce strony głównej.".to_owned();
+            input.task.brief = Some("Fix the typo in the\nhome page footer.".to_owned());
+            let text = build_briefing(&input, DEFAULT_BUDGET_BYTES);
+            assert!(
+                text.contains(
+                    "Brief: Fix the typo in the home page footer.\nGoal:\n> Popraw literówkę w stopce strony głównej."
+                ),
+                "{text}"
+            );
+            input.task.brief = Some("Fix it. ".repeat(75));
+            input.task.goal = "deployer ".repeat(80);
+            let budget = DEFAULT_BUDGET_BYTES - 1_650;
+            let text = build_briefing(&input, budget);
+            assert!(text.len() <= budget, "{} bytes", text.len());
+            for heading in MANDATORY_HEADINGS {
+                assert!(text.contains(heading), "{heading} cut\n{text}");
+            }
+            // With room, a long brief is one bounded line (a tight budget may drop it).
+            let roomy = build_briefing(&input, DEFAULT_BUDGET_BYTES);
+            let line = roomy
+                .lines()
+                .find(|l| l.starts_with("Brief: "))
+                .ok_or("no brief")?;
+            assert!(line.len() <= BRIEF_BYTES + "Brief: ".len(), "{line}");
+            input.task.brief = Some("  ".to_owned());
+            assert!(!build_briefing(&input, DEFAULT_BUDGET_BYTES).contains("Brief:"));
+        }
+        Ok(())
+    }
+
+    /// SPEC-709 (review round 1): the English brief yields before an optional part loses its
+    /// heading: at budgets lowered by real workflow instructions (Research 1,385 bytes,
+    /// Infra-bootstrap 1,405, the #555 margin 1,650), in both layouts, every optional heading a
+    /// briefing keeps without a brief it keeps with a long one, and the mandatory parts stay.
+    #[test]
+    fn the_brief_yields_before_an_optional_heading() -> TestResult {
+        let profile = DeliveryProfile::standard();
+        for layout in decision_layouts() {
+            for lowered in [1_385, 1_405, 1_650] {
+                let budget = DEFAULT_BUDGET_BYTES - lowered;
+                for isolated in [false, true] {
+                    let mut input = base(&profile, &layout)?;
+                    input.isolated = isolated;
+                    input.task.goal = "Popraw literówkę. ".repeat(4);
+                    let without = build_briefing(&input, budget);
+                    input.task.brief = Some("Fix the footer's typo and check mobile. ".repeat(15));
+                    let with = build_briefing(&input, budget);
+                    assert!(with.len() <= budget, "{} bytes", with.len());
+                    for heading in MANDATORY_HEADINGS {
+                        assert!(with.contains(heading), "{heading} cut\n{with}");
+                    }
+                    for heading in [
+                        "## Project summary",
+                        "## Decisions",
+                        "## Recent changes",
+                        "## Parallel tasks",
+                    ] {
+                        let whole = format!("{heading} ");
+                        let kept = |text: &str| {
+                            text.lines()
+                                .any(|l| l.starts_with(heading) && !l.contains("(truncated)"))
+                        };
+                        assert!(
+                            !kept(&without) || kept(&with),
+                            "-{lowered} isolated {isolated}: {whole}lost to the brief\n{with}"
+                        );
+                    }
+                }
+            }
+        }
         Ok(())
     }
 

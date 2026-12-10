@@ -314,6 +314,8 @@ function detail(db, task) {
     delivery: delivery(db, task),
     switches: task.number === 9 ? [{ at: iso(2 * MIN), reason: 'account exhausted', from: 'Claude Code (Claude #2)', to: 'Claude Code (Claude #4)' }] : [],
     request: task.prompt ?? task.title,
+    // The task namer's English brief (SPEC-709).
+    ...(task.brief ? { brief: task.brief } : {}),
     started: hasStarted(task),
     // What the task asks for, and the Claude Code its latest session runs (SPEC-461 CCM-012).
     model: task.model || 'claude-opus-5-5',

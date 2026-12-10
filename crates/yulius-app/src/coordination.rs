@@ -167,6 +167,10 @@ impl App {
             brief["parked_pr"] = json!(pr);
         }
         if detail {
+            // The English brief beside the person's own request (SPEC-709 ENG-004).
+            if let Some(english) = self.deps.store.task_brief(&task.id).await? {
+                brief["brief"] = json!(english);
+            }
             brief["prompt"] = json!(task.prompt.chars().take(4000).collect::<String>());
             brief["steps_list"] = json!(steps.iter().map(|s| json!({"id": s.id.as_str(), "title": s.title, "status": s.status, "note": s.note})).collect::<Vec<_>>());
             let wait_history = self.wait_history_view(task).await;
