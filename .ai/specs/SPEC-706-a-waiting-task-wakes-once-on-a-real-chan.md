@@ -140,11 +140,11 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
 - [x] Claude Code runs start without goal check-ins, and the PR watch's quiet check-in waits for the awaited event
 - [x] The measurement script in the repository, ADR-0492, architecture, API and changes docs
 - [x] Independent review of the wait-and-wake pull request, findings fixed test-first
-- [ ] Review notes on the merged wake: a merge counts as heard only when the wait printed it, every awaited verdict is typed once, docs, tests for a live armed merge and a pause
+- [x] Review notes on the merged wake: a merge counts as heard only when the wait printed it, every awaited verdict is typed once, docs, tests for a live armed merge and a pause
 - [x] A Superagent check on task changes types only when a task's state changed, kept across restarts
 - [x] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
-- [ ] Follow-up review notes: an armed merge's outcome heard once, an older pass receipt upgraded to its run, the session's parked mark reset tested
-- [ ] Independent review of the Superagent pull request, findings fixed test-first
+- [x] Follow-up review notes: an armed merge's outcome heard once, an older pass receipt upgraded to its run, the session's parked mark reset kept as an untested guard (why: Evidence)
+- [x] Independent review of the Superagent pull request, findings fixed test-first
 - [x] Staging deploy of the merged changes and the measurement on a fresh sample in the Evidence
 
 ## Acceptance criteria
@@ -290,7 +290,8 @@ session added to it.
 
 - Review: round 1 and round 2 requested changes (answered above), round 3
   (`yulius-reviewer-opus`) approved 14b8b719f; its two minors were fixed in 9 product lines
-  within the approval's bound and merged at 02f74eff7 after the merge train's run passed.
+  within the approval's bound, armed at 02f74eff7 and merged from PR head 3e891c8c5 (Yulius's
+  `dev` merge on top of it) after the merge train's run passed.
 
 ### Staging deploy and the fresh sample (2026-12-10)
 
@@ -298,14 +299,15 @@ session added to it.
   run 464d9213) passed, CD run 59388481 deployed and verified 1a2ac0d0f on the staging VM
   (`/internal/version` reports it, the contained doctor and the Docker smoke pass).
 - Fresh sample, `python3 -I scripts/measure_wakes.py --days 1` from this sandbox's home at
-  20:52Z: Claude Code, 15 sessions, 188 Stop blocks (129 with nothing running in the background),
-  19 streaks of nine ended by the CLI's goal pause, 18 check-ins, 78 PR notices (17 merge-train
+  20:52Z (the window starts 2026-12-09 20:52Z, so it overlaps the baseline above): Claude Code, 15 sessions, 188 Stop blocks (129 with nothing running in the background),
+  19 streaks ended by the CLI's goal pause (streak lengths 11, 10, seventeen of 9, and 3), 18 check-ins, 78 PR notices (17 merge-train
   holds, 41 "no merge armed"), 15 pairs of a wait's end and a notice within 5 min; Codex and
   Antigravity: no transcripts.
 - That sample is still the old behaviour: the Yulius this sandbox runs on reports commit
   8b47793d5 (the promotion of 2026-12-05), which holds neither PR #1948 nor PR #1963, and the
-  staging VM's sessions are not readable from here. The change reaches these sessions with the
-  next promotion of `dev` to `main`, a person's step; the same command then measures it. Until
+  staging VM's sessions are not readable from here. The change reaches these sessions once a person
+  promotes `dev` to `main` and the instance installs that release ("Update now"); the same
+  command then measures it over a window that starts after that update. Until
   then the regression tests above are the proof, per harness.
 - Not tested here: Codex and Antigravity transcripts (none in this sandbox; their behaviour is
   covered by `awaited_wake.rs`), and a measured sample on the new build.
