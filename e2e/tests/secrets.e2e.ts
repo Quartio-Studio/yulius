@@ -1282,3 +1282,23 @@ test('the Add agent secret form suggests an available interpreter-safe name', as
   await expect(add).toBeHidden();
   await expect(screen.getByRole('button', 'Edit APP_RUBYOPT')).toBeVisible();
 });
+
+type Failing = { __yuliusMock: { failPath: string | null; failedReads: number; unanswered: number; announceSecrets(sandboxId: string | null): void } };
+
+// A live secrets.updated reads the agent secrets quietly: a read that fails keeps the list shown,
+// undimmed, with no load error (SPEC-704 review: a person's changes are announced now too).
+test('a live secrets read that fails keeps the agent secrets shown', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/secrets?section=agents'));
+  await expect(screen.getByRole('button', 'Delete STRIPE_KEY')).toBeVisible();
+  await browser.evaluate(() => {
+    const db = (window as unknown as Failing).__yuliusMock;
+    db.failPath = '/api/sandboxes/sb_studio/agent-secrets';
+    db.announceSecrets('sb_studio');
+  });
+  await expect.poll(() => browser.evaluate(() => {
+    const db = (window as unknown as Failing).__yuliusMock;
+    return db.failedReads > 0 && db.unanswered === 0;
+  })).toBe(true);
+  await expect(screen.getByRole('button', 'Delete STRIPE_KEY')).toBeVisible();
+  await expect(screen.getByText(/Couldn.t load the agent secrets/)).toHaveCount(0);
+});

@@ -1215,3 +1215,53 @@ fn an_idle_move_of_a_task_set_to_asari_lands_on_asari() -> TestResult {
         Ok(())
     })
 }
+
+/// SPEC-704 ASR-006: a person's create, change and delete of an agent secret are announced to
+/// the open pages (scoped like the secret), which read the sandboxes again: every browser's
+/// `asari` flag follows the key, not only the page that changed it.
+#[test]
+fn a_persons_change_of_an_agent_secret_is_announced() -> TestResult {
+    use crate::support::SecretAnnouncements;
+    use yulius_contracts::api::secrets::AgentSecretPatch;
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let app = build_with(
+            &data,
+            &fake,
+            Arc::new(ScriptedUsage::default()),
+            FakeAgentOptions::default(),
+        )?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        let mut told = SecretAnnouncements::new(&app);
+        let here = Some(sandbox.as_str().to_owned());
+        let created = app
+            .create_agent_secret(
+                &ctx,
+                sandbox.as_str(),
+                &AgentSecretInput {
+                    name: "ASARI_API_KEY".into(),
+                    hosts: vec!["api.asari.ai".into()],
+                    value: KEY.into(),
+                    ..AgentSecretInput::default()
+                },
+            )
+            .await?;
+        assert_eq!(told.take(), [here.clone()]);
+        app.update_agent_secret(
+            &ctx,
+            &created.id,
+            &AgentSecretPatch {
+                description: Some("Asari AI".into()),
+                ..AgentSecretPatch::default()
+            },
+        )
+        .await?;
+        assert_eq!(told.take(), [here.clone()]);
+        app.delete_agent_secret(&ctx, &created.id).await?;
+        assert_eq!(told.take(), [here]);
+        Ok(())
+    })
+}

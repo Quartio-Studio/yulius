@@ -238,12 +238,24 @@ test('a saved DeepSeek V4.1 Flash starts on Opus 5.5 where the Asari key is not 
 });
 
 type Vaulted = { __yuliusMock: { vault: { agent: { name: string }[] } } };
+type Counted = { __yuliusMock: { asked: Record<string, number>; unanswered: number } };
 
 test('deleting the Asari key takes DeepSeek V4.1 Flash out of the composer without a reload', async ({ app, browser, screen }) => {
   await app.open(mock('/s/product/secrets'));
   await screen.getByRole('button', 'Delete ASARI_API_KEY').click();
   await screen.getByRole('dialog', 'Delete ASARI_API_KEY?').getByRole('button', 'Delete').click();
   await expect(screen.getByText('ASARI_API_KEY')).toHaveCount(0);
+  // The deletion's secrets.updated has the store read the sandboxes again: wait for a read asked
+  // after it to be answered before the menu reads the store.
+  const sandboxReads = () => browser.evaluate(() => {
+    const db = (window as unknown as Counted).__yuliusMock;
+    return { asked: db.asked['/api/sandboxes'] || 0, unanswered: db.unanswered };
+  });
+  const before = (await sandboxReads()).asked;
+  await expect.poll(async () => {
+    const now = await sandboxReads();
+    return now.asked > before && now.unanswered === 0;
+  }).toBe(true);
   await app.open(mock('/s/product'));
   await screen.getByRole('button', /^Model:/).click();
   await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
