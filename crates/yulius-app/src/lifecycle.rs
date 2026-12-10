@@ -559,7 +559,9 @@ impl App {
         // usable account before anything is created; a prepared one starts only when a person says
         // so.
         if prepared.is_none() {
-            self.ensure_agent_account(harness.provider()).await?;
+            let holder = crate::vault::Holder::of_new_task(&user.id, origin);
+            self.ensure_agent_for(&sid, holder, harness, req.model.as_deref())
+                .await?;
         }
         let choice = self.auto_choose(&sid, prompt, mode, workflow).await?;
         let task = self
@@ -724,7 +726,7 @@ impl App {
                     crate::task_message::MAX_MESSAGE_BYTES
                 )));
             }
-            self.ensure_agent_account(task.harness.provider()).await?;
+            self.ensure_task_agent(&task).await?;
             if !self.resume_parked(&task, cleaned.clone()).await? {
                 return Err(AppError::Conflict(
                     "the task changed while it was resumed; try again".into(),
@@ -753,7 +755,7 @@ impl App {
         // Continuing is starting a task: refused while the sandbox is being prepared.
         self.ensure_tasks_may_start(&task.sandbox_id, task.origin)
             .await?;
-        self.ensure_agent_account(task.harness.provider()).await?;
+        self.ensure_task_agent(&task).await?;
         let account = parse_account(req)?;
         // A subscription asked for by name must still exist: "Continue on…" never lands elsewhere
         // unsaid. It must be of the task's provider too, refused before the task starts: a task

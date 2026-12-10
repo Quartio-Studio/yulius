@@ -206,7 +206,7 @@ impl App {
         }
         // A start that is not left to a person needs an agent (SPEC-246 CLA-002).
         if !matches!(choice, Choice::Prepared(_)) {
-            self.ensure_agent_account(task.harness.provider()).await?;
+            self.ensure_task_agent(&task).await?;
         }
         // Start now waits after the sandbox's preparation while onboarding blocks tasks, a
         // supertask as one (U-08, as `create_task_held`).

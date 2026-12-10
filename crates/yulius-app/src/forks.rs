@@ -145,7 +145,14 @@ impl App {
         .ok_or_else(|| no_commit(source))?;
         self.ensure_tasks_may_start(&source.sandbox_id, origin)
             .await?;
-        self.ensure_agent_account(source.harness.provider()).await?;
+        // The fork runs the model it is given, else its source's (SPEC-704 ASR-004).
+        self.ensure_agent_for(
+            &source.sandbox_id,
+            crate::vault::Holder::of_new_task(&user.id, origin),
+            source.harness,
+            model.or(source.model.as_deref()),
+        )
+        .await?;
         // Read before the copy, so a failure leaves nothing staged.
         let steps = store.steps(&source.id).await?;
         let staged = match source.harness {

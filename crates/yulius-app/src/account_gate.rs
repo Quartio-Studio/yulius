@@ -2,12 +2,15 @@
 //! account is usable, with the reason and where to connect one, instead of a job that fails or
 //! waits without saying why.
 
-use yulius_domain::harness::Provider;
+use yulius_domain::asari;
+use yulius_domain::harness::{Harness, Provider};
+use yulius_domain::ids::SandboxId;
 use yulius_domain::task::FailReason;
+use yulius_domain::vault::hosts::HostPattern;
 
 use crate::context::App;
 use crate::error::{AppError, AppResult};
-use crate::model::AccountRecord;
+use crate::model::{AccountRecord, TaskRecord};
 
 /// Where an instance administrator connects a Claude account (Subscriptions).
 pub const CONNECT_PATH: &str = "/admin/accounts";
@@ -100,13 +103,27 @@ pub(crate) fn waiting_notice(state: AgentAccounts, provider: Provider) -> Option
     }
 }
 
+/// The refusal of a start on an Asari AI model without the project's key (SPEC-704 ASR-004):
+/// what to add, bound to which host, and where.
+pub(crate) fn asari_key_required() -> AppError {
+    AppError::AsariKeyRequired(format!(
+        "Add {name}'s key first: a task on {name} runs on the project's agent secret {secret} \
+         bound to {host}, and none is set up. A person who manages this project's secrets adds \
+         it in Secrets.",
+        name = asari::NAME,
+        secret = asari::KEY_SECRET,
+        host = asari::API_HOST,
+    ))
+}
+
 /// Why a start that failed ended (CLA-005): no usable account, a precondition, or the spawn.
 pub(crate) fn fail_reason(err: &AppError) -> FailReason {
     match err {
         AppError::AccountRequired(_) => FailReason::NoAccount,
-        AppError::Conflict(_) | AppError::Capacity(_) | AppError::Invalid(_) => {
-            FailReason::Precondition
-        }
+        AppError::Conflict(_)
+        | AppError::Capacity(_)
+        | AppError::Invalid(_)
+        | AppError::AsariKeyRequired(_) => FailReason::Precondition,
         _ => FailReason::SpawnError,
     }
 }
@@ -156,6 +173,63 @@ impl App {
             Some(err) => Err(err),
             None => Ok(()),
         }
+    }
+
+    /// Whether runs of `holder` in `sandbox` get an agent secret `ASARI_API_KEY` bound to Asari
+    /// AI's API host: the proxy puts the key in for its placeholder there, and nowhere else
+    /// (SPEC-704 ASR-004).
+    ///
+    /// # Errors
+    /// Store failures.
+    pub(crate) async fn asari_key_bound(
+        &self,
+        sandbox: &SandboxId,
+        holder: crate::vault::Holder<'_>,
+    ) -> AppResult<bool> {
+        let secrets = self.resolved_agent_secrets(sandbox, holder).await?;
+        Ok(secrets.iter().any(|s| {
+            s.name == asari::KEY_SECRET
+                && s.hosts
+                    .iter()
+                    .any(|h| HostPattern::parse(h).is_ok_and(|p| p.matches(asari::API_HOST, 443)))
+        }))
+    }
+
+    /// Refuses a person's start of an agent on `model` in `sandbox` for `holder`: a model of
+    /// Asari AI needs the project's `ASARI_API_KEY` bound to Asari's host and no subscription
+    /// (SPEC-704 ASR-004), any other a usable account of `harness`'s provider (CLA-002).
+    ///
+    /// # Errors
+    /// `AsariKeyRequired` or `AccountRequired`; store failures.
+    pub(crate) async fn ensure_agent_for(
+        &self,
+        sandbox: &SandboxId,
+        holder: crate::vault::Holder<'_>,
+        harness: Harness,
+        model: Option<&str>,
+    ) -> AppResult<()> {
+        if !asari::runs_on_asari(model) {
+            return self.ensure_agent_account(harness.provider()).await;
+        }
+        if self.asari_key_bound(sandbox, holder).await? {
+            Ok(())
+        } else {
+            Err(asari_key_required())
+        }
+    }
+
+    /// [`Self::ensure_agent_for`] for an existing task: its sandbox, holder, agent and model.
+    ///
+    /// # Errors
+    /// As [`Self::ensure_agent_for`].
+    pub(crate) async fn ensure_task_agent(&self, task: &TaskRecord) -> AppResult<()> {
+        self.ensure_agent_for(
+            &task.sandbox_id,
+            crate::vault::Holder::of_task(task),
+            task.harness,
+            task.model.as_deref(),
+        )
+        .await
     }
 }
 
@@ -299,5 +373,20 @@ mod tests {
             fail_reason(&AppError::Internal("spawn".into())),
             FailReason::SpawnError
         );
+        // SPEC-704: a missing Asari key is a precondition of the project's, not a missing account.
+        assert_eq!(fail_reason(&asari_key_required()), FailReason::Precondition);
+    }
+
+    /// SPEC-704 ASR-004: the refusal names the secret, its host and where it is added, and its
+    /// own code, so a client tells it from a missing Claude account.
+    #[test]
+    fn an_asari_refusal_says_what_to_add_and_where() {
+        let err = asari_key_required();
+        assert_eq!(err.code(), "asari_key_required");
+        let said = err.to_string();
+        for part in ["Asari AI", "ASARI_API_KEY", "api.asari.ai", "Secrets"] {
+            assert!(said.contains(part), "{said}");
+        }
+        assert!(!said.contains("  "), "{said}");
     }
 }
