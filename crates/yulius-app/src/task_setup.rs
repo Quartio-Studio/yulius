@@ -188,6 +188,17 @@ impl App {
                 "give `model` or `effort` (or both); `default` goes back to the default".into(),
             ));
         }
+        // A model of Asari AI needs the project's key, as a task created on it does (SPEC-704).
+        let new_model = model.as_ref().and_then(|m| m.as_deref());
+        if yulius_domain::asari::runs_on_asari(new_model) {
+            self.ensure_agent_for(
+                &task.sandbox_id,
+                crate::vault::Holder::of_task(&task),
+                task.harness,
+                new_model,
+            )
+            .await?;
+        }
         let update = TaskFieldUpdate {
             model: model.clone(),
             effort: effort.clone(),
@@ -213,6 +224,8 @@ impl App {
             tracing::warn!(task = %task.id, error = %err, "a model change was not audited");
         }
         self.publish_task(&task.id).await;
+        // A task that waits for a subscription may need none now (an Asari model, SPEC-704).
+        self.capacity_changed();
         let task = self
             .deps
             .store

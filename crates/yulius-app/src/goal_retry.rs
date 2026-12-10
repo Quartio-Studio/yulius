@@ -35,7 +35,7 @@ use yulius_domain::time::Timestamp;
 use crate::context::App;
 use crate::error::AppResult;
 use crate::model::TaskRecord;
-use crate::moves::LIMIT_WITHOUT_END_ACTION;
+use crate::moves::{ASARI_LIMIT_ACTION, ASARI_REFUSED_ACTION, LIMIT_WITHOUT_END_ACTION};
 use crate::needs_you::NeedsYouRecord;
 use crate::supervisor::TaskRuntime;
 
@@ -86,8 +86,14 @@ impl TakenOn {
 
 /// The requests Yulius opens itself because a session does not go on by itself: for a goal
 /// Claude Code stopped retrying, and for a usage limit nothing says the end of (SPEC-464
-/// UCL-010). Each ends when that stops being true (ADR-0304).
-const STALLED_ACTIONS: [&str; 2] = [RETRY_ACTION, LIMIT_WITHOUT_END_ACTION];
+/// UCL-010), and for a session Asari AI stopped (SPEC-704 ASR-005). Each ends when that stops
+/// being true (ADR-0304).
+const STALLED_ACTIONS: [&str; 4] = [
+    RETRY_ACTION,
+    LIMIT_WITHOUT_END_ACTION,
+    ASARI_LIMIT_ACTION,
+    ASARI_REFUSED_ACTION,
+];
 
 /// Whether the Needs you a task reads since `state_at` is the flag of the request asked at
 /// `asked_ms` (one of [`STALLED_ACTIONS`]): the request is recorded first and the task flagged

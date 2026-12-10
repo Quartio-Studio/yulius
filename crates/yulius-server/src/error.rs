@@ -27,7 +27,9 @@ pub fn status_for(err: &AppError) -> StatusCode {
         AppError::Unauthenticated => StatusCode::UNAUTHORIZED,
         AppError::Forbidden(_) | AppError::CsrfInvalid => StatusCode::FORBIDDEN,
         AppError::NotFound => StatusCode::NOT_FOUND,
-        AppError::Conflict(_) | AppError::AccountRequired(_) => StatusCode::CONFLICT,
+        AppError::Conflict(_) | AppError::AccountRequired(_) | AppError::AsariKeyRequired(_) => {
+            StatusCode::CONFLICT
+        }
         AppError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
         AppError::Capacity(_) => StatusCode::TOO_MANY_REQUESTS,
         AppError::Upstream(_) => StatusCode::BAD_GATEWAY,
@@ -81,6 +83,7 @@ mod tests {
             (AppError::NotFound, 404),
             (AppError::Conflict(text()), 409),
             (AppError::AccountRequired(text()), 409),
+            (AppError::AsariKeyRequired(text()), 409),
             (AppError::Invalid(text()), 422),
             (AppError::Capacity(text()), 429),
             (AppError::Upstream(text()), 502),

@@ -54,7 +54,8 @@ pub(crate) use end::metrics_of;
 pub use launch::branch_for;
 pub(crate) use launch::git_credential_env;
 pub(crate) use placement::{
-    Placed, model_change_notice, refused_choice, switched_back_notice, switched_model,
+    Placed, model_change_notice, of_the_run, on_asari, refused_choice, switched_back_notice,
+    switched_model,
 };
 pub use start::RunStart;
 pub(crate) use start::{CONTINUE_TASK_PROMPT, SwitchCondition};

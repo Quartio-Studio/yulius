@@ -839,6 +839,18 @@ impl Watch {
                     scope,
                 })
             }
+            // Whose it is (a run on Asari AI or on a subscription) is the application's to read
+            // (SPEC-704 ASR-005).
+            Observed::ApiRefused {
+                status,
+                message,
+                at,
+            } => Some(Observation::SubagentApiRefused {
+                agent_id: id.to_owned(),
+                status: *status,
+                message: message.clone(),
+                at: *at,
+            }),
             _ => None,
         }
     }
@@ -1020,6 +1032,15 @@ impl TranscriptWatch for Watch {
                     Observed::AccessLost { message, at } => {
                         out.push(Observation::AccessLost { message, at });
                     }
+                    Observed::ApiRefused {
+                        status,
+                        message,
+                        at,
+                    } => out.push(Observation::ApiRefused {
+                        status,
+                        message,
+                        at,
+                    }),
                     Observed::RateLimits(usage) => out.push(Observation::RateLimits(usage)),
                     Observed::AssistantMessage { .. }
                     | Observed::TurnContext { .. }

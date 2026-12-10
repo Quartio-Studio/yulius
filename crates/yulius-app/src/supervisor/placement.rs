@@ -326,6 +326,16 @@ impl App {
             LimitScope::Model(Some(other)) if other != family
         );
         tracing::info!(task = %task_id, %message, ?scope, binds_session, "usage limit reached by a subagent");
+        // On Asari AI every agent runs the session's model: any limit is Asari's, said in its
+        // words (SPEC-704 ASR-005).
+        if on_asari(attempt) {
+            let runtime = self.runtime(task_id);
+            runtime.end_turn();
+            runtime.limit_cut_the_turn(&attempt.id, *at, None);
+            self.asari_stopped(task_id, crate::moves::AsariStop::Limit(Some(message)))
+                .await;
+            return;
+        }
         if binds_session {
             self.limit_met(task_id, attempt, limit, *at, ObservationSource::Live)
                 .await;
@@ -362,6 +372,11 @@ impl App {
         let family = self.run_family_of(attempt).await;
         let ran = switched_model(&limit, family);
         runtime.limit_cut_the_turn(&attempt.id, at, ran);
+        if on_asari(attempt) {
+            self.asari_stopped(task_id, crate::moves::AsariStop::Limit(None))
+                .await;
+            return;
+        }
         if let Some(account) = &attempt.account_id {
             // A hand-over may place the replacement itself. The reporting account and
             // model still count if the pool later exhausts its retry without an answer.
@@ -520,8 +535,90 @@ impl App {
     }
 }
 
+/// Whether `attempt` runs on Asari AI: on no subscription, with an Asari model (SPEC-704). Its
+/// limits and refusals are Asari's, never a subscription's.
+pub(crate) fn on_asari(attempt: &AttemptRecord) -> bool {
+    attempt.account_id.is_none() && yulius_domain::asari::runs_on_asari(attempt.model.as_deref())
+}
+
+/// What `observation` is for a run, `asari` when it runs on Asari AI (SPEC-704 ASR-005): an API
+/// refusal (429, 402) is Asari's limit, and nothing on a subscription, whose own limits Claude
+/// Code records with their structure.
+pub(crate) fn of_the_run(observation: Observation, asari: bool) -> Option<Observation> {
+    match observation {
+        Observation::ApiRefused { message, at, .. } => asari.then_some(Observation::LimitReached {
+            resets_at: None,
+            message,
+            window_minutes: None,
+            scope: yulius_domain::usage::LimitScope::Account,
+            at,
+        }),
+        Observation::SubagentApiRefused {
+            agent_id,
+            message,
+            at,
+            ..
+        } => asari.then_some(Observation::SubagentCutOff {
+            agent_id,
+            at,
+            resets_at: None,
+            message,
+            window_minutes: None,
+            scope: yulius_domain::usage::LimitScope::Account,
+        }),
+        other => Some(other),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// SPEC-704 ASR-005: an API refusal (429, 402) is the limit of a run on Asari AI and nothing
+    /// for a run on a subscription, whose limits Claude Code records with their structure; every
+    /// other observation reads the same for both.
+    #[test]
+    fn an_api_refusal_is_a_limit_only_on_asari() {
+        use super::{Observation, of_the_run};
+        use yulius_domain::time::Timestamp;
+        use yulius_domain::usage::LimitScope;
+        let refused = || Observation::ApiRefused {
+            status: 402,
+            message: "API Error: 402 Insufficient balance.".into(),
+            at: Some(Timestamp(7)),
+        };
+        assert_eq!(
+            of_the_run(refused(), true),
+            Some(Observation::LimitReached {
+                resets_at: None,
+                message: "API Error: 402 Insufficient balance.".into(),
+                window_minutes: None,
+                scope: LimitScope::Account,
+                at: Some(Timestamp(7)),
+            })
+        );
+        assert_eq!(of_the_run(refused(), false), None);
+        let reviewer = || Observation::SubagentApiRefused {
+            agent_id: "arev1".into(),
+            status: 429,
+            message: "API Error: Request rejected (429)".into(),
+            at: None,
+        };
+        assert_eq!(
+            of_the_run(reviewer(), true),
+            Some(Observation::SubagentCutOff {
+                agent_id: "arev1".into(),
+                at: None,
+                resets_at: None,
+                message: "API Error: Request rejected (429)".into(),
+                window_minutes: None,
+                scope: LimitScope::Account,
+            })
+        );
+        assert_eq!(of_the_run(reviewer(), false), None);
+        let work = Observation::AgentWork { at: None };
+        assert_eq!(of_the_run(work.clone(), true), Some(work.clone()));
+        assert_eq!(of_the_run(work.clone(), false), Some(work));
+    }
+
     /// The terminal says a change of the model once, at the launch that makes it: onto the
     /// fallback, and back to the task's own model after a run on it.
     #[test]

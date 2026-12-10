@@ -19,6 +19,7 @@ mod analytics;
 mod antigravity;
 mod antigravity_armed_merge;
 mod antigravity_cli;
+mod asari;
 mod attachment_trash;
 mod auto_choice;
 mod automation_start;
