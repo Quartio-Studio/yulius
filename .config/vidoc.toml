@@ -1090,11 +1090,11 @@ reason = "uncontained is the documented development mode: agents and shells alre
 # when it starts with `data:image/` (drafts.js `restore`). No server or draft-sync response sets it,
 # and `imageOf` otherwise returns this view's own blob: URL.
 [[ignore]]
-path = "crates/yulius-server/web/assets/taskview.js"
+path = "crates/yulius-server/web/assets/composer.js"
 title = "Image source taken from untrusted attachment data"
 reason = "thumb is a data:image/ URL drawn by this page from the person's own file, restored from localStorage only when it starts with data:image/; no server value reaches it (SPEC-409, #817)"
 function = "mountComposer"
-line = 992
+line = 72
 
 # #816: a shell has one kind of viewer, its creator with Work access who owns the shell's task
 # (shell_open). Every socket that reaches pump may write and controls its own shell until the
