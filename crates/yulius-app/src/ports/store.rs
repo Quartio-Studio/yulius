@@ -818,6 +818,9 @@ pub trait CoordinationStore: Send + Sync {
         actor: &str,
         at: Timestamp,
     ) -> AppResult<StepRecord>;
+    /// Marks a blocked step as left undone by a person's decision (SPEC-702 FB-001); the next
+    /// [`Self::update_step`] clears it. Nothing for a step that is not blocked.
+    async fn set_step_decided(&self, step: &StepId) -> AppResult<()>;
     /// Inserts a message and receipts for the recipients. Nothing in the product writes messages
     /// since SPEC-028; tests seed the old rows a project's export still carries.
     async fn insert_message(&self, message: &MessageRecord, recipients: &[TaskId])

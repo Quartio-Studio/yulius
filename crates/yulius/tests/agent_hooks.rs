@@ -8153,3 +8153,110 @@ async fn a_newly_confirmed_conflict_survives_an_unavailable_overview() -> TestRe
     );
     Ok(())
 }
+
+/// SPEC-702 FB-001, AC-7 (#677's shape): the owner declined a step and the agent recorded it
+/// blocked with that decision. Running idle or parked, the task raises no Needs you for it, yet
+/// the step stays open and shown; the same step blocked without the decision keeps the card.
+#[tokio::test]
+async fn a_step_left_undone_by_a_persons_decision_raises_no_card() -> TestResult {
+    const NOTE: &str = "Open by design: the owner declined the staging handoff (spec D7).";
+    let f = fixture().await?;
+    let owner = idle_for_parking(&f).await?;
+    install_app(&f).await?;
+    let app = &f.h.app;
+    let ctx = app.agent_context(TOKEN).await?;
+    app.tool_steps_set(
+        &ctx,
+        &json!({"steps":["Deliver the fix", "Request staging"]}),
+    )
+    .await?;
+    app.tool_step_update(&ctx, &json!({"ordinal":1, "status":"done"}))
+        .await?;
+    // A decision is only a blocked step's, with its note.
+    for wrong in [
+        json!({"ordinal":2, "status":"done", "decided":true}),
+        json!({"ordinal":2, "status":"pending", "decided":true}),
+    ] {
+        let refused = app.tool_step_update(&ctx, &wrong).await;
+        assert!(
+            matches!(refused, Err(yulius_app::error::AppError::Invalid(_))),
+            "{wrong}: {refused:?}"
+        );
+    }
+    let caller = crate::support::task_message::superagent(&f.sandbox, &owner.user.id, "admin");
+    let shown = |decided: bool| {
+        let (app, owner, caller, task) = (app, &owner, &caller, f.task.clone());
+        async move {
+            let ctx = app.agent_context(TOKEN).await?;
+            let mut args = json!({"ordinal":2, "status":"blocked", "note":NOTE});
+            if decided {
+                args["decided"] = json!(true);
+            }
+            app.tool_step_update(&ctx, &args).await?;
+            let detail = app.task_detail(owner, task.as_str()).await?;
+            let got = app
+                .tool_task_get(caller, &json!({"task_id":task.as_str()}))
+                .await?;
+            Ok::<_, Box<dyn std::error::Error>>((detail.summary, got))
+        }
+    };
+    // Running and idle.
+    let (summary, got) = shown(true).await?;
+    assert!(
+        summary.needs_you_notice.is_none(),
+        "{:?}",
+        summary.needs_you_notice
+    );
+    assert_ne!(got["shows"], "needs_you", "{got}");
+    let steps = &summary.steps;
+    assert_eq!((steps.done, steps.decided, steps.total), (1, 1, 2));
+    assert_eq!(got["steps_list"][1]["status"], "blocked");
+    assert_eq!(got["steps_list"][1]["decided"], true);
+    assert_eq!(got["steps_list"][1]["note"], NOTE);
+    // Without the decision the card stays, as before.
+    let (summary, got) = shown(false).await?;
+    let notice = summary
+        .needs_you_notice
+        .ok_or("a card without the decision")?;
+    assert_eq!(
+        notice.action,
+        "Resolve the recorded dependency so the agent can finish this step."
+    );
+    assert_eq!(got["shows"], "needs_you", "{got}");
+    // Parked: the same.
+    app.deps
+        .store
+        .transition_task(
+            &f.task,
+            None,
+            TaskStatus::Parked,
+            Some(Activity::Done),
+            app.now(),
+        )
+        .await?;
+    let (summary, _) = shown(true).await?;
+    assert_eq!(
+        summary.parked_needs_you,
+        Some(false),
+        "{:?}",
+        summary.needs_you_notice
+    );
+    assert!(summary.needs_you_notice.is_none());
+    let (summary, _) = shown(false).await?;
+    assert_eq!(summary.parked_needs_you, Some(true));
+    // A later update of the step ends the decision; it is not kept forever.
+    let (summary, _) = shown(true).await?;
+    assert_eq!(summary.parked_needs_you, Some(false));
+    app.tool_steps_set(
+        &ctx,
+        &json!({"steps":["Deliver the fix", "Request staging"]}),
+    )
+    .await?;
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(
+        summary.parked_needs_you,
+        Some(false),
+        "steps_set keeps the decision"
+    );
+    Ok(())
+}

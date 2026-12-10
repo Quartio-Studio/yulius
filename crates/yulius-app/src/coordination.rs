@@ -172,7 +172,7 @@ impl App {
                 brief["brief"] = json!(english);
             }
             brief["prompt"] = json!(task.prompt.chars().take(4000).collect::<String>());
-            brief["steps_list"] = json!(steps.iter().map(|s| json!({"id": s.id.as_str(), "title": s.title, "status": s.status, "note": s.note})).collect::<Vec<_>>());
+            brief["steps_list"] = json!(steps.iter().map(|s| json!({"id": s.id.as_str(), "title": s.title, "status": s.status, "note": s.note, "decided": s.decided})).collect::<Vec<_>>());
             let wait_history = self.wait_history_view(task).await;
             if !wait_history.is_empty() {
                 brief["wait_history"] = json!(wait_history);
@@ -569,6 +569,14 @@ impl App {
         let note = args.get("note").and_then(Value::as_str);
         rules::check_update(&states, index, parsed, note, By::Agent)
             .map_err(|err| AppError::Invalid(err.to_string()))?;
+        // A person's decision to leave the step undone (SPEC-702 FB-001): only a blocked step's,
+        // with the note that records it.
+        let decided = args.get("decided").and_then(Value::as_bool) == Some(true);
+        if decided && (parsed != StepStatus::Blocked || note.is_none_or(|n| n.trim().is_empty())) {
+            return Err(AppError::Invalid(
+                "decided is for a blocked step a person decided to leave undone: give status \"blocked\" and a note saying who decided it and why".into(),
+            ));
+        }
         self.deps
             .store
             .update_step(
@@ -579,6 +587,9 @@ impl App {
                 self.now(),
             )
             .await?;
+        if decided {
+            self.deps.store.set_step_decided(&step.id).await?;
+        }
         drop(steps_lock);
         self.publish_steps(&ctx.task).await;
         let mut record = self.plan_record(ctx).await?;
@@ -618,6 +629,7 @@ impl App {
                     note: s.note.clone(),
                     started_at: st.started_at.map(rfc3339),
                     finished_at: st.finished_at.map(rfc3339),
+                    decided: s.decided,
                 })
                 .collect(),
             nudges: self.step_nudges(&ctx.task, &states).await,

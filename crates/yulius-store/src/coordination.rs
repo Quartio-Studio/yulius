@@ -288,6 +288,18 @@ impl CoordinationStore for SqliteStore {
         .await
     }
 
+    async fn set_step_decided(&self, step: &StepId) -> AppResult<()> {
+        let id = step.as_str().to_owned();
+        self.call(move |c| {
+            c.execute(
+                "UPDATE steps SET decided = 1 WHERE id = ?1 AND status = 'blocked'",
+                [&id],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     async fn insert_message(&self, m: &MessageRecord, recipients: &[TaskId]) -> AppResult<()> {
         let (m, recipients) = (m.clone(), recipients.to_vec());
         self.call(move |c| {

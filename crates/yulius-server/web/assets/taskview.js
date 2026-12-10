@@ -5,7 +5,7 @@ import { enc } from './api.js';
 import { h, icon, iconButton, setChildren, errorToast, skeleton, statusMark, singleFlight, keepFocus } from './dom.js';
 import { createTerminalView } from './terminal.js';
 import { createWatchView } from './watchview.js';
-import { taskInfo, isLive, allows, taskActions, otherOwner, endedMessage, agentOf, cliOf, limitCause, pausedLine, planGrowth, resetAround, shellsLine, heldBy, preparedLine } from './status.js';
+import { taskInfo, isLive, allows, taskActions, otherOwner, endedMessage, agentOf, cliOf, limitCause, pausedLine, planGrowth, decidedLabel, resetAround, shellsLine, heldBy, preparedLine } from './status.js';
 import { heldPromptCard } from './intake.js';
 import { openTaskMenu, openSubscriptionMenu, continueTask, deliveryStrip } from './actions.js';
 import { attachTerminalDrop, taskAttachments } from './filedrop.js';
@@ -411,7 +411,7 @@ export function mountTaskView(ctx, sandbox, task) {
     setChildren(stripLabel,
       h('span', { class: 'step-task', title: current.title }, h('span', { class: 'step-task-num' }, `#${current.number}`), h('span', { class: 'sr-only' }, ' '), current.title),
       total
-        ? [h('span', { class: 'step-count' }, `Step ${n || done}/${total}`, first ? h('span', { class: 'step-first', title: first.title }, ` · ${first.text}`) : null), h('span', { class: 'step-current' }, steps.current ? `· ${steps.current}` : done === total ? '· All steps done' : '')]
+        ? [h('span', { class: 'step-count' }, `Step ${n || done}/${total}`, first ? h('span', { class: 'step-first', title: first.title }, ` · ${first.text}`) : null, decidedLabel(steps) ? h('span', { class: 'step-first', title: 'Blocked steps a person decided to leave undone: still open, nobody is asked again.' }, ` · ${decidedLabel(steps)}`) : null), h('span', { class: 'step-current' }, steps.current ? `· ${steps.current}` : done === total ? '· All steps done' : '')]
         : h('span', { class: 'step-current muted' }, 'No plan steps yet'));
     // The server weighs steps by their declared effort; older servers send no percent.
     const pct = !total ? 0 : Number.isFinite(steps.percent) ? steps.percent : Math.floor((done / total) * 100);
