@@ -556,6 +556,17 @@ async fn a_guest_works_only_in_their_playground() -> TestResult {
     assert_eq!(opened.body["access"], "write");
     let tasks = get(&w, "/api/sandboxes/p1/tasks", &guest).await?;
     assert_eq!(tasks.status, StatusCode::OK, "{}", tasks.body);
+    // The playground's Backlog is part of its work (SPEC-703): a guest lists, adds and removes.
+    let added = call(&w.h.router, Method::POST, "/api/sandboxes/p1/backlog", Some(json!({"text": "Try the demo"})), &guest).await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let listed = get(&w, "/api/sandboxes/p1/backlog", &guest).await?;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(listed.body[0]["text"], "Try the demo");
+    let item = listed.body[0]["id"].as_str().unwrap_or_default().to_owned();
+    let removed = call(&w.h.router, Method::DELETE, &format!("/api/sandboxes/p1/backlog/{item}"), None, &guest).await?;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
+    let elsewhere = get(&w, "/api/sandboxes/p2/backlog", &guest).await?;
+    assert_eq!(elsewhere.status, StatusCode::NOT_FOUND, "{}", elsewhere.body);
     // A guest of bob's playground is not one of alice's.
     let made = invite(&w, &w.bob, "p2", json!({})).await?;
     let (_, bobs_guest) = join(&w, &code_of(&made.body)?, "Gil").await?;
