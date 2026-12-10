@@ -25,8 +25,10 @@ use crate::vault::Holder;
 const SCREEN_LINES: usize = 20;
 
 /// A brief's fields that hold words an agent or a person wrote (PSV-004).
-const FREE_TEXT: [&str; 10] = [
+const FREE_TEXT: [&str; 11] = [
     "prompt",
+    // The namer's English brief of the request (SPEC-709 ENG-004).
+    "brief",
     "steps_list",
     "wait_history",
     "needs_you",
@@ -292,7 +294,8 @@ mod tests {
     fn a_withheld_brief_keeps_its_shape_and_loses_every_free_text() {
         let mut brief = json!({
             "number": 7, "title": "Fix login", "status": "running", "shows": "needs_you",
-            "branch": "feat/7", "prompt": "secret plan", "steps": {"done": 1, "total": 2,
+            "branch": "feat/7", "prompt": "secret plan", "brief": "Read the secret mail.",
+            "steps": {"done": 1, "total": 2,
             "current": "read the mail"}, "steps_list": [{"title": "read the mail"}],
             "wait_history": [{}], "needs_you": {"action": "a"}, "needs_you_notice": {},
             "attention": {}, "held_prompt": {}, "wait_reason": "w", "screen": {"text": "s"},
@@ -303,6 +306,8 @@ mod tests {
         for key in FREE_TEXT {
             assert!(brief.get(key).is_none(), "{key}: {brief}");
         }
+        // The namer's English brief says what the request asks (SPEC-709 ENG-004).
+        assert!(brief.get("brief").is_none(), "{brief}");
         assert_eq!(
             brief["steps"],
             json!({"done": 1, "total": 2, "current": null})

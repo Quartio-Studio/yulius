@@ -89,6 +89,9 @@ Confirmed against `dev` at cbd38e0c7.
 - [x] English titles in split proposals and in agent-created tasks
 - [x] Polish intake and agent-created task tests through the HTTP and MCP surface
 - [x] Real Claude probe with Polish requests, docs, ADR-0491 and changes
+- [ ] Withhold the brief from other owners' tasks; bounded, ordered namings
+- [ ] Launch waits for the name before the launch lock, tested at a real start
+- [ ] Briefing brief yields to optional parts; review minors and nits
 - [ ] Independent review approved and findings answered
 
 ## Acceptance criteria
