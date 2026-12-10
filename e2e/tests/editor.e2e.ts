@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, DRAG_GRIP, DRAG_HINT, editorShown, failOnPageErrors, MONACO_LOAD_MS, mock, pageErrors, tabGrips, bobClick, dropFiles, openBobWindow, openEditor } from './support.ts';
+import { axeViolations, DRAG_GRIP, DRAG_HINT, editorShown, failOnPageErrors, MONACO_LOAD_MS, mock, pageErrors, tabGrips, bobClick, dropFiles, openBobWindow, openEditor, showSource } from './support.ts';
 
 failOnPageErrors();
 
@@ -12,6 +12,7 @@ test('a file from the tree opens in an editor tab', async ({ app, browser, scree
   await tree.getByRole('treeitem', 'README.md').click();
   // The first file loads Monaco: a condition with the cold load's budget, not the tab's 5 s (#356).
   await editorShown(browser);
+  await showSource(screen);
 
   await expect(screen.getByRole('tab', /^README\.md/)).toHaveAttribute('aria-selected', 'true');
   await expect(screen.getByRole('textbox', 'Editor content')).toBeAttached();
@@ -186,6 +187,7 @@ test('word wrap turns on and off from the toolbar and Alt+Z, and stays after a r
   await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  await showSource(screen);
   const content = screen.getByRole('textbox', 'Editor content');
   await expect(content).toBeAttached();
 
@@ -216,6 +218,7 @@ test('word wrap turns on and off from the toolbar and Alt+Z, and stays after a r
   await expect(screen.getByRole('button', 'Word wrap')).toHaveAttribute('aria-pressed', 'true');
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  await showSource(screen);
   await expect(screen.getByRole('textbox', 'Editor content')).toBeAttached();
   await expect.poll(() => monacoWordWrap(browser)).toBe('on');
 });
@@ -232,6 +235,7 @@ test('the task terminal showing late does not take the keys typed into the Edito
   await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  await showSource(screen);
   const content = screen.getByRole('textbox', 'Editor content');
   await expect(content).toBeAttached();
   // The file has loaded: keys typed before it arrives are replaced by its content (SPEC-082
@@ -271,6 +275,7 @@ async function openLong(app: { open(url: string): Promise<void> }, browser: Brow
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'long.md').click();
   await editorShown(browser);
   await expect(screen.getByRole('tab', /^long\.md/)).toHaveAttribute('aria-selected', 'true');
+  await showSource(screen);
   await expect.poll(() => browser.evaluate(() => (window as unknown as EdWindow).monaco.editor.getEditors()[0].getModel()?.getValue().length ?? 0)).toBe(LONG.length);
 }
 
@@ -403,6 +408,11 @@ async function bobOpens(browser: Browser, name: string, { cold = false } = {}) {
       && w.document.querySelector('.ed-host .monaco-editor') !== null
       && Boolean(w.monaco.editor.getEditors()[0]?.getModel()?.getValue());
   }, name), cold ? { timeout: MONACO_LOAD_MS } : {}).toBe(true);
+  // A Markdown file opens in its preview (SPEC-705): his carets and selections are Monaco's.
+  if (name.endsWith('.md')) {
+    await bobClick(browser, '.ed-preview-toggle[aria-pressed="true"]:not([hidden])');
+    await expect.poll(() => browser.evaluate(() => (window as unknown as { __bob: Window }).__bob.document.querySelector('.ed-host:not([hidden]) .monaco-editor') !== null)).toBe(true);
+  }
 }
 
 // SPEC-127 AC-127-1: two signed-in people (this page as mkarp, a second window as bob, the mock
@@ -412,6 +422,7 @@ test('two people in one file see each other’s caret, name and selection in the
   await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  await showSource(screen);
   await expect.poll(() => inEditor<number>(browser, 'me', 'return ed.getModel()?.getValue().length ?? 0')).toBeGreaterThan(0);
 
   // Bob signs in in his own window and opens the same file.
@@ -480,6 +491,7 @@ test('a teammate in a file follows the shared text’s steps and the person’s 
   await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  await showSource(screen);
   await expect.poll(() => inEditor<number>(browser, 'me', 'return ed.getModel()?.getValue().length ?? 0')).toBeGreaterThan(0);
   // Shown: a hello naming the live document and its revision.
   const doc = await liveOf(browser, 'README.md');
@@ -1237,6 +1249,7 @@ test('another person’s worktree saves nothing, offers no writing menu items an
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  await showSource(screen);
   await screen.getByRole('textbox', 'Editor content').focus();
   await browser.keyboard.press('Control+s');
   // A save would go out before the next file's read: once that file shows, none was sent.
@@ -1275,6 +1288,7 @@ test('the editor offers nothing to type into until its first file is in it', asy
 
   await browser.evaluate(() => (window as unknown as JoinsMock).__yuliusMock.releaseJoins());
   await expect(screen.getByRole('tab', /^README\.md/)).toHaveAttribute('aria-selected', 'true');
+  await showSource(screen);
   await screen.getByRole('textbox', 'Editor content').focus();
   await browser.keyboard.type('unsaved ');
   await expect(screen.getByRole('tab', /^README\.md\s*, modified/)).toBeVisible();
@@ -1289,6 +1303,7 @@ test('a folder chosen while the worktrees are read switches to it once the quest
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
   await expect(screen.getByRole('tab', /^README\.md/)).toHaveAttribute('aria-selected', 'true');
+  await showSource(screen);
   await browser.evaluate(() => { (window as unknown as { __yuliusMock: { live: { holdSaves: boolean } } }).__yuliusMock.live.holdSaves = true; });
   const content = screen.getByRole('textbox', 'Editor content');
   await content.focus();
@@ -1346,7 +1361,8 @@ test('a Markdown file opens formatted, its source one switch away; other files h
   const sizes = shown!.headings.map(([, , size]) => size as number);
   expect(sizes[0], 'h1 larger than h2').toBeGreaterThan(sizes[1]);
   expect(sizes[1], 'h2 larger than h3').toBeGreaterThan(sizes[2]);
-  expect(shown!.numbers).toEqual([['1.', 'First step'], ['2.', 'Second step']]);
+  // Numbered by the stylesheet's counter (getComputedStyle gives its expression, not its value).
+  expect(shown!.numbers).toEqual([['counter(md-ol) ".', 'First step'], ['counter(md-ol) ".', 'Second step']]);
   expect(shown!.bullets).toEqual([['•', 'One point'], ['•', 'Another point']]);
   expect(shown!.bold).toEqual([['bold words', true]]);
   for (const mark of ['**', '# ', '1. ', '- ']) expect(shown!.text, `no "${mark}" shows`).not.toContain(mark);
@@ -1367,7 +1383,7 @@ test('a Markdown file opens formatted, its source one switch away; other files h
   await expect.poll(() => previewShown(browser).then((s) => s && s.headings.map(([, text]) => text).join(',')), { timeout: LOOKS_MS }).toBe('Guide,Steps,Notes,Later');
 
   // A double-click on the preview goes to the source.
-  await browser.locator('[aria-label="Markdown preview"]').dblclick();
+  await screen.getByRole('region', 'Markdown preview').dblclick();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(browser.locator('.ed-host')).toBeVisible();
 
