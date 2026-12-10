@@ -82,7 +82,9 @@ Superagent's and each sandbox Superagent's, become chats.
   chat is archived (its session ends), its person is disabled or can work in no sandbox. A chat
   brought over from a sandbox's Superagent opens only while its person can still see that
   sandbox (else 403 "You no longer have access to the sandbox this conversation began in"); its
-  listing says so (`origin_access: false`).
+  listing says so (`origin_access: false`). Once that sight is lost, a running session of it
+  ends at its next open or listing, and meanwhile its bearer and terminal are refused and it is
+  not adopted after a restart. A failed GitHub lookup is that error, not a lost sight.
 - CHT-006: existing conversations are kept. When a person's chats are first read after this
   change, the Global Superagent's folder (`work`) becomes their chat "Global Superagent", which
   resumes its conversation (a Global Superagent running then is adopted as that chat). In
