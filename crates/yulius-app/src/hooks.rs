@@ -2231,6 +2231,9 @@ impl App {
                     Some(now)
                 },
                 effort: previous.map_or(1, |p| p.effort),
+                // A person's decision on a kept step stays; the store drops it unless the step
+                // is still blocked (SPEC-702 FB-001).
+                decided: previous.is_some_and(|p| p.decided),
             });
         }
         let same = steps.len() == existing.len()

@@ -1326,6 +1326,7 @@ async fn task_messages_and_steps_history() -> R {
             updated_by: None,
             updated_at: None,
             effort: if ord == 2 { 3 } else { 1 },
+            decided: false,
         })
     };
     store
@@ -1418,6 +1419,7 @@ async fn the_plan_keeps_its_first_size() -> R {
                         updated_by: None,
                         updated_at: None,
                         effort: 1,
+                        decided: false,
                     })
                 })
                 .collect()

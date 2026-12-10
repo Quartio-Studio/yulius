@@ -36,7 +36,10 @@ transcripts by working folder.
   the open is refused. Two hundred chats not archived per person.
 - **Access is checked where it is used.** Every project tool a chat calls is checked against its
   person's access at that moment, as before; its bearer also needs its chat not archived, read at
-  every call, and archiving ends its session.
+  every call, and archiving ends its session. A sandbox Superagent's conversation brought over
+  as a chat is a copy, read from its person's home through folder handles that follow no link
+  (ADR-0174); that chat opens, answers and is shown only while its person still sees the
+  sandbox it began in.
 
 ## Alternatives
 

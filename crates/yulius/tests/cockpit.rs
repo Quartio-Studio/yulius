@@ -1139,6 +1139,9 @@ impl HarnessPort for RecordingHarness {
     ) -> AppResult<Option<(String, PathBuf)>> {
         self.inner.newest_claude_session(home, worktree, since)
     }
+    fn claude_project_slug(&self, cwd: &Path) -> String {
+        self.inner.claude_project_slug(cwd)
+    }
     fn watch(
         &self,
         harness: yulius_domain::harness::Harness,

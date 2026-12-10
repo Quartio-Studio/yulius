@@ -155,10 +155,17 @@ export function planGrowth(steps) {
   return { text: `${first} at first`, title: `The plan had ${first} step${first === 1 ? '' : 's'} when its first step was finished; ${added} ${added === 1 ? 'was' : 'were'} added since.` };
 }
 
-/** Whether the task's plan has steps not done or skipped yet (STP-001, STP-005). */
+/** Whether the task's plan has steps not done or skipped yet (STP-001, STP-005); a blocked step
+ * a person decided to leave undone is no work left (SPEC-702 FB-001). */
 export function planOpen(task) {
   const steps = task.steps || {};
-  return Boolean(steps.total) && (steps.done || 0) < steps.total;
+  return Boolean(steps.total) && (steps.done || 0) + (steps.decided || 0) < steps.total;
+}
+
+/** "N left by a decision" for a plan with steps a person decided to leave undone, else "". */
+export function decidedLabel(steps) {
+  const n = (steps && steps.decided) || 0;
+  return n ? `${n} left by a decision` : '';
 }
 
 /**

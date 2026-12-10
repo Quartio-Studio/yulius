@@ -1331,6 +1331,8 @@ impl App {
             .ok_or(AppError::NotFound)?;
         self.require_for(ctx, &runtime.sandbox, Action::Work)
             .await?;
+        // A chat's session: its chat not archived, its origin still in sight (SPEC-708 CHT-005).
+        self.runtime_chat(&ctx.user, &runtime).await?;
         if !self.owns_shell_task(ctx, &runtime).await {
             return Err(AppError::Forbidden(
                 "the shell's task now belongs to someone else (SPEC-070)".into(),
@@ -1385,6 +1387,7 @@ impl App {
                 .require_for(ctx, &runtime.sandbox, Action::Work)
                 .await
                 .is_ok()
+            && self.runtime_chat(&ctx.user, runtime).await.is_ok()
             && self.owns_shell_task(ctx, runtime).await
     }
 
@@ -1555,7 +1558,7 @@ impl App {
 
     /// The folder an adopted shell started in: its task's worktree, else the repository, with only
     /// the sandbox directory resolved ([`named_folder`]).
-    async fn shell_folder(&self, sandbox: &SandboxId, task: Option<&TaskId>) -> PathBuf {
+    pub(crate) async fn shell_folder(&self, sandbox: &SandboxId, task: Option<&TaskId>) -> PathBuf {
         let worktree = match task {
             Some(task) => self
                 .deps
