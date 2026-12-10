@@ -85,12 +85,13 @@ command = "scripts/dev test"
 # failed runs before any test (F 2026-10-13).
 # Its workers are half its CPUs (e2e.config.ts): 18 CPUs, the share it had beside two other jobs,
 # keep its 9 workers now that the run has five (review round 1 of slice D: 5 workers took 8.6
-# min against 5.2).
+# min against 5.2). `npm run unit` first runs the UI-free unit tests (`e2e/unit`, `node --test`, no
+# browser), so they fail the job before Chromium starts.
 [[ci.jobs]]
 name = "e2e"
 cpus = 18
 after_merge = true
-command = "cd e2e && npm ci --ignore-scripts && npx e2e-web install chromium && E2E_TELEMETRY_DISABLED=1 npx e2e run --reporter list,junit"
+command = "cd e2e && npm ci --ignore-scripts && npm run unit && npx e2e-web install chromium && E2E_TELEMETRY_DISABLED=1 npx e2e run --reporter list,junit"
 
 # The Vidoc security scan on vidoc-1 (SPEC-195, ADR-0157) of pull request heads: the files the pull
 # request changed against dev, read from its commits. Findings (exit 1) fail the job, without
