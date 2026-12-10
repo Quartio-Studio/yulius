@@ -1,6 +1,6 @@
 ---
 yulius-task: 2a43fb9c-cf01-48e1-b9a3-775a2875a047
-status: in-progress
+status: done
 ---
 
 # SPEC-712 A provider outage waits without a card and resumes once
@@ -87,7 +87,7 @@ after a simulated recovery, also across a restart.
 - [x] The task list and task page show Waiting for the provider
 - [x] ADR-0493, architecture, API and changes docs describe the provider wait
 - [x] Review rounds 1 and 2: held notices, gate repair, bounded sleep and steadier tests
-- [ ] Review round 3 of the provider wait, findings fixed test-first
+- [x] Review round 3 of the provider wait, findings fixed test-first
 
 ## Acceptance criteria
 
@@ -143,3 +143,37 @@ after a simulated recovery, also across a restart.
   and waits up to the 24-hour bound before a person is asked; the mark "woken, no work since"
   lives in memory (ADR-0493 Consequences).
 - Reversible choices recorded in ADR-0493.
+
+## Evidence
+
+- AC-1/AC-2 `task_done::a_provider_outage_waits_without_a_card_and_resumes_once`: after the
+  fake run spends its retries the summary has no `needs_you`, `yulius_wait` and `provider_wait`
+  are set, `task.goal_retries_spent` is never audited, three questions type nothing; after
+  `recover()` one wake prompt reaches the transcript, `task.provider_wait.woken` once, no
+  question in three rounds after it.
+- AC-3 `task_done::a_provider_wait_and_its_one_wake_hold_across_restarts`: three servers over
+  the same data and port; the second waits on with one `task.provider_wait` and wakes once; the
+  third asks nothing and types nothing (one wake in the transcript).
+- AC-4 `a_refused_sign_in_during_a_provider_wait_asks_a_person`,
+  `a_pause_right_after_the_providers_wake_asks_a_person` (fake `--paused-prompts-die`),
+  `a_provider_wait_past_its_bound_asks_a_person`; the 12 older goal-pause tests keep the card
+  (a probe that cannot ask). AC-5 `a_message_during_a_provider_wait_ends_it_without_a_wake`.
+  Review fixes: `a_staging_outcome_during_a_provider_wait_stays_untold`,
+  `a_task_waiting_for_its_provider_takes_no_gate_repair`; unit tests in `provider_wait.rs` and
+  `peer_status.rs`; web `e2e/unit/task-done.test.ts`.
+- Mutations: the replay route and the live route reverted to the card, the prompt-hook end
+  removed, the woken-in-vain check removed, the bound disabled, the gate-worker skip absent, and
+  both message holds removed each made a test fail; either message hold alone keeps the staging
+  test green (redundant guards).
+- `scripts/cargo nextest run --no-fail-fast -p yulius-app -p yulius` at 4ea9d0780: 4614 passed;
+  `-p yulius-contracts -p fake-agent` with them at 443327fe9: 4716 passed; the three bound tests
+  `--stress-count 8`: 24/24; `scripts/dev quick` and clippy `-D warnings` pass;
+  `npm run unit` 96 passed; rustdoc `-D warnings` on yulius-app passes (CI `docs` failed once on
+  `<cause>`, fixed in 185d81dda, whose CI run passed).
+- Independent review (`yulius-reviewer`): round 1 request changes (3 majors), round 2 request
+  changes (gate-repair worker), round 3 approve at 4ea9d0780.
+- Not tested: real Claude Code against a real provider outage; a wake held by a draft and typed
+  later (PWT-003), the outage wake's skip of a waiting task and an interrupt ending the wait are
+  covered by code reading only; the in-memory woken mark across a restart (ADR-0493).
+  Unrelated flake seen: `cockpit::a_task_change_check_types_only_a_change_once_also_across_a_restart`
+  (#1970). Security scan: Vidoc disabled for this project (not run).
