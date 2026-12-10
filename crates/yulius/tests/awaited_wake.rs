@@ -6,8 +6,8 @@
 
 use crate::support::{self, Creds, TestResult, call, git};
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use axum::http::Method;
 use serde_json::json;
@@ -90,7 +90,10 @@ async fn fixture(agent: Agent) -> Result<Fixture, Box<dyn std::error::Error>> {
     std::fs::write(worktree.join("README.md"), "# fixture\n")?;
     git(&worktree, &["add", "."])?;
     git(&worktree, &["commit", "-q", "-m", "init"])?;
-    git(&worktree, &["remote", "add", "origin", &origin.to_string_lossy()])?;
+    git(
+        &worktree,
+        &["remote", "add", "origin", &origin.to_string_lossy()],
+    )?;
     git(&worktree, &["push", "-q", "origin", "dev"])?;
     git(&worktree, &["checkout", "-q", "-b", "feat/1-wait"])?;
     std::fs::write(worktree.join("README.md"), "# fixture\n\nThe change.\n")?;
@@ -304,7 +307,10 @@ async fn stop(
 
 /// How many messages were typed into the session (each one bracketed paste).
 fn messages_typed(f: &Fixture) -> usize {
-    let typed = f.typed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let typed = f
+        .typed
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     typed.windows(6).filter(|w| *w == b"\x1b[200~").count()
 }
 
@@ -352,9 +358,14 @@ async fn a_task_waiting_on_its_ci_run_wakes_once_on_every_harness() -> TestResul
             "the parked turn settles idle",
             std::time::Duration::from_secs(10),
             || async {
-                f.h.app.deps.store.task(&f.task).await.ok().flatten().is_some_and(|t| {
-                    t.activity.is_some_and(Activity::is_idle)
-                })
+                f.h.app
+                    .deps
+                    .store
+                    .task(&f.task)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t.activity.is_some_and(Activity::is_idle))
             },
         )
         .await?;
@@ -394,10 +405,15 @@ async fn a_task_waiting_on_its_ci_run_wakes_once_on_every_harness() -> TestResul
         let bounds = WatchBounds::default();
         again
             .store
-            .transition_ci_run("r1", &[RunState::Running], RunState::Passed, &CiRunUpdate {
-                ended_at: Some(again.app.now()),
-                ..CiRunUpdate::default()
-            })
+            .transition_ci_run(
+                "r1",
+                &[RunState::Running],
+                RunState::Passed,
+                &CiRunUpdate {
+                    ended_at: Some(again.app.now()),
+                    ..CiRunUpdate::default()
+                },
+            )
             .await?;
         let mut said = Vec::new();
         for _ in 0..4 {
@@ -428,9 +444,52 @@ async fn a_task_waiting_on_its_ci_run_wakes_once_on_every_harness() -> TestResul
         attach(&f, &third.app, &third.internal).await?;
         for _ in 0..3 {
             let said = third.app.watch_prs(&bounds).await;
-            assert!(said.is_empty(), "{agent:?} after the second restart: {said:?}");
+            assert!(
+                said.is_empty(),
+                "{agent:?} after the second restart: {said:?}"
+            );
         }
         assert_eq!(messages_typed(&f), 1, "{agent:?} after the second restart");
+    }
+    Ok(())
+}
+
+/// AWK-004: a merge its agent heard from its own `yulius wait` is not typed again by the pull
+/// request watch; with no wait that heard it, the watch types it once.
+#[tokio::test]
+async fn a_merge_a_wait_reported_is_not_typed_again() -> TestResult {
+    for heard in [false, true] {
+        let f = fixture(Agent::ClaudeCode).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        // The watch sees the pull request open.
+        let said = f.h.app.watch_prs(&WatchBounds::default()).await;
+        assert!(said.is_empty(), "{said:?}");
+        f.h.app
+            .deps
+            .store
+            .transition_delivery(
+                &DeliveryStage::PrOpen,
+                &DeliveryRecord {
+                    task_id: f.task.clone(),
+                    stage: DeliveryStage::MergedIntegration,
+                    pr_number: Some(PR),
+                    updated_at: f.h.app.now(),
+                },
+            )
+            .await?;
+        if heard {
+            let state =
+                f.h.app
+                    .agent_wait(TOKEN, None, None, std::time::Duration::ZERO)
+                    .await?;
+            assert_eq!(state.stage, "merged_integration");
+        }
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            said.extend(f.h.app.watch_prs(&WatchBounds::default()).await);
+        }
+        assert_eq!(said.len(), usize::from(!heard), "heard: {heard}: {said:?}");
+        assert_eq!(messages_typed(&f), usize::from(!heard), "heard: {heard}");
     }
     Ok(())
 }
@@ -443,22 +502,25 @@ async fn claude_transcript(f: &Fixture) -> Result<std::path::PathBuf, Box<dyn st
         .store
         .set_attempt_session(&AttemptId::parse("at1")?, session)
         .await?;
-    let home = f
-        .h
-        .app
-        .config
-        .data_dir
-        .join("sandboxes")
-        .join(f.sandbox.as_str())
-        .join("home");
-    let path = f
-        .h
-        .app
-        .deps
-        .harness
-        .claude_transcript(&home, &f.worktree, session);
+    let home =
+        f.h.app
+            .config
+            .data_dir
+            .join("sandboxes")
+            .join(f.sandbox.as_str())
+            .join("home");
+    let path =
+        f.h.app
+            .deps
+            .harness
+            .claude_transcript(&home, &f.worktree, session);
     std::fs::create_dir_all(path.parent().ok_or("transcript directory")?)?;
-    std::fs::write(&path, "")?;
+    // The goal its person set, as Claude Code records it.
+    let set = json!({"type": "attachment",
+        "timestamp": yulius_domain::time::format_rfc3339(f.h.app.now()),
+        "attachment": {"type": "goal_status", "condition": "merged on green", "met": false,
+            "sentinel": true}});
+    std::fs::write(&path, format!("{set}\n"))?;
     Ok(path)
 }
 
@@ -469,7 +531,15 @@ async fn a_not_met_verdict_of_a_waiting_turn_leaves_the_task_idle() -> TestResul
     use std::io::Write as _;
     let f = fixture(Agent::ClaudeCode).await?;
     let transcript = claude_transcript(&f).await?;
+    let runtime = f.h.app.runtime(&f.task);
+    let replayed = runtime.transcript_rounds();
     attach(&f, &f.h.app, &f.h.internal).await?;
+    support::eventually(
+        "the transcript replayed",
+        std::time::Duration::from_secs(15),
+        || async { runtime.transcript_rounds() >= replayed + 2 },
+    )
+    .await?;
     let sha = head(&f)?;
     f.h.app
         .deps
@@ -494,13 +564,13 @@ async fn a_not_met_verdict_of_a_waiting_turn_leaves_the_task_idle() -> TestResul
         || async { idle().await.is_some_and(Activity::is_idle) },
     )
     .await?;
-    let runtime = f.h.app.runtime(&f.task);
     let before = runtime.transcript_rounds();
     let mut file = std::fs::OpenOptions::new().append(true).open(&transcript)?;
     writeln!(
         file,
         "{}",
         json!({"type": "attachment",
+            "timestamp": yulius_domain::time::format_rfc3339(f.h.app.now()),
             "attachment": {"type": "goal_status", "condition": "merged on green", "met": false}})
     )?;
     support::eventually(

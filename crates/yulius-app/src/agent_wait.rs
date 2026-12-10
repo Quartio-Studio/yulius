@@ -2067,9 +2067,27 @@ impl App {
             if since.is_none_or(|since| state.differs_from(since))
                 || tokio::time::Instant::now() >= deadline
             {
+                self.note_merge_heard(&ctx.task, &state).await;
                 return Ok(state);
             }
             tokio::time::sleep(WAIT_POLL).await;
+        }
+    }
+
+    /// A wait that returns its pull request merged told its agent (SPEC-706 AWK-004): the pull
+    /// request watch records the merge as told instead of typing it again.
+    async fn note_merge_heard(&self, task: &TaskRecord, state: &WaitState) {
+        let merged = yulius_domain::delivery::DeliveryStage::decode(&state.stage)
+            .is_some_and(|stage| crate::delivery::past_merge(&stage));
+        if !merged {
+            return;
+        }
+        if let Ok(Some(record)) = self.deps.store.delivery(&task.id).await
+            && let Some(pr) = record.pr_number
+        {
+            self.runtime(&task.id)
+                .merge_heard
+                .store(pr, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -2341,7 +2359,10 @@ impl App {
         if task.status != yulius_domain::task::TaskStatus::Running {
             return None;
         }
-        if matches!(self.deps.store.task_staging_wait(&task.id).await, Ok(Some(_))) {
+        if matches!(
+            self.deps.store.task_staging_wait(&task.id).await,
+            Ok(Some(_))
+        ) {
             return Some(Awaited::Staging);
         }
         if let Some(arm) = self.armed_or_deciding(&task.id) {
@@ -2378,7 +2399,7 @@ impl App {
             .ok()?
             .into_iter()
             .find(|run| run.reference == CiRef::PullRequest(pr))?;
-        run.state.is_active().then(|| Awaited::Run {
+        run.state.is_active().then_some(Awaited::Run {
             pr,
             run: run.id,
             sha: head,

@@ -1406,9 +1406,7 @@ impl App {
             | StopGate::Handoff
             | StopGate::NativeGoal
             | StopGate::Declared(_)
-            | StopGate::Await(_) => {
-                None
-            }
+            | StopGate::Await(_) => None,
         }
     }
 
@@ -1657,9 +1655,7 @@ impl App {
             | StopGate::Handoff
             | StopGate::NativeGoal
             | StopGate::Declared(_)
-            | StopGate::Await(_) => {
-                None
-            }
+            | StopGate::Await(_) => None,
         };
         if task.mode == TaskMode::Goal
             && let Some(reason) = &reason
@@ -1719,9 +1715,6 @@ impl App {
         let stays = match decision {
             (Decision::Stay, _) => true,
             (Decision::Switch { .. }, _) if background || busy => true,
-            // The session rests until its event: a move now would resume it with its goal, a
-            // turn that changes nothing (SPEC-706 AWK-002). It moves at a later turn's end.
-            (Decision::Switch { .. }, _) if awaited.is_some() => true,
             (Decision::Switch { .. }, _) if prompt_waits => {
                 tracing::info!(
                     task = %task.id,
@@ -1837,11 +1830,13 @@ impl App {
                 // It rests until its event (SPEC-706 AWK-002, AWK-003). Claude Code's goal judge,
                 // a Stop hook of its own, is told no turn follows, whatever it decides.
                 self.park_stop(task, &ctx.attempt.id).await?;
-                return Ok(HookReply::Output(if ctx.attempt.harness == Harness::ClaudeCode {
-                    HookOutput::end_turn(awaited.stop_reason())
-                } else {
-                    HookOutput::default()
-                }));
+                return Ok(HookReply::Output(
+                    if ctx.attempt.harness == Harness::ClaudeCode {
+                        HookOutput::end_turn(awaited.stop_reason())
+                    } else {
+                        HookOutput::default()
+                    },
+                ));
             }
             // Done when the goal is achieved, waiting otherwise, once the goal verdict came while a
             // goal is open.

@@ -447,6 +447,9 @@ pub struct TaskRuntime {
     pub(crate) pr_conflict: Mutex<Option<(String, bool)>>,
     /// The merge notice of its pull request, read from GitHub once until typed.
     pub(crate) pr_merged_note: Mutex<Option<(u64, String)>>,
+    /// The pull request (0 = none) whose merge a `yulius wait` of this task returned: its agent
+    /// heard it, so the pull request watch does not type it again (SPEC-706 AWK-004).
+    pub(crate) merge_heard: std::sync::atomic::AtomicU64,
     /// Background work the transcript says the session started and no notification ended yet:
     /// Monitor streams and background agents by Claude Code's task id.
     pub(crate) launches: Mutex<std::collections::BTreeMap<String, crate::finish::Launch>>,
@@ -884,6 +887,7 @@ impl TaskRuntime {
             pr_news: Mutex::new(None),
             pr_conflict: Mutex::new(None),
             pr_merged_note: Mutex::new(None),
+            merge_heard: std::sync::atomic::AtomicU64::new(0),
             background_shells: AtomicI64::new(-1),
             limits_at_start: Mutex::new(None),
             background_waits: AtomicI64::new(-1),

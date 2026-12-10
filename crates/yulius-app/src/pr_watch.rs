@@ -91,11 +91,21 @@ impl Default for WatchBounds {
     }
 }
 
+/// The kind of event that says a merge candidate holds the armed merge, hands off: progress
+/// toward the decision its agent waits for, which changes nothing it does. It is recorded as
+/// told, never typed (SPEC-706 AWK-004); the task list shows it.
+pub const HELD_KIND: &str = "held";
+
+/// Whether an event of `kind` is typed into the session (all but [`HELD_KIND`]).
+fn typed_kind(kind: &str) -> bool {
+    kind != HELD_KIND
+}
+
 /// One thing that happened to the pull request, for the task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// What kind (`run`, `candidate`, `conflict`, `outcome`, `green`, `gate`, `merged`): one key
-    /// each.
+    /// What kind (`run`, `candidate`, `conflict`, `outcome`, `green`, `held`, `gate`,
+    /// `merged`): one key each.
     pub kind: &'static str,
     /// Which one: typed once per key.
     pub key: String,
@@ -399,10 +409,14 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
         .iter()
         .filter(|event| next.keys.get(event.kind) != Some(&event.key))
         .collect();
+    for event in &new {
+        next.keys.insert(event.kind.to_owned(), event.key.clone());
+    }
+    let new: Vec<&Event> = new
+        .into_iter()
+        .filter(|event| typed_kind(event.kind))
+        .collect();
     if !new.is_empty() {
-        for event in &new {
-            next.keys.insert(event.kind.to_owned(), event.key.clone());
-        }
         next.typed_ms = facts.now_ms;
         next.progress_ms = facts.now_ms;
         next.stalled = None;
@@ -922,10 +936,9 @@ impl App {
                 }
                 continue;
             };
-            let has_new_event = facts
-                .events
-                .iter()
-                .any(|event| told.keys.get(event.kind) != Some(&event.key));
+            let has_new_event = facts.events.iter().any(|event| {
+                typed_kind(event.kind) && told.keys.get(event.kind) != Some(&event.key)
+            });
             let (text, mut next) = decide(&facts, &told, bounds);
             let armed_action = decide_armed_stall(&facts, &mut next, bounds, task.number);
             let (to_type, is_armed_check_in) = if has_new_event {
@@ -1423,6 +1436,14 @@ impl App {
             if !merge_untold(told, pr) || !self.accepts_machine_notice(&task.id).await.ok()? {
                 return None;
             }
+            // Its own `yulius wait` told it already (SPEC-706 AWK-004).
+            if self
+                .existing_runtime(&task.id)
+                .is_some_and(|runtime| runtime.merge_heard.load(Ordering::SeqCst) == pr)
+            {
+                told.keys.insert("merged".to_owned(), pr.to_string());
+                return None;
+            }
             let needs_you = !matches!(self.deps.store.task_needs_you(&task.id).await, Ok(None));
             let browser_req = self
                 .browser_tab_request_for(&task.sandbox_id, &task.id)
@@ -1804,7 +1825,7 @@ impl App {
                     format!("{head}:{class}")
                 };
                 events.push(Event {
-                    kind: "green",
+                    kind: if class == "held" { HELD_KIND } else { "green" },
                     key,
                     text,
                 });
@@ -3326,6 +3347,38 @@ mod tests {
         std::fs::write(&path, "not json")?;
         assert!(read_notices(&path).is_empty(), "unreadable");
         Ok(())
+    }
+
+    /// SPEC-706 AWK-004: that a merge candidate holds the armed merge is recorded as told and
+    /// never typed: it is progress toward the decision the agent waits for. Typed news that
+    /// comes with it is typed without it.
+    #[test]
+    fn a_held_merge_is_recorded_not_typed() {
+        let bounds = WatchBounds::default();
+        let held = Event {
+            kind: HELD_KIND,
+            key: "abc:held".to_owned(),
+            text: "Pull request #7 is number 1 of 1 in merge train #7. Hands off.".to_owned(),
+        };
+        let (text, told) = decide(&facts(vec![held.clone()]), &Told::default(), &bounds);
+        assert_eq!(text, None);
+        assert_eq!(
+            told.keys.get(HELD_KIND).map(String::as_str),
+            Some("abc:held")
+        );
+        assert_eq!(
+            told.typed_ms, 0,
+            "nothing typed: the check-in clock goes on"
+        );
+        let (text, _) = decide(
+            &facts(vec![held, event("conflict", "c1")]),
+            &Told::default(),
+            &bounds,
+        );
+        assert_eq!(
+            text.as_deref(),
+            Some("Yulius, about your pull request #7: conflict c1.")
+        );
     }
 
     /// SPEC-706 AWK-005: a session whose run is pending gets no check-in, however long it
