@@ -158,6 +158,8 @@ impl HeadlessClaude {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
+            // Its own process group, so a timeout ends what it started too (RUN-002).
+            .process_group(0)
             .kill_on_drop(true);
         let mut child = command
             .spawn()
@@ -217,8 +219,14 @@ impl HeadlessClaude {
     }
 }
 
-/// Kills the run and waits (bounded) until it is reaped.
+/// Kills the run's process group and waits (bounded) until the run is reaped.
 async fn reap(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
     let _ = child.start_kill();
     if tokio::time::timeout(REAP_WAIT, child.wait()).await.is_err() {
         tracing::warn!("a timed-out headless Claude run was not reaped in time");
@@ -438,6 +446,48 @@ mod tests {
             .unwrap_or_default();
         assert!(err.contains("exited"), "{err}");
         assert!(!err.contains("other"));
+        Ok(())
+    }
+
+    /// A timed-out run is killed with the processes it started (RUN-002, SPEC-709 review): its
+    /// whole process group, not only the direct child.
+    #[tokio::test]
+    async fn a_timed_out_run_takes_its_own_processes_with_it() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let script = dir.path().join("claude");
+        let pid_file = dir.path().join("child.pid");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nsleep 300 </dev/null >/dev/null 2>&1 &\necho $! > \"{}\"\nsleep 30\n",
+                pid_file.display()
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+        let proposer = ClaudeSplitProposer::new(&script, dir.path().join("runtime"))
+            .with_timeout(Duration::from_millis(500));
+        assert!(proposer.propose(&secret(), "request").await.is_err());
+        let pid: i32 = std::fs::read_to_string(&pid_file)?.trim().parse()?;
+        // Gone, or a zombie its new parent has not reaped yet.
+        let alive = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| stat.rsplit_once(") ").map(|(_, rest)| rest.to_owned()))
+                .is_some_and(|rest| !rest.starts_with('Z'))
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive() && std::time::Instant::now() < deadline {
+            tokio::task::yield_now().await;
+        }
+        let survived = alive();
+        if survived {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+        assert!(!survived, "the run's own child {pid} outlived it");
         Ok(())
     }
 
