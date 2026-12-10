@@ -21,7 +21,7 @@ fn after_all_tasks_includes_the_owner_of_the_current_failed_candidate() -> TestR
             .set_activity(&id, Some(yulius_domain::task::Activity::Done), app.now())
             .await?;
         let caller = super::superagent(&owner.sandbox_id, &owner.owner, "admin");
-        let created = app.tool_task_create(&caller, &json!({"prompt":"When current tasks finish", "harness":"claude", "after_all_tasks":true})).await?;
+        let created = app.tool_task_create(&caller, &json!({"done_when": "the change is merged", "prompt":"When current tasks finish", "harness":"claude", "after_all_tasks":true})).await?;
         let rule = created["task"]["start_rule"].as_str().unwrap_or("");
         assert!(
             rule.split(" and ")
@@ -3597,17 +3597,13 @@ async fn check_live_queue(
             "resolved bisection after rearm: {seen:?}"
         );
         if matches!(case, ColdCandidate::RearmedInTrain) {
-            assert_eq!(seen.len(), 1, "active replacement train: {seen:?}");
-            assert!(
-                seen[0].1.contains("#1481 is number 1 of 1")
-                    && seen[0].1.contains("combined result passed")
-                    && seen[0].1.contains("Hands off"),
-                "{seen:?}"
-            );
+            // The active replacement train holds it: progress toward the decision its agent
+            // waits for, recorded as told and never typed (SPEC-706 AWK-004).
+            assert!(seen.is_empty(), "active replacement train: {seen:?}");
             let receipt = data.join(yulius_app::pr_watch::PR_NOTICES_FILE);
             let told: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt)?)?;
             assert_eq!(
-                told[id.as_str()]["keys"]["green"],
+                told[id.as_str()]["keys"][yulius_app::pr_watch::HELD_KIND],
                 format!("{head}:held"),
                 "a train member keeps its persisted notice identity across restart"
             );

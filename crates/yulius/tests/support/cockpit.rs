@@ -487,3 +487,43 @@ pub(crate) fn predate_launch_digest(f: &Fixture, id: &str) -> TestResult {
     std::fs::write(&path, serde_json::to_vec(&record)?)?;
     Ok(())
 }
+
+/// Copies every Superagent chat of `from`'s people into `to`'s store, the Global Superagent
+/// chat with its mark (SPEC-708): a fixture made on an earlier one's data directory stands for
+/// a server restart, whose database keeps its chats.
+pub(crate) async fn carry_chats(
+    from: &Fixture,
+    to: &Fixture,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use yulius_app::ports::store_ext::SuperagentChatStore as _;
+    use yulius_app::superagent_chats::{GLOBAL_CHAT_FOLDER, GLOBAL_SOURCE, MAX_OPEN_CHATS};
+    for user in ["u-alice", "u-bob", "u-carol"] {
+        let user = yulius_domain::ids::UserId::parse(user)?;
+        for archived in [false, true] {
+            for chat in from.h.store.superagent_chats(&user, archived).await? {
+                let source = (chat.folder == GLOBAL_CHAT_FOLDER).then_some(GLOBAL_SOURCE);
+                assert!(
+                    to.h.store
+                        .insert_superagent_chat(&chat, MAX_OPEN_CHATS, source)
+                        .await?,
+                    "carried {}",
+                    chat.id
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The working folder of `user`'s only chat started in Yulius (`chats/<id>`), canonical.
+pub(crate) fn only_chat_work(
+    f: &Fixture,
+    user: &str,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let chats = f.data.join("users").join(user).join("superagent/chats");
+    let mut found = std::fs::read_dir(&chats)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    Ok(std::fs::canonicalize(found.remove(0))?)
+}

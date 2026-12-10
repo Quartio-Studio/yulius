@@ -5,6 +5,7 @@ mod address;
 mod admin;
 mod analytics;
 mod automations;
+mod backlog;
 mod browser;
 mod cd;
 mod ci;
@@ -489,6 +490,13 @@ pub fn public() -> Router<AppState> {
         // The user's Cockpit (SPEC-021): opened or started, never deleted.
         .route("/api/sandboxes/{sid}/cockpit", post(shells::cockpit))
         .route("/api/superagent", post(shells::global_superagent))
+        // Superagent chats (SPEC-708).
+        .route(
+            "/api/superagent/chats",
+            get(shells::chats).post(shells::chat_create),
+        )
+        .route("/api/superagent/chats/{id}", patch(shells::chat_update))
+        .route("/api/superagent/chats/{id}/open", post(shells::chat_open))
         // Its link to Yulius, and its restart in place (SPEC-355).
         .route(
             "/api/sandboxes/{sid}/cockpit/link",
@@ -531,6 +539,15 @@ pub fn public() -> Router<AppState> {
             get(notes::sandbox)
                 .put(notes::save_sandbox)
                 .layer(DefaultBodyLimit::max(2 << 20)),
+        )
+        // A sandbox's Backlog (SPEC-703): items of at most 2,000 characters.
+        .route(
+            "/api/sandboxes/{sid}/backlog",
+            get(backlog::list).post(backlog::add),
+        )
+        .route(
+            "/api/sandboxes/{sid}/backlog/{id}",
+            axum::routing::delete(backlog::remove),
         )
         // Who has a shared notepad open (SPEC-112): a selection, relayed and stored nowhere.
         .route("/api/notes/presence", put(notes::team_presence))

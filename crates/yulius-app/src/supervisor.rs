@@ -401,6 +401,9 @@ pub struct TaskRuntime {
     /// Claude Code armed a goal retry after the turn an error ended: the turn that closes stays
     /// Working until the retry's prompt, or a person's, starts the next one.
     pub(crate) goal_retry_armed: AtomicBool,
+    /// When (ms, 0 = never) a Stop last ended the turn to wait for one change (SPEC-706 AWK-003):
+    /// a "not met" goal verdict of that turn does not make the task Working again.
+    pub(crate) parked_stop_ms: AtomicI64,
     /// Yulius asked a person because the session does not go on by itself (a goal Claude Code
     /// stopped retrying, or a usage limit nothing says the end of), and the session's agent has not
     /// worked since: its next work ends that request. It outlives the run: a session Yulius
@@ -444,6 +447,9 @@ pub struct TaskRuntime {
     pub(crate) pr_conflict: Mutex<Option<(String, bool)>>,
     /// The merge notice of its pull request, read from GitHub once until typed.
     pub(crate) pr_merged_note: Mutex<Option<(u64, String)>>,
+    /// The pull request (0 = none) whose merge a `yulius wait` of this task returned: its agent
+    /// heard it, so the pull request watch does not type it again (SPEC-706 AWK-004).
+    pub(crate) merge_heard: std::sync::atomic::AtomicU64,
     /// Background work the transcript says the session started and no notification ended yet:
     /// Monitor streams and background agents by Claude Code's task id.
     pub(crate) launches: Mutex<std::collections::BTreeMap<String, crate::finish::Launch>>,
@@ -881,6 +887,7 @@ impl TaskRuntime {
             pr_news: Mutex::new(None),
             pr_conflict: Mutex::new(None),
             pr_merged_note: Mutex::new(None),
+            merge_heard: std::sync::atomic::AtomicU64::new(0),
             background_shells: AtomicI64::new(-1),
             limits_at_start: Mutex::new(None),
             background_waits: AtomicI64::new(-1),
@@ -895,6 +902,7 @@ impl TaskRuntime {
             turn_record_ms: AtomicI64::new(0),
             resumed_turn: AtomicBool::new(false),
             goal_retry_armed: AtomicBool::new(false),
+            parked_stop_ms: AtomicI64::new(0),
             goal_pause_asked: AtomicBool::new(false),
             launches: Mutex::new(std::collections::BTreeMap::new()),
             ended_stretch: Mutex::new(None),

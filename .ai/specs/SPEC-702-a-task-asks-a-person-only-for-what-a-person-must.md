@@ -1,0 +1,230 @@
+---
+yulius-task: a79474c6-c72f-4bb8-86bd-872bc1485b4d
+status: in-progress
+---
+
+# SPEC-702 A task asks a person only for what a person must do, once, and briefs its child tasks short
+
+## Goal
+
+Yulius delivers what its owner intended, judged by a test of acceptance. The owner's request of
+2026-12-10 (task #688, in Polish):
+
+> Yulius dowozi według intencji właściciela i testu akceptacji. Agent sam rozstrzyga odwracalne
+> wybory, wznawia pracę i zleca krótkie zadania podające wynik i kryterium odbioru. Pokaż „Needs
+> you" raz, tylko dla niezbędnej czynności człowieka. Sprawdź regresje na syntetycznych
+> przykładach zadań i superagenta, zachowując istniejące granice uprawnień.
+
+Later the same day, through their own agent, the owner sharpened it: "SPEC-702 still allows the
+first unnecessary card and long briefs. Extend acceptance to task and Superagent: a reversible
+architecture or test-file choice proceeds with zero cards, a provider outage waits without
+asking, and an owner-only access change produces one shared request. A child brief states the
+outcome and test in a few English sentences, with details linked instead of copied. Our 30+30
+baseline was 1907 vs 84 characters. Use synthetic cases only. #690 owns wakeups and #693 owns the
+language rule."
+
+So, for a task's agent and a Superagent alike: a person sees a card only for an action a person
+must take, once, and an access change only the owner can make is one request however many tasks
+need it; a task an agent creates is briefed in a few sentences with its acceptance test.
+Delivered in two pull requests (Plan); every case is checked on synthetic tasks and a synthetic
+Superagent, within the existing permission boundaries.
+
+## Context
+
+Each part, checked against the code on `dev` at `cbd38e0c7`:
+
+- **Reversible choices.** The briefing tells every task to decide and carry on, and `needs_you`'s
+  description says "Not for questions you can decide yourself", but nothing stops the call: an
+  agent that asks "parser in crate A or B?" with `needs_you {decision: true}` raises a card and
+  notifies its person. The Superagent's `person_ask` ("a decision only the person makes",
+  `cross_sandbox.rs`) takes any question as well.
+- **"Needs you" once.** A defect. `tool_needs_you` (`crates/yulius-app/src/needs_you.rs`) builds
+  a new record with `at = now` on every call. When the agent asks the same thing again (often
+  after a restart or a resumed turn) the row changes only in `at`, the chat notifier keys a task's
+  Needs you episode by that `at` (`notify.rs` `task_reading`, `task_signature`), so the person is
+  notified again, and a second `task.needs_you` audit entry is written.
+- **Owner-only access changes.** Each task that needs the same access change (allow a secret
+  for a host, a GitHub permission) asks with its own card and notification. Yulius already shares
+  one card among a sandbox's tasks for a sandbox-level cause (`cause: docker`, SPEC-494 DFJ-011:
+  one card in the sidebar, one notification per episode, a person's answer to one answers all);
+  the cause is a free string internally (a brokered run's is `command-run:<id>`, SPEC-626).
+- **Provider outage.** When Claude Code gives up retrying a goal after API errors, Yulius opens a
+  "send the task a message" card (`goal_retry.rs` `goal_retries_spent`, ADR-0225, ADR-0304).
+  Waiting for the provider and resuming once is a wake-up, which task #690 owns, and #690 claims
+  `goal_retry.rs`; it is handed off as task #694, chained after #690 (D6).
+- **Child briefs.** `task_create` (`manage.rs` `tool_task_create`) takes a free `prompt`; its
+  description asked for "what, why, where, done when", nothing checked it. Briefs agents wrote
+  here run to thousands of characters of copied context (#690's was about 3,000), and nothing
+  states how the result is accepted. The language of briefs is task #693's (SPEC-709).
+- **Callers and boundaries.** `ProjectCaller` (`coordination.rs`) names the channel: `Task` (a
+  task's agent, also an automation's task), `Superagent` (a person's Cockpit, also the global
+  one, and `sandbox_task_create` after the person approves), `Remote` (a person's own agent with an
+  operate token) and `Telegram` (a person's chat). Remote and Telegram carry a person's own words.
+  `needs_you` is a task-agent tool only; `person_ask` a Superagent's. Nothing here may let a
+  caller do what it could not do before.
+- **Session wake-ups** (the owner's earlier message the same day) are task #690's; see D5.
+
+## Requirements
+
+Pull request 1, briefs and once:
+
+- **ONC-001** A `needs_you` call whose request equals the task's open request (same action,
+  happened, problem, decision, link, cause and named people, after the usual cleaning) changes
+  nothing: the stored request keeps its time and its withdrawn names, no notification or audit
+  entry is made, and the answer says `already_open: true`, with the same `print`.
+- **ONC-002** A request that differs in any of those fields, a request after the open one ended,
+  and a first request behave as before.
+- **DEL-001** A `task_create` from a task's agent or a Superagent (`sandbox_task_create`
+  included) needs `done_when`: one line, at most 200 characters, cleaned as `needs_you`'s lines,
+  saying how the result is accepted. Without it the call is refused, nothing is created, no
+  hourly slot is used, and a Superagent's cross-sandbox request is refused before the person is
+  asked.
+- **DEL-002** The created task's request is the prompt followed by a blank line and
+  `Done when: <done_when>`.
+- **DEL-003** The remote MCP and Telegram (a person's own words) may give `done_when`, added the
+  same way, and need neither it nor the bound; their calls behave as before. Every other
+  argument, check and refusal of `task_create`, and who may call it, are unchanged.
+- **DEL-004** From a task's agent or a Superagent the prompt is at most 400 characters: the
+  outcome in a few sentences, details linked (a repository path, a spec, an issue, a task to read
+  with `session_read`); a longer one is refused with that guidance and creates nothing.
+
+Pull request 2, zero unnecessary cards:
+
+- **ZC-001** `needs_you` (a new request) names the human-only action it needs in `kind`:
+  `credential` (add, allow or renew a secret or a sign-in), `access` (an access or permission
+  change only a person can make), `payment` (a paid plan or spend), `production` (a production
+  deploy, promotion or secret) or `external` (an action outside Yulius and the repository a person
+  must do: a vendor console, DNS, a captcha). A request without one of them is refused: no card,
+  no notification, no audit entry; the answer says to decide the reversible choice and record why.
+  A request with a sandbox-level `cause` and `resolved: true` keep their contract.
+- **ZC-002** The Superagent's `person_ask` takes the same `kind`, with the same refusal.
+- **ZC-003** Requests with `kind: access` and the same action (case and spacing aside) from tasks
+  of one sandbox are one shared request: one card listing the tasks, one notification per
+  episode, and a person's answer to one answers all, as a sandbox-level cause does.
+- **REG-001** Synthetic cases, 30 for tasks and 30 for the Superagent per pull request, show the
+  rules and the unchanged boundaries: write access is still needed, a remote MCP caller keeps its
+  contract, Yulius's own requests (a usage limit, a goal pause, Docker) are unchanged.
+
+## Plan
+
+- [x] Read the product context and related work, then write and validate the spec
+- [x] A repeated identical needs_you request keeps the open one and notifies nobody again
+- [x] A child task of a task or Superagent is briefed short with its acceptance criterion
+- [x] Thirty task and thirty Superagent synthetic brief cases keep the boundaries
+- [x] Docs, tool descriptions and the changes log describe the brief rules
+- [x] Independent review of the brief rules, findings fixed test-first
+- [ ] needs_you and person_ask name the human-only action, so a reversible choice raises no card
+- [ ] The same owner-only access change from several tasks is one shared request
+- [ ] The web UI shows the shared access request as one card
+- [ ] Thirty task and thirty Superagent synthetic card cases keep the boundaries
+- [ ] Docs, tool descriptions and the changes log describe the card rules
+- [ ] Independent review in a fresh session, findings fixed test-first
+- [ ] Every gate green, docs and the changes log updated
+
+## Acceptance criteria
+
+- AC-1 Calling `needs_you` twice with the same arguments, the clock moved between the calls,
+  leaves the request's `at` at the first call's time, writes one `task.needs_you` audit entry,
+  and the second answer says `already_open: true`; another action replaces it with a new time;
+  after `resolved: true` the same request is new again.
+- AC-2 A task's agent's or a Superagent's `task_create` without `done_when`, or with a prompt over
+  400 characters, is refused, creates no task and uses no hourly slot (21 refusals in a row, then
+  a valid call, succeeds); with both right the new task's prompt ends with
+  `\n\nDone when: <criterion>`. A remote MCP call without `done_when`, however long, is stored as
+  given. A Superagent's `sandbox_task_create` without `done_when` is refused before any card.
+- AC-3 A task agent whose owner lost write access is still refused by `task_create` with a valid
+  brief.
+- AC-4 Synthetic: 30 task and 30 Superagent short briefs (outcome, link, test) are created; the
+  same cases with their details copied in (the long form) are refused, and the Evidence reports
+  both forms' mean length.
+- AC-5 Synthetic: a task's `needs_you` and a Superagent's `person_ask` about a reversible
+  architecture or test-file choice raise zero cards and zero notifications; the same calls with a
+  human-only `kind` raise one.
+- AC-6 Synthetic: three tasks asking the same owner-only access change show one card and send one
+  notification; the owner's answer to one ends all three.
+
+## Test plan
+
+Integration tests in the `yulius` test binary, on synthetic tasks and Superagent callers (the
+`agent_hooks.rs`, `manage_tools.rs`, `cockpit.rs` and `docker_trouble_notices.rs` fixtures),
+written first and seen failing; an e2e spec for the shared access card against the mock. Every
+touched test file runs in full; `scripts/dev quick`, clippy on the touched crates.
+
+## Decisions
+
+- **D1 Same request = same cleaned fields, compared in the app.** Rejected: comparing in SQL
+  without `at` (the stored JSON holds `at`, and withdrawn names must survive), and a time window,
+  which still repeats a request nobody answered and hides a genuinely new one.
+- **D2 `done_when` is a separate argument, required from agents.** A field is checked
+  mechanically; reading "done when" out of a free prompt is guesswork. Required where an agent
+  writes the brief (a task's agent, a Superagent); a person's own words (remote MCP, Telegram)
+  keep the current contract. Rejected: required from every caller (breaks scripts that pass a
+  person's text), and a soft nudge in the answer (the task would already have started).
+- **D3 The bound is on characters, 400 for the prompt and 200 for `done_when`.** A few sentences
+  fit; copied logs and transcripts do not, and the refusal says where to link instead. Rejected:
+  counting sentences (punctuation varies by language, which is #693's), and a summary by a model
+  (costs a model call per task and can drop the request's point). The numbers are constants,
+  easy to change.
+- **D4 `sandbox_handoff` is unchanged.** It has its own approval path and its own outcome report
+  to the handing task; a separate contract change.
+- **D5 Waking a waiting session is task #690's.** The owner added on 2026-12-10: "Uwzględnij
+  budzenie sesji. Zmierz powtarzalne pingi w transkryptach. Agent ma czekać na konkretną zmianę i
+  wznowić się raz po zdarzeniu, także po restarcie, niezależnie od harnessu. Bez wiadomości ani
+  tur modelu, gdy stan się nie zmienił." Measured here on the sandbox's Claude Code transcripts
+  (14 days, 30 task sessions; scripts kept in `$HOME/.cache/yulius-task-688/pings`): 162 Stop
+  blocks from Claude Code's `/goal` judge in streaks of 9 to 28, 131 of them answered by a model
+  turn that called no tool, 69 while a background `yulius wait` already ran; 27 "Goal check-in"
+  wake-ups of Claude Code's own; Yulius's pull request notices repeat for an unchanged state only
+  4 times in 107. Handed off as task #690 with its result and acceptance criterion. Rejected:
+  doing it here (another concern across three harnesses), and only filing an issue.
+- **D6 The provider outage is task #694's, after #690.** Not asking during an outage means
+  waiting for the provider and resuming once it answers: a wake-up, #690's, in `goal_retry.rs`,
+  which #690 claims. Rejected: dropping the card here without a resume (the task would wait
+  forever), and building a second resume path beside #690's.
+- **D7 `kind` is a closed list of human-only actions.** A tool cannot judge whether a choice is
+  reversible, but it can require the agent to name the action only a person can take, and the
+  list has no entry for an engineering choice. Rejected: keyword rules over the text (brittle,
+  language-dependent), and refusing every `decision: true` (paid plans and production are a
+  person's decisions).
+- **D8 An access request is shared by its action within a sandbox.** Its cause is stored as
+  `access:` and the cleaned action, so the shared-card machinery of SPEC-494 applies unchanged.
+  Rejected: one card for every access request of a sandbox (different grants would answer each
+  other), and a new table of shared requests (a second version of what exists).
+
+- **D9 Automations already enabled keep their text.** An enabled catalog automation is a copy
+  of its template's prompt with no link back, so the open-issues automation's new step 6 (a
+  short brief with `done_when`, outsiders' comments still untrusted) reaches new copies only.
+  An older copy's first `task_create` is refused with what to give, and its agent writes the
+  short brief. Rejected: rewriting stored automation prompts in a migration (a person may have
+  edited theirs), and exempting automations' tasks from the rule (the long briefs it asked for
+  are the ones the owner measured).
+
+## Evidence
+
+Pull request 1 (#1943), briefs and once:
+
+- `agent_hooks::needs_you_asked_again_unchanged_keeps_the_open_request` failed before the fix
+  (the second call was recorded again) and passes after it; all 41 tests matching `needs_you` in
+  the `yulius` binary pass, and `needs_you::tests::the_same_people_in_any_order_are_the_same`.
+- `manage_tools`: `an_agents_task_states_when_it_is_done`, `an_agents_brief_is_a_few_sentences`
+  and `a_superagent_briefs_and_a_persons_own_agent_need_not` fail when the rule is switched off
+  (mutation `briefs_a_child` → false) and pass with it; the bounds are tested at 200/201 and
+  400/401 characters.
+- `cross_sandbox::what_cannot_be_asked_is_refused_without_asking` fails without the request-time
+  check, and `cross_sandbox::a_request_saved_before_the_brief_rules_is_created_on_approval` fails
+  when an approval re-applies the rule (both mutations run after review round 1).
+- Synthetic cases (`owner_intent.rs`, `--no-capture`): "SPEC-702 briefs: 60 cases, mean copied
+  brief 1944 characters, mean short brief and test 86 characters" (the owner's own baseline was
+  1907 and 84); every copied brief and every brief without its test is refused with its own
+  reason and creates nothing; `a_valid_brief_still_needs_write_access` passes.
+- Every touched test file run in full after the `origin/dev` merge: `manage_tools`,
+  `cross_sandbox`, `cockpit`, `global_superagent`, `remote_mcp`, `harness_draw`, `agent_hooks`,
+  `delivery`, `prepared`, `supertask`, `claude_gate`, `secrets_scopes`, `scope_overlaps`,
+  `peer_status`, `parking` (753 tests) and the `yulius-app` unit tests (783) pass;
+  `scripts/dev quick` and `cargo clippy -p yulius-app -p yulius --all-targets -D warnings` pass.
+- Review round 1 (Fable 5.2) requested changes: three majors (no test of the request-time check,
+  a saved request refused after approval, the open-issues automation asking for briefs the rule
+  refuses) and four minors, each fixed above in 2003d7fba. Round 2 approved 1b3ed2964; its one nit
+  (the cycled refusals in `manage_tools` accept either reason) is left: `cross_sandbox` pins each.
+- Measurements for task #690: D5.
+- Vidoc: turned off for this project; not run, not passed.

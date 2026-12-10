@@ -260,9 +260,12 @@ only into a page of one of its hosts, and a screenshot is refused while a page s
   host in a server-owned PTY with a fixed argv, new empty home folders and input from instance
   administrators only; Claude Code's raw output is one allocation, zeroed once the token is
   extracted, while Codex and Antigravity leave a file in the new home and print no token.
-- **The Global Superagent** runs `claude` with no built-in tools, no MCP server but Yulius, no
-  hooks, no settings file, a refusing `no-shell` script as its shell and editor, no agent secret and
-  no egress proxy, in a bubblewrap namespace whose only writable root is its own folder.
+- **The Global Superagent** (every Superagent chat, [decision
+  0490](decisions/0490-superagent-chats-are-global-superagent-sessions-with-own-folders.md)) runs
+  `claude` with no built-in tools, no MCP server but Yulius, no hooks, no settings file, a refusing
+  `no-shell` script as its shell and editor, no agent secret and no egress proxy, in a bubblewrap
+  namespace whose only writable root is its person's folder, working in the chat's own folder
+  there.
 - **Brokered commands** run in the production holder with a fresh home and a temporary key file
   (0600), without Docker ([decision
   0459](decisions/0459-brokered-commands-run-in-the-production-holder-with-a-temporary-key-file.md)).
@@ -394,7 +397,10 @@ The agent keeps a plan of steps; declared work is the plan's open steps and the 
 Yulius stores with the task. Activity is derived from the harness's own records: hooks, the
 transcript's turn records, and the process probe for background shells. A task is Done through an
 achieved goal or a tested pull request with no declared work left, and never while Yulius has pull
-request news for it. An idle task with nothing going on is parked after a grace period: its session
+request news for it. A goal task that waits for one change (its pull request's pending Yulius CI
+run, its armed merge, its staging request) ends its turn at Stop on every harness, Claude Code's
+goal judge included (`continue: false`), and rests idle until Yulius types that change once
+(ADR-0492). An idle task with nothing going on is parked after a grace period: its session
 ends, it holds no session slot, and its worktree, claims and delivery stay until it is resumed.
 
 ### Review
@@ -469,7 +475,9 @@ The agent does not poll: it waits with `yulius wait` in a background shell (a lo
 merge-first merge it also follows the task's staging request to its verdict), and the
 pull request watch types what happens to an open pull request into the session every 20 s, as one
 bracketed paste, never over a person's possible draft or a question on screen. Each event has a key,
-typed once (`<data>/pr-notices.json`).
+typed once (`<data>/pr-notices.json`). It checks in on a quiet session only when no run is pending
+and no merge armed, records a merge-train hold as told without typing it, and does not retype a
+merge a `yulius wait` already returned (ADR-0492).
 
 ### CI
 
@@ -749,6 +757,9 @@ section holds the details.
 - **The Global Superagent.** Its `gs_` bearer is served the remote MCP's tools on the internal
   listener, as its person, without `WITHHELD_TOOLS` (secret and variable changes, `cd_deploy` and
   `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).
+  A person has several of them, their **chats** (`superagent_chats`, ADR-0490): each a Cockpit
+  seat (person, chat) in its own folder `users/<id>/superagent/chats/<chat>`, at most three
+  running; a bearer also needs its chat not archived.
   [details](archive/architecture-until-2026-11-26.md#the-global-superagent)
 - **MCP server scopes.** One server per name by rank for the run's holder; secret values reach a run
   only as `YULIUS_MCP_<SERVER>_<VAR>`; servers imported from `.mcp.json` are never started by the
@@ -829,6 +840,8 @@ section holds the details.
 - **Notes and the Editor.** Saves are compare-and-sets on the revision; presence is relayed, not
   stored; live documents are kept in memory per path.
   [details](archive/architecture-until-2026-11-26.md#notes)
+- **Backlog.** A sandbox's to-do items without a task (SPEC-703): `backlog_items` rows, at most 200
+  per sandbox checked in the inserting statement, `backlog.changed` to the sandbox's viewers.
 - **Automations.** Each has an immutable creator checked before saves and runs; runs create tasks
   through `create_task_drawn`.
   [catalog](archive/architecture-until-2026-11-26.md#ready-made-automations),
