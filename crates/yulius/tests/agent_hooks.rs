@@ -885,6 +885,7 @@ async fn untracked_work_is_nudged_once() -> TestResult {
             updated_by: Some("system".into()),
             updated_at: Some(now),
             effort: 1,
+            decided: false,
         })
     };
     f.h.app
@@ -8150,5 +8151,426 @@ async fn a_newly_confirmed_conflict_survives_an_unavailable_overview() -> TestRe
         app.tool_task_get(&caller, &args).await?["shows"],
         "needs_you"
     );
+    Ok(())
+}
+
+/// SPEC-702 FB-001, AC-7 (#677's shape): the owner declined a step and the agent recorded it
+/// blocked with that decision. Running idle or parked, the task raises no Needs you for it, yet
+/// the step stays open and shown; the same step blocked without the decision keeps the card.
+#[tokio::test]
+async fn a_step_left_undone_by_a_persons_decision_raises_no_card() -> TestResult {
+    const NOTE: &str = "Open by design: the owner declined the staging handoff (spec D7).";
+    let f = fixture().await?;
+    let owner = idle_for_parking(&f).await?;
+    install_app(&f).await?;
+    let app = &f.h.app;
+    let ctx = app.agent_context(TOKEN).await?;
+    app.tool_steps_set(
+        &ctx,
+        &json!({"steps":["Deliver the fix", "Request staging"]}),
+    )
+    .await?;
+    app.tool_step_update(&ctx, &json!({"ordinal":1, "status":"done"}))
+        .await?;
+    // A decision is only a blocked step's, with its note.
+    for wrong in [
+        json!({"ordinal":2, "status":"done", "decided":true}),
+        json!({"ordinal":2, "status":"pending", "decided":true}),
+    ] {
+        let refused = app.tool_step_update(&ctx, &wrong).await;
+        assert!(
+            matches!(refused, Err(yulius_app::error::AppError::Invalid(_))),
+            "{wrong}: {refused:?}"
+        );
+    }
+    let caller = crate::support::task_message::superagent(&f.sandbox, &owner.user.id, "admin");
+    let shown = |decided: bool| {
+        let (app, owner, caller, task) = (app, &owner, &caller, f.task.clone());
+        async move {
+            let ctx = app.agent_context(TOKEN).await?;
+            let mut args = json!({"ordinal":2, "status":"blocked", "note":NOTE});
+            if decided {
+                args["decided"] = json!(true);
+            }
+            app.tool_step_update(&ctx, &args).await?;
+            let detail = app.task_detail(owner, task.as_str()).await?;
+            let got = app
+                .tool_task_get(caller, &json!({"task_id":task.as_str()}))
+                .await?;
+            Ok::<_, Box<dyn std::error::Error>>((detail.summary, got))
+        }
+    };
+    // Running and idle.
+    let (summary, got) = shown(true).await?;
+    assert!(
+        summary.needs_you_notice.is_none(),
+        "{:?}",
+        summary.needs_you_notice
+    );
+    assert_ne!(got["shows"], "needs_you", "{got}");
+    let steps = &summary.steps;
+    assert_eq!((steps.done, steps.decided, steps.total), (1, 1, 2));
+    assert_eq!(got["steps_list"][1]["status"], "blocked");
+    assert_eq!(got["steps_list"][1]["decided"], true);
+    assert_eq!(got["steps_list"][1]["note"], NOTE);
+    // Without the decision the card stays, as before.
+    let (summary, got) = shown(false).await?;
+    let notice = summary
+        .needs_you_notice
+        .ok_or("a card without the decision")?;
+    assert_eq!(
+        notice.action,
+        "Resolve the recorded dependency so the agent can finish this step."
+    );
+    assert_eq!(got["shows"], "needs_you", "{got}");
+    // Parked: the same.
+    app.deps
+        .store
+        .transition_task(
+            &f.task,
+            None,
+            TaskStatus::Parked,
+            Some(Activity::Done),
+            app.now(),
+        )
+        .await?;
+    let (summary, _) = shown(true).await?;
+    assert_eq!(
+        summary.parked_needs_you,
+        Some(false),
+        "{:?}",
+        summary.needs_you_notice
+    );
+    assert!(summary.needs_you_notice.is_none());
+    let (summary, _) = shown(false).await?;
+    assert_eq!(summary.parked_needs_you, Some(true));
+    // A later update of the step ends the decision; it is not kept forever.
+    let (summary, _) = shown(true).await?;
+    assert_eq!(summary.parked_needs_you, Some(false));
+    app.tool_steps_set(
+        &ctx,
+        &json!({"steps":["Deliver the fix", "Request staging"]}),
+    )
+    .await?;
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(
+        summary.parked_needs_you,
+        Some(false),
+        "steps_set keeps the decision"
+    );
+    Ok(())
+}
+
+/// SPEC-702 FB-002, AC-8 (#696's shape): a task's fix reached `dev` through another task's pull
+/// request, so its own goal reads as not met and the fallback raised "The agent stopped before
+/// its goal was achieved". Once the agent names that merged pull request with `delivery_merge
+/// {delivered_by}`, verified with GitHub, the task asks nobody; one that is open, unknown or
+/// merged elsewhere is refused and the card stays.
+#[tokio::test]
+async fn a_task_delivered_by_another_merged_pull_request_raises_no_goal_card() -> TestResult {
+    use yulius_app::ports::github::GhPull;
+    let f = fixture().await?;
+    let owner = idle_for_parking(&f).await?;
+    install_app(&f).await?;
+    let app = &f.h.app;
+    let ctx = app.agent_context(TOKEN).await?;
+    app.deps
+        .store
+        .transition_task(
+            &f.task,
+            None,
+            TaskStatus::Parked,
+            Some(Activity::Done),
+            app.now(),
+        )
+        .await?;
+    std::fs::write(
+        std::path::Path::new(&ctx.attempt.run_dir).join("parked-goal-unfinished"),
+        [],
+    )?;
+    let other = |number: u64, state: &str, merged: bool, base: &str| GhPull {
+        number,
+        html_url: format!("https://github.test/acme/fixture/pull/{number}"),
+        title: "Another task's fix".into(),
+        state: state.into(),
+        merged,
+        base: base.into(),
+        head: format!("fix/{number}-other"),
+        head_sha: format!("{number:x}"),
+        merge_commit_sha: merged.then(|| "d1e2a3d4".into()),
+        ..compatibility_pull()
+    };
+    f.h.github.pulls.lock().map_err(|_| "pulls")?.extend([
+        other(1951, "closed", true, "dev"),
+        other(1952, "open", false, "dev"),
+        other(1953, "closed", true, "main"),
+        other(1954, "closed", false, "dev"),
+    ]);
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(summary.parked_needs_you, Some(true));
+    assert!(summary.goal_unfinished);
+    for refused in [1952_u64, 1953, 1954, 9999] {
+        let answer = app
+            .tool_delivery_merge(&ctx, &json!({"delivered_by": refused}))
+            .await;
+        assert!(answer.is_err(), "#{refused}: {answer:?}");
+        let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+        assert_eq!(summary.parked_needs_you, Some(true), "#{refused}");
+    }
+    // Under the owner's authority: a disabled owner's task records nothing.
+    app.deps
+        .store
+        .update_user_flags(&owner.user.id, Some(Some(app.now())), None)
+        .await?;
+    let refused = app
+        .tool_delivery_merge(&ctx, &json!({"delivered_by": 1951}))
+        .await;
+    assert!(
+        matches!(refused, Err(yulius_app::error::AppError::Forbidden(_))),
+        "{refused:?}"
+    );
+    assert_eq!(app.deps.store.delivered_by(&f.task).await?, None);
+    app.deps
+        .store
+        .update_user_flags(&owner.user.id, Some(None), None)
+        .await?;
+    let answer = app
+        .tool_delivery_merge(&ctx, &json!({"delivered_by": 1951}))
+        .await?;
+    assert_eq!(answer["delivered_by"], 1951, "{answer}");
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(
+        summary.parked_needs_you,
+        Some(false),
+        "{:?}",
+        summary.needs_you_notice
+    );
+    assert!(!summary.goal_unfinished);
+    assert!(summary.needs_you_notice.is_none());
+    let status = app.tool_delivery_status(&ctx, &json!({})).await?;
+    assert_eq!(status["delivered_by"]["pr"], 1951, "{status}");
+    Ok(())
+}
+
+/// SPEC-702 FB-001 (review round 1 of pull request 3, the reviewer's probe): the spec's Plan
+/// sync keeps a person's decision on a step it keeps; the card does not come back.
+#[tokio::test]
+async fn the_spec_plan_sync_keeps_a_persons_decision() -> TestResult {
+    let f = fixture().await?;
+    let owner = idle_for_parking(&f).await?;
+    let dir = f.worktree.join("docs/specs");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("checkout.md");
+    let task = f.h.app.deps.store.task(&f.task).await?.ok_or("task")?;
+    let header = "---\nyulius-task: t-main\nstatus: in-progress\n---\n# Checkout\n\n## Plan\n\n";
+    std::fs::write(
+        &path,
+        format!("{header}- [ ] Deliver the fix\n- [ ] Write the docs\n- [ ] Request staging\n"),
+    )?;
+    assert!(f.h.app.sync_steps_from_spec(&task).await?);
+    let ctx = f.h.app.agent_context(TOKEN).await?;
+    f.h.app
+        .tool_step_update(
+            &ctx,
+            &json!({"ordinal":3, "status":"blocked", "note":"The owner declined staging.", "decided":true}),
+        )
+        .await?;
+    f.h.app
+        .tool_step_update(&ctx, &json!({"ordinal":1, "status":"done"}))
+        .await?;
+    let steps = f.h.app.deps.store.steps(&f.task).await?;
+    assert!(steps[2].decided, "decided after step_update");
+    // The agent ticks the second box in the spec (the usual way a step is finished here).
+    std::fs::write(
+        &path,
+        format!("{header}- [x] Deliver the fix\n- [x] Write the docs\n- [ ] Request staging\n"),
+    )?;
+    let changed = f.h.app.sync_steps_from_spec(&task).await?;
+    let steps = f.h.app.deps.store.steps(&f.task).await?;
+    let summary = f.h.app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(steps[2].status, "blocked");
+    assert!(changed);
+    assert!(
+        steps[2].decided,
+        "the spec sync dropped the person's decision"
+    );
+    // The plan's card does not come back; the spec's own status is its own card (D11).
+    assert!(
+        summary
+            .needs_you_notice
+            .as_ref()
+            .is_none_or(|n| !n.episode.starts_with("plan_open")),
+        "{:?}",
+        summary.needs_you_notice
+    );
+    Ok(())
+}
+
+/// SPEC-702 FB-001 (review round 1 of pull request 3): a decided step leaves the card to the
+/// plan's other open steps, which still ask; `decided` is a boolean, and the answer says the
+/// decision was recorded.
+#[tokio::test]
+async fn a_decided_step_leaves_the_card_to_the_other_open_steps() -> TestResult {
+    let f = fixture().await?;
+    let owner = idle_for_parking(&f).await?;
+    install_app(&f).await?;
+    let app = &f.h.app;
+    let ctx = app.agent_context(TOKEN).await?;
+    app.tool_steps_set(
+        &ctx,
+        &json!({"steps":["Deliver the fix", "Request staging", "Write the docs"]}),
+    )
+    .await?;
+    app.tool_step_update(&ctx, &json!({"ordinal":1, "status":"done"}))
+        .await?;
+    let odd = app
+        .tool_step_update(
+            &ctx,
+            &json!({"ordinal":2, "status":"blocked", "note":"Declined.", "decided":"true"}),
+        )
+        .await;
+    assert!(
+        matches!(odd, Err(yulius_app::error::AppError::Invalid(_))),
+        "{odd:?}"
+    );
+    let said = app
+        .tool_step_update(
+            &ctx,
+            &json!({"ordinal":2, "status":"blocked", "note":"The owner declined staging.", "decided":true}),
+        )
+        .await?;
+    let text = yulius_app::mcp_text::render("step_update", &json!({}), &said);
+    assert!(
+        text.contains("left undone by a person's decision"),
+        "{text}"
+    );
+    // A pending step is still work: the card names it, counting only it.
+    let notice = app
+        .task_detail(&owner, f.task.as_str())
+        .await?
+        .summary
+        .needs_you_notice
+        .ok_or("the pending step still asks")?;
+    assert_eq!(
+        notice.happened,
+        "The agent stopped with unfinished steps in its plan (1 open, next: \"Write the docs\")."
+    );
+    // Another blocked step without a decision asks for its own dependency.
+    app.tool_step_update(
+        &ctx,
+        &json!({"ordinal":3, "status":"blocked", "note":"Waits for the API key."}),
+    )
+    .await?;
+    let notice = app
+        .task_detail(&owner, f.task.as_str())
+        .await?
+        .summary
+        .needs_you_notice
+        .ok_or("the undecided blocked step still asks")?;
+    assert_eq!(
+        notice.action,
+        "Resolve the recorded dependency so the agent can finish this step."
+    );
+    assert_eq!(notice.problem.as_deref(), Some("Waits for the API key."));
+    assert!(
+        notice
+            .happened
+            .contains("(1 open, next: \"Write the docs\")"),
+        "{}",
+        notice.happened
+    );
+    Ok(())
+}
+
+/// SPEC-702 FB-002 (review round 1 of pull request 3): the agent reads the recorded delivery in
+/// `delivery_status`; the task's own merged pull request is no other task's delivery; and once
+/// the task's own pull request opens, its goal asks again and no new record is taken.
+#[tokio::test]
+async fn a_delivery_by_another_pull_request_is_read_and_ends_with_an_own_one() -> TestResult {
+    use yulius_app::ports::github::GhPull;
+    use yulius_domain::delivery::DeliveryStage;
+    let f = fixture().await?;
+    let owner = idle_for_parking(&f).await?;
+    install_app(&f).await?;
+    let app = &f.h.app;
+    let ctx = app.agent_context(TOKEN).await?;
+    app.deps
+        .store
+        .transition_task(
+            &f.task,
+            None,
+            TaskStatus::Parked,
+            Some(Activity::Done),
+            app.now(),
+        )
+        .await?;
+    std::fs::write(
+        std::path::Path::new(&ctx.attempt.run_dir).join("parked-goal-unfinished"),
+        [],
+    )?;
+    let branch = app
+        .deps
+        .store
+        .task(&f.task)
+        .await?
+        .ok_or("task")?
+        .branch
+        .ok_or("the task's branch")?;
+    let merged = |number: u64, head: &str| GhPull {
+        number,
+        html_url: format!("https://github.test/acme/fixture/pull/{number}"),
+        state: "closed".into(),
+        merged: true,
+        head: head.into(),
+        head_sha: format!("{number:x}"),
+        merge_commit_sha: Some("d1e2a3d4".into()),
+        ..compatibility_pull()
+    };
+    f.h.github
+        .pulls
+        .lock()
+        .map_err(|_| "pulls")?
+        .extend([merged(1951, "fix/1951-other"), merged(1970, &branch)]);
+    let own = app
+        .tool_delivery_merge(&ctx, &json!({"delivered_by": 1970}))
+        .await;
+    assert!(own.is_err(), "the task's own pull request: {own:?}");
+    let answer = app
+        .tool_delivery_merge(&ctx, &json!({"delivered_by": 1951}))
+        .await?;
+    let status = app.tool_delivery_status(&ctx, &json!({})).await?;
+    let text = yulius_app::mcp_text::render("delivery_status", &json!({}), &status);
+    assert!(
+        text.contains("Delivered by pull request #1951 (merged as d1e2a3d4)"),
+        "{text}"
+    );
+    assert_eq!(answer["delivered_by"], 1951);
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(summary.parked_needs_you, Some(false));
+    // The task's own pull request opens: its own work is not delivered by the other one.
+    app.deps
+        .store
+        .transition_delivery(
+            &DeliveryStage::None,
+            &yulius_app::delivery::DeliveryRecord {
+                task_id: f.task.clone(),
+                stage: DeliveryStage::PrOpen,
+                pr_number: Some(1461),
+                updated_at: app.now(),
+            },
+        )
+        .await?;
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert!(summary.goal_unfinished);
+    assert_eq!(summary.parked_needs_you, Some(true));
+    let again = app
+        .tool_delivery_merge(&ctx, &json!({"delivered_by": 1951}))
+        .await;
+    assert!(
+        matches!(again, Err(yulius_app::error::AppError::Conflict(_))),
+        "{again:?}"
+    );
+    let summary = app.task_detail(&owner, f.task.as_str()).await?.summary;
+    assert_eq!(summary.parked_needs_you, Some(true));
     Ok(())
 }

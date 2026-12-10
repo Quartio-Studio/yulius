@@ -5244,3 +5244,74 @@ fn a_busy_terminal_writer_leaves_the_armed_notice_unheard() -> TestResult {
     rt.shutdown_timeout(Duration::from_secs(5));
     Ok(())
 }
+
+/// SPEC-702 FB-002 (review round 1 of pull request 3, the reviewer's probe): a running task
+/// whose failed goal another merged pull request delivered asks nobody and parks.
+#[test]
+fn a_task_delivered_by_another_pull_request_parks() -> TestResult {
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let fake =
+            locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+        let agent = FakeAgentOptions {
+            goal_verdict: Some("failed"),
+            ..hooked()
+        };
+        let (app, _) = start_with(
+            &data,
+            &fake,
+            agent.clone(),
+            0,
+            Arc::new(ScriptedUsage::default()),
+            |config| config.park_after_ms = 1,
+        )
+        .await?;
+        let (sandbox, user) = seed(&app, &data, &["a-only"]).await?;
+        let id = new_task(&app, &sandbox, &user, "Merge on green", TaskMode::Goal).await?;
+        let summary = |app: Arc<App>, id: TaskId| async move {
+            let task = TaskStore::task(app.deps.store.as_ref(), &id)
+                .await?
+                .ok_or("task")?;
+            Ok::<_, Error>(app.task_summary(&task).await?)
+        };
+        eventually(
+            "the failed goal's turn end",
+            Duration::from_secs(90),
+            || async {
+                summary(app.clone(), id.clone())
+                    .await
+                    .is_ok_and(|s| s.goal_unfinished && s.activity.as_deref() == Some("waiting"))
+            },
+        )
+        .await?;
+        past_the_grace(&app, &id).await?;
+        assert_eq!(app.park_idle_sessions_now().await, 0);
+        yulius_app::ports::store::CoordinationStore::set_delivered_by(
+            app.deps.store.as_ref(),
+            &id,
+            1951,
+            Some("d1e2a3d4"),
+            app.now(),
+        )
+        .await?;
+        past_the_grace(&app, &id).await?;
+        let read = summary(app.clone(), id.clone()).await?;
+        assert!(!read.goal_unfinished && read.needs_you_notice.is_none());
+        let mut parks = Vec::new();
+        for _ in 0..3 {
+            parks.push(app.park_idle_sessions_now().await);
+            past_the_grace(&app, &id).await?;
+        }
+        let read = summary(app.clone(), id.clone()).await?;
+        assert!(!read.goal_unfinished);
+        assert_eq!(
+            parks.iter().sum::<usize>(),
+            1,
+            "an answered task that asks nobody parks"
+        );
+        Ok::<_, Error>(())
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}

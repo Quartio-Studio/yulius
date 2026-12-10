@@ -135,6 +135,7 @@ fn step_view(s: &StepRecord) -> StepView {
         updated_by: s.updated_by.clone(),
         updated_at: s.updated_at.map(rfc3339),
         effort: s.effort,
+        decided: s.decided,
     }
 }
 

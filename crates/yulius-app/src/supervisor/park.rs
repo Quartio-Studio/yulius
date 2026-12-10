@@ -237,7 +237,8 @@ impl App {
             || !self
                 .parking_prs_still_current(&task, &prs, before.as_ref())
                 .await?
-            || runtime.goal_unfinished.load(Ordering::SeqCst)
+            || (runtime.goal_unfinished.load(Ordering::SeqCst)
+                && !self.delivered_elsewhere(task_id).await)
         {
             return Ok(false);
         }

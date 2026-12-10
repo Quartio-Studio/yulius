@@ -167,6 +167,7 @@ async fn a_playground_moves_into_an_empty_github_repository() -> TestResult {
         updated_by: Some("system".into()),
         updated_at: Some(now),
         effort: 1,
+        decided: false,
     };
     w.h.store
         .replace_steps(&task.id, &[step], "system", now)

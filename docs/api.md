@@ -409,7 +409,7 @@ TaskSummary = {
   "control_request": {"by": {"login": "…"}, "at": "…"}|null,
   "control_from": {"login": "…"}|null, "owner_asks_first": false,
   "created_at": "…", "updated_at": "…", "state_since": "…", "working_since": "…|null",
-  "steps": {"done": 3, "total": 7, "current": "Implement API|null", "percent": 42, "active_percent": 14, "first_total?": 4},
+  "steps": {"done": 3, "total": 7, "current": "Implement API|null", "percent": 42, "active_percent": 14, "first_total?": 4, "decided?": 1},
   "archived": false, "account_label": "Claude #2|null", "account_id?": "…",
   "mode": "goal|prompt",
   "resumes_at": "2026-10-09T08:20:00Z|null",
@@ -461,6 +461,10 @@ active_percent` is the finished and in-progress share rounded down; the task str
 second segment in the working colour. Older servers omit it (read 0). `steps.first_total` is
 how many steps the plan had when its first step was finished, sent only where the plan has more
 steps now (SPEC-484): the plan grew by `total - first_total`, and the strip says "· 4 at first".
+`steps.decided` (sent when not 0) counts blocked steps a person decided to leave undone
+(`step_update {status: "blocked", note, decided: true}`, SPEC-702 FB-001): they stay open and
+shown ("· 1 left by a decision", `decided: true` on the step), but are no work left, so the task
+raises no Needs you for them; any later update of the step ends the decision.
 A plan holds all the work its agent knows of, 1 to 60 steps; a pull request delivers the
 finished part of it.
 
@@ -501,7 +505,7 @@ TaskDetail = TaskSummary + {
   "model": "claude-fable-5-2", "model_default": false, "fallback_model?": "claude-opus-5-5", "effort?": "high", "effort_default": false,
   "cli_version?": "2.1.311", "cli_moves_to?": "2.1.322", "cli_moves_stopped": false
 }
-Step = {"id","ordinal","title","status":"pending|in_progress|done|skipped|blocked","note","updated_by","updated_at","effort":1}
+Step = {"id","ordinal","title","status":"pending|in_progress|done|skipped|blocked","note","updated_by","updated_at","effort":1,"decided?":true}
 Metrics = {"wall_ms","active_ms|null","input_tokens|null","output_tokens|null","cache_read_tokens|null","cache_write_tokens|null","models":["…"],"switches":0,"turns|null"}
 ```
 
@@ -837,7 +841,15 @@ Behavior (SPEC-001 GIT-001/002, DLV-001..005, DSC-002/007/008; SPEC-002 §6.7, �
   new, `delivery_merge` answers `merged: true` and that it is merged already, arming nothing,
   and what Yulius cannot judge (a rewritten branch, a merged head missing from the clone, a
   conflict with the integration branch, a failed fetch, GitHub not answering, new work while a
-  live merge train holds the task) it refuses with the reason (SPEC-425). Agents never promote:
+  live merge train holds the task) it refuses with the reason (SPEC-425).
+  When another task's pull request already merged this task's result, `delivery_merge
+  {delivered_by: N}` (no `reviewed_head`) checks with GitHub that N is merged into the
+  integration branch, records it (audited `task.delivered_by`) and the `delivery_status` tool
+  names it (`"delivered_by": {"pr", "merged_sha"}`, and "Delivered by pull request #N" in its
+  text); the task's unmet goal then raises no Needs you and the task may park. An open, unknown
+  or elsewhere-merged pull request, or the task's own, is refused, as is a call while the task's
+  own pull request is open; while its own pull request is open, the record does not answer its
+  goal, and it does again once that pull request is merged or closed (SPEC-702 FB-002). Agents never promote:
   production is always a person's (ADR-0110; there is no `delivery_promote` any more), and they
   deploy with CD (below). `issue_create`
   opens a GitHub issue only when it meets the Definition of Ready (one `type:`, one `priority:`,

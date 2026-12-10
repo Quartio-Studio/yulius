@@ -499,9 +499,26 @@ impl App {
 pub(crate) const GOAL_UNFINISHED_MARK: &str = "parked-goal-unfinished";
 
 impl App {
+    /// Whether the task's result reached the integration branch through another task's merged
+    /// pull request, verified when recorded (SPEC-702 FB-002), and the task has no open pull
+    /// request of its own (its own work is not that delivery): its unmet goal asks nobody.
+    /// `false` on a store error, so the goal keeps asking.
+    pub(crate) async fn delivered_elsewhere(&self, task: &yulius_domain::ids::TaskId) -> bool {
+        matches!(self.deps.store.delivered_by(task).await, Ok(Some(_)))
+            && match self.deps.store.delivery(task).await {
+                Ok(own) => {
+                    own.is_none_or(|d| d.stage != yulius_domain::delivery::DeliveryStage::PrOpen)
+                }
+                Err(_) => false,
+            }
+    }
+
     /// Whether Claude Code last recorded the task's goal as unfinished (SPEC-429 ANS-002): for a
     /// parked task what its parked run left ([`GOAL_UNFINISHED_MARK`]), else its live run's.
     pub(crate) async fn goal_unfinished_of(&self, task: &TaskRecord) -> bool {
+        if self.delivered_elsewhere(&task.id).await {
+            return false;
+        }
         if task.status != TaskStatus::Parked {
             return self.goal_unfinished(&task.id);
         }

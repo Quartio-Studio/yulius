@@ -136,6 +136,7 @@ fn a_fork_continues_the_sources_conversation_and_branch_and_leaves_the_source_al
             updated_by: Some("agent".into()),
             updated_at: Some(Timestamp(5)),
             effort: 2,
+            decided: false,
         };
         app.deps
             .store
