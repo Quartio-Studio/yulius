@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-10
+
+- A goal task that waits for its pull request's Yulius CI run, its armed merge or its staging request no longer spends model turns while nothing changes, on Claude Code, Codex and Antigravity alike: its turn ends at Stop (Claude Code's goal judge cannot start another), the task rests idle, and Yulius types the outcome once, also across a restart. Claude Code task runs start with `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=10080`, so its own background check-ins do not come. Yulius's 45-minute check-in on a pull request waits while its run is pending or its merge armed, "in merge train … hands off" notes are no longer typed (the task list shows them), and a merge a `yulius wait` already reported is not typed again. `python3 -I scripts/measure_wakes.py` counts such wakes in a home's transcripts (ADR-0492).
+
 ## 2026-12-06
 
 - A new top-level table of `yulius.toml`, `[cd_optional_secrets]`, names per environment the agent secrets its CD runs get only when they exist and are allowed for that stage (`prod = "A B"`). A secret that is not allowed is left out without refusing the run, and the run's output says which ("[yulius] optional secrets left out of this run: …; it runs without them"); a secret in `[cd.<name>]`'s `secrets` still refuses the run as before. Yulius's own production names the two release-signing secrets there, so signing starts once a person allows them for production deploys, and nothing waits until then.

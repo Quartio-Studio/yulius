@@ -88,12 +88,17 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
   judge's "not met" for that Stop does not make the task Working again. A later prompt, typed
   notice or agent work is followed as before. Claude Code's "Goal paused · a hook ended the turn"
   raises no request (already so, ADR-0225).
-- **AWK-004 One wake per event.** An event that a `yulius wait` returned to the agent (its run's
-  verdict, its armed merge's outcome, its merge) is recorded as told under the PR watch's key for
-  that event, so the watch does not type it again. The record is kept in `pr-notices.json`.
+- **AWK-004 One wake per event.** The PR watch types nothing that is only progress toward the
+  decision the agent waits for: that a merge candidate holds its armed merge ("number 1 of 1 in
+  merge train …, hands off") is recorded as told in `pr-notices.json`, never typed, and the task
+  list still shows it. A merge that a `yulius wait` returned to the agent is recorded as told at
+  the watch's next pass, so the watch does not type it again. In the measured sample, 28 of the 30
+  pairs of a wait's end and a notice were these two kinds (26 holds, 2 merges); the other two were
+  a green run and a conflict, once each, and stay as they are.
 - **AWK-005 No time-based wake while waiting.** Claude Code runs start with
   `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=10080`, so Claude Code's own background check-ins do not come.
-  The PR watch's quiet check-in (PRN-008) is not typed while the task awaits an event. Claude
+  The PR watch's quiet check-in (PRN-008) is not typed while the pull request's run is queued or
+  running or its merge is armed (the armed merge keeps its own check-in and stall, SPEC-580). Claude
   Code's API-error re-prompts (ADR-0225), stall notices and needs-you escalations are unchanged.
 - **AWK-006 Restart.** The awaited state, what was told and the armed merges are records that a
   restart keeps. After a restart with an event still pending, nothing is typed and no Stop
@@ -119,14 +124,14 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
 
 ## Plan
 
-- [ ] Measure the repeated wakes in this sandbox's transcripts, probe Claude Code's goal judge, and write and validate the spec
-- [ ] A goal task's awaited event (CI run, armed merge, staging, pending news) is read from Yulius's records
-- [ ] A Stop that awaits an event continues nothing on any harness, and Claude Code's judge is answered with continue:false
-- [ ] The parked turn settles idle at once and a not-met verdict for it does not reopen it
-- [ ] Regression test per harness: no typed message and no continuation while the run is pending, one wake after the verdict, still one after a restart
-- [ ] An event a yulius wait returned is recorded as told, so the PR watch does not type it again
-- [ ] Claude Code runs start without goal check-ins, and the PR watch's quiet check-in waits for the awaited event
-- [ ] The measurement script in the repository, ADR-0492, architecture, API and changes docs
+- [x] Measure the repeated wakes in this sandbox's transcripts, probe Claude Code's goal judge, and write and validate the spec
+- [x] A goal task's awaited event (CI run, armed merge, staging, pending news) is read from Yulius's records
+- [x] A Stop that awaits an event continues nothing on any harness, and Claude Code's judge is answered with continue:false
+- [x] The parked turn settles idle at once and a not-met verdict for it does not reopen it
+- [x] Regression test per harness: no typed message and no continuation while the run is pending, one wake after the verdict, still one after a restart
+- [x] An event a yulius wait returned is recorded as told, so the PR watch does not type it again
+- [x] Claude Code runs start without goal check-ins, and the PR watch's quiet check-in waits for the awaited event
+- [x] The measurement script in the repository, ADR-0492, architecture, API and changes docs
 - [ ] Independent review of the wait-and-wake pull request, findings fixed test-first
 - [ ] A Superagent check on task changes types only when a task's state changed, kept across restarts
 - [ ] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged

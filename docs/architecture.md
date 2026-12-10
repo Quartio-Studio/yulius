@@ -394,7 +394,10 @@ The agent keeps a plan of steps; declared work is the plan's open steps and the 
 Yulius stores with the task. Activity is derived from the harness's own records: hooks, the
 transcript's turn records, and the process probe for background shells. A task is Done through an
 achieved goal or a tested pull request with no declared work left, and never while Yulius has pull
-request news for it. An idle task with nothing going on is parked after a grace period: its session
+request news for it. A goal task that waits for one change (its pull request's pending Yulius CI
+run, its armed merge, its staging request) ends its turn at Stop on every harness, Claude Code's
+goal judge included (`continue: false`), and rests idle until Yulius types that change once
+(ADR-0492). An idle task with nothing going on is parked after a grace period: its session
 ends, it holds no session slot, and its worktree, claims and delivery stay until it is resumed.
 
 ### Review
@@ -469,7 +472,9 @@ The agent does not poll: it waits with `yulius wait` in a background shell (a lo
 merge-first merge it also follows the task's staging request to its verdict), and the
 pull request watch types what happens to an open pull request into the session every 20 s, as one
 bracketed paste, never over a person's possible draft or a question on screen. Each event has a key,
-typed once (`<data>/pr-notices.json`).
+typed once (`<data>/pr-notices.json`). It checks in on a quiet session only when no run is pending
+and no merge armed, records a merge-train hold as told without typing it, and does not retype a
+merge a `yulius wait` already returned (ADR-0492).
 
 ### CI
 

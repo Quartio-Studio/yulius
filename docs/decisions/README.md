@@ -492,3 +492,4 @@ out of date.
 - [0487](0487-egress-ca-moves-to-p-384-with-each-run-naming-its-ca.md): The egress CA moves to P-384, each run naming the CA it trusts
 - [0485](0485-post-quantum-migration-is-hybrid-first-and-additive.md): The post-quantum migration is hybrid-first and additive
 - [0488](0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md): Releases carry a hybrid signature tag, checked by the update helper
+- [0492](0492-a-waiting-task-ends-its-turn-and-wakes-once-on-its-event.md): A waiting task ends its turn and wakes once on its event
