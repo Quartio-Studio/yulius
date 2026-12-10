@@ -1,0 +1,129 @@
+---
+yulius-task: 2a43fb9c-cf01-48e1-b9a3-775a2875a047
+status: in-progress
+---
+
+# SPEC-712 A provider outage waits without a card and resumes once
+
+## Goal
+
+The owner's request of 2026-12-10 (task #688, SPEC-702 D6, handed off as task #694): "a provider
+outage waits without asking". When Claude Code pauses a goal after API errors, Yulius today opens
+a "send the task a message" Needs you card (`goal_retry.rs` `goal_retries_spent`, ADR-0225,
+ADR-0304). Instead the task shows that it waits for the provider, asks nobody, and is resumed once
+when the provider answers again, by #690's one-wake rule (ADR-0492): a wait for one concrete
+change, one wake after it, also across a restart of Yulius, nothing typed while nothing changed.
+
+Done when a synthetic goal pause after API errors opens no card, and the task resumes exactly once
+after a simulated recovery, also across a restart.
+
+## Context
+
+- **The pause.** Claude Code 2.1.292+ retries a goal turn an API error ended 3 times (1, 5 and 15
+  minutes), then writes `Goal paused after 3 automatic retries · <cause> · send a message to
+  continue` and does nothing more (ADR-0225). The causes it retries are transient ("the API was
+  unavailable or the connection dropped", "the API returned an unexpected response", …: strings of
+  2.1.337). Pauses it makes at once (`Goal paused · the API rejected the last request`, `· the last
+  turn could not finish`, `· the request was rate limited`) are other errors, and one written at a
+  usage limit is the limit path's (SPEC-464 UCL-007).
+- **Today.** `goal_retry_observed` (live) and `apply_transcript_facts` (the replay after a restart)
+  call `goal_retries_spent`: a Needs you request "Send the task a message (for example "continue")
+  to retry once the API works again", the flag NeedsAttention, the audit
+  `task.goal_retries_spent`. The request ends when the agent works again (ADR-0304).
+- **Asking the provider.** `UsageProbe::model_answer` (SPEC-473) sends one request of one output
+  token with a model on a subscription's stored sign-in and says whether the model ran, which
+  limit refused it, or why it got no answer (`Rejected` for a refused sign-in, `Throttled` with
+  its `Retry-After`, `Unavailable`). A run's attempt records its subscription and model.
+- **One wake (#690, ADR-0492).** A waiting task is told of its event once; what was told is kept
+  across restarts; nothing is typed while the state is unchanged. The outage wake after Yulius's
+  own restart (SPEC-358, `outage.rs`) types "Yulius is back; continue" into a turn closed while it
+  was down.
+- **Showing a wait.** The task list already shows waits nobody acts on as "Waiting for …" in the
+  Working group (`WAITING_ON_YULIUS`, `gate_wait` of SPEC-688 GHW-004, `staging_wait`).
+
+## Requirements
+
+- **PWT-001 Which pause waits.** Claude Code's spent-retries notice for a Running task's live
+  Claude Code run, not at a usage limit, whose run Yulius can ask the provider about (the run's
+  subscription is an Anthropic one with a readable sign-in, and its model does not run on Asari
+  AI) opens no Needs you request, raises no flag and notifies nobody. The task's turn ends
+  (Waiting) and it reads "Waiting for the provider" in the Working group, with Claude Code's
+  notice. The audit records `task.provider_wait` with the notice. Every other pause keeps
+  ADR-0225's request.
+- **PWT-002 Asking.** While it waits, Yulius asks the provider `model_answer` with the run's model
+  on the run's subscription: first 2 minutes after the pause, then after 4, 8 and at most 15
+  minutes between questions (a longer `Retry-After` wins). A question that gets no answer types
+  nothing.
+- **PWT-003 One wake.** When the provider answers (the model ran, or a usage limit refused it,
+  which the limit path then handles in the session), Yulius types one prompt into the session,
+  "The provider answers again: continue your goal.", records `task.provider_wait.woken`, and the
+  wait ends. A wake the session cannot take yet (a person's draft, input not ready) is tried again
+  at the next question's time without asking again.
+- **PWT-004 Ends without a wake.** A prompt anyone types (a person, Claude Code's own), the
+  agent's work, an interrupt, the run's end or the task leaving Running end the wait with nothing
+  typed. While it waits, Yulius's machine notices to the task (the PR watch, a gate repair) are
+  held, as for a task a person must answer, and the outage wake after a restart of Yulius skips it.
+- **PWT-005 Bounds.** One wake per pause: a spent-retries pause that follows Yulius's wake with no
+  agent work since opens ADR-0225's request (the provider answers Yulius, the session still
+  fails). A sign-in the provider refuses opens it at once, and so does a wait older than 24 hours.
+- **PWT-006 Restart.** The replay after a restart of Yulius finds the same pause (no prompt after
+  it) and waits again from the time the audit recorded, writing no second `task.provider_wait`. A
+  wake typed before the restart is a prompt in the transcript, so the replay finds no pause and
+  types nothing.
+- **PWT-007 Unchanged.** Armed retries, immediate API pauses, pauses at a usage limit, the
+  request's end at agent work (ADR-0304) and every permission boundary stay as they are.
+
+## Plan
+
+- [x] Read the product context and related work, then write and validate the spec
+- [ ] A goal pause after spent API retries waits for the provider with no card
+- [ ] Yulius asks the provider with a backoff and types one wake when it answers
+- [ ] The wait ends on a prompt, work or the run's end, holds machine notices and is bounded
+- [ ] The wait and its single wake hold across a restart of Yulius
+- [ ] The task list and task page show Waiting for the provider
+- [ ] ADR-0493, architecture, API and changes docs describe the provider wait
+- [ ] Independent review of the provider wait, findings fixed test-first
+
+## Acceptance criteria
+
+- AC-1 A synthetic spent-retries notice on a running Claude Code task with a fake provider that
+  fails leaves no Needs you request, no NeedsAttention flag, no `task.goal_retries_spent` audit,
+  and the task summary says it waits for the provider (group Working).
+- AC-2 With the fake provider still failing, nothing is typed into the session over several
+  question times; once it answers, exactly one wake is typed, and later question times type
+  nothing.
+- AC-3 Rebuilding the app over the same store and data directory while the provider still fails
+  types nothing and opens no card; after the recovery one wake is typed; a second restart after
+  the wake types nothing more.
+- AC-4 A refused sign-in, a pause right after Yulius's wake with no work since, an immediate API
+  pause and a run without a subscription each open ADR-0225's request as before.
+- AC-5 A prompt typed during the wait ends it: no wake follows a recovery.
+
+## Test plan
+
+- `crates/yulius/tests/provider_wait.rs` (new, in the one test binary): a fake Claude Code run
+  whose transcript gets the synthetic notice, a fake `UsageProbe` whose answer the test switches,
+  a paused clock driven by the test, and the typing recorder the other wake tests use; AC-1 to
+  AC-5, the restart by rebuilding the app over the same store.
+- Unit tests for the backoff and for which pauses wait.
+- The existing `goal_retry`, `usage_credits`, `model_fallback` and `awaited_wake` tests pass;
+  e2e unit tests for the new status line. Each touched test binary in full; `scripts/dev quick`.
+
+## Decisions
+
+- **D1 Ask the provider with the existing one-token question.** It is the only signal that the
+  provider answers that costs no model turn of the task, and it exists (SPEC-473). Rejected:
+  typing "continue" on a timer (each try is a model turn that fails while the provider is down,
+  ADR-0225's race with Claude Code's own check-in), and watching other tasks' sessions for work
+  on the same subscription (no signal when the task is alone).
+- **D2 Only spent retries wait.** Claude Code retries only what it deems transient, so three
+  failed retries are an outage; an immediate pause names a refusal (a rejected request, a rate
+  limit) a question would not tell apart. Rejected: every API pause (a rejected request would
+  wake and fail forever), and classifying by cause text (Claude Code rewords its causes).
+- **D3 One wake, then the card.** Rejected: waking again after every pause (an endless loop when
+  the provider answers a small question but the session's own request keeps failing) and no
+  bound on the wait.
+- **D4 Shown as a wait in the Working group**, like `gate_wait`, not as a pause of the run: a
+  person may still type, move or stop the task. Rejected: a `pause` with `by: provider` (the pause
+  actions and the update path treat a pause as frozen input).
+- Reversible choices recorded in ADR-0493.
