@@ -18,6 +18,7 @@ pub mod auth;
 pub mod auto_choice;
 pub mod automations;
 pub mod background;
+pub mod backlog;
 pub mod bootstrap_upgrade;
 pub mod browser;
 pub mod capacity;
