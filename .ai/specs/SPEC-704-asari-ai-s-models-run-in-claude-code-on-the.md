@@ -97,10 +97,13 @@ providers.
   run on Asari (Task details names Asari AI), and a task waiting for Claude capacity with no run
   starts there at once; one held with a live run waits as the pool decides until that Switch or
   until the pool moves it (another subscription has room again), which then goes onto Asari,
-  so a prompt in Claude Code's queue is never lost; the session and Task details name Asari AI. A review round on Asari names and records
-  the Asari model its reviewer runs on.
-- **ASR-006** A sandbox's view says `asari: true` when the project's own ASR-004 secret is
-  configured (a person's own key is not read, so every member sees the same list). The composer
+  so a prompt in Claude Code's queue is never lost; the session and Task details name Asari AI.
+  The pool's idle move of such a run lands on Asari too and counts as a move, not as a failed
+  move to the subscription it aimed at. A review round on Asari names and records the Asari
+  model its reviewer runs on.
+- **ASR-006** A sandbox's view says `asari: true` when the project's own ASR-004 secret, or a
+  global one switched on for it, is configured (a person's own key is not read, so every member
+  sees the same list); the page reads it again after a change of an agent secret. The composer
   lists an "Asari AI" group with DeepSeek V4.1 Flash (no effort levels) only in such a sandbox,
   and Settings when one of the person's sandboxes is one; choosing it sends
   `model: deepseek-v4.1-flash-1017` and no harness, and the page asks for no subscription. A
@@ -155,7 +158,10 @@ providers.
   `api.asari.ai`. In the browser mock, a sandbox without the key shows no Asari group; with it
   the group shows DeepSeek V4.1 Flash with no effort choice and no Connect Claude, and a started
   task submits the model and no harness or effort; a saved choice shows Opus 5.5 where the key
-  is missing. `models.js` lists exactly the server's `asari::MODELS`.
+  is missing; deleting the key in Secrets takes the group away without a reload; Settings shows
+  none when no sandbox has the key; a start after the key went away says to add it. A person's
+  own `ASARI_API_KEY` leaves `asari` false. `models.js` lists exactly the server's
+  `asari::MODELS`.
 - **AC-7** (ASR-007) The repository's secret scan and `git grep` find no key value; docs updated.
 
 ## Test plan
@@ -292,3 +298,24 @@ providers.
   exit 0. The security scan is disabled for this project (Vidoc off), not passed. The key's value
   was never read in this task: the repository holds only its name and the placeholder
   `yulius-secret-ASARI_API_KEY`, and tests use a made-up value.
+- Slice 3 review round 1 (request changes: one major, three minors, one finding marked
+  pre-existing, four nits), each answered test-first:
+  - major, the new e2e test left the Model menu open across the page change (one Escape clears
+    the filter only) and failed when the random quote moved the next button under it (the
+    reviewer: 6 of 29 runs): the test closes the menu and checks it is gone; then 20 of 20 runs
+    of that test alone;
+  - the `asari` flag after a key change: "deleting the Asari key takes DeepSeek V4.1 Flash out of
+    the composer without a reload" failed (the group stayed) before the Secrets page and the
+    `secrets.updated` event read the sandboxes again; the mock now derives `asari` from its vault;
+  - a person's own key: `a_sandbox_says_when_asari_models_can_run_there` adds a personal
+    `ASARI_API_KEY`; reading the caller's key in `asari_offered` fails it;
+  - Settings with no keyed sandbox (`asari=0`) and the mock's `asari_key_required` toast: two new
+    e2e tests;
+  - the idle move booked as a failed move (marked pre-existing, but slice 2 of this task caused
+    it, so fixed here): `an_idle_move_of_a_task_set_to_asari_lands_on_asari` failed
+    (`kept: 1, moved: 0`) before the pass counted a landing on Asari as a move;
+  - nits: the docs and the contract say a global key switched on for the sandbox counts, the
+    proxy puts the key in for its bound hosts, ADR-0489 names `models.js`'s twin entry, the mock's
+    409 wording matches the server's.
+  Touched binaries: 5703 passed; e2e `secrets`, `model-choices` (14), `model-fallback`, `codex`,
+  `intake`, `drafts`, `antigravity`: 121 passed; `npm run unit` passed.
