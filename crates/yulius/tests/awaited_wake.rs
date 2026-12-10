@@ -454,11 +454,23 @@ async fn a_task_waiting_on_its_ci_run_wakes_once_on_every_harness() -> TestResul
     Ok(())
 }
 
+/// How a wait saw the merge in [`a_merge_a_wait_reported_is_not_typed_again`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitSaw {
+    /// No wait ran.
+    Nothing,
+    /// A wait's answer brought it.
+    Merge,
+    /// A wait that knew it already got the same answer again at its deadline.
+    Unchanged,
+}
+
 /// AWK-004: a merge its agent heard from its own `yulius wait` is not typed again by the pull
-/// request watch; with no wait that heard it, the watch types it once.
+/// request watch; with no wait that brought it, the watch types it once.
 #[tokio::test]
 async fn a_merge_a_wait_reported_is_not_typed_again() -> TestResult {
-    for heard in [false, true] {
+    for saw in [WaitSaw::Nothing, WaitSaw::Merge, WaitSaw::Unchanged] {
+        let heard = saw == WaitSaw::Merge;
         let f = fixture(Agent::ClaudeCode).await?;
         attach(&f, &f.h.app, &f.h.internal).await?;
         // The watch sees the pull request open.
@@ -477,10 +489,18 @@ async fn a_merge_a_wait_reported_is_not_typed_again() -> TestResult {
                 },
             )
             .await?;
-        if heard {
+        if saw == WaitSaw::Merge {
             let state =
                 f.h.app
                     .agent_wait(TOKEN, None, None, std::time::Duration::ZERO)
+                    .await?;
+            assert_eq!(state.stage, "merged_integration");
+        }
+        if saw == WaitSaw::Unchanged {
+            let known = serde_json::to_value(f.h.app.agent_wait_state(TOKEN, None).await?)?;
+            let state =
+                f.h.app
+                    .agent_wait(TOKEN, None, Some(&known), std::time::Duration::ZERO)
                     .await?;
             assert_eq!(state.stage, "merged_integration");
         }
@@ -488,8 +508,44 @@ async fn a_merge_a_wait_reported_is_not_typed_again() -> TestResult {
         for _ in 0..3 {
             said.extend(f.h.app.watch_prs(&WatchBounds::default()).await);
         }
-        assert_eq!(said.len(), usize::from(!heard), "heard: {heard}: {said:?}");
-        assert_eq!(messages_typed(&f), usize::from(!heard), "heard: {heard}");
+        assert_eq!(said.len(), usize::from(!heard), "{saw:?}: {said:?}");
+        assert_eq!(messages_typed(&f), usize::from(!heard), "{saw:?}");
+    }
+    Ok(())
+}
+
+/// AWK-004 with AWK-002: a merge the agent heard from its `yulius wait` is no news it awaits, also
+/// before the watch's next pass recorded it: its Stop is not parked (Claude Code gets no
+/// `continue: false`), and its open step goes on as before (ADR-0428) on Codex and Antigravity.
+#[tokio::test]
+async fn a_merge_a_wait_reported_parks_no_stop() -> TestResult {
+    for agent in Agent::ALL {
+        let f = fixture(agent).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        let said = f.h.app.watch_prs(&WatchBounds::default()).await;
+        assert!(said.is_empty(), "{said:?}");
+        f.h.app
+            .deps
+            .store
+            .transition_delivery(
+                &DeliveryStage::PrOpen,
+                &DeliveryRecord {
+                    task_id: f.task.clone(),
+                    stage: DeliveryStage::MergedIntegration,
+                    pr_number: Some(PR),
+                    updated_at: f.h.app.now(),
+                },
+            )
+            .await?;
+        f.h.app
+            .agent_wait(TOKEN, None, None, std::time::Duration::ZERO)
+            .await?;
+        let reply = stop(&f, &f.h.internal).await?;
+        assert!(reply["continue"].is_null(), "{agent:?}: {reply}");
+        if agent != Agent::ClaudeCode {
+            assert_eq!(reply["decision"], "block", "{agent:?}: {reply}");
+        }
+        assert_eq!(messages_typed(&f), 0, "{agent:?}");
     }
     Ok(())
 }

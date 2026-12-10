@@ -152,8 +152,7 @@ pub struct PrFacts {
     pub idle: bool,
     /// Since when (ms) the session is quiet: its last turn closed, or its run started.
     pub quiet_since_ms: i64,
-    /// It may get a check-in: it does not wait for a person, its goal is not achieved, and it
-    /// waits for no merge armed (SPEC-706 AWK-005).
+    /// It may get a check-in: it does not wait for a person, its goal is not achieved.
     pub check_ins: bool,
     /// A person must act first (a permission prompt or question on screen, `needs_you`): nothing
     /// is typed, as the paste would answer it (review M1).
@@ -452,7 +451,8 @@ pub fn decide(facts: &PrFacts, told: &Told, bounds: &WatchBounds) -> (Option<Str
         return (Some(message(facts.pr, &[&text])), next);
     }
     let quiet_since = facts.quiet_since_ms.max(next.typed_ms);
-    // A pending run's verdict is typed when it comes (SPEC-706 AWK-005): nothing to check in on.
+    // A pending run's verdict, its own or a merge candidate's holding it, is typed when it comes
+    // (SPEC-706 AWK-005): nothing to check in on.
     if facts.idle
         && facts.check_ins
         && !facts.ci_busy
@@ -1277,6 +1277,16 @@ impl App {
         self.pr_news_due_of(task, record.as_ref(), false).await
     }
 
+    /// The merged pull request of `pull` (`(pr, merged)`) when a `yulius wait` of `task`
+    /// returned its merge (SPEC-706 AWK-004).
+    fn merge_heard(&self, task: &TaskId, pull: Option<(u64, bool)>) -> Option<u64> {
+        let (pr, true) = pull? else {
+            return None;
+        };
+        let runtime = self.existing_runtime(task)?;
+        (runtime.merge_heard.load(Ordering::SeqCst) == pr).then_some(pr)
+    }
+
     /// Whether the watch already pasted run `run`'s failure of pull request `pr` into `task`'s
     /// session (SPEC-578).
     pub(crate) fn run_failure_told(&self, task: &TaskId, pr: u64, run: &str) -> bool {
@@ -1347,9 +1357,15 @@ impl App {
             playground,
             ..typed
         };
-        let due = self.with_pr_notices(|told| match told.get(task.id.as_str()) {
-            Some(told) => news_due(&facts, told),
-            None => news_due(&facts, &Told::default()),
+        // A merge its own `yulius wait` returned is told, also before the watch's next pass
+        // records it (SPEC-706 AWK-004).
+        let heard = self.merge_heard(&task.id, pull);
+        let due = self.with_pr_notices(|told| {
+            let mut told = told.get(task.id.as_str()).cloned().unwrap_or_default();
+            if let Some(pr) = heard {
+                told.keys.insert("merged".to_owned(), pr.to_string());
+            }
+            news_due(&facts, &told)
         });
         if due {
             return true;
@@ -1437,10 +1453,7 @@ impl App {
                 return None;
             }
             // Its own `yulius wait` told it already (SPEC-706 AWK-004).
-            if self
-                .existing_runtime(&task.id)
-                .is_some_and(|runtime| runtime.merge_heard.load(Ordering::SeqCst) == pr)
-            {
+            if self.merge_heard(&task.id, Some((pr, true))).is_some() {
                 told.keys.insert("merged".to_owned(), pr.to_string());
                 return None;
             }
@@ -1894,7 +1907,7 @@ impl App {
             progress,
             ci_busy,
             status,
-            check_ins: !needs_you && !armed,
+            check_ins: !needs_you,
             person_must_act,
             has_ci,
             head: own.map(|run| run.sha.clone()).unwrap_or_default(),

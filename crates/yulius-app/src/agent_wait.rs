@@ -2067,7 +2067,7 @@ impl App {
             if since.is_none_or(|since| state.differs_from(since))
                 || tokio::time::Instant::now() >= deadline
             {
-                self.note_merge_heard(&ctx.task, &state).await;
+                self.note_merge_heard(&ctx.task, &state, since).await;
                 return Ok(state);
             }
             tokio::time::sleep(WAIT_POLL).await;
@@ -2075,11 +2075,19 @@ impl App {
     }
 
     /// A wait that returns its pull request merged told its agent (SPEC-706 AWK-004): the pull
-    /// request watch records the merge as told instead of typing it again.
-    async fn note_merge_heard(&self, task: &TaskRecord, state: &WaitState) {
+    /// request watch records the merge as told instead of typing it again. Only an answer that
+    /// brings the merge: the first one of a wait, or one whose stage moved since `since`. An
+    /// unchanged answer at the deadline brings nothing the wait prints.
+    async fn note_merge_heard(
+        &self,
+        task: &TaskRecord,
+        state: &WaitState,
+        since: Option<&serde_json::Value>,
+    ) {
         let merged = yulius_domain::delivery::DeliveryStage::decode(&state.stage)
             .is_some_and(|stage| crate::delivery::past_merge(&stage));
-        if !merged {
+        let moved = since.is_none_or(|since| since["stage"].as_str() != Some(state.stage.as_str()));
+        if !merged || !moved {
             return;
         }
         if let Ok(Some(record)) = self.deps.store.delivery(&task.id).await

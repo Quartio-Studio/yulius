@@ -97,8 +97,9 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
   a green run and a conflict, once each, and stay as they are.
 - **AWK-005 No time-based wake while waiting.** Claude Code runs start with
   `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=10080`, so Claude Code's own background check-ins do not come.
-  The PR watch's quiet check-in (PRN-008) is not typed while the pull request's run is queued or
-  running or its merge is armed (the armed merge keeps its own check-in and stall, SPEC-580). Claude
+  The PR watch's quiet check-in (PRN-008) is not typed while the pull request's run, or a merge
+  candidate holding it, is queued or running. An armed merge with nothing running keeps it: its
+  decision may not come by itself (a cancelled or missing run). Claude
   Code's API-error re-prompts (ADR-0225), stall notices and needs-you escalations are unchanged.
 - **AWK-006 Restart.** The awaited state, what was told and the armed merges are records that a
   restart keeps. After a restart with an event still pending, nothing is typed and no Stop
