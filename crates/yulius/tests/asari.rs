@@ -722,8 +722,10 @@ fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
         }
         app.start_capacity_loop();
         tokio::time::timeout(Duration::from_secs(30), observed.notified()).await?;
+        let wakes = app.capacity_wakes();
         app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
             .await?;
+        assert!(app.capacity_wakes() > wakes, "the model change woke no one");
         eventually("the answer on Asari", Duration::from_secs(30), || {
             let (app, id) = (app.clone(), id.clone());
             async move { screen(&app, &id).contains("ECHO: Say hello") }

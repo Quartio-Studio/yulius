@@ -93,6 +93,9 @@ struct SessionReading {
 #[derive(Default)]
 pub struct CapacityState {
     wake: Notify,
+    /// How often the resume loop was woken, for tests that a change wakes it.
+    #[cfg(feature = "test-support")]
+    wakes: std::sync::atomic::AtomicU64,
     /// The last session reading stored per subscription (ADR-17: usage from the sessions).
     sessions: Mutex<HashMap<AccountId, SessionReading>>,
     /// When each subscription's usage may be asked for again (ROT-009 back-off), shared by the
@@ -316,7 +319,20 @@ impl ContinuationAdmission {
 impl App {
     /// Wakes the resume loop: usage changed, an account was added or removed, a task paused.
     pub fn capacity_changed(&self) {
+        #[cfg(feature = "test-support")]
+        self.capacity
+            .wakes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.capacity.wake.notify_one();
+    }
+
+    /// How often the resume loop was woken ([`App::capacity_changed`]).
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn capacity_wakes(&self) -> u64 {
+        self.capacity
+            .wakes
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The policy input for `task` (its provider, its model family and its fallback's) with
