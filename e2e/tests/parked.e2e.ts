@@ -1055,4 +1055,3 @@ for (const omitted of [false, true]) {
     await expect(title).toHaveText(/Undo from newer detail/);
   });
 }
-

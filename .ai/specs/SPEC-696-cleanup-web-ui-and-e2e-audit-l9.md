@@ -67,6 +67,7 @@ acceptance assertions kept.
 - [x] E3: independent review
 - [x] E3 part 2: the store.js tests of parked.e2e.ts to node --test
 - [x] E3 part 2: independent review
+- [x] Nits left by the review of #1955: blank last lines of six specs, one README sentence
 - [x] Updated closing summary
 
 A ticked item records the plan's end, not that the work happened. F4 PR 4 was folded into F4 PR 3,
@@ -107,7 +108,8 @@ independent review of the exact head, or listed as not done with its reason.
 | F3 part 1 (`mountComposer` to `composer.js`) | #1938 | ca3f41ac5 | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed |
 | F5 in part (`RANDOM_AGENTS` in `models.js`) | #1941 | 2ccda5832 | `ui_contract` 12 passed; Yulius CI green on the head |
 | E3 part 1 (29 tests of 16 specs to `e2e/unit`, `npm run unit` first in the e2e job) | #1946 | 88fbed621 | unit 29 passed on Node 22.22.3, 24.8.0 and 24.21.0; e2e on the 16 specs, 345 passed; CI's e2e job ran the new command (unit 29, browser 1,382 passed) |
-| E3 part 2 (64 `store.js` tests of `parked.e2e.ts` and one of `task-done.e2e.ts` to `e2e/unit`; a unit test fails on an unhandled rejection or `console.error`, as a browser test did) | #1955 | its squash | unit 94 passed, the `store.js` files in random orders; `store.js` mutations fail 10 (polls paused while visible) and 8 (a typo the browser test caught) |
+| E3 part 2 (64 `store.js` tests of `parked.e2e.ts` and one of `task-done.e2e.ts` to `e2e/unit`; a unit test fails on an unhandled rejection or `console.error`, as a browser test did) | #1955 | a1dc48cc4 | unit 94 passed, the `store.js` files in random orders; `store.js` mutations fail 10 (polls paused while visible) and 8 (a typo the browser test caught) |
+| Nits of #1955 (blank last lines of six moved-from specs, one README sentence) | this file's pull request | its squash | `git diff --check` clean; `npm run unit` |
 
 Every PR except #1918 also ran `scripts/dev quick`. The web PRs also ran `scripts/cargo test -p yulius --test
 main ui_contract::` (12 passed) and `scripts/check_repository.py --ui`. AC-2: `git show
