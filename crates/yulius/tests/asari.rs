@@ -1249,7 +1249,7 @@ fn a_persons_change_of_an_agent_secret_is_announced() -> TestResult {
                 },
             )
             .await?;
-        assert_eq!(told.take(), [here.clone()]);
+        assert_eq!(told.take(), std::slice::from_ref(&here));
         app.update_agent_secret(
             &ctx,
             &created.id,
@@ -1259,7 +1259,7 @@ fn a_persons_change_of_an_agent_secret_is_announced() -> TestResult {
             },
         )
         .await?;
-        assert_eq!(told.take(), [here.clone()]);
+        assert_eq!(told.take(), std::slice::from_ref(&here));
         app.delete_agent_secret(&ctx, &created.id).await?;
         assert_eq!(told.take(), [here]);
         Ok(())
