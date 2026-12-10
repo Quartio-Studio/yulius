@@ -157,10 +157,11 @@ struct Ending {
 
 impl Drop for Ending {
     fn drop(&mut self) {
-        self.slot.done.send_replace(true);
+        // Gone from the map before it reads as done, so a waiter that wakes finds the next one.
         if let Some(services) = self.app.intake.get() {
             services.namings.remove(&self.id, &self.slot);
         }
+        self.slot.done.send_replace(true);
         crate::race::reached(
             crate::race::Point::NamingEnded,
             std::path::Path::new(self.id.as_str()),
@@ -326,6 +327,11 @@ impl App {
     /// # Errors
     /// Store failures; `NotFound` for a task deleted meanwhile.
     pub async fn after_naming(&self, task: &TaskId) -> AppResult<TaskRecord> {
+        // No namer is between its check and its write (a superseded one too) while this reads.
+        let _writing = match self.intake.get() {
+            Some(services) => Some(services.namings.writes.lock().await),
+            None => None,
+        };
         if let Some(slot) = self
             .intake
             .get()
