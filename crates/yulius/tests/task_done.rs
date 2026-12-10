@@ -5831,6 +5831,70 @@ fn a_refused_sign_in_during_a_provider_wait_asks_a_person() -> TestResult {
     Ok(())
 }
 
+/// SPEC-712 AC-4 (PWT-005): the provider answers Yulius, but the woken turn dies on the API
+/// error again and Claude Code pauses the goal with no work of the agent between: one wake was
+/// all, and the pause asks a person (ADR-0225's request).
+#[test]
+fn a_pause_right_after_the_providers_wake_asks_a_person() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            paused_prompts_die: true,
+            ..pausing_agent()
+        };
+        let provider = Arc::new(SwitchedProvider::default());
+        provider.recover();
+        let (app, _) = start_with_provider(&data, &fake, agent, &provider, 0).await?;
+        let id = paused_goal_task(&app, &data).await?;
+        assert_eq!(provider_wakes_typed(&app, &data, &id).await?, 1, "one wake");
+        assert_eq!(audited(&app, &id, "task.provider_wait.woken").await?, 1);
+        assert_eq!(audited(&app, &id, "task.provider_wait").await?, 1);
+        assert_eq!(audited(&app, &id, "task.goal_retries_spent").await?, 1);
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-712 AC-4 (PWT-005): a provider that does not answer within the wait's bound: the task
+/// asks a person after all.
+#[test]
+fn a_provider_wait_past_its_bound_asks_a_person() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        let mut live = live(&fake, pausing_agent());
+        live.usage = provider.clone();
+        let (app, _) = start_holding(
+            &data,
+            live,
+            0,
+            |config| {
+                config.provider_wait = yulius_app::provider_wait::WaitTimes {
+                    first: Duration::from_millis(300),
+                    max_gap: Duration::from_millis(300),
+                    give_up: Duration::from_secs(2),
+                };
+            },
+            Hold::default(),
+        )
+        .await?;
+        let id = paused_goal_task(&app, &data).await?;
+        assert!(provider.asked() >= 1, "it asked before it gave up");
+        assert_eq!(audited(&app, &id, "task.provider_wait").await?, 1);
+        assert_eq!(audited(&app, &id, "task.goal_retries_spent").await?, 1);
+        assert_eq!(provider_wakes_typed(&app, &data, &id).await?, 0);
+        assert_eq!(shown_wait(&app, &id).await, None);
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
 /// SPEC-712 AC-5 (PWT-004): a person's message during the wait moves the session: the prompt
 /// alone ends the wait (its turn is held with no work of the agent yet), and no wake follows the
 /// provider's recovery.

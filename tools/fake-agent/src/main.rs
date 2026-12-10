@@ -134,6 +134,8 @@
 //! `--goal-check-errors` each failed turn instead ends cleanly, runs its Stop hook and the goal
 //! check fails ("the goal check could not complete"); with `--goal-cleared-on-retry` the goal is
 //! cleared (`/goal clear`) while the first retry is armed, so no check-in comes (`GOAL CLEARED`).
+//! With `--paused-prompts-die` every prompt after that pause dies the same way and pauses the
+//! goal again, with no work (`PROMPT DIED`).
 //! With `--paused-wake-file PATH` the session whose goal was paused is woken once PATH exists
 //! (within 2 minutes of the pause), as Claude Code wakes an idle session when background work
 //! ends, paused goal or not: the `<task-notification>` prompt with its `UserPromptSubmit` hook,
@@ -450,6 +452,8 @@ struct Options {
     paused_wake_dies: bool,
     #[arg(long)]
     paused_wake_hidden: bool,
+    #[arg(long)]
+    paused_prompts_die: bool,
     #[arg(long, allow_hyphen_values = true)]
     pause_hold_file: Option<PathBuf>,
     #[arg(long)]
@@ -717,6 +721,10 @@ fn rfc3339(ms: i64) -> String {
 /// The version this agent's transcript records name: read once from `--cli-version-file` when
 /// the agent starts, as a real CLI is one version for its whole run.
 static CLI_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Claude Code paused the goal after spent retries (`--goal-api-errors`): with
+/// `--paused-prompts-die` every prompt after it dies on the API error again.
+static GOAL_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn cli_version() -> &'static str {
     CLI_VERSION.get().map_or("0.0.0-fake", String::as_str)
@@ -2600,6 +2608,7 @@ fn goal_api_errors(
                 t.turn_duration(9_000)
             })?;
             say("GOAL PAUSED")?;
+            GOAL_PAUSED.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(file) = &options.paused_wake_file {
                 let wake = if options.paused_wake_dies {
                     PausedWake::Dies
@@ -2659,6 +2668,34 @@ fn goal_api_errors(
             t.tool_use()
         })?;
     }
+}
+
+/// A prompt after the goal's pause (`--paused-prompts-die`): its turn and Claude Code's retries
+/// die on the API error again, so it pauses the goal once more, with no work of the agent
+/// (`PROMPT DIED`). The retries are not written one by one: the pause's notice says they were
+/// spent.
+fn paused_prompt_dies(
+    line: &str,
+    transcript: Option<&Arc<Mutex<Transcript>>>,
+    hooks: Option<&Hooks>,
+) -> io::Result<()> {
+    if let Some(hooks) = hooks {
+        hooks.prompt(line);
+    }
+    if let Some(transcript) = transcript
+        && let Ok(mut t) = transcript.lock()
+    {
+        t.begin(line)?;
+        t.connection_lost()?;
+        t.notice(
+            &format!(
+                "Goal paused after {GOAL_RETRIES} automatic retries \u{b7} {RETRY_CAUSE} \u{b7} send a message to continue"
+            ),
+            "warning",
+        )?;
+        t.turn_duration(9_000)?;
+    }
+    say("PROMPT DIED")
 }
 
 /// The prompt that wakes a session whose goal was paused (`--paused-wake-file`): a background
@@ -3059,6 +3096,12 @@ fn echo_loop(options: &Options, session_id: &str) -> io::Result<i32> {
                     t.begin(&line)?;
                     t.credits_out(options.credits_reset_s)?;
                 }
+            }
+            _ if options.paused_prompts_die
+                && !line.starts_with('/')
+                && GOAL_PAUSED.load(std::sync::atomic::Ordering::SeqCst) =>
+            {
+                paused_prompt_dies(&line, transcript.as_ref(), hooks.as_ref())?;
             }
             _ if line.starts_with("/goal ") && (transcript.is_some() || hooks.is_some()) => {
                 state.turns += 1;
