@@ -12,6 +12,8 @@ import { enc } from './api.js';
 import { ReconnectingSocket } from './termsocket.js';
 
 const ORDER_KEY = 'yulius.sandboxOrder';
+/** `yulius.hiddenSandboxes.<user id>`: the sandboxes this person hid from the tab row (SPEC-703). */
+const HIDDEN_PREFIX = 'yulius.hiddenSandboxes.';
 /** `yulius.pulls.<user id>.<sandbox id>`: the pull requests the last Git overview read said (SPEC-104). */
 const PULLS_PREFIX = 'yulius.pulls.';
 /** Delay before task events refresh the sandbox counters (one reload per burst). */
@@ -105,8 +107,27 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
     }
     state.sandboxesError = null;
     state.sandboxes = orderedSandboxes(Array.isArray(list) ? list : []);
+    // A hidden sandbox that is gone (removed, or no longer visible to this person) is forgotten.
+    const known = new Set(state.sandboxes.map((s) => s.id));
+    const hidden = hiddenSandboxIds();
+    if (hidden.some((id) => !known.has(id))) writeHidden(hidden.filter((id) => known.has(id)));
     emit('sandboxes');
     return state.sandboxes;
+  }
+
+  const hiddenKey = () => `${HIDDEN_PREFIX}${(state.me && state.me.user && state.me.user.id) || 'anonymous'}`;
+  const writeHidden = (ids) => { if (ids.length) writeJson(hiddenKey(), ids); else { try { window.localStorage.removeItem(hiddenKey()); } catch { /* storage unavailable */ } } };
+
+  /** The ids of the sandboxes this person hid from the tab row, in this browser (SPEC-703 HID-003). */
+  function hiddenSandboxIds() {
+    return readJson(hiddenKey(), []).filter((id) => typeof id === 'string');
+  }
+
+  /** Hides a sandbox's tab from the row, or shows it again; `null` shows every one. */
+  function setSandboxHidden(id, hide) {
+    const rest = id === null ? [] : hiddenSandboxIds().filter((other) => other !== id);
+    writeHidden(hide && id !== null ? [...rest, id] : rest);
+    emit('sandboxes');
   }
 
   /** Persist a user-defined tab order (drag and drop in the sandbox tab row). */
@@ -835,6 +856,8 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
     emit,
     loadSandboxes,
     setSandboxOrder,
+    hiddenSandboxIds,
+    setSandboxHidden,
     upsertSandbox,
     removeSandbox,
     loadTasks,

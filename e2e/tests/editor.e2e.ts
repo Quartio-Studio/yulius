@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, DRAG_GRIP, DRAG_HINT, editorShown, failOnPageErrors, MONACO_LOAD_MS, mock, pageErrors, tabGrips, bobClick, dropFiles, openBobWindow, openEditor, showSource } from './support.ts';
+import { axeViolations, DRAG_GRIP, DRAG_HINT, editorShown, failOnPageErrors, MONACO_LOAD_MS, mock, pageErrors, tabGrips, bobClick, dropFiles, openBobWindow, openEditor, openTool, showSource } from './support.ts';
 
 failOnPageErrors();
 
@@ -214,7 +214,7 @@ test('word wrap turns on and off from the toolbar and Alt+Z, and stays after a r
 
   // Kept in this browser: after a reload the editor opens wrapped.
   await browser.reload();
-  await screen.getByRole('button', 'Editor').click();
+  await openTool(screen, 'Editor');
   await expect(screen.getByRole('button', 'Word wrap')).toHaveAttribute('aria-pressed', 'true');
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
@@ -467,7 +467,7 @@ test('two people in one file see each other’s caret, name and selection in the
   // The person closes the Editor (Bob's shown again first): gone for Bob.
   await bobClick(browser, '.rail button', 'Editor');
   await expect.poll(() => peersIn(browser, 'bob')).toEqual([expect.objectContaining({ name: 'mkarp' })]);
-  await screen.getByRole('button', 'Editor').click();
+  await openTool(screen, 'Editor');
   await expect.poll(() => peersIn(browser, 'bob')).toEqual([]);
   await browser.evaluate(() => (window as unknown as { __bob: Window }).__bob.close());
 });
@@ -1137,7 +1137,7 @@ test('the Editor looks at the disk only while it is shown', async ({ app, browse
   const shown = await reads();
   await expect.poll(async () => { await look(); return reads(); }).toBeGreaterThan(shown);
 
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   const hidden = await reads();
   await writeDisk(browser, 'while hidden\n');
   await look();
@@ -1145,7 +1145,7 @@ test('the Editor looks at the disk only while it is shown', async ({ app, browse
   expect(await reads()).toBe(hidden);
 
   // Back in front, it looks at once, before the timer's next look: that one look, no other.
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Editor').click();
+  await openTool(screen, 'Editor');
   await expect.poll(() => editorText(browser)).toBe('while hidden\n');
   expect(await reads()).toBe(hidden + 1);
 });

@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { editorShown, failOnPageErrors, firstShown, LATE_OBSERVER_MS, lateResizeObservers, mock, terminalShown, touchTask } from './support.ts';
+import { editorShown, failOnPageErrors, firstShown, LATE_OBSERVER_MS, lateResizeObservers, mock, terminalShown, touchTask, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -1045,7 +1045,7 @@ test('an independent shell keeps its full-screen wheel navigation', async ({ app
   await app.open(mock('/s/studio/t/12', '&still=1'));
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   const shell = '.term-views .term-slot:not([hidden])';
   const output = browser.locator(`${shell} .xterm-rows`);
   await expect(output).toHaveText(/Contained sandbox shell/);
@@ -1332,7 +1332,7 @@ test('file names a shell prints open the editor', async ({ app, browser, screen 
   // Task #12's page first: a Shell opened before the page has its sandbox waits for it (SPEC-450).
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   const shell = '.term-views .term-slot:not([hidden])';
   await expect(browser.locator(`${shell} .xterm-rows`)).toHaveText(/Contained sandbox shell/);
   await expect(browser.locator(`${shell} .xterm-helper-textarea`)).toBeFocused();
