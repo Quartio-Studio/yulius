@@ -124,8 +124,15 @@ async function openChat(db, chat) {
   needClaude(db);
   if (chat.archived_at) fail(409, 'conflict', 'Restore this chat first');
   if (chat.origin_lost) fail(403, 'forbidden', 'You no longer have access to the sandbox this conversation began in');
+  // The Superagent's scenarios (`&cockpit=fail`, `&cockpit=gone`, `holdCockpit`), as above.
+  const scenario = new URLSearchParams(location.search).get('cockpit');
+  if (scenario === 'fail') fail(429, 'capacity', 'no subscription has capacity right now');
   if (db.holdCockpit) await db.holdCockpit;
   if (db.cockpitFailsOnce) { db.cockpitFailsOnce = false; fail(429, 'capacity', 'no subscription has capacity right now'); }
+  if (scenario === 'gone' && !db.cockpitGone) {
+    db.cockpitGone = true;
+    return { id: `gs_${chat.id}_gone`, name: 'Cockpit', task_id: null, folder: `/srv/yulius/users/you/superagent/chats/${chat.id}`, created_at: new Date().toISOString() };
+  }
   db.chatOpens = { ...(db.chatOpens || {}), [chat.id]: ((db.chatOpens || {})[chat.id] || 0) + 1 };
   chat.opened_at = chatNow();
   saveChats(db);

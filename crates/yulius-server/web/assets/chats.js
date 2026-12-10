@@ -60,6 +60,8 @@ export function createChatsView(ctx) {
     switcher.setAttribute('aria-label', chat ? `Chat: ${chat.title}. Switch chats` : 'Switch chats');
     more.disabled = !chat;
   }
+  // Named before the chats are read too (an unnamed button is not reachable by its name).
+  paint();
 
   async function readChats(archived = false) {
     const list = await ctx.api.get(archived ? '/api/superagent/chats?archived=1' : '/api/superagent/chats');
