@@ -496,3 +496,4 @@ out of date.
 - [0492](0492-a-waiting-task-ends-its-turn-and-wakes-once-on-its-event.md): A waiting task ends its turn and wakes once on its event
 - [0490](0490-superagent-chats-are-global-superagent-sessions-with-own-folders.md): Superagent chats are Global Superagent sessions, each in a folder of its own
 - [0489](0489-asari-ai-models-run-in-claude-code-on-the-projects-vault-key.md): Asari AI models run in Claude Code on the project's vault key
+- [0493](0493-a-provider-outage-waits-without-a-card-and-wakes-the-task-once.md): A provider outage waits without a card and wakes the task once

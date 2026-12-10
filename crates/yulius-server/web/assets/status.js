@@ -117,7 +117,7 @@ const WAITING_ON_YULIUS = { glyph: '⧗', icon: 'branch', tone: 'queued', label:
 export const GATE_WAIT_LINE = 'Its merge stays armed and merges by itself once the gate is green';
 
 /** What a task waiting for its provider waits for, in words (SPEC-712). */
-export const PROVIDER_WAIT_LINE = 'The provider did not answer; Yulius resumes the task once it does';
+export const PROVIDER_WAIT_LINE = `The provider did not answer; ${BRAND.name} resumes the task once it does`;
 
 /**
  * "Waiting for the gate repair by #450": the tasks the red gate's failures are attributed to

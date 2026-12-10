@@ -698,7 +698,9 @@ section holds the details.
   update before the compare-and-set to `starting`.
   [details](archive/architecture-until-2026-11-26.md#task-start)
 - **Goal retries after an API error.** Claude Code owns the retry and Yulius types nothing; a
-  request Yulius opens for such a pause ends when the agent works again.
+  request Yulius opens for such a pause ends when the agent works again. Spent retries on a run
+  Yulius can ask about open no request: `provider_wait.rs` asks the run's model on its
+  subscription with a backoff and types one wake once the provider answers (ADR-0493).
   [details](archive/architecture-until-2026-11-26.md#goal-retries-after-an-api-error)
 - **Full context.** The supervisor keeps one recovery episode per task (compact, then a fresh
   session with a handoff, then ask a person).
