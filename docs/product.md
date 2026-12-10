@@ -91,7 +91,8 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   control. They can **take control** after a confirmation naming the owner, who can take it back;
   a person can ask to be asked first, and then control is requested and handed over.
 - **Needs your action** says why on the task: what is wrong, what to do and where. An agent's
-  `needs_you` can name the people who should answer.
+  `needs_you` can name the people who should answer; asking the same thing again while it is open
+  notifies nobody a second time.
 - **Handoffs** (off by default; an administrator picks Ask or Automatic): a task hands the part of
   its work that belongs elsewhere to another sandbox its owner can work in. Sandboxes can opt out.
 - Deleting a task keeps attachments other tasks still use and holds the rest in a 7-day trash.
@@ -273,7 +274,9 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   secrets, variables and adding projects stay the person's.
 - **Task agents** can create, chain, schedule, stop, archive and delete tasks and automations for
   their owner (not their own task) and read where other tasks stand (`tasks_list`, `task_get`), so
-  they look before overlapping; they do not message or steer other tasks.
+  they look before overlapping; they do not message or steer other tasks. A task an agent or a
+  Superagent creates is briefed in a few sentences (at most 400 characters, details linked rather
+  than copied) and says how its result is accepted (`done_when`, added as "Done when: …").
 
 ### MCP servers
 
@@ -324,8 +327,11 @@ agent secret's placeholder; Test does not run such a server's command until a pe
   with `browser_*` tools and sign in with agent secrets they never see, only on their hosts.
 - **A simpler workspace** (SPEC-703): a person hides sandboxes they do not use now from the top
   tab row (the tab's menu, Hide from tab row) and brings them back from the row's Hidden (N) list;
-  the choice is theirs, in their browser. The tools rail shows the Superagent and the Browser at
-  the top, and Editor, Shell and Notes under More at its foot.
+  the choice is theirs, in their browser. The tools rail shows the Superagent, the Browser and the
+  Backlog at the top, and Editor, Shell and Notes under More at its foot.
+- **Backlog**: each sandbox's list of things to do later, shared by its people. A writer adds an
+  item without starting anything and removes it when done; Start task opens the composer in a new
+  draft holding its text.
 - The web UI also holds terminals, the Git view, the Sessions, Workflows and Skills pages, and the
   Dashboard (Overview, Pipeline and Harnesses tabs). Yulius's own skills are packaged primitives
   deployed to every harness; onboarding codifies a project's conventions the same way.

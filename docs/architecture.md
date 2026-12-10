@@ -834,6 +834,8 @@ section holds the details.
 - **Notes and the Editor.** Saves are compare-and-sets on the revision; presence is relayed, not
   stored; live documents are kept in memory per path.
   [details](archive/architecture-until-2026-11-26.md#notes)
+- **Backlog.** A sandbox's to-do items without a task (SPEC-703): `backlog_items` rows, at most 200
+  per sandbox checked in the inserting statement, `backlog.changed` to the sandbox's viewers.
 - **Automations.** Each has an immutable creator checked before saves and runs; runs create tasks
   through `create_task_drawn`.
   [catalog](archive/architecture-until-2026-11-26.md#ready-made-automations),

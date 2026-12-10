@@ -577,7 +577,7 @@ async fn a_task_an_automations_task_creates_holds_no_personal_secret() -> TestRe
         &w.h,
         AUTOMATED_TASK,
         "task_create",
-        json!({"prompt": "Call api.mine.test with $MY_TOKEN", "title": "child of an automation"}),
+        json!({"done_when": "the change is merged", "prompt": "Call api.mine.test with $MY_TOKEN", "title": "child of an automation"}),
     )
     .await?;
     assert_ne!(created["isError"], true, "{created}");
@@ -593,7 +593,7 @@ async fn a_task_an_automations_task_creates_holds_no_personal_secret() -> TestRe
         &w.h,
         ALICE_TASK,
         "task_create",
-        json!({"prompt": "Call api.mine.test", "title": "alice's child"}),
+        json!({"done_when": "the change is merged", "prompt": "Call api.mine.test", "title": "alice's child"}),
     )
     .await?;
     assert_ne!(mine["isError"], true, "{mine}");

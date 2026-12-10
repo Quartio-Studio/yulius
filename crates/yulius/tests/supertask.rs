@@ -105,7 +105,7 @@ async fn a_task_is_created_as_a_supertask() -> TestResult {
         &h,
         "tok-agent",
         "task_create",
-        json!({"prompt": "Security hardening", "supertask": true}),
+        json!({"done_when": "the change is merged", "prompt": "Security hardening", "supertask": true}),
     )
     .await?;
     let created = tool_text(&result);
@@ -116,7 +116,7 @@ async fn a_task_is_created_as_a_supertask() -> TestResult {
         &h,
         "tok-agent",
         "task_create",
-        json!({"prompt": "x", "supertask": "yes"}),
+        json!({"done_when": "the change is merged", "prompt": "x", "supertask": "yes"}),
     )
     .await?;
     assert_eq!(refused["isError"], json!(true), "{refused}");
