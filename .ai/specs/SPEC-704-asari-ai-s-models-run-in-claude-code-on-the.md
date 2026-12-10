@@ -103,7 +103,8 @@ providers.
   model its reviewer runs on.
 - **ASR-006** A sandbox's view says `asari: true` when the project's own ASR-004 secret, or a
   global one switched on for it, is configured (a person's own key is not read, so every member
-  sees the same list); the page reads it again after a change of an agent secret. The composer
+  sees the same list); a person's create, change or delete of an agent secret is announced
+  (`secrets.updated`, as an agent's request is), and every open page reads it again. The composer
   lists an "Asari AI" group with DeepSeek V4.1 Flash (no effort levels) only in such a sandbox,
   and Settings when one of the person's sandboxes is one; choosing it sends
   `model: deepseek-v4.1-flash-1017` and no harness, and the page asks for no subscription. A
@@ -158,8 +159,10 @@ providers.
   `api.asari.ai`. In the browser mock, a sandbox without the key shows no Asari group; with it
   the group shows DeepSeek V4.1 Flash with no effort choice and no Connect Claude, and a started
   task submits the model and no harness or effort; a saved choice shows Opus 5.5 where the key
-  is missing; deleting the key in Secrets takes the group away without a reload; Settings shows
-  none when no sandbox has the key; a start after the key went away says to add it. A person's
+  is missing; deleting the key in Secrets, or its announced removal elsewhere, takes the group
+  away without a reload; Settings shows none when no sandbox has the key; a start after the key
+  went away says to add it. A person's create, change and delete of an agent secret each
+  publish one `secrets.updated`. A person's
   own `ASARI_API_KEY` leaves `asari` false. `models.js` lists exactly the server's
   `asari::MODELS`.
 - **AC-7** (ASR-007) The repository's secret scan and `git grep` find no key value; docs updated.
@@ -319,3 +322,22 @@ providers.
     409 wording matches the server's.
   Touched binaries: 5703 passed; e2e `secrets`, `model-choices` (14), `model-fallback`, `codex`,
   `intake`, `drafts`, `antigravity`: 121 passed; `npm run unit` passed.
+- Slice 3 review round 2 (request changes: three majors, two minors, three nits), answered:
+  - the Secrets page's own sandboxes read made its quiet live read loud (a failed read replaced
+    the list): that read is gone; "a live secrets read that fails keeps the agent secrets shown"
+    (`secrets.e2e.ts`) fails with the loud wrapper put back;
+  - a person's create, change and delete announced nothing:
+    `asari::a_persons_change_of_an_agent_secret_is_announced` failed (no event) before
+    `create_agent_secret`, `update_agent_secret` and `delete_agent_secret` called
+    `announce_request`; the mock announces the same, and the store's one debounced refresh is the
+    only sandboxes read (also answers the duplicate, unserialised read);
+  - the store's `secrets.updated` refresh had no test: "a key removed elsewhere takes DeepSeek V4.1
+    Flash out of Settings once announced" fails with it removed (Settings reads nothing else; the
+    composer's Git read refreshes the sandboxes by itself);
+  - the delete-key test's flake (the menu opened before the sandboxes answered): it waits for a
+    sandboxes read asked after the deletion to be answered; the six Asari tests with
+    `--repeat-each 30`: 180 of 180;
+  - nits: the contract test's comment and constants, the e2e README row. Not changed: a landing on
+    Asari that is not running is a failed move, so the pass keeps skipping that subscription, at
+    most one pass (`rebalance.rs`).
+

@@ -2367,10 +2367,11 @@ its new `revision`, to be caught up; SPEC-411),
 `{"type":"pulls.updated","sandbox_id"}` (the sandbox's pull requests may have
 changed: a delivery stage moved or a Yulius CI run was queued, started or ended; clients watching
 it read `GET /api/sandboxes/{sid}/git` again; SPEC-108), `{"type":"secrets.updated","sandbox_id"|null}`
-(an agent asked for an agent secret's hosts or a `.env` copy or created one, or a global or
-personal secret was switched on or off for a project; to a project secret's viewers, or everyone,
-`null`, for a global or personal one; open Secrets pages read
-`GET /api/sandboxes/{sid}/agent-secrets` again; SPEC-209), `{"type":"superagent.requests","sandbox_id"}`
+(an agent asked for an agent secret's hosts or a `.env` copy or created one, a person created,
+changed or deleted one, or a global or personal secret was switched on or off for a project; to a
+project secret's viewers, or everyone, `null`, for a global or personal one; open Secrets pages
+read `GET /api/sandboxes/{sid}/agent-secrets` again, and the web UI `GET /api/sandboxes` for the
+`asari` flag; SPEC-209, SPEC-704), `{"type":"superagent.requests","sandbox_id"}`
 (the requests the person's Superagent in that sandbox waits on them to answer changed; to that
 person only; its panel reads `GET /api/sandboxes/{sid}/superagent/requests` again; SPEC-335),
 `{"type":"superagent.link","sandbox_id"}` (the person's Superagent in that sandbox lost its link
