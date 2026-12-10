@@ -157,6 +157,8 @@ export function createChatsView(ctx) {
   async function listMenu() {
     if (switcher.getAttribute('aria-busy') === 'true') return;
     switcher.setAttribute('aria-busy', 'true');
+    // Where the keyboard was at the press: Safari does not focus a pressed button.
+    const from = document.activeElement;
     try {
       chats = await readChats();
     } catch (err) {
@@ -166,7 +168,8 @@ export function createChatsView(ctx) {
       switcher.removeAttribute('aria-busy');
     }
     // Read slowly, it opens only where the person still is: keys typed elsewhere stay there.
-    if (!alive || document.activeElement !== switcher) return;
+    const now = document.activeElement;
+    if (!alive || ![from, switcher, document.body, null].includes(now)) return;
     const item = (chat) => ({
       label: chat.title,
       icon: chat.pinned ? 'pin' : 'chat',
@@ -241,15 +244,18 @@ export function createChatsView(ctx) {
   async function archive(chat) {
     const archived = await change(chat, { archived: true });
     if (!archived || !alive) return;
-    toast('Chat archived.', { action: { label: 'Undo', run: () => restore(archived) } });
     try {
       chats = await readChats();
     } catch {
       chats = chats.filter((c) => c.id !== chat.id);
     }
-    if (!alive || !current || current.id !== chat.id) return;
-    const focusAdd = bar.contains(document.activeElement) || document.activeElement === document.body;
-    showNext(focusAdd);
+    if (!alive) return;
+    if (current && current.id === chat.id) {
+      const focusAdd = bar.contains(document.activeElement) || document.activeElement === document.body;
+      showNext(focusAdd);
+    }
+    // Offered once the next chat is in front: an Undo then restores it after that, not before.
+    toast('Chat archived.', { action: { label: 'Undo', run: () => restore(archived) } });
   }
 
   async function restore(chat) {

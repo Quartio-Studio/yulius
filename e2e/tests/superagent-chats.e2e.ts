@@ -212,7 +212,7 @@ async function elsewhere(browser: Browser, id: string, patch: Partial<MockChat>)
     const db = (window as unknown as ChatsMock).__yuliusMock;
     const chat = db.chats.find((c) => c.id === chatId)!;
     Object.assign(chat, change);
-    if (change.archived_at) {
+    if (change.archived_at || change.origin_lost) {
       for (const [key, shell] of db.shells) if (shell.chat === chatId) { db.shells.delete(key); shell.session?.end(0); }
     }
     sessionStorage.setItem('yulius.mock.chats', JSON.stringify(db.chats));
@@ -422,4 +422,52 @@ test('Archived chats says when there are none and when they cannot be read', asy
   await item.click();
   await expect(screen.getByRole('dialog', 'Archived chats').getByRole('alert')).toHaveText(/Couldn’t load archived chats/);
   expect(await axeViolations(browser)).toEqual([]);
+});
+
+test('a press that leaves the keyboard where it was opens the chat list (Safari does not focus a pressed button)', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Alpha', 1), chatOf('chat_b', 'Beta', 5)]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await browser.locator('.panel-view:not([hidden]) .chat-body .xterm-helper-textarea').focus();
+  // A click as Safari makes it: the button is pressed, the keyboard stays in the terminal.
+  await browser.evaluate(() => (document.querySelector('.chat-switch') as HTMLButtonElement).click());
+  await expect(screen.getByRole('menuitemradio', /Alpha/)).toBeVisible();
+  await browser.keyboard.press('Escape');
+});
+
+test('Undo pressed as soon as it shows keeps the restored chat in front', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Other', 1), chatOf('chat_b', 'Keep', 5)]);
+  await openSuperagent(browser, screen);
+  await say(browser, 'keep this');
+  // The archive's read of the chats is held: no Undo is offered before the archive is done here.
+  await browser.evaluate(() => {
+    const db = (window as unknown as ChatsMock).__yuliusMock;
+    db.holdPath = '/api/superagent/chats';
+    db.held = new Promise<void>((resolve) => { db.release = resolve; });
+  });
+  await bar(screen).getByRole('button', 'Chat actions').click();
+  await screen.getByRole('menuitem', 'Archive').click();
+  await expect.poll(() => browser.evaluate(() => (window as unknown as { __yuliusMock: { heldWaiting?: number } }).__yuliusMock.heldWaiting ?? 0)).toBe(1);
+  expect(await browser.locator('.toast button:has-text("Undo")').count()).toBe(0);
+  await browser.evaluate(() => { const db = (window as unknown as ChatsMock).__yuliusMock; db.holdPath = null; db.release(); });
+  await screen.getByRole('button', 'Undo').click();
+  await expect(bar(screen).getByRole('button', /^Chat: Keep/)).toBeVisible();
+  await expect(terminal(browser)).toHaveText(/keep this/);
+  // Still in front once everything settled.
+  await expect.poll(() => browser.evaluate(() => (window as unknown as { __yuliusMock: { heldWaiting?: number } }).__yuliusMock.heldWaiting ?? 0)).toBe(0);
+  await expect(bar(screen).getByRole('button', /^Chat: Keep/)).toBeVisible();
+});
+
+test('a chat in front whose sandbox is lost elsewhere, started again, says why in place of its session', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Other', 1), chatOf('chat_b', 'From studio', 5, { origin_sandbox: 'sb_studio' })]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await elsewhere(browser, 'chat_b', { origin_lost: true });
+  await panel(screen).getByRole('button', 'Start again').click();
+  await expect(panel(screen).getByRole('status').filter({ hasText: /no longer have access/ })).toBeVisible();
+  await expect(bar(screen).getByRole('button', /^Chat: From studio/)).toBeVisible();
+  expect(await browser.locator('.panel-view:not([hidden]) .chat-body .xterm-rows').count()).toBe(0);
 });
