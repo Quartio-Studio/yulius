@@ -1671,6 +1671,8 @@ impl App {
             Hold::Free
         };
         let mut events = Vec::new();
+        // An older receipt of this pass, named by its run from now on.
+        let mut upgraded = None;
         let told_key = |kind: &str, key: &str| told.keys.get(kind).is_some_and(|k| k == key);
         if let Some(run) = own {
             match run.state {
@@ -1837,13 +1839,13 @@ impl App {
                 } else if let ("unarmed", Some(run)) = (class, own) {
                     // Each run's pass is its verdict: a rerun at a head told already is awaited
                     // like any run and typed once (SPEC-706 AWK-004). A receipt without the run,
-                    // from before, still counts for its head.
+                    // from before, counts as told for this run and is kept with it from now on.
                     let legacy = format!("{head}:{class}");
+                    let key = format!("{legacy}:{}", run.id);
                     if told_key("green", &legacy) {
-                        legacy
-                    } else {
-                        format!("{legacy}:{}", run.id)
+                        upgraded = Some(key.clone());
                     }
+                    key
                 } else {
                     format!("{head}:{class}")
                 };
@@ -1853,6 +1855,9 @@ impl App {
                     text,
                 });
             }
+        }
+        if let Some(key) = upgraded {
+            told.keys.insert("green".to_owned(), key);
         }
         let ci_busy = own.is_some_and(|run| run.state.is_active())
             || candidate.is_some_and(|run| run.state.is_active());

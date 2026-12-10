@@ -518,6 +518,18 @@ async fn a_rerun_at_a_told_head_is_typed_once_when_it_passes() -> TestResult {
         let said = again.app.watch_prs(&WatchBounds::default()).await;
         assert!(said.is_empty(), "{said:?}");
     }
+    // That receipt now names its run: a rerun at the same head is typed once when it passes.
+    let mut rerun = running_run(&f.sandbox, "r2", &sha);
+    rerun.state = RunState::Passed;
+    rerun.queued_at = Timestamp(4);
+    rerun.started_at = Some(Timestamp(5));
+    rerun.ended_at = Some(Timestamp(6));
+    again.app.deps.store.insert_ci_run(&rerun, &[]).await?;
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        said.extend(again.app.watch_prs(&WatchBounds::default()).await);
+    }
+    assert_eq!(said.len(), 1, "{said:?}");
     Ok(())
 }
 
@@ -538,9 +550,10 @@ fn restarted(f: &Fixture, now: i64) -> Result<support::Harness, Box<dyn std::err
 }
 
 /// AWK-001, AWK-002, AWK-006: each awaited event ends the Stop on every harness — a merge armed
-/// before a restart and not put back yet, a staging request, news of the pull request the watch
-/// has not typed — and the gate's precedence holds: an invalid spec still continues, and a
-/// running `yulius wait` hands the turn over without ending it.
+/// before a restart and not put back yet, the same merge put back in its slot, a staging
+/// request, news of the pull request the watch has not typed — and the gate's precedence holds:
+/// an invalid spec still continues, a running `yulius wait` hands the turn over without ending
+/// it, and a turn held for capacity is held (202).
 #[tokio::test]
 async fn each_awaited_event_ends_the_stop_and_the_gates_keep_their_order() -> TestResult {
     use yulius_app::ports::store_ext::StagingRequestRecord;
