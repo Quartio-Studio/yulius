@@ -43,23 +43,28 @@ const spot = (browser: Browser, text: string, scope = '.taskview') => browser.ev
 /** Whether the pointer rests on a link (xterm shows the hand cursor over links). */
 const onLink = (browser: Browser) => browser.evaluate(() => Boolean(document.querySelector('.xterm-cursor-pointer')));
 
-/** Puts the pointer on `text`. */
+/**
+ * Puts the pointer on `text` once it is drawn: a resize (a panel opened or closed) repaints the
+ * screen when the program's new frame arrives, which a busy runner delays.
+ */
 async function pointAt(browser: Browser, text: string, scope: string): Promise<void> {
-  const point = await spot(browser, text, scope);
-  expect(point, `${text} is on the screen`).not.toBeNull();
-  const { x, y } = point!;
+  await expect.poll(() => spot(browser, text, scope), { message: `${text} is on the screen` }).not.toBeNull();
+  const { x, y } = (await spot(browser, text, scope))!;
   await browser.mouse.move(x - 4, y);
   await browser.mouse.move(x, y);
 }
 
 /**
  * Rests the pointer on `text` and waits until xterm shows it as a link: a file link is known once
- * its folder's listing arrived, which a busy runner delays (#320). A press there (without moving)
- * then activates the link.
+ * its folder's listing arrived, which a busy runner delays (#320). The pointer goes back to the
+ * text on each look, as a repaint after a resize can blank or move it. A press there (without
+ * moving) then activates the link.
  */
 async function hoverLink(browser: Browser, text: string, scope = '.taskview'): Promise<void> {
-  await pointAt(browser, text, scope);
-  await expect.poll(() => onLink(browser), { message: `${text} is a link` }).toBe(true);
+  await expect.poll(async () => {
+    await pointAt(browser, text, scope);
+    return onLink(browser);
+  }, { message: `${text} is a link` }).toBe(true);
 }
 
 /**
