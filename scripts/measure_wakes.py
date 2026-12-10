@@ -196,7 +196,9 @@ def codex(path: str) -> list[tuple[float | None, str, str]]:
             r = json.loads(line)
         except ValueError:
             continue
-        payload = r.get("payload") if isinstance(r, dict) else None
+        if not isinstance(r, dict):
+            continue
+        payload = r.get("payload")
         if r.get("type") != "response_item" or not isinstance(payload, dict):
             continue
         if payload.get("type") != "message" or payload.get("role") != "user":

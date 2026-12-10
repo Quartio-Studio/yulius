@@ -3,8 +3,9 @@
 ## Status
 
 Accepted (task #690, SPEC-706, 2026-12-10). Narrows [ADR-0428](0428-a-goal-turn-continues-its-declared-work.md)
-and [ADR-0063](0063-background-work-and-goal-verdict-from-the-transcript.md) for a task that waits;
-keeps [ADR-0225](0225-claude-code-owns-the-goal-retry-after-an-api-error.md),
+and [ADR-0063](0063-background-work-and-goal-verdict-from-the-transcript.md) for a task that waits,
+and [ADR-0287](0287-yulius-types-what-happens-to-a-tasks-pull-request-into-its-session.md) for its
+check-in, a merge-train hold and a merge a wait reported; keeps [ADR-0225](0225-claude-code-owns-the-goal-retry-after-an-api-error.md),
 [ADR-0464](0464-a-codex-goal-continues-on-its-own-red-yulius-ci-run.md) and
 [ADR-0466](0466-a-finished-task-whose-background-work-waits-hears-its-staging-outcome.md).
 
@@ -44,7 +45,8 @@ re-prompt after an API error that ADR-0225 relies on.
    prompt, typed notice or agent work is followed as before.
 4. **The event is typed once.** The PR watch types the run's verdict, the merge's decision or
    the staging outcome by key, as before, kept in `pr-notices.json` across restarts. It no longer
-   types its quiet check-in while the run is pending or the merge armed, records a merge-train
+   types its quiet check-in while the run, or a merge candidate holding it, is queued or running
+   (an armed merge with nothing running keeps it: its decision may not come), records a merge-train
    hold as told without typing it (the task list shows it), and records as told a merge that a
    `yulius wait` already returned.
 5. **Claude Code task runs start with `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=10080`**, the CLI's
@@ -68,4 +70,13 @@ re-prompt after an API error that ADR-0225 relies on.
 - To reverse: drop `StopGate::Await` (the gate's old Handoff/Declared paths come back), the
   environment variable, and the three watch rules; nothing persistent changes shape.
 - A restart between a `yulius wait` returning a merge and the watch's next pass (20 s) can type
-  that merge once more; the mark is in memory until that pass writes it.
+  that merge once more; the mark is in memory until that pass writes it. Likewise the parked
+  Stop's mark: a restart between it and the judge's verdict (seconds) lets that "not met" make the
+  task Working with no turn, as before this decision.
+- A Stop with a run pending parks also an agent that stopped early with work left (a dirty
+  worktree, an open step besides the delivery): it gets ADR-0428's continuation or the judge's
+  block once the verdict is typed, or with the stall notice, not at that Stop.
+- The check-in variable applies to every Claude Code task run. Claude Code's same timer also says
+  "background work no longer running" for work that ended without reporting back; such a session
+  is no longer woken by the CLI for it: a pull request's stall notice, a typed event or a person
+  moves it on.

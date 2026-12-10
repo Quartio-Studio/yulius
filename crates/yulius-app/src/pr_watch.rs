@@ -1948,7 +1948,9 @@ impl App {
                         ));
                     }
                 }
-                facts.events.retain(|event| event.kind != "green");
+                facts
+                    .events
+                    .retain(|event| event.kind != "green" && event.kind != HELD_KIND);
                 if !own.is_some_and(|run| run.state == RunState::Failed) {
                     facts
                         .progress
@@ -3410,9 +3412,15 @@ mod tests {
         let ended = PrFacts {
             now_ms: 2_000 * MIN,
             ci_busy: false,
+            // No CI to stall on: the check-in alone.
+            has_ci: false,
             ..facts(Vec::new())
         };
-        assert!(decide(&ended, &told, &bounds).0.is_some());
+        assert!(
+            decide(&ended, &told, &bounds)
+                .0
+                .is_some_and(|text| text.contains("Check-in while it is open"))
+        );
     }
 
     /// PRN-008: an idle session quiet for 45 minutes gets a check-in, then again 45 minutes after

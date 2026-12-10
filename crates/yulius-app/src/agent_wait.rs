@@ -2328,7 +2328,11 @@ pub(crate) enum Awaited {
     /// The outcome of its staging request.
     Staging,
     /// The decision of its armed merge at `head`.
-    Merge { head: String },
+    Merge {
+        /// The head it is armed at; `None` for an arm saved before this server started that is
+        /// not put back yet.
+        head: Option<String>,
+    },
     /// The verdict of Yulius CI run `run` of pull request `pr` at `sha`, the commit its worktree
     /// is on.
     Run { pr: u64, run: String, sha: String },
@@ -2341,10 +2345,10 @@ impl Awaited {
     pub(crate) fn stop_reason(&self) -> String {
         let what = match self {
             Self::Staging => "the outcome of this task's staging request".to_owned(),
-            Self::Merge { head } if head.is_empty() => {
-                "the decision of this task's armed merge".to_owned()
+            Self::Merge { head: None } => "the decision of this task's armed merge".to_owned(),
+            Self::Merge { head: Some(head) } => {
+                format!("the decision of the merge armed at {}", short(head))
             }
-            Self::Merge { head } => format!("the decision of the merge armed at {}", short(head)),
             Self::Run { pr, run, sha } => format!(
                 "the verdict of Yulius CI run {run} of pull request #{pr} at {}",
                 short(sha)
@@ -2374,13 +2378,13 @@ impl App {
             return Some(Awaited::Staging);
         }
         if let Some(arm) = self.armed_or_deciding(&task.id) {
-            return Some(Awaited::Merge { head: arm.head });
+            return Some(Awaited::Merge {
+                head: Some(arm.head),
+            });
         }
         // An arm saved before this server started and not put back yet.
         if self.merge_is_armed(&task.id) {
-            return Some(Awaited::Merge {
-                head: String::new(),
-            });
+            return Some(Awaited::Merge { head: None });
         }
         let record = self.deps.store.delivery(&task.id).await.ok().flatten()?;
         let (DeliveryStage::PrOpen, Some(pr), Some(worktree)) = (

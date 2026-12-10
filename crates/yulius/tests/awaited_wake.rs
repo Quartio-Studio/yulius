@@ -454,6 +454,156 @@ async fn a_task_waiting_on_its_ci_run_wakes_once_on_every_harness() -> TestResul
     Ok(())
 }
 
+/// Yulius started again over `f`'s store and data directory, its clock where `now` reads.
+fn restarted(f: &Fixture, now: i64) -> Result<support::Harness, Box<dyn std::error::Error>> {
+    let again = support::harness_with(support::HarnessOptions {
+        git: Some(Arc::new(support::confined_git())),
+        session_host: Some(recording_host(f.typed.clone())),
+        store: Some(f.h.store.clone()),
+        configure: Some(Box::new({
+            let data = f.h.app.config.data_dir.clone();
+            move |config| config.data_dir = data
+        })),
+        ..Default::default()
+    })?;
+    again.clock.0.store(now, Ordering::SeqCst);
+    Ok(again)
+}
+
+/// AWK-001, AWK-002, AWK-006: each awaited event ends the Stop on every harness — a merge armed
+/// before a restart and not put back yet, a staging request, news of the pull request the watch
+/// has not typed — and the gate's precedence holds: an invalid spec still continues, and a
+/// running `yulius wait` hands the turn over without ending it.
+#[tokio::test]
+async fn each_awaited_event_ends_the_stop_and_the_gates_keep_their_order() -> TestResult {
+    use yulius_app::ports::store_ext::StagingRequestRecord;
+    use yulius_domain::staging::StagingState;
+    for agent in Agent::ALL {
+        // A merge armed before a restart, its file not read back into the slot yet.
+        let f = fixture(agent).await?;
+        let sha = head(&f)?;
+        std::fs::write(
+            f.h.app
+                .config
+                .data_dir
+                .join(yulius_app::agent_wait::ARMED_MERGES_FILE),
+            serde_json::to_vec(
+                &json!([{"task": f.task.as_str(), "head": sha, "summary": "reviewed", "armed_at": 30}]),
+            )?,
+        )?;
+        let again = restarted(&f, f.h.clock.0.load(Ordering::SeqCst))?;
+        attach(&f, &again.app, &again.internal).await?;
+        let reply = stop(&f, &again.internal).await?;
+        assert_rests(&f, &reply, "armed merge");
+        assert_eq!(messages_typed(&f), 0, "{agent:?}");
+
+        // A staging request whose outcome has not reached the task.
+        let f = fixture(agent).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        let request = StagingRequestRecord {
+            id: "sr_wait".into(),
+            sandbox_id: f.sandbox.clone(),
+            environment: "staging".into(),
+            task_id: Some(f.task.clone()),
+            revision: head(&f)?,
+            state: StagingState::Testing,
+            ci_run_id: None,
+            cd_run_id: None,
+            attempts: 0,
+            note: None,
+            requested_by: "task:1".into(),
+            told: false,
+            created_at: f.h.app.now(),
+            updated_at: f.h.app.now(),
+        };
+        assert!(f.h.app.deps.store.insert_staging_request(&request).await?);
+        let reply = stop(&f, &f.h.internal).await?;
+        assert_rests(&f, &reply, "staging request");
+
+        // News the watch has not typed: a failed run of the pull request's head. It is typed
+        // once, at the watch's next pass.
+        let f = fixture(agent).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        let sha = head(&f)?;
+        let mut failed = running_run(&f.sandbox, "r-red", &sha);
+        failed.state = RunState::Failed;
+        failed.ended_at = Some(Timestamp(3));
+        f.h.app.deps.store.insert_ci_run(&failed, &[]).await?;
+        let reply = stop(&f, &f.h.internal).await?;
+        assert_rests(&f, &reply, "news of this task's pull request");
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            said.extend(f.h.app.watch_prs(&WatchBounds::default()).await);
+        }
+        assert_eq!(said.len(), 1, "{agent:?}: {said:?}");
+        assert_eq!(messages_typed(&f), 1, "{agent:?}");
+
+        // With the run pending: an invalid spec of a change that needs one still continues…
+        let f = fixture(agent).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        std::fs::write(f.worktree.join("lib.rs"), "pub fn wait() {}\n")?;
+        git(&f.worktree, &["add", "lib.rs"])?;
+        git(&f.worktree, &["commit", "-q", "-m", "code"])?;
+        f.h.app
+            .deps
+            .store
+            .insert_ci_run(&running_run(&f.sandbox, "r1", &head(&f)?), &[])
+            .await?;
+        f.h.app
+            .deps
+            .store
+            .update_task(
+                &f.task,
+                &yulius_app::ports::store::TaskFieldUpdate {
+                    spec_path: Some("docs/specs/wait.md".into()),
+                    ..Default::default()
+                },
+                f.h.app.now(),
+            )
+            .await?;
+        std::fs::create_dir_all(f.worktree.join("docs/specs"))?;
+        std::fs::write(
+            f.worktree.join("docs/specs/wait.md"),
+            "---\nyulius-task: t-wait\nstatus: in-progress\n---\n# Wait\n\n## Goal\n\nWait.\n",
+        )?;
+        let reply = stop(&f, &f.h.internal).await?;
+        assert_eq!(reply["decision"], "block", "{agent:?}: {reply}");
+        assert!(reply["continue"].is_null(), "{agent:?}: {reply}");
+        // …and a `yulius wait` that runs hands the turn over: the wait wakes it, not Yulius.
+        let f = fixture(agent).await?;
+        attach(&f, &f.h.app, &f.h.internal).await?;
+        f.h.app
+            .deps
+            .store
+            .insert_ci_run(&running_run(&f.sandbox, "r1", &head(&f)?), &[])
+            .await?;
+        let known = serde_json::to_value(f.h.app.agent_wait_state(TOKEN, None).await?)?;
+        let waiting = tokio::spawn({
+            let app = f.h.app.clone();
+            async move {
+                app.agent_wait(
+                    TOKEN,
+                    None,
+                    Some(&known),
+                    std::time::Duration::from_secs(50),
+                )
+                .await
+            }
+        });
+        support::eventually(
+            "the wait is running",
+            std::time::Duration::from_secs(10),
+            || async { f.h.app.active_waits_of(&f.task) > 0 },
+        )
+        .await?;
+        let reply = stop(&f, &f.h.internal).await?;
+        waiting.abort();
+        assert!(reply["decision"].is_null(), "{agent:?}: {reply}");
+        assert!(reply["continue"].is_null(), "{agent:?}: {reply}");
+    }
+    Ok(())
+}
+
 /// How a wait saw the merge in [`a_merge_a_wait_reported_is_not_typed_again`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WaitSaw {

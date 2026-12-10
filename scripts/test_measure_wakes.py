@@ -80,6 +80,8 @@ class MeasureWakesTests(unittest.TestCase):
             write(
                 home / ".codex/sessions/2026/12/10/rollout-1.jsonl",
                 [
+                    # A line that is JSON but no object is skipped.
+                    [1],
                     {
                         "timestamp": at(5),
                         "type": "response_item",
