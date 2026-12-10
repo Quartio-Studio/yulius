@@ -194,6 +194,8 @@ impl App {
                 "the sandbox repository is not cloned yet".into(),
             ));
         }
+        // The branch follows the task's English title once its naming ended (SPEC-709 ENG-003).
+        let task = &self.after_naming(task, crate::naming::NAMING_WAIT).await?;
         let branch = task
             .branch
             .clone()
