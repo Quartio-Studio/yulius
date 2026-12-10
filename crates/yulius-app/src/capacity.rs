@@ -851,6 +851,11 @@ impl App {
     async fn paused_decision(&self, task: &TaskRecord) -> AppResult<(Decision, String, bool)> {
         let live = self.deps.store.live_attempt(&task.id).await?;
         let has_process = live.is_some();
+        // A task set to an Asari AI model waits for no subscription: it starts on Asari now
+        // (SPEC-704 ASR-005), its run ended first when it has one.
+        if crate::account_gate::task_on_asari(task) {
+            return Ok((Decision::Stay, "Asari".into(), has_process));
+        }
         let current = live.and_then(|a| a.account_id);
         let trigger = if has_process {
             Trigger::Proactive
@@ -978,7 +983,11 @@ impl App {
             Decision::Wait { until } => Resume::Waiting(until),
             // A turn the limit cut cannot go on in place without typing into it: it resumes past
             // the limit like on another subscription (SPEC-034).
-            Decision::Stay if has_process && pause.kind != PauseKind::Limit => {
+            Decision::Stay
+                if has_process
+                    && pause.kind != PauseKind::Limit
+                    && !crate::account_gate::task_on_asari(&task) =>
+            {
                 self.release_in_place(&task, pause).await;
                 Resume::Resumed
             }

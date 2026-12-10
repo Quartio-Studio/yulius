@@ -812,8 +812,16 @@ impl App {
     ) -> AppResult<TaskSummary> {
         let task = self.load_task(ctx, id, Action::Work).await?;
         let account = parse_account(req)?;
-        // The pool's choice too: a task on Asari AI has nowhere to be moved to.
-        crate::account_gate::no_subscription_on_asari(task.model.as_deref())?;
+        // A subscription is never named for a task on Asari AI, and a run already on Asari has
+        // nowhere to be moved to; a run on a subscription moves onto Asari once its task is set
+        // to an Asari model.
+        let on_asari_now = matches!(
+            self.deps.store.live_attempt(&task.id).await?,
+            Some(run) if crate::supervisor::on_asari(&run)
+        );
+        if account.is_some() || on_asari_now {
+            crate::account_gate::no_subscription_on_asari(task.model.as_deref())?;
+        }
         // A paused run would be ended by the switch.
         if self.is_paused_by_person(&task.id).await {
             return Err(AppError::Conflict("Resume the task first.".into()));

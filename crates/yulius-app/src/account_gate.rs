@@ -116,6 +116,12 @@ pub(crate) fn asari_key_required() -> AppError {
     ))
 }
 
+/// Whether `task`'s next run is on Asari AI: a Claude Code task set to one of its models
+/// (SPEC-704). Such a run is placed on no subscription.
+pub(crate) fn task_on_asari(task: &TaskRecord) -> bool {
+    task.harness == Harness::ClaudeCode && asari::runs_on_asari(task.model.as_deref())
+}
+
 /// Refuses a subscription a person names (or a move) for a task on an Asari AI model: it runs on
 /// the project's key and on no subscription (SPEC-704 ASR-005).
 ///

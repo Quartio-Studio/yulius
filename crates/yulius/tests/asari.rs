@@ -596,3 +596,130 @@ fn a_cut_off_reviewer_on_asari_moves_nothing() -> TestResult {
         Ok(())
     })
 }
+
+/// SPEC-704 ASR-005, review round 1: a Claude task its person sets to Asari AI's model while it
+/// runs on a subscription is moved onto Asari by a Switch with no subscription named (as
+/// `task_model` says); naming one stays refused. Setting the model needs the key, as creating a
+/// task on it does.
+#[test]
+fn a_claude_task_set_to_asari_is_switched_onto_it() -> TestResult {
+    use yulius_contracts::api::tasks::ContinueTask;
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            transcript: true,
+            answers_first_message: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, Arc::new(ScriptedUsage::default()), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-claude"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        let claude = CreateTask {
+            model: None,
+            ..asari_task("Say hello")
+        };
+        let created = app.create_task(&ctx, sandbox.as_str(), &claude).await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the Claude answer", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("ECHO: Say hello") }
+        })
+        .await?;
+        let first = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
+        assert_eq!(
+            first.account_id.as_ref().map(|a| a.as_str()),
+            Some("a-claude")
+        );
+        let keyless = app
+            .set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await
+            .map_err(|err| err.code())
+            .err();
+        assert_eq!(keyless, Some("asari_key_required"));
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await?;
+        let named = app
+            .switch_task(
+                &ctx,
+                id.as_str(),
+                &ContinueTask {
+                    account_id: Some("a-claude".into()),
+                    prompt: None,
+                },
+            )
+            .await
+            .map_err(|err| err.code())
+            .err();
+        assert_eq!(named, Some("conflict"));
+        app.switch_task(&ctx, id.as_str(), &ContinueTask::default())
+            .await?;
+        eventually("the run on Asari", Duration::from_secs(30), || async {
+            app.deps.store.live_attempt(&id).await.is_ok_and(|run| {
+                run.is_some_and(|run| {
+                    run.account_id.is_none() && run.model.as_deref() == Some(ASARI_MODEL)
+                })
+            })
+        })
+        .await?;
+        assert_eq!(app.deps.store.attempts(&id).await?.len(), 2);
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-005, review round 1: a task waiting for Claude capacity that its person sets to
+/// Asari AI's model starts on Asari, though no subscription has room: it no longer waits for one.
+#[test]
+fn a_task_waiting_for_capacity_set_to_asari_starts_on_it() -> TestResult {
+    use crate::support::live::pool::{HOUR, refresh, usage};
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let probe = Arc::new(ScriptedUsage::default());
+        let agent = FakeAgentOptions {
+            transcript: true,
+            answers_first_message: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, probe.clone(), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-full"]).await?;
+        probe.set("a-full", usage(100.0, HOUR, 40.0, 100));
+        refresh(&app, &user, "a-full").await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let claude = CreateTask {
+            model: None,
+            ..asari_task("Say hello")
+        };
+        let created = app.create_task(&ctx, sandbox.as_str(), &claude).await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the wait for capacity", Duration::from_secs(30), || async {
+            task(&app, &id)
+                .await
+                .is_ok_and(|t| t.status == TaskStatus::WaitingCapacity)
+        })
+        .await?;
+        assert!(app.deps.store.attempts(&id).await?.is_empty());
+        // Still no room on the subscription: a pass of the capacity loop leaves it waiting.
+        let _ = app.resume_round().await;
+        assert!(app.deps.store.attempts(&id).await?.is_empty());
+        app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await?;
+        let _ = app.resume_round().await;
+        eventually("the answer on Asari", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("ECHO: Say hello") }
+        })
+        .await
+        .map_err(|err| format!("{err}\n{}", screen(&app, &id)))?;
+        let run = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
+        assert_eq!(run.account_id, None);
+        assert_eq!(run.model.as_deref(), Some(ASARI_MODEL));
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}

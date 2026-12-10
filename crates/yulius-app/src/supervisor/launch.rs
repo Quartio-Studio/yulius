@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use yulius_domain::asari;
 use yulius_domain::harness::Harness;
 use yulius_domain::ids::{AccountId, AttemptId, SandboxId};
 use yulius_domain::task::{Activity, AttemptState, TaskEvent, TaskStatus};
@@ -352,8 +351,7 @@ impl App {
         // A task on an Asari AI model runs on the project's key and on no subscription (SPEC-704
         // ASR-004): nothing is placed, so nothing falls back to a Claude model either. The key may
         // have gone since the start was accepted: refused, never launched to fail at Asari.
-        let on_asari =
-            harness == Harness::ClaudeCode && asari::runs_on_asari(task.model.as_deref());
+        let on_asari = crate::account_gate::task_on_asari(&task);
         if on_asari
             && !self
                 .asari_key_bound(&task.sandbox_id, crate::vault::Holder::of_task(&task))

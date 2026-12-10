@@ -713,6 +713,18 @@ impl App {
                 "the sandbox repository is not cloned yet".into(),
             ));
         }
+        // A run on Asari AI is placed on no subscription; its key is checked here, so a refusal
+        // leaves the running session as any other one does (SPEC-704).
+        if crate::account_gate::task_on_asari(task) {
+            if !self
+                .asari_key_bound(&task.sandbox_id, crate::vault::Holder::of_task(task))
+                .await?
+            {
+                return Err(crate::account_gate::asari_key_required());
+            }
+            self.isolation_join(&sandbox).await?;
+            return Ok(None);
+        }
         // No subscription with capacity is not a refusal: the switch pauses the task instead.
         let placed = self.choose_account(task, requested).await?;
         if let Some(placed) = &placed {
