@@ -8983,8 +8983,8 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
 }
 
 /// SPEC-706 SAW-001 (review of the Superagent slice, major): a restarted Yulius does not look at
-/// the tasks before it knows them. Its first tick does not look, and while a running task's
-/// background work is unknown (its run not reattached yet) it waits up to the settling grace,
+/// the tasks before it knows them: while a running task's background work is unknown (its run
+/// not reattached yet) it waits up to the settling grace from its first look,
 /// so a list group read too early is not told as a change. What it then finds includes the pull
 /// request's stage, and setting the check again keeps a change found and not typed yet.
 #[tokio::test]
@@ -9036,7 +9036,7 @@ async fn a_task_change_check_waits_until_a_restarted_yulius_knows_its_tasks() ->
     let shown = |app: &Arc<yulius_app::context::App>| -> Result<Value, AppError> {
         Ok(app.tool_superagent_checks(&caller)?["checks"][0].clone())
     };
-    // The first tick, before the runs are reattached, does not look.
+    // The first tick, before the runs are reattached, does not look at it.
     assert_eq!(g.h.app.tend_superagent_checks().await, 0);
     assert!(
         shown(&g.h.app)?.get("changes").is_none(),

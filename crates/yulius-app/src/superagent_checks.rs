@@ -983,21 +983,17 @@ impl App {
     /// the next interval counts from now, typing nothing and missing no run. Changed: the
     /// change is kept with the check and makes it due from now, to be typed once; later changes
     /// wait for the look after it is typed. Kept in [`CHECKS_FILE`], so a restart repeats and
-    /// loses none. A Yulius does not look at its first tick, before its runs are reattached,
-    /// nor, for [`SETTLE_GRACE_MS`] after, at a project with a running task whose background
-    /// work is not known yet: a list group read then is no change. A person who may no longer
+    /// loses none. For [`SETTLE_GRACE_MS`] after its first look, a Yulius does not look at a
+    /// project with a running task whose background work is not known yet (its run not
+    /// reattached since the start): a list group read then is no change. A person who may no longer
     /// work in the project is not looked for; a person or project that is gone takes the check
     /// with it. Part of the minute's tick; returns how many changes it found (public for tests).
     pub async fn settle_task_change_checks(&self) -> usize {
         use std::sync::atomic::Ordering;
         let now = self.now().0;
         let looked_from = &self.superagent_checks.looked_from_ms;
-        if looked_from
-            .compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
-            return 0;
-        }
+        // This Yulius's first look starts the grace.
+        let _ = looked_from.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
         let settling = now.saturating_sub(looked_from.load(Ordering::SeqCst)) < SETTLE_GRACE_MS;
         let waiting = |c: &Check| {
             c.on == Some(CheckOn::TaskChanges)
