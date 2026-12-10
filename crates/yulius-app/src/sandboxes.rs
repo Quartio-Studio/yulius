@@ -1039,8 +1039,9 @@ impl App {
 
 /// Whether a plan has steps not done or skipped yet (STP-001, STP-005).
 pub(crate) fn plan_open(steps: &[crate::model::StepRecord]) -> bool {
+    // A step a person decided to leave undone is no work left (SPEC-702 FB-001).
     let progress = crate::tasks::progress(steps);
-    progress.total > 0 && progress.done < progress.total
+    progress.total > 0 && progress.done + progress.decided < progress.total
 }
 
 #[cfg(test)]

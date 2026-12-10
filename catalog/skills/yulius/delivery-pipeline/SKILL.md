@@ -37,8 +37,8 @@ own issues instead of widening the current task, named in the task's summary; a 
 change's own code never does (`om-code-review`). A defect the task's own request reports, also one
 asked as a question ("why is this broken?", a screenshot of a fault) or confirmed while answering
 it, is fixed in the task, never filed instead (its issue, if one is opened, closes with the fix's
-`Fixes #N`): the plan grows the fixing steps, or the task asks the person whether to fix it when
-the fix is clearly beyond the request. A true question (how something
+`Fixes #N`): the plan grows the fixing steps, or, when the fix is clearly beyond the request, the task
+answers and starts a Fix task for it (`task_create`): a reversible choice, never a question. A true question (how something
 works, what it would cost) is answered without a pull request.
 
 Before designing, know the product: read the docs index (AGENTS.md, product summary,

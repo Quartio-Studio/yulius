@@ -86,6 +86,9 @@ enum StopGate {
     /// Observe the current plan and budget together after the live probes and before acting.
     Declared(StopPull),
     Continue(String),
+    /// The task waits for one change Yulius tells it of once (SPEC-706 AWK-002): its turn ends,
+    /// whatever another hook says.
+    Await(crate::agent_wait::Awaited),
 }
 
 /// What a Codex goal's own pull request leaves to do at Stop: its Yulius CI run at the head the
@@ -986,6 +989,7 @@ impl App {
                 number: task.number,
                 title: task.title.clone(),
                 goal: task.prompt.clone(),
+                brief: self.deps.store.task_brief(&task.id).await.ok().flatten(),
                 spec_path: task.spec_path.clone().unwrap_or_default(),
                 steps,
                 branch: task.branch.clone().unwrap_or_default(),
@@ -1218,19 +1222,24 @@ impl App {
         // confirmed work owns a wake. An unavailable probe can safely continue this same
         // turn; the separate rotation decision still requires proof before moving a run.
         let budget = std::time::Duration::from_millis(750);
-        let (background, delivery, browser, pull) = tokio::join!(
+        let (background, delivery, browser, pull, awaited) = tokio::join!(
             tokio::time::timeout(budget, self.background_or_wait_now(&task.id)),
             tokio::time::timeout(budget, self.pr_news_due(task)),
             tokio::time::timeout(budget, self.browser_tab_requests(&task.sandbox_id)),
             // Local reads only; a slow store or Git ends this turn as on a settled PR.
-            tokio::time::timeout(budget, self.stop_pull(task))
+            tokio::time::timeout(budget, self.stop_pull(task)),
+            // Local reads only; one that does not finish awaits nothing (AWK-001).
+            tokio::time::timeout(budget, self.awaited_event(task))
         );
         Ok(
             if matches!(background, Ok(Some(true)))
-                || delivery.unwrap_or(false)
                 || browser.is_ok_and(|tasks| tasks.contains(task.id.as_str()))
             {
                 StopGate::Handoff
+            } else if let Ok(Some(awaited)) = awaited {
+                StopGate::Await(awaited)
+            } else if delivery.unwrap_or(false) {
+                StopGate::Await(crate::agent_wait::Awaited::News)
             } else {
                 StopGate::Declared(pull.unwrap_or(StopPull::Settled))
             },
@@ -1308,7 +1317,6 @@ impl App {
         let store = &self.deps.store;
         Ok(task.activity == Some(Activity::NeedsAttention)
             || self.active_waits_of(&task.id) > 0
-            || store.task_staging_wait(&task.id).await?.is_some()
             || store.task_needs_you(&task.id).await?.is_some()
             || store.pending_hold(&task.id).await?.is_some()
             || self.is_paused(task).await)
@@ -1323,6 +1331,9 @@ impl App {
     ) -> AppResult<StopGate> {
         if self.turn_handoff_pending(task).await? {
             return Ok(StopGate::Handoff);
+        }
+        if self.deps.store.task_staging_wait(&task.id).await?.is_some() {
+            return Ok(StopGate::Await(crate::agent_wait::Awaited::Staging));
         }
         // A held opening turn still owns its instruction. Claude gets its native goal
         // after that turn ends, even if the goal marker already exists for recovery.
@@ -1392,9 +1403,11 @@ impl App {
         };
         match gate {
             StopGate::Continue(reason) => Some(reason),
-            StopGate::Pass | StopGate::Handoff | StopGate::NativeGoal | StopGate::Declared(_) => {
-                None
-            }
+            StopGate::Pass
+            | StopGate::Handoff
+            | StopGate::NativeGoal
+            | StopGate::Declared(_)
+            | StopGate::Await(_) => None,
         }
     }
 
@@ -1593,8 +1606,10 @@ impl App {
         // that session stays, and the gate blocks as usual. A goal known by now saves the look at
         // the session; one set in this very turn may not be read yet, so it is asked again after
         // the look, which reads the turn's lines.
+        // A turn that ends to wait for one change does not work on: it moves once it settled.
         let version = if matches!(decision.0, Decision::Stay)
             && move_reviewer.is_none()
+            && !matches!(gate, StopGate::Await(_))
             && !self.keeps_own_goal(task)
             && ((matches!(gate, StopGate::Continue(_) | StopGate::Declared(_))
                 && (task.mode == TaskMode::Goal || task.gate_blocks < MAX_GATE_BLOCKS))
@@ -1631,11 +1646,17 @@ impl App {
         let can_nudge =
             matches!(gate, StopGate::Pass) || (declared && matches!(gate, StopGate::Continue(_)));
         let pending_goal = matches!(gate, StopGate::NativeGoal);
+        let awaited = match &gate {
+            StopGate::Await(awaited) => Some(awaited.clone()),
+            _ => None,
+        };
         let mut reason = match gate {
             StopGate::Continue(reason) => Some(reason),
-            StopGate::Pass | StopGate::Handoff | StopGate::NativeGoal | StopGate::Declared(_) => {
-                None
-            }
+            StopGate::Pass
+            | StopGate::Handoff
+            | StopGate::NativeGoal
+            | StopGate::Declared(_)
+            | StopGate::Await(_) => None,
         };
         if task.mode == TaskMode::Goal
             && let Some(reason) = &reason
@@ -1651,7 +1672,7 @@ impl App {
             .as_ref()
             .filter(|_| task.gate_blocks < MAX_GATE_BLOCKS);
         let gate_continues = continuation.is_some();
-        let continues = gate_continues || (task.follows_goal() && !failed);
+        let continues = gate_continues || (task.follows_goal() && !failed && awaited.is_none());
         if let Some(account) = move_reviewer {
             let start = RunStart::Resume {
                 prompt: continuation.cloned(),
@@ -1805,6 +1826,18 @@ impl App {
                             .store(i64::from(agy_probe_waits), Ordering::SeqCst);
                     }
                 }
+            }
+            if let Some(awaited) = awaited {
+                // It rests until its event (SPEC-706 AWK-002, AWK-003). Claude Code's goal judge,
+                // a Stop hook of its own, is told no turn follows, whatever it decides.
+                self.park_stop(task, &ctx.attempt.id).await?;
+                return Ok(HookReply::Output(
+                    if ctx.attempt.harness == Harness::ClaudeCode {
+                        HookOutput::end_turn(awaited.stop_reason())
+                    } else {
+                        HookOutput::default()
+                    },
+                ));
             }
             // Done when the goal is achieved, waiting otherwise, once the goal verdict came while a
             // goal is open.
@@ -2190,6 +2223,9 @@ impl App {
                     Some(now)
                 },
                 effort: previous.map_or(1, |p| p.effort),
+                // A person's decision on a kept step stays; the store drops it unless the step
+                // is still blocked (SPEC-702 FB-001).
+                decided: previous.is_some_and(|p| p.decided),
             });
         }
         let same = steps.len() == existing.len()

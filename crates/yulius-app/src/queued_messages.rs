@@ -23,7 +23,7 @@ impl App {
     /// `Invalid` for an empty message or a request past [`MAX_PROMPT_BYTES`]; `Conflict` once the
     /// task has started; access and store failures.
     pub async fn queue_task_message(
-        &self,
+        self: &std::sync::Arc<Self>,
         ctx: &AuthContext,
         id: &str,
         req: &QueueMessage,
@@ -71,6 +71,8 @@ impl App {
         }
         self.publish_task(&task.id).await;
         let task = store.task(&task.id).await?.ok_or(AppError::NotFound)?;
+        // The longer request gets a new English brief; the title stays (SPEC-709 ENG-007).
+        self.begin_naming(&task, false);
         Ok(QueuedMessage {
             request: task.prompt,
         })

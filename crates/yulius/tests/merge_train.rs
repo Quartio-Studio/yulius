@@ -697,6 +697,7 @@ async fn armed_pull_requests_merge_together_on_one_run() -> TestResult {
                     updated_by: None,
                     updated_at: None,
                     effort: 1,
+                    decided: false,
                 })
             })
             .collect::<BoxResult<Vec<_>>>()?;

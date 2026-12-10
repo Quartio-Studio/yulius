@@ -157,12 +157,15 @@ mod tests {
             "fix it in this task",
             "add the Fix workflow's steps (`workflows_list`) to your plan",
             "`om-root-cause`, then `om-fix`",
-            "ask with `needs_you`",
-            "never file it as an issue and stop",
+            "start a Fix task for the defect",
+            "never ask a person",
+            "never file and stop",
             "Name every issue you opened in your answer",
         ] {
             assert!(instructions.contains(said), "missing {said:?}");
         }
+        // SPEC-702 ZC-001: whether to answer or fix is a reversible choice, not a Needs you.
+        assert!(!instructions.contains("needs_you"), "{instructions}");
         assert!(
             !instructions.contains("When the answer reveals work, record it as an issue"),
             "{instructions}"

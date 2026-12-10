@@ -465,6 +465,8 @@ impl App {
         runtime.goal_retry_armed.store(false, Ordering::SeqCst);
         runtime.stop_answered_ms.store(0, Ordering::SeqCst);
         runtime.turn_began_ms.store(0, Ordering::SeqCst);
+        // The old session's parked Stop: its verdict is not the new session's.
+        runtime.parked_stop_ms.store(0, Ordering::SeqCst);
         runtime.turn_record_at_ms.store(0, Ordering::SeqCst);
         runtime.turn_closed_ms.store(0, Ordering::SeqCst);
         runtime.turn_moved_ms.store(0, Ordering::SeqCst);

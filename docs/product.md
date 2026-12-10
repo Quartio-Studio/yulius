@@ -72,6 +72,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 - **Intake** (Jev, with the optional instance key) splits mixed requests, holds scope changes and
   chains dependent tasks; broad work started another way is stopped and offered as a supertask.
   Agents claim the paths they work on (`scope_claim`), and an overlap names the holding task.
+- **English names.** Whatever language a request is in, a new task gets a concise English title
+  and brief from a small Claude model on a subscription of the pool, so its branch and spec are
+  named in English too; a title the person or an agent gave stays. The request stays as written:
+  the agent gets it, and the task overview shows it under the brief.
 - **Waiting and parking.** A queued task says what it waits for, on its page and in `tasks_list`
   and `task_get`: a free session ("8 of 8 in use"), an update, or the supertask it is queued
   after, with what that task is doing and what clears the wait; when nothing holds it and the
@@ -92,7 +96,12 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   a person can ask to be asked first, and then control is requested and handed over.
 - **Needs your action** says why on the task: what is wrong, what to do and where. An agent's
   `needs_you` can name the people who should answer; asking the same thing again while it is open
-  notifies nobody a second time.
+  notifies nobody a second time. It is only for what a person must do (a credential, an access
+  change, a payment, production, something outside Yulius); a reversible choice is the agent's.
+  One owner's tasks asking the same access change show one card, and one answer answers them
+  all; the others hear it. A step a person decided to leave undone stays on the plan ("1 left by
+  a decision") without asking again, and a task whose fix another task's merged pull request
+  delivered says so, so its unmet goal asks nobody.
 - **Handoffs** (off by default; an administrator picks Ask or Automatic): a task hands the part of
   its work that belongs elsewhere to another sandbox its owner can work in. Sandboxes can opt out.
 - Deleting a task keeps attachments other tasks still use and holds the rest in a 7-day trash.
@@ -149,8 +158,11 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   [Delivery and the merge queue](architecture.md#delivery-and-the-merge-queue)
 - **Pull request notices.** Yulius types what happens to a task's open pull request into its
   session with the next step: a red run (failing jobs and tests), a conflict, a dropped or refused
-  merge, the merge, why a green head is not merging. A quiet session gets a check-in, and a stalled
-  pull request is shown as stalled; an armed, green pull request that nothing merges asks its
+  merge, the merge, why a green head is not merging, each once. A task that waits for its run, its
+  armed merge or its staging request ends its turn and rests, with no model turns, until that
+  outcome is typed; a merge candidate holding its merge is shown on the task list, not typed, and a
+  merge its `yulius wait` reported is not typed again. A quiet session with no run pending gets a
+  check-in, and a stalled pull request is shown as stalled; an armed, green pull request that nothing merges asks its
   person after 20 minutes, except while the red gate holds it. Agents wait with `yulius wait` and
   read `ci_status` and `delivery_status`; merging by hand is refused with the reason.
 - **After the merge**, a task's delivery links the CI verdicts and deployments of its landed commit,

@@ -317,6 +317,7 @@ impl App {
         };
         let prompt = trimmed_prompt(&req.prompt)?.to_owned();
         let now = self.now();
+        let title_given = req.title.as_deref().is_some_and(|t| !t.trim().is_empty());
         let title = req
             .title
             .clone()
@@ -369,6 +370,7 @@ impl App {
             supertask: req.supertask,
         };
         let task = store.insert_task(&record).await?;
+        let forked = fork.is_some();
         let account = match fork {
             Some(fork) => {
                 crate::race::reached(
@@ -403,6 +405,10 @@ impl App {
                 now,
             )
             .await?;
+        // Named in English in the background; a launch waits for it (SPEC-709 ENG-002).
+        if !forked {
+            self.begin_naming(&task, !title_given);
+        }
         if !req.steps.is_empty() {
             let mut steps = Vec::new();
             for (i, title) in req
@@ -421,6 +427,7 @@ impl App {
                     updated_by: Some("system".into()),
                     updated_at: Some(now),
                     effort: 1,
+                    decided: false,
                 });
             }
             store.replace_steps(&task.id, &steps, "system", now).await?;

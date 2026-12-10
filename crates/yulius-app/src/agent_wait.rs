@@ -386,6 +386,155 @@ pub struct WaitState {
     pub staging_cd_run: Option<String>,
 }
 
+/// The line to end with when the wait is over, or `None` to keep waiting (`before` is the state
+/// the wait last saw, `None` when it starts).
+#[must_use]
+pub fn settled(now: &WaitState, before: Option<&WaitState>) -> Option<String> {
+    // The task's staging request reached its outcome during this wait (#1727), or a request
+    // that already had one appeared: its outcome and the next step.
+    if let Some(before) = before
+        && let Some(outcome) = &now.staging_outcome
+        && (before.staging_request != now.staging_request
+            || before.staging_state != now.staging_state)
+    {
+        return Some(outcome.clone());
+    }
+    let staging_pending = now.staging_pending();
+    // A CD run this task started ended (SPEC-134 CDT-003): during this wait, or before it began
+    // and no wait reported it yet. First: its end is reported once, while a merge outcome stays
+    // readable for the next wait.
+    let cd_ended_now = before.is_some_and(|before| {
+        before.cd_state.as_deref() == Some("running")
+            && now.cd_run == before.cd_run
+            && now.cd_state.as_deref() != Some("running")
+    });
+    // The deploy of the task's staging request is its CD run (SPEC-631 SWK-004): the request
+    // says how it ended, with this run, once it is decided (#1727). Any other run of the task
+    // (another environment, a rollback) is reported as it always was.
+    let staging_deploy = now.cd_run.is_some() && now.cd_run == now.staging_cd_run;
+    if (cd_ended_now || now.cd_unreported) && staging_deploy {
+        if let Some(staging) = &now.staging_outcome {
+            return Some(staging.clone());
+        }
+    } else if cd_ended_now || now.cd_unreported {
+        return Some(format!(
+            "The CD run {} ({}) ended {}. Read it with `cd_status` and run_id {}.",
+            now.cd_run.as_deref().unwrap_or("?"),
+            now.cd_detail.as_deref().unwrap_or("dev"),
+            now.cd_state.as_deref().unwrap_or("?"),
+            now.cd_run.as_deref().unwrap_or("?"),
+        ));
+    }
+    // How an armed merge ended (MSR-003): when it is decided during this wait, or already was
+    // at this head when the wait starts.
+    let decided = match before {
+        // Arming clears the outcome, so a real decision always brings a new one.
+        Some(before) => {
+            before.merge_armed && !now.merge_armed && now.merge_outcome != before.merge_outcome
+        }
+        None => {
+            !now.merge_armed
+                && !now.head.is_empty()
+                && now
+                    .merge_outcome_head
+                    .as_deref()
+                    .is_some_and(|h| h.starts_with(&now.head) || now.head.starts_with(h))
+        }
+    };
+    if decided && let Some(outcome) = &now.merge_outcome {
+        // A request recorded since that merge is the newer news: the merge notice said there
+        // was none (#1831). While it is under way the wait waits for its outcome.
+        if before.is_none() && now.staging_request.is_some() {
+            if let Some(staging) = &now.staging_outcome {
+                return Some(staging.clone());
+            }
+        } else {
+            return Some(outcome.clone());
+        }
+    }
+    let deploying = now.cd_state.as_deref() == Some("running");
+    // Yulius could not push this head (DLV-201): no run will come until the agent acts.
+    if let Some(problem) = &now.push_problem
+        && before.is_none_or(|before| before.push_problem.as_ref() != Some(problem))
+    {
+        return Some(problem.clone());
+    }
+    if let Some(before) = before
+        && now.stage != before.stage
+    {
+        return Some(format!(
+            "Delivery moved: {} -> {}. Check `delivery_status` for what is left.",
+            before.stage, now.stage
+        ));
+    }
+    // The run at the head of an armed merge failed: that merge cannot happen, so the wait ends
+    // now instead of waiting for its decision (SPEC-444 PRN-010; quartio-v2 #118, 2026-11-08).
+    if now.checks == "failed"
+        && now.merge_armed
+        && before.is_none_or(|before| before.checks != "failed")
+    {
+        return Some(format!(
+            "The checks at {} failed{}: the merge you armed cannot happen. Read why with \
+             `ci_status`, fix it test-first, commit, then {}.",
+            short(&now.head),
+            now.checks_detail
+                .as_deref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default(),
+            yulius_domain::review::KEEP_APPROVAL
+        ));
+    }
+    // CI could not run at this head (disk, a timeout, the host): not the code. An armed merge
+    // stays armed and happens once a run passes (S5).
+    if now.checks == "error" && before.is_none_or(|before| before.checks != "error") {
+        return Some(format!(
+            "Yulius CI could not run the checks at {}{}: not the code. Run them again with \
+             `ci_rerun`{}.",
+            short(&now.head),
+            now.checks_detail
+                .as_deref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default(),
+            if now.merge_armed {
+                "; the merge stays armed and happens when they pass"
+            } else {
+                ""
+            }
+        ));
+    }
+    // A merged task's staging request under way: the merge's old checks are no news (#1727).
+    if now.checks_ended() && !now.merge_armed && !deploying && !staging_pending {
+        // The merged revision's staging outcome is newer than its checks (#1727).
+        if let Some(staging) = &now.staging_outcome {
+            return Some(staging.clone());
+        }
+        let head = short(&now.head);
+        return Some(match now.checks.as_str() {
+            "passed" => format!(
+                "The checks at {head} passed. Unless it merged already: {}.",
+                yulius_domain::review::KEEP_APPROVAL
+            ),
+            state => format!(
+                "The checks at {head} ended {state}{}. Read why with `ci_status`; fix it \
+                 test-first, or rerun with `ci_rerun` when the cause was not the code.",
+                now.checks_detail
+                    .as_deref()
+                    .map(|d| format!(" ({d})"))
+                    .unwrap_or_default()
+            ),
+        });
+    }
+    if before.is_none() && now.head.is_empty() && !now.merge_armed && !deploying && !staging_pending
+    {
+        return Some(
+            "Nothing to wait for: this directory has no commit. Run `yulius wait` in the task's \
+             worktree."
+                .to_owned(),
+        );
+    }
+    None
+}
+
 impl WaitState {
     /// Whether this state differs from `since`, the state a client sent back, in a field that
     /// client knows: a client older than a field leaves it out of `since` and is never told of a
@@ -2067,9 +2216,51 @@ impl App {
             if since.is_none_or(|since| state.differs_from(since))
                 || tokio::time::Instant::now() >= deadline
             {
+                self.note_merge_heard(&ctx.task, &state, since).await;
                 return Ok(state);
             }
             tokio::time::sleep(WAIT_POLL).await;
+        }
+    }
+
+    /// A wait that returns its pull request merged told its agent (SPEC-706 AWK-004): the pull
+    /// request watch records the merge as told instead of typing it again. Only an answer whose
+    /// line, by [`settled`], says the merge: an unchanged answer at the deadline prints nothing,
+    /// and a CD run's end or a staging outcome is printed instead of it.
+    async fn note_merge_heard(
+        &self,
+        task: &TaskRecord,
+        state: &WaitState,
+        since: Option<&serde_json::Value>,
+    ) {
+        let merged = yulius_domain::delivery::DeliveryStage::decode(&state.stage)
+            .is_some_and(|stage| crate::delivery::past_merge(&stage));
+        if !merged {
+            return;
+        }
+        // The line the wait ends with, by the rule it ends by: the merge is heard when that line
+        // is the merge's (its outcome, or the delivery's move), not another one (a CD run, a
+        // staging outcome) the same answer brought first.
+        let before = match since.map(|since| serde_json::from_value::<WaitState>(since.clone())) {
+            None => None,
+            Some(Ok(before)) => Some(before),
+            // A client that sends what this server cannot read: nothing is known of its line.
+            Some(Err(_)) => return,
+        };
+        let Some(line) = settled(state, before.as_ref()) else {
+            return;
+        };
+        let merge_line = state.merge_outcome.as_deref() == Some(line.as_str())
+            || line.starts_with("Delivery moved: ");
+        if !merge_line {
+            return;
+        }
+        if let Ok(Some(record)) = self.deps.store.delivery(&task.id).await
+            && let Some(pr) = record.pr_number
+        {
+            self.runtime(&task.id)
+                .merge_heard
+                .store(pr, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -2293,6 +2484,104 @@ impl Drop for ActiveWaitGuard {
 
 fn short(sha: &str) -> &str {
     sha.get(..9).unwrap_or(sha)
+}
+
+/// The one change a goal task waits for, read from Yulius's own records (SPEC-706 AWK-001).
+/// Yulius tells the agent once when it comes, so a turn before it changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Awaited {
+    /// The outcome of its staging request.
+    Staging,
+    /// The decision of its armed merge at `head`.
+    Merge {
+        /// The head it is armed at; `None` for an arm saved before this server started that is
+        /// not put back yet.
+        head: Option<String>,
+    },
+    /// The verdict of Yulius CI run `run` of pull request `pr` at `sha`, the commit its worktree
+    /// is on.
+    Run { pr: u64, run: String, sha: String },
+    /// News of its pull request the watch has for it and has not typed yet.
+    News,
+}
+
+impl Awaited {
+    /// Why its Stop ends the turn: what it waits for, and that Yulius types it once.
+    pub(crate) fn stop_reason(&self) -> String {
+        let what = match self {
+            Self::Staging => "the outcome of this task's staging request".to_owned(),
+            Self::Merge { head: None } => "the decision of this task's armed merge".to_owned(),
+            Self::Merge { head: Some(head) } => {
+                format!("the decision of the merge armed at {}", short(head))
+            }
+            Self::Run { pr, run, sha } => format!(
+                "the verdict of Yulius CI run {run} of pull request #{pr} at {}",
+                short(sha)
+            ),
+            Self::News => "news of this task's pull request".to_owned(),
+        };
+        format!(
+            "Waiting for {what}. Yulius types it into this session once it comes; until then \
+             there is nothing to do."
+        )
+    }
+}
+
+impl App {
+    /// What `task` waits for (SPEC-706 AWK-001), from Yulius's own records and its worktree's
+    /// commit: never a GitHub request. A read that fails counts as nothing awaited.
+    pub(crate) async fn awaited_event(&self, task: &TaskRecord) -> Option<Awaited> {
+        use yulius_domain::ci::CiRef;
+        use yulius_domain::delivery::DeliveryStage;
+        if task.status != yulius_domain::task::TaskStatus::Running {
+            return None;
+        }
+        if matches!(
+            self.deps.store.task_staging_wait(&task.id).await,
+            Ok(Some(_))
+        ) {
+            return Some(Awaited::Staging);
+        }
+        if let Some(arm) = self.armed_or_deciding(&task.id) {
+            return Some(Awaited::Merge {
+                head: Some(arm.head),
+            });
+        }
+        // An arm saved before this server started and not put back yet.
+        if self.merge_is_armed(&task.id) {
+            return Some(Awaited::Merge { head: None });
+        }
+        let record = self.deps.store.delivery(&task.id).await.ok().flatten()?;
+        let (DeliveryStage::PrOpen, Some(pr), Some(worktree)) = (
+            &record.stage,
+            record.pr_number,
+            task.worktree_path.as_deref(),
+        ) else {
+            return None;
+        };
+        let head = self
+            .deps
+            .git
+            .resolve_commit(std::path::Path::new(worktree), "HEAD")
+            .await
+            .ok()
+            .flatten()?
+            .to_ascii_lowercase();
+        // The newest run of this pull request at this commit.
+        let run = self
+            .deps
+            .store
+            .ci_runs_for_sha(&task.sandbox_id, &head)
+            .await
+            .ok()?
+            .into_iter()
+            .find(|run| run.reference == CiRef::PullRequest(pr))?;
+        run.state.is_active().then_some(Awaited::Run {
+            pr,
+            run: run.id,
+            sha: head,
+        })
+    }
 }
 
 #[cfg(test)]

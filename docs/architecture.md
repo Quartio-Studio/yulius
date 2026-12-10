@@ -330,6 +330,7 @@ read-only binds by descriptor ([decision
 ```mermaid
 flowchart TD
   IN["Intake: composer, task_create, Telegram, automation, handoff, fork, onboarding"]
+  N["Task namer: English title and brief (headless Claude, background)"]
   Q["start_run: supertask hold, session limit, account gate"]
   P["Pool: choose_account by model, fallback and limits"]
   L["Launch: worktree, harness plan, ptyhost, containment"]
@@ -341,6 +342,8 @@ flowchart TD
   ST["Merge-first staging: full gate, deploy, verify, drill"]
   PR["Production: verified revision promoted, rollback proven"]
   IN --> Q --> P --> L --> W --> R --> D --> MQ --> M --> ST --> PR
+  IN -.-> N
+  N -.->|"title, branch before the worktree"| L
   MQ -.->|"PR watch types notices; yulius wait wakes the agent"| W
 ```
 
@@ -354,6 +357,19 @@ path (`create_task_as`, `create_task_drawn`). A task's owner is its creator unti
 owner's GitHub token, commit identity and authority are the task's. Its harness is fixed at
 creation. A task can wait `prepared` (for a person or a time) or `chained` (after a task or a rule)
 before it is queued; each of these moves is a compare-and-set.
+
+Every new task but a fork is then named in English in the background (`naming.rs`,
+[decision 0491](decisions/0491-new-tasks-are-named-in-english-in-the-background.md)): the task
+namer, a headless Claude Code run that shares the split proposer's runner (`wiring/split.rs`,
+`wiring/naming.rs`), turns the request in any language into a concise English title and brief. The
+brief goes to `task_briefs`; the title replaces only the one derived from the request, with its
+branch while the task has no worktree. The request stays as written. At most `MAX_NAMINGS` (2)
+namer runs go at once; at most `MAX_WAITING_NAMINGS` (8) wait for one, each up to 15 s, and a
+naming past either bound is no name. A newer naming of a task supersedes an older one. A start
+waits for a naming that may retitle its task (until `NAMING_WAIT`, 45 s, after its first naming
+began) before it takes the launch lock, so
+the branch and the spec are named in English while other starts go on; under the lock a naming
+still running is abandoned, and the branch stays as the launch read it.
 
 ### Start and launch
 
@@ -397,7 +413,10 @@ The agent keeps a plan of steps; declared work is the plan's open steps and the 
 Yulius stores with the task. Activity is derived from the harness's own records: hooks, the
 transcript's turn records, and the process probe for background shells. A task is Done through an
 achieved goal or a tested pull request with no declared work left, and never while Yulius has pull
-request news for it. An idle task with nothing going on is parked after a grace period: its session
+request news for it. A goal task that waits for one change (its pull request's pending Yulius CI
+run, its armed merge, its staging request) ends its turn at Stop on every harness, Claude Code's
+goal judge included (`continue: false`), and rests idle until Yulius types that change once
+(ADR-0492). An idle task with nothing going on is parked after a grace period: its session
 ends, it holds no session slot, and its worktree, claims and delivery stay until it is resumed.
 
 ### Review
@@ -472,7 +491,10 @@ The agent does not poll: it waits with `yulius wait` in a background shell (a lo
 merge-first merge it also follows the task's staging request to its verdict), and the
 pull request watch types what happens to an open pull request into the session every 20 s, as one
 bracketed paste, never over a person's possible draft or a question on screen. Each event has a key,
-typed once (`<data>/pr-notices.json`).
+typed once (`<data>/pr-notices.json`). It checks in on a quiet session only when neither its run nor
+a merge candidate holding it is queued or running, records a merge-train hold as told without
+typing it, types each run's pass once (a rerun at the same head too), and does not retype a merge
+whose line a `yulius wait` already printed (ADR-0492).
 
 ### CI
 

@@ -324,4 +324,3 @@ test('an edit refused for lack of access makes the file read-only in the Editor 
   // Nothing reads unsaved: the file's tab is not marked modified.
   await expect.poll(() => inWindow<string>(browser, 'me', `return [...w.document.querySelectorAll('.ed-tab')].map((tab) => tab.textContent).join('|')`)).toBe(`${FILE}×`);
 });
-

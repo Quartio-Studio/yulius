@@ -135,6 +135,7 @@ fn step_view(s: &StepRecord) -> StepView {
         updated_by: s.updated_by.clone(),
         updated_at: s.updated_at.map(rfc3339),
         effort: s.effort,
+        decided: s.decided,
     }
 }
 
@@ -944,6 +945,7 @@ impl App {
             delivery: self.task_detail_delivery(&task, &ctx.user).await,
             switches,
             request: task.prompt.clone(),
+            brief: store.task_brief(&task.id).await?,
             started,
             model,
             model_default: task.model.is_none(),

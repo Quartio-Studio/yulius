@@ -436,4 +436,3 @@ test('an image opened from the tray fits the window and zooms to its actual size
   await screen.getByRole('button', 'Actual size').press('Enter');
   await expect.poll(size).toEqual(fitted);
 });
-

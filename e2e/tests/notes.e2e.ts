@@ -1012,4 +1012,3 @@ test('two hellos within a second are both answered, the second a moment later', 
   await teammate(browser, { scope: 'team', user_id: 'usr_carol', name: 'carol', revision, selection: null, hello: true });
   await expect.poll(async () => (await sent(browser)).length - before).toBe(2);
 });
-

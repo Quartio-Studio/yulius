@@ -357,7 +357,8 @@ impl App {
             let steps = store.steps(&task.id).await.unwrap_or_default();
             let open: Vec<&crate::model::StepRecord> = steps
                 .iter()
-                .filter(|step| !matches!(step.status.as_str(), "done" | "skipped"))
+                // A step a person decided to leave undone asks nobody again (SPEC-702 FB-001).
+                .filter(|step| !matches!(step.status.as_str(), "done" | "skipped") && !step.decided)
                 .collect();
             let open_count = open.len();
             let next_step = open

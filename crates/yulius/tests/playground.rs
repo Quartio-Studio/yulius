@@ -520,6 +520,7 @@ async fn playground_task(
                 updated_by: None,
                 updated_at: None,
                 effort: 1,
+                decided: false,
             })
         })
         .collect::<BoxResult<Vec<_>>>()?;
@@ -2249,6 +2250,7 @@ async fn set_steps(h: &Harness, id: &str, statuses: &[&str]) -> BoxResult<()> {
                 updated_by: None,
                 updated_at: None,
                 effort: 1,
+                decided: false,
             })
         })
         .collect::<BoxResult<Vec<_>>>()?;

@@ -235,6 +235,13 @@ pub struct HookOutput {
     /// Event-specific output (`hookSpecificOutput`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hook_specific_output: Option<HookSpecificOutput>,
+    /// `false` ends the agent's turn whatever other hooks decide (Claude Code's `continue`):
+    /// for `Stop`, no hook's block, its goal judge's included, starts another turn.
+    #[serde(rename = "continue", skip_serializing_if = "Option::is_none")]
+    pub continues: Option<bool>,
+    /// Why the turn ends (`stopReason`), shown with `continue: false`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<String>,
 }
 
 /// Decision value that blocks the action.
@@ -251,6 +258,17 @@ impl HookOutput {
         Self {
             decision: Some(DECISION_BLOCK.to_owned()),
             reason: Some(reason.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Output that ends the turn for `reason`, whatever another hook decides (for `Stop`: no
+    /// block starts another turn).
+    #[must_use]
+    pub fn end_turn(reason: impl Into<String>) -> Self {
+        Self {
+            continues: Some(false),
+            stop_reason: Some(reason.into()),
             ..Self::default()
         }
     }
@@ -438,6 +456,7 @@ mod tests {
                 additional_context: Some("briefing".into()),
                 ..HookSpecificOutput::default()
             }),
+            ..HookOutput::default()
         };
         let value = serde_json::to_value(&output)?;
         assert_eq!(
@@ -449,6 +468,16 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<HookOutput>(value)?, output);
+        Ok(())
+    }
+
+    #[test]
+    fn an_ended_turn_says_continue_false_and_why() -> TestResult {
+        let value = serde_json::to_value(HookOutput::end_turn("waiting for run r1"))?;
+        assert_eq!(
+            value,
+            json!({"continue": false, "stopReason": "waiting for run r1"})
+        );
         Ok(())
     }
 

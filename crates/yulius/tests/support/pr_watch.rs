@@ -25,6 +25,7 @@ pub(crate) async fn leave_verification_step(
                 updated_by: None,
                 updated_at: None,
                 effort: 1,
+                decided: false,
             }],
             "person",
             app.now(),
