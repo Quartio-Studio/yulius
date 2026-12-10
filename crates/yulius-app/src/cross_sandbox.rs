@@ -1204,7 +1204,7 @@ impl App {
         let args = &request.args;
         let (done, note) = match request.action {
             CrossAction::Create => (
-                self.tool_task_create(caller, args).await?,
+                self.approved_task_create(caller, args).await?,
                 format!("The person approved: the task is on the Tasks page of {slug}."),
             ),
             CrossAction::Update => (

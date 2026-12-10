@@ -79,7 +79,6 @@ impl ToolTaskWindow {
     }
 }
 
-/// What `after_all_tasks` answers when no task is left to wait for (SPEC-487 CHN-005).
 /// Longest brief an agent writes for a task it creates, in characters (SPEC-702 DEL-004): a few
 /// sentences with the outcome, the details linked rather than copied.
 pub const MAX_BRIEF_CHARS: usize = 400;
@@ -98,19 +97,14 @@ pub(crate) fn briefs_a_child(caller: &ProjectCaller) -> bool {
 /// (DEL-003). A blank prompt is left as it is, for New task to refuse.
 ///
 /// # Errors
-/// `Invalid`, saying what to give, when `done_when` is not text or too long, or for a child
-/// when it is missing or the prompt is too long.
+/// `Invalid`, saying what to give, when `done_when` is not text or longer than
+/// [`MAX_DONE_WHEN_CHARS`], or for a child when it is missing or the prompt is too long.
 pub(crate) fn child_request(prompt: &str, child: bool, args: &Value) -> AppResult<String> {
-    let done_when = opt_str(args, "done_when")?
-        .map(|text| {
-            text.chars()
-                .filter(|c| !crate::attention::hidden_format(*c))
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect::<String>()
-                .trim()
-                .to_owned()
-        })
-        .filter(|text| !text.is_empty());
+    // Cleaned as a `needs_you` line is (control characters, hidden and reversing ones).
+    let done_when = match opt_str(args, "done_when")? {
+        Some(text) => crate::needs_you::line(&text, MAX_DONE_WHEN_CHARS, "done_when")?,
+        None => None,
+    };
     let brief = prompt.trim().chars().count();
     if child && brief > MAX_BRIEF_CHARS {
         return Err(AppError::Invalid(format!(
@@ -121,12 +115,6 @@ pub(crate) fn child_request(prompt: &str, child: bool, args: &Value) -> AppResul
         )));
     }
     match done_when {
-        Some(text) if text.chars().count() > MAX_DONE_WHEN_CHARS => {
-            Err(AppError::Invalid(format!(
-                "done_when is longer than {MAX_DONE_WHEN_CHARS} characters: give one line; nothing \
-             was created"
-            )))
-        }
         Some(text) if brief > 0 => Ok(format!("{}\n\nDone when: {text}", prompt.trim_end())),
         Some(_) => Ok(prompt.to_owned()),
         None if child => Err(AppError::Invalid(
@@ -138,6 +126,7 @@ pub(crate) fn child_request(prompt: &str, child: bool, args: &Value) -> AppResul
     }
 }
 
+/// What `after_all_tasks` answers when no task is left to wait for (SPEC-487 CHN-005).
 const NOTHING_LEFT: &str = "No task of this project is left to wait for: it starts now.";
 
 /// `after_all_tasks` among `args`, which then holds no other start choice (SPEC-487 CHN-005).
@@ -362,7 +351,32 @@ impl App {
         caller: &ProjectCaller,
         args: &Value,
     ) -> AppResult<Value> {
-        let prompt = child_request(text_arg(args, "prompt")?, briefs_a_child(caller), args)?;
+        self.create_for_tool(caller, args, briefs_a_child(caller))
+            .await
+    }
+
+    /// [`Self::tool_task_create`] for a request its person approved on the Superagent's panel:
+    /// the brief's rules were checked when it was asked or amended (SPEC-702 DEL-001), so a
+    /// request saved before them is created as its card showed, not refused after approval.
+    ///
+    /// # Errors
+    /// As [`Self::tool_task_create`], without the brief's rules.
+    pub(crate) async fn approved_task_create(
+        self: &Arc<Self>,
+        caller: &ProjectCaller,
+        args: &Value,
+    ) -> AppResult<Value> {
+        self.create_for_tool(caller, args, false).await
+    }
+
+    /// Creates the task `args` describe for `caller`; `child`: an agent briefs it (SPEC-702).
+    async fn create_for_tool(
+        self: &Arc<Self>,
+        caller: &ProjectCaller,
+        args: &Value,
+        child: bool,
+    ) -> AppResult<Value> {
+        let prompt = child_request(text_arg(args, "prompt")?, child, args)?;
         // Before anything is read for the caller: what `after_all_tasks` answers says how
         // many tasks the project has.
         let user = self.manage_authority(caller).await?;

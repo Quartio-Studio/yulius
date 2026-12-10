@@ -274,17 +274,16 @@ async fn thirty_task_and_thirty_superagent_briefs() -> TestResult {
             let before = h.store.tasks(&sid, false).await?.len();
             let long = copied(case);
             copied_chars += long.chars().count();
-            for refused in [
-                json!({"prompt": long, "done_when": case.2}),
-                json!({"prompt": short(case)}),
+            for (refused, says) in [
+                (
+                    json!({"prompt": long, "done_when": case.2}),
+                    "link the details",
+                ),
+                (json!({"prompt": short(case)}), "give done_when"),
             ] {
                 let answer = create(&h, who, &refused).await?;
                 let why = answer.err().ok_or("a refused brief made a task")?;
-                assert!(
-                    why.contains("link the details") || why.contains("done_when"),
-                    "{who:?} {}: {why}",
-                    case.0
-                );
+                assert!(why.contains(says), "{who:?} {}: {why}", case.0);
             }
             assert_eq!(
                 h.store.tasks(&sid, false).await?.len(),
@@ -327,8 +326,15 @@ async fn a_valid_brief_still_needs_write_access() -> TestResult {
     let brief = json!({"prompt": short(&CASES[0]), "done_when": CASES[0].2});
     let readers = mcp_tool(&h, "tok-bob", "task_create", brief.clone()).await?;
     assert_eq!(readers["isError"], true, "{readers}");
-    let refused = h.app.tool_task_create(&superagent("u-bob")?, &brief).await;
-    assert!(refused.is_err(), "{refused:?}");
+    assert!(readers.to_string().contains("write access"), "{readers}");
+    let refused = h
+        .app
+        .tool_task_create(&superagent("u-bob")?, &brief)
+        .await
+        .err()
+        .map(|err| err.public_message())
+        .unwrap_or_default();
+    assert!(refused.contains("write access"), "{refused}");
     assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
 
     h.github
@@ -338,6 +344,7 @@ async fn a_valid_brief_still_needs_write_access() -> TestResult {
         .fetch_add(h.app.config.permission_ttl_ms + 1, Ordering::SeqCst);
     let lost = mcp_tool(&h, "tok-agent", "task_create", brief).await?;
     assert_eq!(lost["isError"], true, "{lost}");
+    assert!(lost.to_string().contains("write access"), "{lost}");
     assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
     Ok(())
 }

@@ -143,7 +143,7 @@ async fn an_agents_task_states_when_it_is_done() -> TestResult {
     for args in [
         json!({"prompt": "Fix the flaky login test"}),
         json!({"prompt": "Fix the flaky login test", "done_when": "  "}),
-        json!({"prompt": "Fix the flaky login test", "done_when": "x".repeat(301)}),
+        json!({"prompt": "Fix the flaky login test", "done_when": "x".repeat(201)}),
     ]
     .into_iter()
     .cycle()
@@ -151,9 +151,21 @@ async fn an_agents_task_states_when_it_is_done() -> TestResult {
     {
         let (text, is_error) = task_create(&h, "tok-agent", args.clone()).await?;
         assert!(is_error, "{args} was accepted: {text}");
-        assert!(text.to_string().contains("done_when"), "{args}: {text}");
+        assert!(
+            text.to_string().contains("give done_when")
+                || text.to_string().contains("done_when is longer than 200"),
+            "{args}: {text}"
+        );
     }
     assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
+    // The bound itself: 200 characters are one line.
+    let (edge, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"prompt": "Fix the flaky login test", "done_when": "x".repeat(200)}),
+    )
+    .await?;
+    assert!(!is_error, "{edge}");
 
     let (created, is_error) = task_create(
         &h,
@@ -193,9 +205,12 @@ async fn a_superagent_briefs_and_a_persons_own_agent_need_not() -> TestResult {
     let before = h.store.tasks(&sid, false).await?.len();
     let long = "Copy of the whole investigation. ".repeat(13);
     assert!(long.trim().chars().count() > yulius_app::manage::MAX_BRIEF_CHARS);
-    for args in [
-        json!({"prompt": "Tidy the README"}),
-        json!({"prompt": long, "done_when": "the README has no broken links"}),
+    for (args, says) in [
+        (json!({"prompt": "Tidy the README"}), "give done_when"),
+        (
+            json!({"prompt": long, "done_when": "the README has no broken links"}),
+            "link the details",
+        ),
     ] {
         let refused = h
             .app
@@ -204,10 +219,7 @@ async fn a_superagent_briefs_and_a_persons_own_agent_need_not() -> TestResult {
             .err()
             .map(|err| err.public_message())
             .unwrap_or_default();
-        assert!(
-            refused.contains("done_when") || refused.contains("link the details"),
-            "{args}: {refused}"
-        );
+        assert!(refused.contains(says), "{args}: {refused}");
     }
     assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
     let stated = h
@@ -251,6 +263,15 @@ async fn an_agents_brief_is_a_few_sentences() -> TestResult {
     assert!(is_error, "{text}");
     assert!(text.to_string().contains("link the details"), "{text}");
     assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
+    // The bound itself: 400 characters are a brief, 401 are not.
+    let at = |n: usize| json!({"prompt": "y".repeat(n), "done_when": "it passes"});
+    let (over, is_error) = task_create(&h, "tok-agent", at(401)).await?;
+    assert!(
+        is_error && over.to_string().contains("401 characters"),
+        "{over}"
+    );
+    let (edge, is_error) = task_create(&h, "tok-agent", at(400)).await?;
+    assert!(!is_error, "{edge}");
     let (created, is_error) = task_create(
         &h,
         "tok-agent",

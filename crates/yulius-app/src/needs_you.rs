@@ -22,6 +22,15 @@ use crate::coordination::AgentContext;
 use crate::error::{AppError, AppResult};
 use crate::model::TaskRecord;
 
+/// Whether `a` and `b` name the same people, in any order (SPEC-702 ONC-001).
+fn same_people(a: &[String], b: &[String]) -> bool {
+    let mut a = a.to_vec();
+    let mut b = b.to_vec();
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
+}
+
 /// Longest `action`, in characters.
 pub const MAX_ACTION_CHARS: usize = 200;
 /// Longest `happened`, in characters.
@@ -163,7 +172,7 @@ struct Args {
 /// One line of at most `max` characters: control characters become spaces, characters that
 /// hide or reverse text are dropped (as in a flag's reason: the words reach people and the
 /// Superagent, SPEC-487 QST-001), the rest is trimmed.
-fn line(text: &str, max: usize, what: &str) -> AppResult<Option<String>> {
+pub(crate) fn line(text: &str, max: usize, what: &str) -> AppResult<Option<String>> {
     let clean: String = text
         .chars()
         .filter(|c| !crate::attention::hidden_format(*c))
@@ -269,7 +278,7 @@ impl App {
             && open.decision == args.decision
             && open.link == link
             && open.cause == cause
-            && open.named.who == who
+            && same_people(&open.named.who, &who)
         {
             return Ok(json!({
                 "asked": action,
@@ -801,6 +810,22 @@ fn names_button(text: &str, label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC-702 ONC-001 (review round 1): the same people in another order are the same request.
+    #[test]
+    fn the_same_people_in_any_order_are_the_same() {
+        let names = |list: &[&str]| list.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        assert!(same_people(
+            &names(&["bob", "carol"]),
+            &names(&["carol", "bob"])
+        ));
+        assert!(same_people(&[], &[]));
+        assert!(!same_people(&names(&["bob"]), &names(&["bob", "carol"])));
+        assert!(!same_people(
+            &names(&["bob", "bob"]),
+            &names(&["bob", "carol"])
+        ));
+    }
 
     #[test]
     fn a_button_is_named_by_its_whole_label() {

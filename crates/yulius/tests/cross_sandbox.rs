@@ -619,6 +619,56 @@ async fn waiting_requests_are_kept_across_a_restart() -> TestResult {
     Ok(())
 }
 
+/// SPEC-702 DEL-001: a request saved before the brief's rules (no `done_when`, a long prompt)
+/// and approved after a restart is created as its card showed, not refused after approval.
+#[tokio::test]
+async fn a_request_saved_before_the_brief_rules_is_created_on_approval() -> TestResult {
+    let w = world(300).await?;
+    let first = ask(
+        &w,
+        json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "Rewrite it"}),
+    )?
+    .await??;
+    let id = first["request"].as_str().ok_or("request")?.to_owned();
+    let file =
+        w.h.app
+            .config
+            .data_dir
+            .join(yulius_app::cross_sandbox::SUPERAGENT_REQUESTS_FILE);
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    let long = "An old request, written before briefs were short. ".repeat(10);
+    let args = saved["waiting"][0]["args"].as_object_mut().ok_or("args")?;
+    args.remove("done_when");
+    args.insert("prompt".into(), json!(long));
+    std::fs::write(&file, serde_json::to_vec(&saved)?)?;
+
+    let next = Arc::new(App::new(w.h.app.config.clone(), w.h.app.deps.clone()));
+    next.restore_cross_requests().await;
+    let alice = w.h.store.user(&w.alice_id).await?.ok_or("alice")?;
+    let ctx = AuthContext {
+        user: alice,
+        csrf_token: Some("csrf".into()),
+        session_hash: None,
+        token: None,
+    };
+    let approved = next
+        .superagent_request_answer(
+            &ctx,
+            "s1",
+            &id,
+            &yulius_app::cross_sandbox::RequestAnswer::approve(),
+        )
+        .await?;
+    let created = TaskId::parse(
+        approved["task"]["task_id"]
+            .as_str()
+            .ok_or_else(|| format!("{approved}"))?,
+    )?;
+    let task = w.h.store.task(&created).await?.ok_or("task")?;
+    assert_eq!(task.prompt, long.trim());
+    Ok(())
+}
+
 /// The server takes calls before it has put the saved requests back;
 /// a request asked meanwhile neither overwrites the file nor is lost: once restored, both wait.
 #[tokio::test]
@@ -842,6 +892,19 @@ async fn what_cannot_be_asked_is_refused_without_asking() -> TestResult {
         (
             json!({"done_when": "the change is merged", "sandbox": "website", "prompt": "x", "start_anyway": true}),
             "start_anyway",
+        ),
+        // SPEC-702 DEL-001, DEL-004: the brief's rules, before the person is asked.
+        (
+            json!({"sandbox": "website", "prompt": "x"}),
+            "give done_when",
+        ),
+        (
+            json!({"sandbox": "website", "prompt": "x".repeat(401), "done_when": "ok"}),
+            "link the details",
+        ),
+        (
+            json!({"sandbox": "website", "prompt": "x", "done_when": "x".repeat(201)}),
+            "done_when is longer than 200",
         ),
     ] {
         let refused = w.h.app.tool_sandbox_task_create(&caller, &args).await;
