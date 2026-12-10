@@ -7,7 +7,9 @@ use crate::support;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
 use support::{TestResult, call, harness, perms, seed_github_user, seed_sandbox};
+use yulius_app::ports::store::SandboxStore as _;
 use yulius_contracts::events::UiEvent;
+use yulius_domain::ids::SandboxId;
 
 #[tokio::test]
 async fn writers_add_and_remove_items_viewers_list_them() -> TestResult {
@@ -134,6 +136,27 @@ async fn writers_add_and_remove_items_viewers_list_them() -> TestResult {
         "{:?}",
         tasks.body
     );
+
+    // A removed sandbox's items go with it (BKL-004): its Backlog is no longer there to reach.
+    h.store
+        .remove_sandbox(&SandboxId::parse("s1")?, h.app.now())
+        .await?;
+    let gone = call(&h.router, Method::GET, path, None, &alice).await?;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{:?}", gone.body);
+    let add_gone = call(
+        &h.router,
+        Method::POST,
+        path,
+        Some(json!({"text": "late"})),
+        &alice,
+    )
+    .await?;
+    assert_eq!(
+        add_gone.status,
+        StatusCode::NOT_FOUND,
+        "{:?}",
+        add_gone.body
+    );
     Ok(())
 }
 
@@ -179,7 +202,12 @@ async fn an_item_must_say_something_short_and_a_full_backlog_refuses_more() -> T
         &alice,
     )
     .await?;
-    assert!(odd.status.is_client_error(), "{:?}", odd.status);
+    assert_eq!(
+        odd.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        odd.body
+    );
 
     for n in 1..200 {
         let added = call(

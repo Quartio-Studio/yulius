@@ -106,6 +106,14 @@ saved across a reload and that the tools under More are still reachable.
 
 ## Decisions
 
+- **A playground's guests use its Backlog.** A guest works in the playground (write access to its
+  tasks, notes and files), and the Backlog is part of that work, so `backlog` joins the guest
+  fence's sandbox pages (`GUEST_SANDBOX_PAGES`). Rejected: hiding the tool from guests like the
+  Superagent (the Superagent configures; the Backlog does not), and a read-only Backlog for guests
+  (they could start the tasks but not write down the next one).
+- **Start task always opens a draft of its own.** On the composer page the route is refreshed in
+  place (no second history entry); a prompt being written stays as another draft. Rejected:
+  filling the current draft when it is empty (a mounted composer keeps showing its own text).
 - **Hidden tabs live in the browser, per person, like the tab order.** The order is already a
   per-browser `localStorage` choice; a hidden tab is the same kind of view preference. Rejected:
   a server-side per-user setting (a migration and an API for a choice no other device asked for);

@@ -1826,6 +1826,7 @@ resolves to nothing, the run gets the server without that variable or token.
     second per person and notepad. There is no presence for the personal notepad.
 - Backlog ([SPEC-703](../.ai/specs/SPEC-703-a-simpler-workspace-hidden-sandbox-tabs-a-sandbox.md)):
   a sandbox's things to do, written down without starting a task.
+  - A playground's guests reach these routes (the guest fence lists `backlog`).
   - `GET /api/sandboxes/{sid}/backlog` (read) → `[BacklogItem {"id","text","created_by","created_at"}]`,
     oldest first; `id` is `bl_` and 16 hex digits, `created_by` the GitHub login, else the
     display name.

@@ -2,9 +2,11 @@ import { fail, ID, json, route } from '../base.js';
 import { emit, need, sandboxOf } from '../helpers.js';
 
 // A sandbox's Backlog (SPEC-703), kept in this tab's sessionStorage like the notes, so a reload
-// keeps it. `backlogTeammate(sandboxId, text)` adds an item as a teammate would, with its event.
+// keeps it. `backlogTeammate(sandboxId, text)` adds an item as a teammate would, with its event;
+// `failBacklog` makes every Backlog request fail (503).
 const BACKLOG_KEY = 'yulius.mock.backlog';
 function backlogOf(db) {
+  if (db.failBacklog) fail(503, 'unavailable', 'The mock server is unavailable on purpose');
   if (!db.backlog) {
     let saved = null;
     try { saved = JSON.parse(sessionStorage.getItem(BACKLOG_KEY) || 'null'); } catch { /* none */ }

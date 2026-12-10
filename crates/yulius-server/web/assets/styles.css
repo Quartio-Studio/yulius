@@ -582,7 +582,7 @@ button.task-group-head:hover { color: var(--text); }
 .backlog-meta { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .backlog-meta > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backlog-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-.backlog-empty { color: var(--text-2); }
+.backlog .empty-state { padding: 24px 16px; }
 /* The sandboxes hidden from the tab row, shown again from this list (SPEC-703). */
 .tab-hidden { align-self: center; flex: none; margin-left: 4px; }
 /* Editor, Shell and Notes under More at the rail's foot (SPEC-703). */
