@@ -116,9 +116,9 @@ and back. Issue #1931.
   leaving the region shown). With the fix: `editor`, `terminal`, `places`, `filedrop`,
   `live-editor`, `new-task`, `menus`, `loading`, `original-prompt` 177/177 passed.
 - Review round 2 approved head 1113bfd3a (all round 1 findings fixed; 251 e2e tests and both
-  mutations rechecked by the reviewer). Its minor fixed after it, test first: `[bad](./50%.md)` and
-  `[frag](#100%)` threw `URIError: URI malformed` (2 page errors) and now look for the file as
-  written; `[out](../../x.md)` toasts "is outside this folder"; a heading link scrolls only the
+  mutations rechecked by the reviewer). Its minor fixed after it, test first: links to `./50%.md` and
+  `#100%` threw `URIError: URI malformed` (2 page errors) and now look for the file as
+  written; a link to `../../x.md` toasts "is outside this folder"; a heading link scrolls only the
   preview. `editor.e2e.ts` and `terminal.e2e.ts` 76/76 passed. Left as nits, answered in the
   review: a double-click on a link to an open file shows its source, a link to a folder toasts
   "not found", repeated headings (`#again-1`) are not matched, a middle-click opens the raw link.
