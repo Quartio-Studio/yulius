@@ -340,11 +340,15 @@ fn plan(record: &PlanRecord, set: bool) -> String {
 /// `step_update`: the step that changed, the progress, what is next and the nudges.
 fn step_update(record: &PlanRecord) -> Option<String> {
     let updated = record.updated.as_ref()?;
+    let decided = record
+        .steps
+        .iter()
+        .any(|step| step.ordinal == updated.ordinal && step.decided);
     let mut out = format!(
         "Step {} \"{}\" is {}.\n",
         updated.ordinal,
         title(&updated.title),
-        status_words(&updated.status)
+        status_words(shown_status(&updated.status, decided))
     );
     push_line(&mut out, &progress_line(&record.progress));
     let open = |wanted: &[&str]| {
@@ -711,6 +715,15 @@ fn delivery_status(value: &Value) -> Option<String> {
         Some(env) => format!("Stage: {stage} ({env}).\n"),
         None => format!("Stage: {stage}.\n"),
     };
+    // Another task's merged pull request delivered this task's result (SPEC-702 FB-002).
+    if let Some(pr) = value.pointer("/delivered_by/pr").and_then(Value::as_u64) {
+        let sha = value
+            .pointer("/delivered_by/merged_sha")
+            .and_then(Value::as_str)
+            .map(|sha| format!(" (merged as {sha})"))
+            .unwrap_or_default();
+        push_line(&mut out, &format!("Delivered by pull request #{pr}{sha}."));
+    }
     match value.get("pull_request").filter(|pr| !pr.is_null()) {
         Some(pr) => {
             push_line(

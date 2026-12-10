@@ -284,14 +284,16 @@ impl CoordinationStore for SqliteStore {
         .await
     }
 
-    async fn update_step(
+    async fn update_step_with_decision(
         &self,
         step: &StepId,
         status: &str,
         note: Option<&str>,
+        decided: bool,
         actor: &str,
         at: Timestamp,
     ) -> AppResult<StepRecord> {
+        let decided = decided && status == "blocked";
         let (id, status, note, actor) = (
             step.as_str().to_owned(),
             status.to_owned(),
@@ -305,8 +307,8 @@ impl CoordinationStore for SqliteStore {
                 .optional()?
                 .ok_or(AppError::NotFound)?;
             tx.execute(
-                "UPDATE steps SET status = ?1, note = COALESCE(?2, note), updated_by = ?3, updated_at = ?4, decided = 0 WHERE id = ?5",
-                params![status, note, actor, at.0, id],
+                "UPDATE steps SET status = ?1, note = COALESCE(?2, note), updated_by = ?3, updated_at = ?4, decided = ?6 WHERE id = ?5",
+                params![status, note, actor, at.0, id, decided],
             )?;
             tx.execute(
                 "INSERT INTO step_events (step_id, task_id, at, actor, from_status, to_status, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -317,18 +319,6 @@ impl CoordinationStore for SqliteStore {
             keep_first_plan_size(&tx, current.task_id.as_str())?;
             tx.commit()?;
             Ok(updated)
-        })
-        .await
-    }
-
-    async fn set_step_decided(&self, step: &StepId) -> AppResult<()> {
-        let id = step.as_str().to_owned();
-        self.call(move |c| {
-            c.execute(
-                "UPDATE steps SET decided = 1 WHERE id = ?1 AND status = 'blocked'",
-                [&id],
-            )?;
-            Ok(())
         })
         .await
     }

@@ -161,6 +161,8 @@ impl App {
     /// recorded; the task's unmet goal then asks nobody. Refused for a pull request that is not
     /// merged there, and for a task whose own pull request is still open.
     async fn record_delivered_by(&self, ctx: &AgentContext, pr: u64) -> AppResult<Value> {
+        // Under the owner's authority, as every delivery of the task (SPEC-070).
+        self.agent_authority(ctx).await?;
         let task = self
             .deps
             .store
@@ -193,6 +195,13 @@ impl App {
             }
             Err(err) => return Err(err),
         };
+        // The task's own pull request delivers with reviewed_head, never as another's.
+        if task.branch.as_deref() == Some(pull.head.as_str()) {
+            return Err(AppError::Invalid(format!(
+                "pull request #{pr} is this task's own (branch `{}`): deliver it with reviewed_head",
+                pull.head
+            )));
+        }
         if !pull.merged || pull.base != profile.integration_branch {
             return Err(AppError::Invalid(format!(
                 "pull request #{pr} is {} into `{}`: only a pull request merged into `{}` delivers a task",
@@ -208,20 +217,13 @@ impl App {
             .await?;
         let detail =
             json!({"number": task.number, "delivered_by": pr, "merged_sha": pull.merge_commit_sha});
-        if let Err(err) = self
-            .deps
-            .store
-            .audit(
-                now,
-                &ctx.actor(),
-                "task.delivered_by",
-                Some(task.id.as_str()),
-                Some(&detail.to_string()),
-            )
-            .await
-        {
-            tracing::warn!(task = %task.id, error = %err, "auditing delivered_by failed");
-        }
+        self.agent_audit(
+            ctx,
+            "task.delivered_by",
+            task.id.as_str(),
+            &detail.to_string(),
+        )
+        .await;
         self.publish_task(&task.id).await;
         Ok(json!({
             "delivered_by": pr,

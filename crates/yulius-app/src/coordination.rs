@@ -571,7 +571,15 @@ impl App {
             .map_err(|err| AppError::Invalid(err.to_string()))?;
         // A person's decision to leave the step undone (SPEC-702 FB-001): only a blocked step's,
         // with the note that records it.
-        let decided = args.get("decided").and_then(Value::as_bool) == Some(true);
+        let decided = match args.get("decided") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(decided)) => *decided,
+            Some(_) => {
+                return Err(AppError::Invalid(
+                    "decided is true or false (a boolean)".into(),
+                ));
+            }
+        };
         if decided && (parsed != StepStatus::Blocked || note.is_none_or(|n| n.trim().is_empty())) {
             return Err(AppError::Invalid(
                 "decided is for a blocked step a person decided to leave undone: give status \"blocked\" and a note saying who decided it and why".into(),
@@ -579,17 +587,15 @@ impl App {
         }
         self.deps
             .store
-            .update_step(
+            .update_step_with_decision(
                 &step.id,
                 status,
                 note.map(str::trim),
+                decided,
                 &ctx.actor(),
                 self.now(),
             )
             .await?;
-        if decided {
-            self.deps.store.set_step_decided(&step.id).await?;
-        }
         drop(steps_lock);
         self.publish_steps(&ctx.task).await;
         let mut record = self.plan_record(ctx).await?;

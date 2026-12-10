@@ -820,7 +820,8 @@ pub trait CoordinationStore: Send + Sync {
     async fn spec_status(&self, task: &TaskId) -> AppResult<Option<String>>;
     /// When each step of a task last started and finished, from `step_events`.
     async fn step_timings(&self, task: &TaskId) -> AppResult<Vec<crate::model::StepTiming>>;
-    /// Updates one step and records an event; `NotFound` if absent.
+    /// Updates one step and records an event; `NotFound` if absent. It ends a person's decision
+    /// on the step (SPEC-702 FB-001).
     async fn update_step(
         &self,
         step: &StepId,
@@ -828,10 +829,21 @@ pub trait CoordinationStore: Send + Sync {
         note: Option<&str>,
         actor: &str,
         at: Timestamp,
+    ) -> AppResult<StepRecord> {
+        self.update_step_with_decision(step, status, note, false, actor, at)
+            .await
+    }
+    /// [`Self::update_step`] that also records, in the same write, whether a person decided to
+    /// leave the blocked step undone (`decided`, kept only for a blocked step).
+    async fn update_step_with_decision(
+        &self,
+        step: &StepId,
+        status: &str,
+        note: Option<&str>,
+        decided: bool,
+        actor: &str,
+        at: Timestamp,
     ) -> AppResult<StepRecord>;
-    /// Marks a blocked step as left undone by a person's decision (SPEC-702 FB-001); the next
-    /// [`Self::update_step`] clears it. Nothing for a step that is not blocked.
-    async fn set_step_decided(&self, step: &StepId) -> AppResult<()>;
     /// Inserts a message and receipts for the recipients. Nothing in the product writes messages
     /// since SPEC-028; tests seed the old rows a project's export still carries.
     async fn insert_message(&self, message: &MessageRecord, recipients: &[TaskId])
