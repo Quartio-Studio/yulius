@@ -105,6 +105,7 @@ strongest scheme all of them accept.
 - [x] Independent review in a fresh session, findings answered
 - [x] Follow-up: the server's hand-over of the named CA tested, inventory line references and ADR places fixed
 - [x] Follow-up reviewed in a fresh session
+- [x] Spanning fixture: sandboxes launched by 1d8eb8c and by 625179d keep their egress across the update, a rollback and a new update
 - [ ] Staging: a sandbox session started before the update keeps its egress through it (needs staging's own GitHub App)
 
 ## Acceptance criteria
@@ -201,9 +202,12 @@ The new run's proxy user was `yulius.ca-0acd21e1b00aa82f`.
 - Codex's acceptance of ML-DSA: not determined (no request left the CLI in the probe); it does not
   change the decision.
 - Release signing: Yulius signs no release; a signature scheme would be a new feature (ADR-0487).
-- A staging session that spans the update: staging has no users, sandboxes or runs (its setup
-  token stays unused, docs/operations.md), so none can be started there. The spanning is proven by
-  `rotation.rs` through a real proxy and by the real-client probe above.
+- A staging session that spans the update (Plan, last item, open): staging has no users,
+  sandboxes or runs, and a sandbox is a GitHub repository, which staging cannot reach without a
+  GitHub App of its own (its setup token stays unused, docs/operations.md). No external App is
+  registered and no production credential reused for it. What is shown instead is the spanning
+  fixture below, against a controlled endpoint; what it leaves unverified on staging is listed
+  there.
 
 **Review round 1** (fresh session, head `c03660c31`): request changes, no defect in the shipped
 code. Answered: the server's CA composition is now tested through its wiring
@@ -232,3 +236,50 @@ one row `egress-ca` (`1697d6249a6e8169`). Staging then deployed `16fe034`, which
 forward again (run `ece3f72c`, passed 20:24:43Z). After: `egress-ca` unchanged (same creation
 time, `1697d6249a6e8169`) and `egress-ca-p384` sealed beside it (created 20:24:17Z, during the
 drill's forward step; `94813f5a6b2b9ff5`). The server's log shows no egress CA error.
+
+**Spanning fixture** (2026-12-10, scripts in `.ai/specs/evidence/SPEC-693/`: `span-build.sh`,
+`span_proxy.rs`, `span.sh`, `span-sandbox.sh`, `span-node.mjs`, `span-upstream.py`,
+`span-summary.py`). Each release's own egress proxy, built from its own tree and `Cargo.lock`:
+`1d8eb8c` (before the change: one CA, `run_ca_bundle(&str)`, user `yulius`) and `625179d` (with
+it: the CAs as `egress_authorities` composes them, `run_ca_bundle(&Authorities)`, `proxy_user`).
+Both load the instance's CAs from one state directory (the sealed rows' stand-in) and make a
+missing one as their wiring does, and serve on one fixed address that runs keep across restarts.
+A controlled endpoint (`api.span.example`, its own CA in the proxy's upstream roots) answers with
+the authorization the proxy injected and as an empty Git repository. A sandbox is a
+`node:24-bookworm` container (curl 7.88/OpenSSL 3.0, git 2.39/GnuTLS, Python 3.11, Node 24.24)
+started once with the environment its launch gave it (`egress_env`: proxy variables, the
+launch's bundle copied into its run directory, the five CA variables) and never restarted. In it,
+one Node process for its whole life (it never rereads its CA file) and, each second, curl,
+Python, `git ls-remote` and `openssl s_client` through the proxy with the bundle only.
+
+Phases of 60 s (run `target/span/run2`): 1 the old release (sandbox A launched by it: 122
+certificates in its bundle, user `yulius`); 2 update to the new release (sandbox B launched by it:
+123 certificates, user `yulius.ca-4d87ace571aa4d93`); 3 rollback to the old release; 4 update
+again. The first CA's file kept one hash in all four phases (`0a9648c25d8f7b87`); the P-384 CA was
+made once, at the update, and the rollback and the new update left it as it was
+(`fbf7b7743b467c9f`).
+
+| Sandbox | Phase | curl, Python, git | Leaf served (each verified against the sandbox's own bundle) | Node (one process) |
+| --- | --- | --- | --- | --- |
+| A (old launch) | 1 old | 47 / 47 / 47 ok | P-256, first CA | 59 ok |
+| A | 2 new | 47 / 47 / 47 ok | P-256, first CA (it names none) | 61 ok |
+| A | 3 old | 47 / 47 / 47 ok | P-256, first CA | 60 ok |
+| A | 4 new | 46 / 46 / 46 ok | P-256, first CA | 60 ok |
+| B (new launch) | 2 new | 47 / 47 / 47 ok | P-384, ECDSA-SHA384, P-384 CA | 59 ok |
+| B | 3 old | 47 / 46 / 47 ok, 1 refused | P-256, first CA (the old release ignores the user) | 61 ok |
+| B | 4 new | 46 / 46 / 46 ok | P-384, P-384 CA again | 60 ok |
+
+Every request the endpoint answered carried the injected secret. The only failure, one Python
+request refused while no proxy listened (the switch took 110 ms; a round is labelled by when it
+began), lies in a switch window: `span-summary.py` counts 0 failures outside one, and no TLS or
+certificate error in any client. A shorter run (`run1`, 20 s phases) gave the same leaves; its
+switches took about 1 s (the driver then waited with `tail --pid`), and its only failures were
+refused connections in them.
+
+What this leaves unverified on staging: a sandbox of the real server (its launch through
+`vault_run_setup`/`vault_superagent_setup`, an agent CLI's own client, the containment's
+network), the real update path (`deploy.sh`'s stop, store copy and start; the drill) with a
+session running across it, and the staging VM's own sandbox images. The sealed rows across the
+real update and drill are shown on staging above; the launch's environment and the server's
+composition of the CAs by the cockpit and secrets tests.
+
