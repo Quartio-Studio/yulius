@@ -758,7 +758,11 @@ impl App {
     }
 
     /// A native goal can remain unfinished in a session launched in either mode.
+    /// While it waits for the provider, nothing is typed but its one wake (SPEC-712 PWT-004).
     pub(crate) async fn accepts_machine_notice(&self, task: &TaskId) -> AppResult<bool> {
+        if self.provider_waiting(task) {
+            return Ok(false);
+        }
         self.deps
             .store
             .accepts_machine_notice(task, self.goal_unfinished(task))

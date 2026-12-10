@@ -103,6 +103,7 @@ pub mod preview;
 pub mod production_protect;
 pub mod projects;
 mod prompt_box;
+pub mod provider_wait;
 pub mod queue_starts;
 pub mod queued_messages;
 pub mod race;

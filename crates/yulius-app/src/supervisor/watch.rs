@@ -909,6 +909,8 @@ impl App {
                 }
                 // The retry's prompt (or a person's) starts the turn an armed retry waited for.
                 runtime.goal_retry_armed.store(false, Ordering::SeqCst);
+                // A prompt moves the session: a wait for the provider ends (SPEC-712 PWT-004).
+                self.provider_wait_ended(task_id);
                 // A new prompt: an achieved goal no longer makes the task done. Claude Code's own
                 // wake-ups (background work ended) keep it, as the prompt hook does.
                 if !wake {
@@ -975,6 +977,8 @@ impl App {
                     runtime.at_limit.store(false, Ordering::SeqCst);
                     // The session answered: a goal pause before it asks nobody any more.
                     self.goal_pause_overtaken(task_id).await;
+                    self.provider_wait_ended(task_id);
+                    self.provider_wake_answered(task_id);
                 }
                 // With hooks the Stop hook is the boundary that switches or pauses; the
                 // transcript decides only for a run without them.
@@ -985,6 +989,7 @@ impl App {
             Observation::TurnInterrupted { at } => {
                 // Esc or Ctrl+C stopped the turn: no Stop hook runs, the agent waits for input.
                 runtime.goal_retry_armed.store(false, Ordering::SeqCst);
+                self.provider_wait_ended(task_id);
                 runtime.end_turn();
                 self.turn_interrupted(task_id, at).await;
             }
@@ -1018,8 +1023,11 @@ impl App {
                     self.cut_turn_continued(task_id, at).await;
                 }
                 runtime.at_limit.store(false, Ordering::SeqCst);
-                // The agent works: a goal pause before it asks nobody any more.
+                // The agent works: a goal pause before it asks nobody any more, and a wait for
+                // the provider is over (SPEC-712 PWT-004, PWT-005).
                 self.goal_pause_overtaken(task_id).await;
+                self.provider_wait_ended(task_id);
+                self.provider_wake_answered(task_id);
                 self.agent_worked(task_id, &attempt.id, at).await;
             }
             Observation::GoalRetry { armed, notice } => {

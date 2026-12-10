@@ -1236,7 +1236,8 @@ impl App {
             Some(GoalRetryFact::Stopped(notice))
                 if task.activity != Some(Activity::NeedsAttention) =>
             {
-                self.goal_retries_spent(&task, notice).await;
+                // Spent retries wait for the provider when Yulius can ask it (SPEC-712 PWT-006).
+                self.goal_paused_on_api_errors(&task, notice).await;
                 return;
             }
             Some(GoalRetryFact::Stopped(_)) => return,

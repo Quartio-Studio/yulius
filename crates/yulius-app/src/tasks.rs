@@ -361,6 +361,9 @@ impl App {
                     tasks: hold.tasks,
                     text: hold.note,
                 }),
+            provider_wait: (task.status == TaskStatus::Running)
+                .then(|| self.provider_wait_view(&task.id))
+                .flatten(),
         })
     }
 

@@ -5482,6 +5482,402 @@ fn spent_goal_check_retries_put_the_task_in_needs_you() -> TestResult {
     spent_goal_retries_put_the_task_in_needs_you(true, "the goal check could not complete")
 }
 
+/// A provider the test switches on (SPEC-712): it gets no answer until [`Self::recover`], and
+/// counts the questions Yulius asks it.
+#[derive(Default)]
+struct SwitchedProvider {
+    up: std::sync::atomic::AtomicBool,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl SwitchedProvider {
+    fn recover(&self) {
+        self.up.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl yulius_app::ports::usage::UsageProbe for SwitchedProvider {
+    async fn fetch(
+        &self,
+        _: Provider,
+        _: &yulius_app::model::Secret,
+    ) -> Result<yulius_domain::usage::AccountUsage, yulius_app::ports::usage::UsageFailure> {
+        Err(yulius_app::ports::usage::UsageFailure::new("no usage here"))
+    }
+
+    async fn model_answer(
+        &self,
+        _: Provider,
+        _: &yulius_app::model::Secret,
+        _: &str,
+    ) -> Result<yulius_domain::usage::ModelAnswer, yulius_app::ports::usage::UsageFailure> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.up.load(std::sync::atomic::Ordering::SeqCst) {
+            Ok(yulius_domain::usage::ModelAnswer::default())
+        } else {
+            Err(yulius_app::ports::usage::UsageFailure::new(
+                "the API is down",
+            ))
+        }
+    }
+
+    fn asks_models(&self, provider: Provider) -> bool {
+        provider == Provider::Anthropic
+    }
+}
+
+/// A server whose provider is `provider`, asked every few hundred milliseconds during a wait.
+async fn start_with_provider(
+    data: &Path,
+    fake: &Path,
+    agent: FakeAgentOptions,
+    provider: &Arc<SwitchedProvider>,
+    port: u16,
+) -> Result<(Arc<App>, u16), BoxError> {
+    let mut live = live(fake, agent);
+    live.usage = provider.clone();
+    start_holding(
+        data,
+        live,
+        port,
+        |config| {
+            config.provider_wait = yulius_app::provider_wait::WaitTimes {
+                first: Duration::from_millis(300),
+                max_gap: Duration::from_millis(600),
+                give_up: Duration::from_secs(600),
+            };
+        },
+        Hold::default(),
+    )
+    .await
+}
+
+/// The text of the task's live session transcript (empty while there is none).
+async fn session_transcript(app: &App, data: &Path, id: &TaskId) -> Result<String, BoxError> {
+    let record = task(app, id).await?;
+    let worktree = PathBuf::from(record.worktree_path.ok_or("no worktree")?);
+    let attempt = app
+        .deps
+        .store
+        .live_attempt(id)
+        .await?
+        .ok_or("no live run")?;
+    let session = attempt.provider_session_id.ok_or("no session")?;
+    let adapter = HarnessAdapter::new(PathBuf::from(env!("CARGO_BIN_EXE_yulius")), "x");
+    let home = data.join("sandboxes").join("s-done").join("home");
+    Ok(
+        std::fs::read_to_string(adapter.claude_transcript(&home, &worktree, &session))
+            .unwrap_or_default(),
+    )
+}
+
+/// How often Yulius's wake after the provider's outage reached the session: its prompt records
+/// (the fake agent's answer echoes it).
+async fn provider_wakes_typed(app: &App, data: &Path, id: &TaskId) -> Result<usize, BoxError> {
+    let prompt = format!(
+        "\"content\":\"{}\",\"role\":\"user\"",
+        yulius_app::provider_wait::WAKE_TEXT
+    );
+    Ok(session_transcript(app, data, id)
+        .await?
+        .matches(&prompt)
+        .count())
+}
+
+/// The wait for the provider the task page shows (none when the summary cannot be read).
+async fn shown_wait(app: &App, id: &TaskId) -> Option<yulius_contracts::api::tasks::ProviderWait> {
+    let record = task(app, id).await.ok()?;
+    app.task_summary(&record).await.ok()?.provider_wait
+}
+
+/// How often `action` was audited for `id`.
+async fn audited(app: &App, id: &TaskId, action: &str) -> Result<usize, BoxError> {
+    Ok(app
+        .deps
+        .store
+        .audit_details(id.as_str(), action, 10)
+        .await?
+        .len())
+}
+
+/// SPEC-712 AC-1: the task Claude Code stopped retrying waits for the provider: nobody is asked
+/// (no request, no flag, no `task.goal_retries_spent`), it reads as going on by itself, Yulius
+/// asks the provider again and again, and nothing is typed while it gets no answer.
+async fn waits_for_the_provider(
+    app: &App,
+    data: &Path,
+    id: &TaskId,
+    provider: &SwitchedProvider,
+) -> TestResult {
+    eventually(
+        "the wait for the provider",
+        Duration::from_secs(120),
+        || async { shown_wait(app, id).await.is_some() },
+    )
+    .await?;
+    let asked = provider.asked();
+    eventually("three more questions", Duration::from_secs(30), || async {
+        provider.asked() >= asked + 3
+    })
+    .await?;
+    let summary = app.task_summary(&task(app, id).await?).await?;
+    assert_eq!(summary.needs_you, None, "no card");
+    assert!(
+        summary.yulius_wait,
+        "it goes on by itself: the Working group"
+    );
+    let wait = summary.provider_wait.ok_or("no wait shown")?;
+    assert!(
+        wait.text.contains("Goal paused after 3 automatic retries")
+            && wait.text.contains("nobody has to act"),
+        "{wait:?}"
+    );
+    assert_eq!(activity(app, id).await, Some(Activity::Waiting));
+    assert_eq!(audited(app, id, "task.goal_retries_spent").await?, 0);
+    assert_eq!(audited(app, id, "task.provider_wait").await?, 1);
+    assert_eq!(
+        provider_wakes_typed(app, data, id).await?,
+        0,
+        "nothing typed"
+    );
+    Ok(())
+}
+
+/// SPEC-712 AC-2: once the provider answers, the session is woken exactly once, its turn works,
+/// and the questions stop.
+async fn woken_once(
+    app: &App,
+    data: &Path,
+    id: &TaskId,
+    provider: &SwitchedProvider,
+) -> TestResult {
+    eventually("the wake", Duration::from_secs(30), || async {
+        audited(app, id, "task.provider_wait.woken").await.ok() == Some(1)
+            && provider_wakes_typed(app, data, id).await.ok() == Some(1)
+    })
+    .await?;
+    // The woken turn works and ends: the session went on.
+    eventually(
+        "the woken turn's answer",
+        Duration::from_secs(30),
+        || async {
+            shown_wait(app, id).await.is_none()
+                && activity(app, id).await != Some(Activity::Working)
+                && session_transcript(app, data, id).await.is_ok_and(|t| {
+                    t.rsplit_once(yulius_app::provider_wait::WAKE_TEXT)
+                        .is_some_and(|(_, after)| after.contains("\"type\":\"assistant\""))
+                })
+        },
+    )
+    .await?;
+    let asked = provider.asked();
+    // A question time and more after the wake: nothing more is asked or typed.
+    eventually("the session settled", Duration::from_secs(10), || async {
+        app.runtime(id).transcript_rounds() > 3
+    })
+    .await?;
+    assert_eq!(provider.asked(), asked, "no question after the wake");
+    assert_eq!(audited(app, id, "task.provider_wait.woken").await?, 1);
+    assert_eq!(provider_wakes_typed(app, data, id).await?, 1, "one wake");
+    assert_eq!(audited(app, id, "task.goal_retries_spent").await?, 0);
+    let summary = app.task_summary(&task(app, id).await?).await?;
+    assert_eq!(summary.needs_you, None, "no card after the wake either");
+    Ok(())
+}
+
+/// SPEC-712 (owner's request of 2026-12-10, "a provider outage waits without asking"): Claude
+/// Code spends its goal retries on API errors; the task waits for the provider with no card and
+/// is woken once when the provider answers again.
+#[test]
+fn a_provider_outage_waits_without_a_card_and_resumes_once() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        let (app, _) = start_with_provider(&data, &fake, pausing_agent(), &provider, 0).await?;
+        let (sandbox, user) = seed(&app, &data).await?;
+        let id = goal_task(&app, &sandbox, &user, "Merge on green").await?;
+        waits_for_the_provider(&app, &data, &id, &provider).await?;
+        provider.recover();
+        woken_once(&app, &data, &id, &provider).await?;
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-712 AC-3 (PWT-006): Yulius restarts while the task waits for the provider. The new server
+/// waits on with no card and no second `task.provider_wait`, wakes the session once after the
+/// recovery, and a restart after that wake types nothing more.
+#[test]
+fn a_provider_wait_and_its_one_wake_hold_across_restarts() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let agent = pausing_agent();
+    let first = runtime()?;
+    let (port, id) = first.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        let (app, port) = start_with_provider(&data, &fake, agent.clone(), &provider, 0).await?;
+        let (sandbox, user) = seed(&app, &data).await?;
+        let id = goal_task(&app, &sandbox, &user, "Merge on green").await?;
+        waits_for_the_provider(&app, &data, &id, &provider).await?;
+        Ok::<_, BoxError>((port, id))
+    })?;
+    first.shutdown_timeout(Duration::from_secs(5));
+
+    let second = runtime()?;
+    second.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        let (app, _) = start_with_provider(&data, &fake, agent.clone(), &provider, port).await?;
+        app.reconcile().await?;
+        waits_for_the_provider(&app, &data, &id, &provider).await?;
+        provider.recover();
+        woken_once(&app, &data, &id, &provider).await
+    })?;
+    second.shutdown_timeout(Duration::from_secs(5));
+
+    let third = runtime()?;
+    third.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        provider.recover();
+        let (app, _) = start_with_provider(&data, &fake, agent, &provider, port).await?;
+        app.reconcile().await?;
+        eventually("the replay", Duration::from_secs(30), || async {
+            app.runtime(&id).transcript_rounds() > 3
+        })
+        .await?;
+        let summary = app.task_summary(&task(&app, &id).await?).await?;
+        assert_eq!(summary.provider_wait, None, "the wake ended the wait");
+        assert_eq!(summary.needs_you, None);
+        assert_eq!(provider.asked(), 0, "nothing to ask");
+        assert_eq!(
+            provider_wakes_typed(&app, &data, &id).await?,
+            1,
+            "still one wake"
+        );
+        assert_eq!(audited(&app, &id, "task.provider_wait.woken").await?, 1);
+        assert_eq!(audited(&app, &id, "task.provider_wait").await?, 1);
+        stop(&app, &id).await
+    })?;
+    third.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-712 AC-4 (PWT-005): a provider that refuses the sign-in needs a person: the wait ends in
+/// ADR-0225's request.
+#[test]
+fn a_refused_sign_in_during_a_provider_wait_asks_a_person() -> TestResult {
+    struct Refusing;
+    #[async_trait::async_trait]
+    impl yulius_app::ports::usage::UsageProbe for Refusing {
+        async fn fetch(
+            &self,
+            _: Provider,
+            _: &yulius_app::model::Secret,
+        ) -> Result<yulius_domain::usage::AccountUsage, yulius_app::ports::usage::UsageFailure>
+        {
+            Err(yulius_app::ports::usage::UsageFailure::new("no usage here"))
+        }
+
+        async fn model_answer(
+            &self,
+            _: Provider,
+            _: &yulius_app::model::Secret,
+            _: &str,
+        ) -> Result<yulius_domain::usage::ModelAnswer, yulius_app::ports::usage::UsageFailure>
+        {
+            Err(yulius_app::ports::usage::UsageFailure::of(
+                yulius_app::ports::usage::UsageFailureKind::Rejected,
+                "signed out",
+            ))
+        }
+
+        fn asks_models(&self, _: Provider) -> bool {
+            true
+        }
+    }
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let mut live = live(&fake, pausing_agent());
+        live.usage = Arc::new(Refusing);
+        let (app, _) = start_holding(
+            &data,
+            live,
+            0,
+            |config| {
+                config.provider_wait.first = Duration::from_millis(300);
+            },
+            Hold::default(),
+        )
+        .await?;
+        let id = paused_goal_task(&app, &data).await?;
+        assert_eq!(
+            audited(&app, &id, "task.provider_wait").await?,
+            1,
+            "it waited first"
+        );
+        assert_eq!(audited(&app, &id, "task.goal_retries_spent").await?, 1);
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
+/// SPEC-712 AC-5 (PWT-004): a person's message during the wait moves the session: the wait ends
+/// and no wake follows the provider's recovery.
+#[test]
+fn a_message_during_a_provider_wait_ends_it_without_a_wake() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        let (app, _) = start_with_provider(&data, &fake, pausing_agent(), &provider, 0).await?;
+        let (sandbox, user) = seed(&app, &data).await?;
+        let id = goal_task(&app, &sandbox, &user, "Merge on green").await?;
+        waits_for_the_provider(&app, &data, &id, &provider).await?;
+        app.send_input(&id, b"keep going\r").await?;
+        eventually("the wait ended", Duration::from_secs(30), || async {
+            shown_wait(&app, &id).await.is_none()
+        })
+        .await?;
+        let asked = provider.asked();
+        provider.recover();
+        eventually(
+            "the person's turn read",
+            Duration::from_secs(30),
+            || async {
+                session_transcript(&app, &data, &id)
+                    .await
+                    .is_ok_and(|t| t.contains("keep going"))
+            },
+        )
+        .await?;
+        let rounds = app.runtime(&id).transcript_rounds();
+        eventually("a question time later", Duration::from_secs(10), || async {
+            app.runtime(&id).transcript_rounds() > rounds + 3
+        })
+        .await?;
+        assert_eq!(
+            provider.asked(),
+            asked,
+            "nothing asked after the wait ended"
+        );
+        assert_eq!(provider_wakes_typed(&app, &data, &id).await?, 0, "no wake");
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
 /// The person clears the goal (`/goal clear`) while Claude Code's retry is armed: no check-in
 /// comes, and the task waits for them instead of reading Working for good.
 #[test]

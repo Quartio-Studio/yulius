@@ -258,7 +258,9 @@ impl App {
                 turn_moved_ms: runtime.turn_moved_ms.load(Ordering::SeqCst),
                 stop_answered_ms: stop_answered_at(Path::new(&attempt.run_dir)),
                 goal_achieved: runtime.goal_achieved.load(Ordering::SeqCst),
-                needs_you: !matches!(self.deps.store.task_needs_you(&task.id).await, Ok(None)),
+                // A task waiting for the provider is woken by that wait, once (SPEC-712 PWT-004).
+                needs_you: !matches!(self.deps.store.task_needs_you(&task.id).await, Ok(None))
+                    || self.provider_waiting(&task.id),
                 paused: !matches!(self.deps.store.open_pause(&task.id).await, Ok(None)),
                 person_typed: self.typed_recently(&task.id).is_some(),
                 woken: runtime.woken_after_outage_ms.load(Ordering::SeqCst) == started.0,

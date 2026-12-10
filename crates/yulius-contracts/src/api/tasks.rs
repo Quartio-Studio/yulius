@@ -254,6 +254,20 @@ pub struct TaskSummary {
     /// otherwise.
     #[serde(default)]
     pub gate_wait: Option<GateWait>,
+    /// Claude Code stopped retrying its goal after API errors and the task waits for the
+    /// provider: nobody is asked, and Yulius resumes it once the provider answers (SPEC-712).
+    /// Null otherwise.
+    #[serde(default)]
+    pub provider_wait: Option<ProviderWait>,
+}
+
+/// A task waiting for its provider to answer again (SPEC-712).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderWait {
+    /// Since when, RFC 3339.
+    pub since: String,
+    /// Claude Code's notice and what Yulius does, one line.
+    pub text: String,
 }
 
 /// A merge held by the red after-merge gate of the integration branch (SPEC-688 GHW-004).
