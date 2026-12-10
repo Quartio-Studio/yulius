@@ -8832,6 +8832,19 @@ async fn task_to(
     Ok(())
 }
 
+/// Waits until a check's paste has been echoed whole, and asserts it says `line`. The fake
+/// Superagent's shell answers each pasted line with an error that its terminal may show inside
+/// the echo, so its prefixes are dropped first.
+async fn assert_typed(socket: &mut Socket, screen: &mut String, line: &str) -> TestResult {
+    read_until(socket, screen, "[201~").await?;
+    let mut clean = screen.clone();
+    for n in 1..10 {
+        clean = clean.replace(&format!("/bin/sh: {n}: "), "");
+    }
+    assert!(clean.contains(line), "{line:?} in {screen}");
+    Ok(())
+}
+
 /// SPEC-706 SAW-001: a check on task changes is looked at every interval but typed only when a
 /// task of the project changed, with what changed, once; a change found and not typed yet, and
 /// the states told, are kept across a restart of Yulius, so nothing is repeated or lost.
@@ -8863,9 +8876,15 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
         "{set}"
     );
 
-    // Nothing changed: hours of intervals type nothing and miss nothing.
+    // Nothing changed: hours of intervals type nothing and miss nothing, also between an
+    // interval's end and the minute's tick that looks at the tasks.
     for _ in 0..3 {
         f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+        let check = shown_check(&f, &token).await?;
+        assert!(
+            check.get("due_since").is_none(),
+            "not looked at yet: {check}"
+        );
         f.h.app.tend_superagent_checks().await;
         let check = shown_check(&f, &token).await?;
         assert!(check["last_run_at"].is_null(), "{check}");
@@ -8878,7 +8897,7 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
     task_to(&f, &task, TaskStatus::Running).await?;
     f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
     f.h.app.tend_superagent_checks().await;
-    read_until(
+    assert_typed(
         &mut socket,
         &mut screen,
         "#1 Fix the login page: queued (queued) → working (running)",
@@ -8939,10 +8958,10 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
     let mut screen = String::new();
     read_until(&mut socket, &mut screen, "ready").await?;
     g.h.clock.0.fetch_add(20_000, Ordering::SeqCst);
-    read_until(
+    assert_typed(
         &mut socket,
         &mut screen,
-        "#1 Fix the login page: working (running) → ended (stopped",
+        "#1 Fix the login page: working (running) → ended (stopped_cancelled)",
     )
     .await?;
     assert!(!screen.contains("queued (queued)"), "told once: {screen}");
