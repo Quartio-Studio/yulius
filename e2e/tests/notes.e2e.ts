@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, FIRST_LOAD_MS, firstShown, mock as mockPage } from './support.ts';
+import { axeViolations, failOnPageErrors, FIRST_LOAD_MS, firstShown, mock as mockPage, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -47,7 +47,7 @@ const pageHelpers = () => {
 /** Opens Notes on `tab` (Team opens first by default, SPEC-112), or as it opens with `null`. */
 async function openNotes(screen: Screen, tab: string | null = 'This sandbox'): Promise<void> {
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   if (tab) await screen.getByRole('tab', tab).click();
 }
 
@@ -77,7 +77,7 @@ test('a notepad saves by itself and comes back after a reload', async ({ app, br
   expect(await axeViolations(browser)).toEqual([]);
 
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('textbox', 'Sandbox notes')).toHaveValue('Staging DB password rotates on Friday');
   await expect(screen.getByRole('status', 'Save state')).toHaveText('Saved');
   await expect(screen.getByText(/Edited by mkarp/)).toBeVisible();
@@ -233,7 +233,7 @@ test('text typed just before a reload is kept and saved', async ({ app, browser,
   await notes.fill('typed in a bigger hurry');
   await confirmLeaving(browser);
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('textbox', 'Sandbox notes')).toHaveValue('typed in a bigger hurry');
   await expect(screen.getByRole('status', 'Save state')).toHaveText('Saved');
   expect(await stored(browser, 'sandbox:sb_studio')).toBe('typed in a bigger hurry');
@@ -338,7 +338,7 @@ test('a conflict kept over a reload is still a choice after another reload', asy
   for (let round = 0; round < 2; round += 1) {
     await confirmLeaving(browser);
     await browser.reload();
-    await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+    await openTool(screen, 'Notes');
     await expect(screen.getByRole('alert')).toHaveText(/alice changed these notes/);
     await expect(screen.getByRole('textbox', 'Sandbox notes')).toHaveValue('mine, offline');
     expect(await stored(browser, 'sandbox:sb_studio')).toBe('theirs');
@@ -408,7 +408,7 @@ test('text undone after a hide does not come back after a reload', async ({ app,
   await expect(screen.getByRole('status', 'Save state')).toHaveText('Saved');
   await confirmLeaving(browser);
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('status', 'Save state')).toHaveText('Saved');
   await expect(screen.getByRole('textbox', 'Sandbox notes')).toHaveValue('');
 });
@@ -425,7 +425,7 @@ test('a save stored just before a reload is not a conflict with oneself after it
   await browser.evaluate(() => { typeInto('stored, and more'); window.dispatchEvent(new Event('pagehide')); });
   await confirmLeaving(browser);
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('textbox', 'Sandbox notes')).toHaveValue('stored, and more');
   await expect(screen.getByRole('status', 'Save state')).toHaveText('Saved');
   await expect(screen.getByRole('alert')).toBeHidden();
@@ -444,7 +444,7 @@ test('text kept over a reload survives hides and tab switches while the notes ca
   // Reloaded while the server is still down: the notes cannot load yet.
   await confirmLeaving(browser);
   await app.open(mock('/s/studio', '&noteloads=fail'));
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('status', 'Save state')).toHaveText('Couldn’t load the notes, retrying…');
   await browser.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   await screen.getByRole('tab', 'Team').click();
@@ -528,7 +528,7 @@ test('Me after Team is the person’s own notepad, the same in every sandbox', a
 
   // A reload keeps it.
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('textbox', 'My notes')).toHaveValue('grep instead of read?');
   await expect(screen.getByRole('status', 'Save state')).toHaveText('Saved');
 });
@@ -627,7 +627,7 @@ test('Team comes first and opens first; the tabs move by drag, keyboard and menu
 
   // Kept after a reload and in another sandbox.
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   expect(await tabOrder(browser)).toEqual(['Team', 'Me', 'This sandbox']);
   await screen.getByRole('tab', 'This sandbox').click();
   await browser.evaluate(() => (window as unknown as MockNotes).__yuliusMock.editNote('sandbox:sb_product', 'Product handoff', 'anna-q', { announce: false }));
@@ -638,7 +638,7 @@ test('Team comes first and opens first; the tabs move by drag, keyboard and menu
   // A stored order that is not the three tabs is ignored.
   await browser.evaluate(() => localStorage.setItem('yulius.notesOrder', JSON.stringify(['team', 'team', 'me'])));
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   expect(await tabOrder(browser)).toEqual(['Team', 'This sandbox', 'Me']);
 });
 
@@ -704,7 +704,7 @@ test('a remembered tab still opens first', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio'));
   await openNotes(screen, 'Me');
   await browser.reload();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(screen.getByRole('tab', 'Me')).toHaveAttribute('aria-selected', 'true');
   expect(await tabOrder(browser)).toEqual(['Team', 'This sandbox', 'Me']);
 });

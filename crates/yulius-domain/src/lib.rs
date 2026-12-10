@@ -11,6 +11,7 @@
 
 pub mod agent_cli;
 pub mod agent_endpoint;
+pub mod asari;
 pub mod auto_choice;
 pub mod automation_format;
 pub mod billing;

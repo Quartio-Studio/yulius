@@ -71,24 +71,7 @@ pub fn ensure_claude_config(
 ) -> io::Result<()> {
     let config = open_config_dir(config_dir)?;
     opened();
-    let mut root = match open_regular(&config, OsStr::new(CLAUDE_GLOBAL_CONFIG))? {
-        Some(file) => {
-            let mut text = String::new();
-            file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
-            if text.len() as u64 > MAX_CONFIG_BYTES {
-                return Err(io::Error::other("Claude config is larger than 8 MiB"));
-            }
-            if text.trim().is_empty() {
-                Map::new()
-            } else {
-                match serde_json::from_str::<Value>(&text) {
-                    Ok(Value::Object(map)) => map,
-                    _ => return Err(io::Error::other("Claude config is not a JSON object")),
-                }
-            }
-        }
-        None => Map::new(),
-    };
+    let mut root = read_global_config(&config)?;
     // Claude Code keys trust by the real path of its working directory, and the data directory may
     // sit behind a host link (macOS `/var`). Below the sandbox directory every folder is the
     // agent's to replace with a link, so only the sandbox directory is resolved (SPEC-398 VSH-003,
@@ -141,6 +124,83 @@ pub fn ensure_claude_config(
     }
     close_diff_pane(&config);
     default_output_style(&config);
+    Ok(())
+}
+
+/// The global config of the opened config dir as a JSON object (empty when missing or blank).
+fn read_global_config(config: &OwnedFd) -> io::Result<Map<String, Value>> {
+    let Some(file) = open_regular(config, OsStr::new(CLAUDE_GLOBAL_CONFIG))? else {
+        return Ok(Map::new());
+    };
+    let mut text = String::new();
+    file.take(MAX_CONFIG_BYTES + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(io::Error::other("Claude config is larger than 8 MiB"));
+    }
+    if text.trim().is_empty() {
+        return Ok(Map::new());
+    }
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(map)) => Ok(map),
+        _ => Err(io::Error::other("Claude config is not a JSON object")),
+    }
+}
+
+/// How many trailing characters of an `ANTHROPIC_API_KEY` Claude Code keys its answer by
+/// (`e.trim().slice(-20)` in Claude Code 2.1.337).
+const API_KEY_ANSWER_CHARS: usize = 20;
+
+/// Records in the global config of `config_dir` (opened as [`ensure_claude_config`] opens it) that
+/// the `ANTHROPIC_API_KEY` `key` is approved, as Claude Code does when a person answers Yes to
+/// "Detected a custom API key in your environment. Do you want to use this API key?", whose
+/// default is No: unanswered, an unattended run would stop there or refuse the key (measured on
+/// Claude Code 2.1.337 in a PTY, SPEC-704 ASR-003). The answer is keyed by the key's last 20
+/// characters after trimming; it is taken off the rejected list, every other answer is kept.
+/// `key` is a vault placeholder, never a secret value.
+///
+/// # Errors
+/// As [`ensure_claude_config`].
+pub fn approve_custom_api_key(config_dir: &Path, key: &str) -> io::Result<()> {
+    let key = key.trim();
+    let answer: String = {
+        let chars: Vec<char> = key.chars().collect();
+        chars[chars.len().saturating_sub(API_KEY_ANSWER_CHARS)..]
+            .iter()
+            .collect()
+    };
+    let config = open_config_dir(config_dir)?;
+    let mut root = read_global_config(&config)?;
+    let before = root.clone();
+    let responses = root
+        .entry("customApiKeyResponses")
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !responses.is_object() {
+        *responses = Value::Object(Map::new());
+    }
+    if let Value::Object(responses) = responses {
+        for list in ["approved", "rejected"] {
+            let entry = responses
+                .entry(list)
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if !entry.is_array() {
+                *entry = Value::Array(Vec::new());
+            }
+        }
+        if let Some(Value::Array(rejected)) = responses.get_mut("rejected") {
+            rejected.retain(|given| given.as_str() != Some(answer.as_str()));
+        }
+        if let Some(Value::Array(approved)) = responses.get_mut("approved")
+            && !approved
+                .iter()
+                .any(|given| given.as_str() == Some(answer.as_str()))
+        {
+            approved.push(Value::String(answer));
+        }
+    }
+    if root != before {
+        let contents = serde_json::to_vec_pretty(&Value::Object(root)).map_err(io::Error::other)?;
+        replace(&config, CLAUDE_GLOBAL_CONFIG, &contents)?;
+    }
     Ok(())
 }
 
@@ -502,10 +562,65 @@ pub(crate) fn open_regular<P: ?Sized + nix::NixPath + AsRef<OsStr>>(
 
 #[cfg(test)]
 mod tests {
-    use super::{CLAUDE_GLOBAL_CONFIG, CLAUDE_USER_SETTINGS, ensure_claude_config};
+    use super::{
+        CLAUDE_GLOBAL_CONFIG, CLAUDE_USER_SETTINGS, approve_custom_api_key, ensure_claude_config,
+    };
     use serde_json::{Value, json};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// SPEC-704 ASR-003: Claude Code 2.1.337 asks once whether to use an `ANTHROPIC_API_KEY`
+    /// ("No (recommended)") and keys the answer by the key's last 20 characters. The placeholder
+    /// of an Asari run is approved, taken off the rejected list, and every other answer kept.
+    #[test]
+    fn a_custom_api_key_is_approved_by_its_last_20_characters() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let config = dir.path().join("home").join(".claude");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(
+            config.join(CLAUDE_GLOBAL_CONFIG),
+            r#"{"userID":"abc","customApiKeyResponses":{"approved":["aaaaaaaaaaaaaaaaaaaa"],"rejected":["secret-ASARI_API_KEY","bbbbbbbbbbbbbbbbbbbb"]}}"#,
+        )?;
+        for _ in 0..2 {
+            approve_custom_api_key(&config, " yulius-secret-ASARI_API_KEY\n")?;
+        }
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(config.join(CLAUDE_GLOBAL_CONFIG))?)?;
+        assert_eq!(value["userID"], "abc");
+        assert_eq!(
+            value["customApiKeyResponses"],
+            json!({
+                "approved": ["aaaaaaaaaaaaaaaaaaaa", "secret-ASARI_API_KEY"],
+                "rejected": ["bbbbbbbbbbbbbbbbbbbb"],
+            })
+        );
+        // A fresh config gets the answer too, and a short key is kept whole.
+        let fresh = dir.path().join("other").join(".claude");
+        std::fs::create_dir_all(&fresh)?;
+        approve_custom_api_key(&fresh, "short-key")?;
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(fresh.join(CLAUDE_GLOBAL_CONFIG))?)?;
+        assert_eq!(
+            value["customApiKeyResponses"],
+            json!({"approved": ["short-key"], "rejected": []})
+        );
+        // Answers of a shape Claude Code does not write are replaced, so the key is still approved.
+        for broken in [
+            r#"{"customApiKeyResponses":"x"}"#,
+            r#"{"customApiKeyResponses":{"approved":"x","rejected":7}}"#,
+        ] {
+            std::fs::write(fresh.join(CLAUDE_GLOBAL_CONFIG), broken)?;
+            approve_custom_api_key(&fresh, "yulius-secret-ASARI_API_KEY")?;
+            let value: Value =
+                serde_json::from_str(&std::fs::read_to_string(fresh.join(CLAUDE_GLOBAL_CONFIG))?)?;
+            assert_eq!(
+                value["customApiKeyResponses"],
+                json!({"approved": ["secret-ASARI_API_KEY"], "rejected": []}),
+                "{broken}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn merges_trust_and_onboarding_and_keeps_existing_state() -> TestResult {

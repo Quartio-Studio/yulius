@@ -316,11 +316,16 @@ agent secret's placeholder; Test does not run such a server's command until a pe
 - **Editor**: Monaco over the sandbox's files for writers, shared live (teammates see each other's
   keystrokes before saving), saving by itself, following what agents write to disk, and offering
   Keep mine or Take disk version over unsaved text. It opens the sandbox repository or any task's
-  worktree; another person's opens read-only.
+  worktree; another person's opens read-only. A Markdown file opens formatted (headings, lists,
+  bold text), its source one switch away.
 - **Browser panel**: the sandbox's real Chrome streamed as video, so people pass captchas and
   sign-ins for the agent, which hands them a tab with a link. Pastes arrive as real pastes, and
   text a page copies can be copied to the person's own clipboard. Agents and Superagents drive it
   with `browser_*` tools and sign in with agent secrets they never see, only on their hosts.
+- **A simpler workspace** (SPEC-703): a person hides sandboxes they do not use now from the top
+  tab row (the tab's menu, Hide from tab row) and brings them back from the row's Hidden (N) list;
+  the choice is theirs, in their browser. The tools rail shows the Superagent and the Browser at
+  the top, and Editor, Shell and Notes under More at its foot.
 - The web UI also holds terminals, the Git view, the Sessions, Workflows and Skills pages, and the
   Dashboard (Overview, Pipeline and Harnesses tabs). Yulius's own skills are packaged primitives
   deployed to every harness; onboarding codifies a project's conventions the same way.

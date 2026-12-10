@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, mock, openEditor } from './support.ts';
+import { axeViolations, failOnPageErrors, mock, openEditor, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -113,7 +113,7 @@ test('a home card, the editor tree and a notepad load as shimmering fields', asy
   await browser.evaluate(() => localStorage.clear());
   await browser.reload();
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   const pad = browser.locator('.notes-pane:not([hidden]) .skeleton[role="status"]');
   await expect(pad).toHaveText('Loading the notes…');
   expect(await visibleLoadingText(browser, 'body')).toEqual([]);
