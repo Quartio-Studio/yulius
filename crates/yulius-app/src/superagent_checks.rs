@@ -181,13 +181,15 @@ struct TaskStates {
     states: BTreeMap<u32, String>,
     /// Number → title.
     titles: BTreeMap<u32, String>,
-    /// A running task's background work is not known yet.
-    unknown: bool,
 }
 
-/// How long after its first look a Yulius waits for a running task's background work to be
-/// known before it looks at that project anyway (SPEC-706 SAW-001).
-const SETTLE_GRACE_MS: i64 = 5 * 60_000;
+/// A task's title as a check types it: data, without a character its reader cannot see.
+fn clean_title(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| !crate::cross_sandbox::unseen(*c) && !c.is_control())
+        .collect()
+}
 
 /// The most changed tasks a check lists; the rest are counted.
 const MAX_CHANGE_LINES: usize = 40;
@@ -305,8 +307,6 @@ pub struct SuperagentChecks {
     waiting: Mutex<HashMap<(String, String), CheckWait>>,
     /// The minute's tick has run since this Yulius started.
     ticked: std::sync::atomic::AtomicBool,
-    /// When this Yulius first settled its task-change checks (ms; 0: not yet).
-    looked_from_ms: std::sync::atomic::AtomicI64,
 }
 
 impl SuperagentChecks {
@@ -918,36 +918,29 @@ impl App {
     }
 
     /// The states of `sandbox`'s tasks not archived, by number, as a task-change check compares
-    /// them (SPEC-706 SAW-001): where the task list shows each, its status and its pull
-    /// request's stage; with their titles, and whether a running task's background work is not
-    /// known yet (its run not reattached since a start). Reads each task's list group and
-    /// delivery: once per project and interval, not per tick.
+    /// them (SPEC-706 SAW-001): each task's status, whether it waits for a person (an open
+    /// needs-you request) and its pull request's stage, with their titles. All read from the
+    /// store, never from what this process has seen (a restart forgets that, and a group it
+    /// derives would change with no task changing). Once per project and interval.
     async fn task_states(&self, sandbox: &SandboxId) -> AppResult<TaskStates> {
-        use yulius_domain::task::TaskGroup;
-        let requested = self.browser_requests(sandbox).await;
+        let asking: std::collections::HashSet<_> = self
+            .deps
+            .store
+            .needs_you_tasks(sandbox)
+            .await?
+            .into_iter()
+            .collect();
         let mut found = TaskStates::default();
         for task in self.deps.store.tasks(sandbox, false).await? {
-            let group = match self.task_group(&task, &requested).await? {
-                TaskGroup::NeedsYou => "needs you",
-                TaskGroup::Working => "working",
-                TaskGroup::Queued => "queued",
-                TaskGroup::Done => "done",
-                TaskGroup::Ended => "ended",
-            };
-            let mut state = format!("{group} ({})", task.status.as_str());
+            let mut state = task.status.as_str().to_owned();
+            if asking.contains(&task.id) {
+                state.push_str(", needs you");
+            }
             if let Some(delivery) = self.deps.store.delivery(&task.id).await? {
                 state.push_str(&format!(", pull request {}", delivery.stage.encode()));
             }
-            found.unknown |= task.status == yulius_domain::task::TaskStatus::Running
-                && self.background_shells_of(&task.id).is_none();
             found.states.insert(task.number, state);
-            // Typed into the Superagent: no character it cannot see (titles are data).
-            let title: String = task
-                .title
-                .chars()
-                .filter(|c| !crate::cross_sandbox::unseen(*c) && !c.is_control())
-                .collect();
-            found.titles.insert(task.number, title);
+            found.titles.insert(task.number, clean_title(&task.title));
         }
         Ok(found)
     }
@@ -983,28 +976,23 @@ impl App {
     /// the next interval counts from now, typing nothing and missing no run. Changed: the
     /// change is kept with the check and makes it due from now, to be typed once; later changes
     /// wait for the look after it is typed. Kept in [`CHECKS_FILE`], so a restart repeats and
-    /// loses none. For [`SETTLE_GRACE_MS`] after its first look, a Yulius does not look at a
-    /// project with a running task whose background work is not known yet (its run not
-    /// reattached since the start): a list group read then is no change. A person who may no longer
-    /// work in the project is not looked for; a person or project that is gone takes the check
-    /// with it. Part of the minute's tick; returns how many changes it found (public for tests).
+    /// loses none. A person who may no longer work in the project is not looked for; a person
+    /// or project that is gone takes the check with it. Part of the minute's tick; returns how
+    /// many changes it found (public for tests).
     pub async fn settle_task_change_checks(&self) -> usize {
-        use std::sync::atomic::Ordering;
         let now = self.now().0;
-        let looked_from = &self.superagent_checks.looked_from_ms;
-        // This Yulius's first look starts the grace.
-        let _ = looked_from.compare_exchange(0, now, Ordering::SeqCst, Ordering::SeqCst);
-        let settling = now.saturating_sub(looked_from.load(Ordering::SeqCst)) < SETTLE_GRACE_MS;
         let waiting = |c: &Check| {
-            c.on == Some(CheckOn::TaskChanges)
-                && c.change.is_none()
-                // A clock set back does not push a check past one interval (F7).
-                && c.next_at.min(now.saturating_add(every_ms(c))) <= now
+            c.on == Some(CheckOn::TaskChanges) && c.change.is_none() && c.next_at <= now
         };
         let mut pairs: Vec<(String, String)> = self
             .superagent_checks
             .lock()
-            .iter()
+            .iter_mut()
+            .map(|c| {
+                // A clock set back does not push a check past one interval (F7).
+                c.next_at = c.next_at.min(now.saturating_add(every_ms(c)));
+                &*c
+            })
             .filter(|c| waiting(c))
             .map(|c| (c.user.clone(), c.sandbox.clone()))
             .collect();
@@ -1028,7 +1016,6 @@ impl App {
                 continue;
             };
             match self.task_states(&id).await {
-                Ok(states) if settling && states.unknown => {}
                 Ok(states) => {
                     found.insert(sandbox.clone(), states);
                 }
@@ -1334,7 +1321,9 @@ mod tests {
         START_BACKOFF_MAX_MS, SUBMIT_DELAY, Typed, backing_off, backoff_wait, may_type_check,
         not_ready_for_check, overdue, overdue_runs, sound, type_within, view,
     };
-    use super::{MAX_CHANGE_LINES, TaskChange, change_lines, check_paste, due};
+    use super::{
+        CheckOn, MAX_CHANGE_LINES, TaskChange, change_lines, check_paste, clean_title, due,
+    };
     use crate::error::AppResult;
     use crate::ports::session::{RunSignal, RunWriter};
     use serde_json::json;
@@ -1613,6 +1602,26 @@ mod tests {
         let mut timed = check.clone();
         timed.on = None;
         assert!(String::from_utf8(check_paste(&timed))?.contains("(every 30 minutes,"));
+        Ok(())
+    }
+
+    /// SPEC-706 SAW-001 (review round 2): a kept check of a kind a later Yulius wrote is not
+    /// read back; a task's title is typed without a character its reader cannot see.
+    #[test]
+    fn a_later_kind_is_dropped_and_titles_are_cleaned() -> Result<(), Box<dyn std::error::Error>> {
+        let later: Check = serde_json::from_value(json!({
+            "user": "u", "sandbox": "s", "name": "later", "every_minutes": 30,
+            "prompt": "Tell me.", "created_at": 0, "next_at": 0, "on": "release_changes",
+        }))?;
+        assert_eq!(later.on, Some(CheckOn::Unknown));
+        assert!(!sound(&later));
+        let mut timed = later.clone();
+        timed.on = None;
+        assert!(sound(&timed));
+        assert_eq!(
+            clean_title("Fix\u{202e}gol\u{200b} login\u{1b}[2J\u{7}"),
+            "Fixgol login[2J"
+        );
         Ok(())
     }
 

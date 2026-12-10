@@ -8893,14 +8893,32 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
         assert_eq!(check["on"], "task_changes", "{check}");
     }
 
-    // The task starts: the next look finds it, and it is typed once, with what changed.
+    // The task starts: the next look finds it. The terminal takes no input at first: the change
+    // is kept, still shown, and typed once when it does, with what changed.
     task_to(&f, &task, TaskStatus::Running).await?;
+    f.gate.refuse_input(true);
     f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
     f.h.app.tend_superagent_checks().await;
+    eventually("the change to wait for the terminal", WAIT, || async {
+        shown_check(&f, &token).await.is_ok_and(|check| {
+            check["waiting_for"]
+                .as_str()
+                .is_some_and(|why| why.contains("terminal did not take it"))
+        })
+    })
+    .await?;
+    let kept = shown_check(&f, &token).await?;
+    assert_eq!(
+        kept["changes"][0], "#1 \"Fix the login page\": queued → running",
+        "{kept}"
+    );
+    assert!(kept["last_run_at"].is_null(), "{kept}");
+    f.gate.refuse_input(false);
+    f.h.clock.0.fetch_add(30_000, Ordering::SeqCst);
     assert_typed(
         &mut socket,
         &mut screen,
-        "#1 \"Fix the login page\": queued (queued) → working (running)",
+        "#1 \"Fix the login page\": queued → running",
     )
     .await?;
     assert_eq!(screen.matches("Yulius check").count(), 1, "{screen}");
@@ -8961,10 +8979,10 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
     assert_typed(
         &mut socket,
         &mut screen,
-        "#1 \"Fix the login page\": working (running) → ended (stopped_cancelled)",
+        "#1 \"Fix the login page\": running → stopped_cancelled",
     )
     .await?;
-    assert!(!screen.contains("queued (queued)"), "told once: {screen}");
+    assert!(!screen.contains("queued → running"), "told once: {screen}");
     let token = g.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
     eventually("the run recorded", WAIT, || async {
         shown_check(&g, &token)
@@ -8982,19 +9000,38 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
     Ok(())
 }
 
-/// SPEC-706 SAW-001 (review of the Superagent slice, major): a restarted Yulius does not look at
-/// the tasks before it knows them: while a running task's background work is unknown (its run
-/// not reattached yet) it waits up to the settling grace from its first look,
-/// so a list group read too early is not told as a change. What it then finds includes the pull
-/// request's stage, and setting the check again keeps a change found and not typed yet.
+/// SPEC-706 SAW-001 (review of the Superagent slice, rounds 1 and 2): a task-change check
+/// compares only what Yulius recorded, so a restarted Yulius, which has seen nothing yet, finds
+/// no change where no task changed. A needs-you request and the pull request's stage are
+/// changes, and setting the check again keeps a change found and not typed yet.
 #[tokio::test]
-async fn a_task_change_check_waits_until_a_restarted_yulius_knows_its_tasks() -> TestResult {
+async fn a_task_change_check_compares_what_yulius_recorded_across_a_restart() -> TestResult {
     use yulius_app::delivery::DeliveryRecord;
     use yulius_app::ports::store::{SandboxStore as _, UserStore as _};
-    use yulius_app::ports::store_ext::DeliveryStore as _;
+    use yulius_app::ports::store_ext::{DeliveryStore as _, NeedsYouStore as _};
     use yulius_domain::delivery::DeliveryStage;
     use yulius_domain::task::TaskStatus;
+    // A running task with an open pull request, in a fixture's store.
+    async fn recorded(
+        f: &Fixture,
+    ) -> Result<yulius_domain::ids::TaskId, Box<dyn std::error::Error>> {
+        let task = alice_task(f).await?;
+        task_to(f, &task, TaskStatus::Running).await?;
+        f.h.store
+            .transition_delivery(
+                &DeliveryStage::None,
+                &DeliveryRecord {
+                    task_id: task.clone(),
+                    stage: DeliveryStage::PrOpen,
+                    pr_number: Some(7),
+                    updated_at: f.h.app.now(),
+                },
+            )
+            .await?;
+        Ok(task)
+    }
     let f = fixture().await?;
+    recorded(&f).await?;
     let id = cockpit_id(&f, &f.alice).await?;
     let alice = yulius_domain::ids::UserId::parse("u-alice")?;
     let token = f.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
@@ -9007,24 +9044,13 @@ async fn a_task_change_check_waits_until_a_restarted_yulius_knows_its_tasks() ->
     f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
     f.h.app.stop_workspace_services().await;
 
+    // Yulius restarts (the fixture's store is its own: the same records again).
     let g = fixture_with(true, Some(f.data.clone())).await?;
     g.h.clock
         .0
         .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
     g.h.app.restore_superagent_checks();
-    let task = alice_task(&g).await?;
-    task_to(&g, &task, TaskStatus::Running).await?;
-    g.h.store
-        .transition_delivery(
-            &DeliveryStage::None,
-            &DeliveryRecord {
-                task_id: task.clone(),
-                stage: DeliveryStage::PrOpen,
-                pr_number: Some(7),
-                updated_at: g.h.app.now(),
-            },
-        )
-        .await?;
+    let task = recorded(&g).await?;
     let caller = yulius_app::coordination::ProjectCaller {
         sandbox: sid(),
         user: alice.clone(),
@@ -9036,29 +9062,49 @@ async fn a_task_change_check_waits_until_a_restarted_yulius_knows_its_tasks() ->
     let shown = |app: &Arc<yulius_app::context::App>| -> Result<Value, AppError> {
         Ok(app.tool_superagent_checks(&caller)?["checks"][0].clone())
     };
-    // The first tick, before the runs are reattached, does not look at it.
+    // Nothing it has not seen counts: no change at the first tick or after.
     assert_eq!(g.h.app.tend_superagent_checks().await, 0);
-    assert!(
-        shown(&g.h.app)?.get("changes").is_none(),
-        "{}",
-        shown(&g.h.app)?
-    );
-    // A minute on, the running task's background work is still unknown: it waits.
-    g.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
     assert_eq!(g.h.app.settle_task_change_checks().await, 0);
+    let check = shown(&g.h.app)?;
     assert!(
-        shown(&g.h.app)?.get("due_since").is_none(),
-        "{}",
-        shown(&g.h.app)?
+        check.get("changes").is_none() && check.get("due_since").is_none(),
+        "{check}"
     );
-    // Past the grace it looks, as it would once the run is known.
-    g.h.clock.0.fetch_add(5 * 60_000, Ordering::SeqCst);
+    g.h.clock.0.fetch_add(31 * 60_000, Ordering::SeqCst);
+    assert_eq!(g.h.app.settle_task_change_checks().await, 0);
+    // A clock set back two hours does not push the next look past one interval (F7).
+    g.h.clock.0.fetch_sub(2 * 60 * 60_000, Ordering::SeqCst);
+    g.h.clock.0.fetch_add(31 * 60_000, Ordering::SeqCst);
+    assert_eq!(g.h.app.settle_task_change_checks().await, 0);
+    let looked = shown(&g.h.app)?;
+    let next = yulius_domain::time::Timestamp(g.h.app.now().0 + 30 * 60_000);
+    assert_eq!(looked["next_at"], yulius_app::auth::rfc3339(next), "{looked}");
+
+    // The task asks its person, and its pull request merges: one change, listed.
+    let asked: yulius_app::needs_you::NeedsYouRecord =
+        serde_json::from_value(json!({"action": "Approve the login copy", "at": 1}))?;
+    g.h.store
+        .set_task_needs_you(&task, Some(&asked), g.h.app.now())
+        .await?;
+    g.h.store
+        .transition_delivery(
+            &DeliveryStage::PrOpen,
+            &DeliveryRecord {
+                task_id: task.clone(),
+                stage: DeliveryStage::MergedIntegration,
+                pr_number: Some(7),
+                updated_at: g.h.app.now(),
+            },
+        )
+        .await?;
+    g.h.clock.0.fetch_add(31 * 60_000, Ordering::SeqCst);
     assert_eq!(g.h.app.settle_task_change_checks().await, 1);
     let found = shown(&g.h.app)?;
     let line = found["changes"][0].as_str().ok_or("a change")?.to_owned();
-    assert!(
-        line.starts_with("#1 \"Fix the login page\": new, ")
-            && line.ends_with(", pull request pr_open"),
+    assert_eq!(
+        line,
+        "#1 \"Fix the login page\": running, pull request pr_open → running, needs you, pull \
+         request merged_integration",
         "{found}"
     );
     assert!(found["due_since"].is_string(), "{found}");
