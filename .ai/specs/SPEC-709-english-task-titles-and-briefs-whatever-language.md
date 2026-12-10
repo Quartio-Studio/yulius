@@ -267,3 +267,7 @@ findings, all in this change's own code:
 - **Mutation check** (`target/mut/run.py`): no cap on waiting, no queue bound, a superseded naming
   that still runs, a start that waits for one naming only, and a wait restarted by a replaced
   request each fail a test.
+- **Runs at c1ad7b843** (after the merge of dev with 0096_superagent_chats): the touched crates'
+  nextest (yulius-domain, yulius-store, yulius-app, yulius-contracts, yulius, yulius-server) 5504
+  passed, 26 skipped; `scripts/dev quick` passed; `npx e2e run` 107 files, 1394 tests passed
+  (dev's #1946 moved in-page tests to `node --test`); Yulius CI passed on that head.
