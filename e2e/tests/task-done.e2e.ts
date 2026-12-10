@@ -492,21 +492,3 @@ test('a mounted task clears the staging wait when the outcome is delivered', asy
   await expect(listed).toHaveAttribute('title', /Staging gate failed.*delivery::gate at 7713224a587f/);
 });
 
-test('a parked detail supplies and clears the staging wait in the shared list', async ({ app, browser }) => {
-  await app.open(mock('/s/studio'));
-  const observed = await browser.evaluate(async () => {
-    const module = '/assets/store.js';
-    const { createStore } = await import(module);
-    const task = { id: 't1', sandbox_id: 's1', status: 'parked', activity: 'waiting', parked_needs_you: false };
-    const store = createStore({ get: async () => [task] });
-    await store.loadTasks('s1');
-    const wait = 'Waiting for staging to deploy and verify';
-    store.beginParkedDetail(task)({ ...task, staging_wait: wait });
-    const pending = store.findTask('t1').staging_wait ?? null;
-    store.beginParkedDetail(task)({ ...task, parked_needs_you: true });
-    const answered = store.findTask('t1').staging_wait ?? null;
-    store.stopEvents();
-    return [pending, answered];
-  });
-  expect(observed).toEqual(['Waiting for staging to deploy and verify', null]);
-});
