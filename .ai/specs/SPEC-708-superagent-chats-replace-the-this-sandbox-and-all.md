@@ -120,7 +120,7 @@ Superagent's and each sandbox Superagent's, become chats.
 - [x] Chat sessions survive restarts, usage limits and updates, at most three per person
 - [x] The Global Superagent's conversation is the person's first chat, and /api/superagent opens the chat opened last
 - [x] Archiving a chat ends its session and refuses its bearer; chat tools check current access
-- [ ] Independent review of the chats server in a fresh session, findings fixed test-first
+- [x] Independent review of the chats server in a fresh session, findings fixed test-first
 - [ ] Each sandbox Superagent's conversation is brought over as a chat while its person can work there
 - [ ] Independent review of the brought-over conversations in a fresh session, findings fixed test-first
 - [ ] The Superagent panel shows chats instead of This sandbox and All sandboxes
