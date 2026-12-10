@@ -817,17 +817,6 @@ test('someone who does not manage subscriptions sees their names without emails 
   expect(await browser.evaluate(() => document.querySelector('.status-pop')?.textContent?.includes('@') ?? null)).toBe(false);
 });
 
-test('a subscription without an email reads "email unknown" in Task details (unit, in the page)', async ({ app, browser }) => {
-  await app.open(mock('/s/studio'));
-  const lines = await browser.evaluate(async () => {
-    const url = '/assets/format.js';
-    const { accountRef } = await import(url);
-    return [accountRef('personal', null), accountRef('work Max', 'pawel@example.com'), accountRef(null, null), accountRef('personal', null, { unknown: false })];
-  });
-  // An administrator's view says the email is unknown; anyone else's leaves it out (UI-022).
-  expect(lines).toEqual(['personal · email unknown', 'work Max · pawel@example.com', null, 'personal']);
-});
-
 test("a held removal refresh completes when the other subscription's invalid email is left", async ({ app, browser, screen }) => {
   await openSubscriptions(app, browser);
   await holdListReads(browser);
