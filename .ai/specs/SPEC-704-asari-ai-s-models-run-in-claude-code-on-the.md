@@ -1,6 +1,6 @@
 ---
 yulius-task: 43eee2ef-8d94-4f1e-a19e-0c8e462c893e
-status: in-progress
+status: done
 ---
 
 # SPEC-704: Asari AI's models run in Claude Code on the project's ASARI_API_KEY
@@ -121,8 +121,8 @@ providers.
 - [x] Slice 2 reviewed, findings fixed test-first, and merged
 - [x] The composer and Settings offer DeepSeek V4.1 Flash where the sandbox's Asari key is configured
 - [x] Product, architecture, API documents, ADR-0489 and the changes log describe Asari AI
-- [ ] Independent review in a fresh session, findings fixed test-first
-- [ ] Every gate green, docs and the changes log updated
+- [x] Independent review in a fresh session, findings fixed test-first
+- [x] Every gate green, docs and the changes log updated
 
 ## Acceptance criteria
 
