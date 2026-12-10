@@ -122,6 +122,10 @@ pub(crate) fn human_kind(kind: Option<&str>) -> AppResult<&'static str> {
         })
 }
 
+/// The start of the cause Yulius gives a request for an access change (SPEC-702 ZC-003),
+/// followed by a digest of its action: the same change asked by several tasks is one request.
+pub const ACCESS_CAUSE: &str = "access:";
+
 /// The sandbox-level causes a request may name: `docker`, the sandbox's Docker does not answer.
 pub const CAUSES: &[&str] = &["docker"];
 
@@ -220,6 +224,20 @@ pub(crate) fn line(text: &str, max: usize, what: &str) -> AppResult<Option<Strin
 }
 
 impl App {
+    /// The shared cause of a request for the access change `action` (SPEC-702 ZC-003): the same
+    /// words, case and spacing aside, give the same cause. A digest, so no words of the action
+    /// (which may hold a secret) are kept in a key that is not redacted.
+    #[must_use]
+    pub fn access_cause(&self, action: &str) -> String {
+        let words = action
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let digest = self.deps.crypto.sha256_hex(words.as_bytes());
+        format!("{ACCESS_CAUSE}{}", &digest[..16])
+    }
+
     /// `needs_you`: records what a person should do (or ends the request with `resolved`), flags
     /// the task and tells the people watching it.
     ///
@@ -262,9 +280,11 @@ impl App {
         })?;
         // A sandbox-level cause is Yulius's own contract (SPEC-494); any other request names
         // what only a person can do, before anything is written (SPEC-702 ZC-001).
-        if args.cause.as_deref().is_none_or(|c| c.trim().is_empty()) {
-            human_kind(args.kind.as_deref())?;
-        }
+        let kind = if args.cause.as_deref().is_none_or(|c| c.trim().is_empty()) {
+            Some(human_kind(args.kind.as_deref())?)
+        } else {
+            None
+        };
         let happened = line(
             args.happened.as_deref().unwrap_or_default(),
             MAX_HAPPENED_CHARS,
@@ -302,6 +322,9 @@ impl App {
                 )));
             }
         };
+        // The same access change asked by several tasks of the sandbox is one request
+        // (SPEC-702 ZC-003): it shares a cause, as the sandbox's Docker does.
+        let cause = cause.or_else(|| (kind == Some("access")).then(|| self.access_cause(&action)));
         let who = self
             .named_people(&ctx.task, args.who.as_deref().unwrap_or_default())
             .await?;
@@ -359,6 +382,7 @@ impl App {
             self.needs_you_audit(ctx, DOCKER_NEEDS_YOU, &action).await;
         }
         let next = match cause.as_deref() {
+            Some(cause) if cause.starts_with(ACCESS_CAUSE) => "People see the tasks of this sandbox that ask for this same access change under one shared \"Needs you\" card, told once; a person's answer to one of them closes yours too, and you are told so here. Print the request in the session as it is; go on with other work.".to_owned(),
             Some(cause) => format!(
                 "People see the tasks of this sandbox that name cause {cause} under one shared \"Needs you\" card; a person's answer to one of them, the end of the sandbox's Docker trouble, or a restart of its Docker asked through the Superagent closes yours too, and you are told so here. Print the request in the session as it is; go on with other work."
             ),
