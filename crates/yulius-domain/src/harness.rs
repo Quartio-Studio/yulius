@@ -207,10 +207,14 @@ impl Harness {
         }
     }
 
-    /// The harness identified by a provider-specific model prefix. Unqualified aliases can be
-    /// interpreted by the explicitly selected harness.
+    /// The harness identified by a provider-specific model prefix, or by an Asari model's exact id
+    /// (Claude Code's, SPEC-704). Unqualified aliases can be interpreted by the explicitly selected
+    /// harness.
     #[must_use]
     pub fn for_model_prefix(model: &str) -> Option<Self> {
+        if crate::asari::model(model).is_some() {
+            return Some(Self::ClaudeCode);
+        }
         let model = model.trim().to_ascii_lowercase();
         if model.starts_with("gpt-") {
             Some(Self::Codex)
@@ -432,6 +436,26 @@ mod tests {
         assert_eq!(Harness::implied_by(" Gemini-3.1-pro"), Harness::Antigravity);
         assert_eq!(Harness::implied_by("claude-opus-5-5"), Harness::ClaudeCode);
         assert_eq!(Harness::implied_by("opus"), Harness::ClaudeCode);
+    }
+
+    /// SPEC-704 ASR-001: an Asari model is Claude Code's, so a Codex or Antigravity task refuses
+    /// it; an unknown id stays unowned and only implies Claude Code.
+    #[test]
+    fn an_asari_model_belongs_to_claude_code() {
+        assert_eq!(
+            Harness::for_model_prefix("deepseek-v4.1-flash-1017"),
+            Some(Harness::ClaudeCode)
+        );
+        assert_eq!(
+            Harness::for_model_prefix(" deepseek-v4.1-flash-1017 "),
+            Some(Harness::ClaudeCode)
+        );
+        assert_eq!(Harness::for_model_prefix("deepseek-v4.1-flash-fast"), None);
+        assert_eq!(Harness::for_model_prefix("some-model"), None);
+        assert_eq!(
+            Harness::implied_by("deepseek-v4.1-flash-1017"),
+            Harness::ClaudeCode
+        );
     }
 
     #[test]
