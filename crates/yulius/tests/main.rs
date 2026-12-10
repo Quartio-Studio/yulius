@@ -91,6 +91,7 @@ mod notes;
 mod notices;
 #[cfg(target_os = "linux")]
 mod opaque_restart;
+mod owner_intent;
 mod parking;
 mod pause_points;
 mod peer_status;

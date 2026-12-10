@@ -68,9 +68,14 @@ pub(crate) fn model_of_its_harness(harness: Harness, model: Option<&str>) -> App
                 yulius_domain::harness::DEFAULT_ANTIGRAVITY_MODEL
             )))
         }
-        (Harness::Codex, Some(Harness::ClaudeCode)) => Err(AppError::Invalid(
-            "a Codex task takes an OpenAI model. Choose Claude Code for a Claude model.".into(),
-        )),
+        // An Asari model is Claude Code's but no Claude model: the general sentence below names it.
+        (Harness::Codex, Some(Harness::ClaudeCode))
+            if !yulius_domain::asari::runs_on_asari(Some(model)) =>
+        {
+            Err(AppError::Invalid(
+                "a Codex task takes an OpenAI model. Choose Claude Code for a Claude model.".into(),
+            ))
+        }
         (_, Some(owner)) if owner != harness => Err(AppError::Invalid(format!(
             "Choose {} for this model. This task uses {}.",
             owner.display_name(),
@@ -828,4 +833,39 @@ fn parse_account(req: &ContinueTask) -> AppResult<Option<AccountId>> {
         .map(AccountId::parse)
         .transpose()
         .map_err(|_| AppError::Invalid("invalid account".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-704 ASR-001: an Asari model is Claude Code's; a Codex or Antigravity task refuses it
+    /// without calling it a Claude model, and a Claude Code task takes it.
+    #[test]
+    fn an_asari_model_is_refused_on_codex_and_antigravity_without_calling_it_claude() {
+        let asari = Some("deepseek-v4.1-flash-1017");
+        let said = |harness, model| {
+            model_of_its_harness(harness, model)
+                .map_err(|err| err.to_string())
+                .err()
+                .unwrap_or_default()
+        };
+        let codex = said(Harness::Codex, asari);
+        assert!(
+            codex.contains("Choose Claude Code for this model"),
+            "{codex}"
+        );
+        assert!(!codex.contains("Claude model"), "{codex}");
+        let antigravity = said(Harness::Antigravity, asari);
+        assert!(
+            antigravity.contains("an Antigravity task takes a Gemini model"),
+            "{antigravity}"
+        );
+        assert!(model_of_its_harness(Harness::ClaudeCode, asari).is_ok());
+        let claude = said(Harness::Codex, Some("claude-opus-5-5"));
+        assert!(
+            claude.contains("Choose Claude Code for a Claude model"),
+            "{claude}"
+        );
+    }
 }

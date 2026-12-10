@@ -3443,6 +3443,83 @@ async fn goal_stop_preserves_a_request_for_an_external_permission() -> TestResul
     Ok(())
 }
 
+/// SPEC-702 ONC-001, ONC-002: the same request asked again while it is open is not asked again
+/// (no new time, so no new notification, and no second audit entry); another request, or the
+/// same one after the first ended, is.
+#[tokio::test]
+async fn needs_you_asked_again_unchanged_keeps_the_open_request() -> TestResult {
+    let f = task_with_open_step(Agent::ClaudeCode, TaskMode::Goal, "Ship the fix").await?;
+    let store = &f.h.app.deps.store;
+    let ask = json!({
+        "action": "Add STRIPE_KEY on the Secrets page",
+        "problem": "Checkout tests need it",
+        "decision": false,
+    });
+    let first = support::mcp_tool(&f.h, TOKEN, "needs_you", ask.clone()).await?;
+    assert_eq!(first["isError"], false, "{first}");
+    let asked_at = store.task_needs_you(&f.task).await?.ok_or("asked")?.at;
+
+    f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    // The same request with different spacing: the cleaned fields are equal.
+    let again = json!({
+        "action": "  Add STRIPE_KEY on the Secrets page ",
+        "problem": "Checkout tests need it",
+    });
+    let second = support::mcp_tool(&f.h, TOKEN, "needs_you", again).await?;
+    assert_eq!(second["isError"], false, "{second}");
+    let answer = support::tool_text(&second);
+    assert_eq!(answer["already_open"], true, "{answer}");
+    assert_eq!(
+        answer["print"],
+        support::tool_text(&first)["print"],
+        "{answer}"
+    );
+    assert_eq!(
+        store.task_needs_you(&f.task).await?.ok_or("open")?.at,
+        asked_at,
+        "an unchanged request keeps its time"
+    );
+    let audits = store
+        .audit_details(f.task.as_str(), "task.needs_you", 10)
+        .await?;
+    assert_eq!(audits.len(), 1, "{audits:?}");
+
+    // Another request replaces it, with its own time.
+    f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    let other = support::mcp_tool(
+        &f.h,
+        TOKEN,
+        "needs_you",
+        json!({"action": "Add PAYPAL_KEY on the Secrets page"}),
+    )
+    .await?;
+    assert_eq!(support::tool_text(&other)["already_open"], json!(null));
+    let replaced = store.task_needs_you(&f.task).await?.ok_or("replaced")?;
+    assert_eq!(replaced.action, "Add PAYPAL_KEY on the Secrets page");
+    assert!(replaced.at > asked_at);
+
+    // Once it ended, the same request again is a new one.
+    support::mcp_tool(&f.h, TOKEN, "needs_you", json!({"resolved": true})).await?;
+    f.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    support::mcp_tool(
+        &f.h,
+        TOKEN,
+        "needs_you",
+        json!({"action": "Add PAYPAL_KEY on the Secrets page"}),
+    )
+    .await?;
+    let renewed = store.task_needs_you(&f.task).await?.ok_or("renewed")?;
+    assert!(renewed.at > replaced.at);
+    assert_eq!(
+        store
+            .audit_details(f.task.as_str(), "task.needs_you", 10)
+            .await?
+            .len(),
+        3
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn goal_stop_without_background_probe_evidence_continues_in_place() -> TestResult {
     let f = task_with_open_step(Agent::Codex, TaskMode::Goal, "Verify checkout").await?;
@@ -5854,7 +5931,7 @@ async fn a_parked_merge_survives_unavailable_followup_discovery_on_every_display
     let created = app
         .tool_task_create(
             &caller,
-            &json!({"prompt":"Wait for the current tasks","harness":"claude", "after_all_tasks":true}),
+            &json!({"done_when": "the change is merged", "prompt":"Wait for the current tasks","harness":"claude", "after_all_tasks":true}),
         )
         .await?;
     assert_eq!(created["task"]["start_rule"], "#1 done and #2 done");
@@ -6083,7 +6160,7 @@ async fn a_parked_merge_survives_saturated_followup_discovery_and_remains_a_prer
         let created = app
             .tool_task_create(
                 &caller,
-                &json!({"prompt":"Wait for the current tasks","harness":"claude","after_all_tasks":true}),
+                &json!({"done_when": "the change is merged", "prompt":"Wait for the current tasks","harness":"claude","after_all_tasks":true}),
             )
             .await?;
         assert_eq!(created["task"]["start_rule"], "#1 done and #2 done");
@@ -6436,7 +6513,7 @@ async fn parked_lists_share_one_budget_for_unreadable_pr_heads() -> TestResult {
         store.insert_task(&record).await?;
     }
     let caller = crate::support::task_message::superagent(&f.sandbox, &owner.user.id, "admin");
-    let args = json!({"prompt":"Wait for the outstanding PRs", "after_all_tasks":true});
+    let args = json!({"prompt":"Wait for the outstanding PRs", "done_when": "the PRs merged", "after_all_tasks":true});
     let problem = tokio::time::timeout(limit, f.h.app.tool_task_create(&caller, &args))
         .await
         .map_err(|_| "after_all_tasks waited a full deadline for each parked task")?

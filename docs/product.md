@@ -91,7 +91,8 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   control. They can **take control** after a confirmation naming the owner, who can take it back;
   a person can ask to be asked first, and then control is requested and handed over.
 - **Needs your action** says why on the task: what is wrong, what to do and where. An agent's
-  `needs_you` can name the people who should answer.
+  `needs_you` can name the people who should answer; asking the same thing again while it is open
+  notifies nobody a second time.
 - **Handoffs** (off by default; an administrator picks Ask or Automatic): a task hands the part of
   its work that belongs elsewhere to another sandbox its owner can work in. Sandboxes can opt out.
 - Deleting a task keeps attachments other tasks still use and holds the rest in a 7-day trash.
@@ -273,7 +274,9 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   secrets, variables and adding projects stay the person's.
 - **Task agents** can create, chain, schedule, stop, archive and delete tasks and automations for
   their owner (not their own task) and read where other tasks stand (`tasks_list`, `task_get`), so
-  they look before overlapping; they do not message or steer other tasks.
+  they look before overlapping; they do not message or steer other tasks. A task an agent or a
+  Superagent creates is briefed in a few sentences (at most 400 characters, details linked rather
+  than copied) and says how its result is accepted (`done_when`, added as "Done when: …").
 
 ### MCP servers
 
@@ -316,7 +319,8 @@ agent secret's placeholder; Test does not run such a server's command until a pe
 - **Editor**: Monaco over the sandbox's files for writers, shared live (teammates see each other's
   keystrokes before saving), saving by itself, following what agents write to disk, and offering
   Keep mine or Take disk version over unsaved text. It opens the sandbox repository or any task's
-  worktree; another person's opens read-only.
+  worktree; another person's opens read-only. A Markdown file opens formatted (headings, lists,
+  bold text), its source one switch away.
 - **Browser panel**: the sandbox's real Chrome streamed as video, so people pass captchas and
   sign-ins for the agent, which hands them a tab with a link. Pastes arrive as real pastes, and
   text a page copies can be copied to the person's own clipboard. Agents and Superagents drive it

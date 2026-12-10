@@ -183,7 +183,7 @@ fn an_overlapping_claim_is_told_to_both_tasks() -> TestResult {
         let refused = app
             .tool_task_create(
                 &caller,
-                &json!({"prompt": "Tidy x", "paths": ["crates/a/src/x.rs"]}),
+                &json!({"done_when": "the change is merged", "prompt": "Tidy x", "paths": ["crates/a/src/x.rs"]}),
             )
             .await?;
         assert_eq!(refused["created"], false, "{refused}");
@@ -197,7 +197,7 @@ fn an_overlapping_claim_is_told_to_both_tasks() -> TestResult {
         let made = app
             .tool_task_create(
                 &caller,
-                &json!({"prompt": "Tidy x", "paths": ["crates/a/src/x.rs"], "after_task": number}),
+                &json!({"done_when": "the change is merged", "prompt": "Tidy x", "paths": ["crates/a/src/x.rs"], "after_task": number}),
             )
             .await?;
         let new_number = made["task"]["number"].as_u64().ok_or("the new task")?;
@@ -220,7 +220,7 @@ fn an_overlapping_claim_is_told_to_both_tasks() -> TestResult {
         );
         // Bad paths are refused.
         assert!(
-            app.tool_task_create(&caller, &json!({"prompt": "x", "paths": ["/etc"]}))
+            app.tool_task_create(&caller, &json!({"done_when": "the change is merged", "prompt": "x", "paths": ["/etc"]}))
                 .await
                 .is_err()
         );
@@ -267,7 +267,7 @@ fn an_overlapping_claim_is_told_to_both_tasks() -> TestResult {
         let answer = app
             .tool_task_create(
                 &caller,
-                &json!({"prompt": "Tidy x again", "paths": ["crates/a/src/x.rs"]}),
+                &json!({"done_when": "the change is merged", "prompt": "Tidy x again", "paths": ["crates/a/src/x.rs"]}),
             )
             .await?;
         let holders: Vec<u64> = answer["overlaps"]

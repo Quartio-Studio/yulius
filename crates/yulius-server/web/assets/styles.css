@@ -870,7 +870,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .gt-toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .gt-summary { color: var(--text-2); }
 .gt-uncommitted { color: var(--warn-fg); }
-.gt-wrap[aria-pressed="true"], .ed-wrap[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
+.gt-wrap[aria-pressed="true"], .ed-wrap[aria-pressed="true"], .ed-preview-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
 .gt-changes { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 16px; align-items: start; padding-top: 12px; }
 .gt-tree { position: sticky; top: 8px; max-height: calc(100dvh - 160px); overflow: auto; }
 .gt-tree-list { margin: 0; padding: 0; list-style: none; }
@@ -1138,6 +1138,7 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .md-text:focus-visible { box-shadow: none; }
 .md-block[data-type="p"] .md-text:empty:focus::before,
 .md-block:not([data-type="p"]) .md-text:empty::before { content: attr(data-placeholder); color: var(--text-faint); pointer-events: none; }
+.md-readonly .md-block .md-text:empty::before { content: none; }
 .md-block[data-type="h1"] { margin-top: 16px; }
 .md-block[data-type="h2"] { margin-top: 12px; }
 .md-block[data-type="h3"] { margin-top: 8px; }
@@ -2559,6 +2560,10 @@ a.dl-task:hover { text-decoration: underline; }
 .ed-host[hidden] { display: none; }
 .ed-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 16px; }
 .ed-empty[hidden] { display: none; }
+.ed-preview { position: absolute; inset: 0; overflow: auto; padding: 16px 24px 32px; background: var(--surface); }
+.ed-preview[hidden] { display: none; }
+.ed-preview:focus-visible { box-shadow: var(--focus-inset); outline: none; }
+.ed-preview .md-blocks { min-height: 0; padding-bottom: 0; }
 .ed-status { display: flex; gap: 12px; align-items: center; height: 22px; padding: 0 12px; font-size: var(--fs-sm); line-height: var(--lh-sm); border-top: 1px solid var(--border); background: var(--surface); flex: none; overflow: hidden; white-space: nowrap; }
 .ed-status > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .ed-status > .ed-disk-changed { color: var(--warn-fg); }
