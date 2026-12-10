@@ -12,7 +12,7 @@ import { createTerminalView } from './terminal.js';
 import { attachTerminalDrop, shellAttachments } from './filedrop.js';
 import { createBrowserPanel } from './browser.js';
 import { createEditorView } from './editorview.js';
-import { chosenSuperagentTab, createAgentView, createSuperagentPanel } from './agent.js';
+import { createChatsView, createSuperagentPanel } from './chats.js';
 import { createNotesView } from './notes.js';
 import { createBacklogView } from './backlog.js';
 import { allows } from './status.js';
@@ -165,12 +165,9 @@ export function createPanelHost(ctx) {
   // (`{ kind, opts }`): it opens in that sandbox, the one arriving last, and is not wanted any
   // more once another sandbox's page starts loading.
   let chosen = null;
-  // The page's one Global Superagent view, held by whichever Superagent panel shows its tab.
-  let globalAgent = null;
-  const sharedGlobal = () => globalAgent || (globalAgent = createAgentView(ctx, null));
-  // The Superagent tab in front in every sandbox of this page: the stored choice once, then whatever
-  // a sandbox's panel shows.
-  let agentTab = chosenSuperagentTab();
+  // The page's one chats view, held by whichever Superagent panel shows it (SPEC-708).
+  let chatsView = null;
+  const sharedChats = () => chatsView || (chatsView = createChatsView(ctx));
 
   // ---- width (default 45 % of the work area, resizable, remembered per user in this browser). The
   // work area is the room the centre and the panel share: the window less the rail and the sidebar,
@@ -217,9 +214,8 @@ export function createPanelHost(ctx) {
   }
 
   function createView(k) {
-    // This sandbox's Superagent and the person's Global one, as tabs; outside a sandbox
-    // only the Global one.
-    if (k === 'agent') return createSuperagentPanel(ctx, sandbox, { global: sharedGlobal, tab: () => agentTab, onTab: (tab) => { agentTab = tab; } });
+    // The person's chats, the same in every sandbox and outside one (SPEC-708).
+    if (k === 'agent') return createSuperagentPanel(ctx, sandbox, { chats: sharedChats });
     if (!sandbox) return simpleView(h('div', { class: 'panel-msg' }, 'Open a sandbox first.'));
     if (k === 'browser') return createBrowserPanel(ctx, sandbox);
     // The selected task, while it is one of this view's sandbox (the view outlives a switch).
@@ -291,7 +287,7 @@ export function createPanelHost(ctx) {
   /**
    * Opens tool `k` for the person (rail, link). While a sandbox's page loads and no sandbox is
    * the context yet, it waits for that sandbox, the one whose page started loading last: opened
-   * now it would be the tool of no sandbox ("Open a sandbox first.", the Global Superagent), shown
+   * now it would be the tool of no sandbox ("Open a sandbox first.", or no requests of its Superagent), shown
    * again for the sandbox as its context's, without the keyboard.
    */
   function open(k, opts = {}) {
@@ -367,7 +363,7 @@ export function createPanelHost(ctx) {
     for (const [k] of KINDS) {
       const button = buttons.get(k);
       button.hidden = k === 'agent' && Boolean(ctx.guest());
-      // Outside a sandbox only the Superagent, the Global one, is there; the
+      // Outside a sandbox only the Superagent, its chats, is there; the
       // tools of a sandbox whose page loads can be chosen already.
       button.disabled = !sandbox && !arriving.size && k !== 'agent';
       // Readers still edit the team's notes and read the Backlog.
@@ -390,8 +386,8 @@ export function createPanelHost(ctx) {
       window.removeEventListener('resize', refit);
       if (ctx.refitPanel === refit) ctx.refitPanel = null;
       destroyWhere(() => true);
-      if (globalAgent) globalAgent.destroy();
-      globalAgent = null;
+      if (chatsView) chatsView.destroy();
+      chatsView = null;
     },
     get railVisible() { return railVisible; },
     setRailVisible,
@@ -442,19 +438,18 @@ export function createPanelHost(ctx) {
         const editor = views.get(`editor:${sandbox.id}`);
         if (editor && editor.taskChanged) editor.taskChanged();
       }
-      // The Global Superagent in front: it stays open from page to page, in and out of sandboxes,
-      // and a sandbox entered starts no session of its own.
-      const globalOpen = !panel.hidden && kind === 'agent' && (!left || agentTab === 'global');
+      // The chats in front: they stay open from page to page, in and out of sandboxes.
+      const agentOpen = !panel.hidden && kind === 'agent';
       if (wish && sandbox) {
         // Chosen while this sandbox's page loaded (`arrive` ended the wait for any other):
         // opened now, as the person asked then.
         show(wish.kind, wish.opts);
       } else if (!sandbox) {
-        if (globalOpen && sandboxChanged) show('agent', { context: true });
+        if (agentOpen && sandboxChanged) show('agent', { context: true });
         else if (!panel.hidden && kind !== 'agent') close();
         else if (!panel.hidden && sandboxChanged) close();
-      } else if (globalOpen && sandboxChanged) {
-        show('agent', { context: true, tab: 'global' });
+      } else if (agentOpen && sandboxChanged) {
+        show('agent', { context: true });
       } else if (sandboxChanged && toolOf.has(sandbox.id)) {
         // Back in a sandbox: the tool it had open, or none. A rail the person hid is shown
         // for that tool only, as for a Superagent link.

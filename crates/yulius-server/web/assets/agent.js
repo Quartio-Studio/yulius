@@ -1,224 +1,25 @@
-// The Superagent: the user's own plain Claude Code session in this sandbox, in the right tool panel beside
-// the page, for quick work that should not become a task. One per user and sandbox, opened (or started, resuming its last conversation) by
-// POST /api/sandboxes/{sid}/cockpit; its terminal is the shell terminal protocol. There is no way
-// to delete it: /clear starts over inside it. The panel shows it and the person's Global
-// Superagent as two tabs, This sandbox and All sandboxes.
+// A Superagent chat's session and the requests a sandbox's Superagent leaves for its person. A chat
+// (SPEC-708, ADR-0490) is plain Claude Code that works in every sandbox its person can access
+// through Yulius's tools; its terminal is the shell terminal protocol, opened (or started, resuming
+// its conversation) by POST /api/superagent/chats/{id}/open. `chats.js` is the panel around it.
 
 import { enc } from './api.js';
-import { BRAND } from './brand.js';
-import { DRAG_TAB_HINT, h, icon, openMenu, setChildren, emptyState, loadError, skeleton, toast, errorToast, act } from './dom.js';
+import { h, icon, setChildren, loadError, skeleton, toast, errorToast } from './dom.js';
 import { createTerminalView } from './terminal.js';
 import { allows } from './status.js';
-import { href } from './router.js';
-import { attachTerminalDrop, globalSuperagentAttachments, shellAttachments } from './filedrop.js';
+import { attachTerminalDrop, globalSuperagentAttachments } from './filedrop.js';
 import { isPhone } from './theme.js';
-import { readJson, writeJson } from './store.js';
-import { createTabDrag, movedBy } from './tabdrag.js';
-
-const TAB_KEY = 'yulius.superagentTab';
-/** The tabs' order as this browser keeps it, in every sandbox and page. */
-const ORDER_KEY = 'yulius.superagentOrder';
-/** The panel's tabs, local first. */
-const TABS = [['sandbox', 'This sandbox'], ['global', 'All sandboxes']];
-/** The tab the person picked last, as this browser stored it: This sandbox until one is picked. */
-export const chosenSuperagentTab = () => (readJson(TAB_KEY, 'sandbox') === 'global' ? 'global' : 'sandbox');
-/** The tabs' keys in the order stored, or local first when what is stored is not the two tabs. */
-function tabOrder() {
-  const stored = readJson(ORDER_KEY, null);
-  const keys = TABS.map(([k]) => k);
-  const valid = Array.isArray(stored) && stored.length === keys.length && keys.every((k) => stored.includes(k));
-  return valid ? [...stored] : keys;
-}
-let panelSeq = 0;
 
 /**
- * The Superagent panel of `sandbox` (null outside a sandbox): This sandbox and All sandboxes as tabs,
- * as Notes shows its notepads. `global()` is the page's one Global Superagent view:
- * the panel showing its tab holds it, so its session is attached once. A session starts
- * when its tab first shows. `tab()` is the page's tab in front in every sandbox, which `onTab`
- * updates (review round 2).
+ * One Superagent chat's session (SPEC-708): its terminal, started on the first show, resuming the
+ * chat's conversation, and followed to a new session when a usage limit or an update restarts it.
  */
-export function createSuperagentPanel(ctx, sandbox, { global, tab, onTab }) {
-  const seq = ++panelSeq;
-  const id = (part, key) => `superagent-${seq}-${part}-${key}`;
-  const tablist = h('div', { class: 'term-tabs superagent-tabs', role: 'tablist', 'aria-label': 'Superagents' });
-  const panes = {};
-  for (const [key] of TABS) panes[key] = h('div', { class: 'superagent-pane', id: id('pane', key), role: 'tabpanel', 'aria-labelledby': id('tab', key), hidden: true });
-  const el = h('div', { class: 'superagent' }, tablist, panes.sandbox, panes.global);
-  // This sandbox's tab says when its Superagent asks to start a task while it is not in front
-  // (review round 3).
-  const dot = h('span', { class: 'superagent-tab-dot', 'aria-hidden': 'true', hidden: true });
-  const asking = h('span', { id: id('asking', 'sandbox'), hidden: true }, 'Your Superagent asks to start a task');
-  function mark(count) {
-    dot.hidden = count === 0;
-    if (count) tabs[0].setAttribute('aria-describedby', asking.id);
-    else tabs[0].removeAttribute('aria-describedby');
-  }
-  // This sandbox's own Superagent, made with the panel so its requests show on the tab; its session
-  // starts only when its tab first shows. Its note's All sandboxes selects that tab.
-  let own = null;
-  const viewOf = (key) => (key === 'global' ? global() : own);
-  let key = null;
-  let shown = false;
-  // Outside a sandbox only All sandboxes is there.
-  const enabled = (k) => Boolean(sandbox) || k === 'global';
-  // The tabs move as the sandbox and Notes tabs do: by drag, Alt+←/→ and their
-  // menu; a disabled tab moves too.
-  const drag = createTabDrag(tablist, { keyOf: (tab) => tab.dataset.key, commit: (order) => arrange(order) });
-  const tabs = TABS.map(([k, label]) => {
-    const tab = h('button', {
-      type: 'button', class: 'term-tab', role: 'tab', id: id('tab', k), 'aria-controls': id('pane', k), dataset: { key: k },
-      'aria-disabled': enabled(k) ? null : 'true', title: enabled(k) ? DRAG_TAB_HINT : 'Open a sandbox first',
-      'aria-keyshortcuts': 'Alt+ArrowLeft Alt+ArrowRight',
-      onClick: () => { if (drag.clickConsumed()) return; if (enabled(k)) select(k, { focusTab: true, picked: true }); },
-    }, h('span', { class: 'tab-grip', 'aria-hidden': 'true' }, icon('grip', { size: 12 })), label);
-    tab.addEventListener('pointerdown', (event) => drag.press(event, tab));
-    // Moving a tab without dragging (WCAG 2.5.7), as the Notes and sandbox tabs do.
-    tab.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      const order = tabOrder();
-      openMenu({ x: event.clientX, y: event.clientY }, [
-        { label: 'Move left', icon: 'left', disabled: order.indexOf(k) === 0, onSelect: () => move(k, -1) },
-        { label: 'Move right', icon: 'right', disabled: order.indexOf(k) === order.length - 1, onSelect: () => move(k, 1) },
-      ]);
-    });
-    return tab;
-  });
-  tabs[0].append(dot, asking);
-  arrange();
-  if (sandbox) {
-    own = createAgentView(ctx, sandbox, { openGlobal: () => select('global', { picked: true }), onRequests: mark });
-    panes.sandbox.append(own.el);
-  }
-  tablist.addEventListener('keydown', (event) => {
-    const focused = event.target.closest('[role="tab"]');
-    if (event.altKey && !event.ctrlKey && !event.metaKey && focused && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      event.preventDefault();
-      move(focused.dataset.key, event.key === 'ArrowLeft' ? -1 : 1);
-      return;
-    }
-    // With another modifier the keys are someone else's.
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const keys = tabOrder().filter(enabled);
-    const at = keys.indexOf(key);
-    const next = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: keys.length - 1 }[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    select(keys[(next + keys.length) % keys.length], { focusTab: true, picked: true });
-  });
-
-  /**
-   * Puts the tabs in `order` (keys), stored for every panel, else in the order stored (another
-   * panel may have moved them); the keyboard stays on the tab it was on. Answers the tabs as drawn.
-   */
-  function arrange(order = null) {
-    if (order) writeJson(ORDER_KEY, order);
-    const drawn = tabOrder().map((k) => tabs.find((tab) => tab.dataset.key === k));
-    if (drawn.some((tab, i) => tablist.children[i] !== tab)) {
-      const focused = tablist.contains(document.activeElement) ? document.activeElement : null;
-      setChildren(tablist, drawn);
-      if (focused) focused.focus();
-    }
-    return drawn;
-  }
-
-  /** Moves tab `k` one place left (-1) or right (1). */
-  function move(k, step) {
-    const order = movedBy(tabOrder(), k, step);
-    if (order) arrange(order);
-  }
-
-  function render(focusTab) {
-    arrange();
-    for (const tab of tabs) {
-      const selected = tab.dataset.key === key;
-      tab.classList.toggle('active', selected);
-      tab.setAttribute('aria-selected', String(selected));
-      tab.tabIndex = selected ? 0 : -1;
-      if (selected && focusTab) tab.focus();
-    }
-  }
-
-  /**
-   * Shows tab `k`, in a sandbox the page's tab from now on. Only a tab the person `picked` is stored
-   * for the next page load (review round 1);
-   * `focusTab` keeps the keyboard on the strip (as Notes), `context` (a new page, not the person)
-   * leaves it where it is.
-   */
-  function select(k, { focusTab = false, context = false, picked = false } = {}) {
-    const next = enabled(k) ? k : 'global';
-    if (sandbox) {
-      onTab(next);
-      if (picked) writeJson(TAB_KEY, next);
-    }
-    const before = key && viewOf(key);
-    const view = viewOf(next);
-    if (before && before !== view && shown && before.hide) before.hide();
-    key = next;
-    if (next === 'global' && view.el.parentNode !== panes.global) panes.global.append(view.el);
-    for (const [k2] of TABS) panes[k2].hidden = k2 !== next;
-    render(focusTab);
-    if (shown) view.show({ context: context || focusTab });
-  }
-
-  return {
-    el,
-    title: 'Superagent',
-    /**
-     * Shows `opts.tab`, else the page's tab in front (whatever another browser tab stored meanwhile;
-     * review rounds 1 and 2).
-     */
-    show(opts = {}) {
-      shown = true;
-      select(opts.tab || (sandbox ? tab() : 'global'), { context: Boolean(opts.context) });
-    },
-    hide() {
-      shown = false;
-      if (!key) return;
-      // The Global view may already show in another sandbox's panel, or not exist yet.
-      if (key === 'global' && !panes.global.firstChild) return;
-      const view = viewOf(key);
-      if (view.hide) view.hide();
-    },
-    destroy() {
-      if (own) own.destroy();
-      // The Global view outlives this panel: it is only taken out.
-      if (panes.global.firstChild) panes.global.firstChild.remove();
-    },
-  };
-}
-
-/**
- * The Superagent's panel view: its quick-work notice above the session. Starts on the first show.
- * Without a sandbox it is the person's Global Superagent: one session that sees
- * every sandbox of theirs, opened by POST /api/superagent.
- */
-export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
-  const global = !sandbox;
-  const write = global || allows(sandbox.access, 'write');
-  const name = global ? 'Global Superagent' : 'Superagent';
-  // Opens (or starts) the session: the person's Global one, or this sandbox's.
-  const openShell = () => (global ? ctx.api.post('/api/superagent') : ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/cockpit`));
-  // On phones the panel covers the page: it closes so the composer shows.
-  const closeOnPhone = () => { if (isPhone() && ctx.closePanel) ctx.closePanel(); };
-  const newTask = !global && write ? h('a', { href: href(`/s/${encodeURIComponent(sandbox.slug)}`), dataset: { route: `/s/${encodeURIComponent(sandbox.slug)}` }, onClick: closeOnPhone }, 'New task') : null;
-  // The other tab of the same panel.
-  const globalTab = h('button', { type: 'button', class: 'link-btn agent-note-tab', onClick: () => openGlobal && openGlobal() }, 'All sandboxes');
-  // What the Superagent is for, and where bigger work goes.
-  const notice = global
-    ? h('div', { class: 'banner banner-info agent-note small', role: 'note', 'aria-label': 'About the Global Superagent' },
-      icon('info', { size: 16 }),
-      h('span', { class: 'banner-text' },
-        h('strong', null, 'Sees all your sandboxes'), ' and keeps them in sync: what runs where, the same change across repositories. Code work still belongs in a task in its sandbox. For example: check what my sandboxes need from each other and solve it.'))
-    : h('div', { class: 'banner banner-info agent-note small', role: 'note', 'aria-label': 'About the Superagent' },
-      icon('info', { size: 16 }),
-      h('span', { class: 'banner-text' },
-        h('strong', null, 'For quick work'), ': setting up automations, asking a quick question. Anything more complex, such as writing code, belongs in a task, not here', newTask ? [': ', newTask, '.'] : '.',
-        ' Work across sandboxes: the Global Superagent, in ', globalTab, '.'));
+export function createChatSession(ctx, chat) {
+  const name = 'Superagent';
+  // Opens (or starts) the chat's session, resuming its conversation (SPEC-708 CHT-002).
+  const openShell = () => ctx.api.post(`/api/superagent/chats/${enc(chat.id)}/open`);
   const body = h('div', { class: 'agent-term' });
-  const requests = global ? null : createRequests(ctx, sandbox, onRequests);
-  const link = global ? null : createLink(ctx, sandbox, () => restart());
-  const el = h('div', { class: 'agent' }, notice, link && link.el, requests && requests.el, body);
+  const el = h('div', { class: 'agent' }, body);
   let terminal = null;
   let alive = true;
   let opening = false;
@@ -226,8 +27,6 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
   let shown = false;
   let current = null;
   let recovering = false;
-  /** A restart the person asked for is under way: the old session's `switched` exit is expected. */
-  let restarting = false;
   /** Whether the last mount was to take the keyboard, and from where (for a recovery after it). */
   let asked = { focus: false, from: null };
 
@@ -292,27 +91,6 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
     }
   }
 
-  /**
-   * Restart Superagent. The server ends the session and starts it again in place,
-   * resuming its conversation; the panel follows it to the new one.
-   */
-  async function restart() {
-    if (restarting || !alive) return;
-    restarting = true;
-    const keep = el.contains(document.activeElement);
-    try {
-      const shell = await ctx.api.post(`/api/sandboxes/${enc(sandbox.id)}/cockpit/restart`);
-      if (alive) mount(shell, { focus: keep });
-    } catch (err) {
-      // The old session may have ended: ask for the Superagent again, which shows why it cannot start.
-      restarting = false;
-      if (alive) open({ focus: keep });
-      throw err;
-    } finally {
-      restarting = false;
-    }
-  }
-
   /** The keyboard is still where it was when the start began (or nowhere, or in the Superagent). */
   const stayed = (from) => {
     const now = document.activeElement;
@@ -342,7 +120,7 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
       exitActions: (exit) => (exit.status === 'switched' ? [] : [{ label: 'Start again', run: () => open() }]),
       // Opened again rather than recovered: the server answers once the new one runs (it holds the
       // start), and a failure shows why with Try again instead of leaving "Moving…" on screen.
-      onExit: (exit) => { if (exit.status === 'switched' && !restarting) open({ focus: el.contains(document.activeElement), keep: true }); },
+      onExit: (exit) => { if (exit.status === 'switched') open({ focus: el.contains(document.activeElement), keep: true }); },
       // Typed while it restarts in place: kept, and typed into the new session once it runs.
       onExitedInput: (data, exit) => {
         if (exit.status !== 'switched') return false;
@@ -362,31 +140,14 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
         if (held.length && terminal.sendKeys(heldText())) held = [];
       },
       onConnection: (status) => { if (status === 'reconnecting' || status === 'failed') recover(); },
-      // Paths in its output open in the Editor, as in a terminal of the sandbox repository. The
-      // Global Superagent has no files: it works through Yulius only.
-      fileLinks: global ? undefined : {
-        list: (dir) => ctx.api.get(`/api/sandboxes/${enc(sandbox.id)}/files?root=sandbox&path=${encodeURIComponent(dir)}`).then((listing) => listing.entries || []),
-        roots: () => (shell.folder ? [shell.folder] : []),
-        open: (file) => ctx.openFile && ctx.openFile(sandbox, { root: 'sandbox', ...file }),
-      },
+      // A chat has no files: it works through Yulius only, so its paths open nothing.
     });
-    // Files dropped here (or a pasted image) reach Claude by path, as in a task's terminal; the
-    // Global Superagent's images go to its own folder, the only one it sees.
-    attachTerminalDrop(ctx, terminal, global
-      ? { label: 'Drop an image to send to Claude', upload: globalSuperagentAttachments(ctx) }
-      : { label: 'Drop to send to Claude', upload: shellAttachments(ctx, sandbox.id, shell.id) });
+    // A pasted or dropped image reaches Claude by path, in the person's own folder, the only one
+    // a chat sees.
+    attachTerminalDrop(ctx, terminal, { label: 'Drop an image to send to Claude', upload: globalSuperagentAttachments(ctx) });
     setChildren(body, terminal.el);
     terminal.start();
     if (wantFocus) focus();
-    if (link) link.load();
-  }
-
-  if (!write) {
-    setChildren(body, h('div', { class: 'agent-msg' }, emptyState({
-      iconName: 'spark',
-      title: 'The Superagent needs write access to this sandbox.',
-      text: 'It runs Claude Code in the sandbox as you; GitHub gives you read access to this repository.',
-    })));
   }
 
   return {
@@ -395,83 +156,14 @@ export function createAgentView(ctx, sandbox, { openGlobal, onRequests } = {}) {
     show(opts = {}) {
       shown = true;
       // The session starts the first time the panel shows it, not when a sandbox opens.
-      if (write && !started) { started = true; open({ focus: !opts.context }); return; }
+      if (!started) { started = true; open({ focus: !opts.context }); return; }
       // Shown again for a new page (`context`), it only refits: the keyboard stays with the page.
       if (terminal) setTimeout(() => { if (terminal) { terminal.refit(); if (!opts.context) focus(); } }, 0);
     },
     hide() { shown = false; },
     destroy() {
       alive = false;
-      if (requests) requests.destroy();
-      if (link) link.destroy();
       drop();
-    },
-  };
-}
-
-/**
- * When the Superagent's link to Yulius is lost (tested from its sandbox), above
- * its session: that it cannot reach Yulius, or that it lost it and its Yulius tools may stay
- * disconnected, with Restart Superagent, which keeps the conversation. Nothing while the link works.
- */
-function createLink(ctx, sandbox, restart) {
-  const el = h('div', { class: 'agent-link', hidden: true });
-  const path = `/api/sandboxes/${enc(sandbox.id)}/cockpit/link`;
-  let alive = true;
-  let reading = null;
-  let again = false;
-  let busy = false;
-
-  async function load() {
-    if (!allows(sandbox.access, 'write')) return;
-    if (reading) { again = true; return; }
-    reading = ctx.api.get(path).then(render, () => { /* the next event or resync reads again */ });
-    try { await reading; } finally {
-      reading = null;
-      if (again && alive) { again = false; load(); }
-    }
-  }
-
-  function render(link) {
-    if (!alive) return;
-    const state = link && link.state;
-    if (state !== 'lost' && state !== 'recovered') {
-      el.hidden = true;
-      setChildren(el);
-      return;
-    }
-    const at = link.lost_at ? new Date(link.lost_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null;
-    const text = state === 'lost'
-      ? `Your Superagent can’t reach ${BRAND.name} from this sandbox, so its ${BRAND.name} tools fail. Leftover processes may hold the sandbox’s connections.`
-      : `Your Superagent lost its connection to ${BRAND.name}${at ? ` at ${at}` : ''}. Its ${BRAND.name} tools may stay disconnected until it restarts.`;
-    const button = h('button', { type: 'button', class: 'btn btn-sm', disabled: busy, onClick: () => run() }, 'Restart Superagent');
-    async function run() {
-      if (busy) return;
-      busy = true;
-      await act(button, async () => {
-        await restart();
-        load();
-      }, { fail: 'Couldn’t restart the Superagent' });
-      busy = false;
-    }
-    setChildren(el, h('div', { class: `banner ${state === 'lost' ? 'banner-warn' : 'banner-info'} small agent-link-banner`, role: 'status', 'aria-label': 'Superagent connection' },
-      icon('warn', { size: 16 }),
-      h('span', { class: 'banner-text' }, text, ' ', h('span', { class: 'muted' }, 'Restarting keeps its conversation; a task request it is waiting on ends.')),
-      button));
-    el.hidden = false;
-  }
-
-  const offs = [
-    ctx.store.on('superagent-link', (event) => { if (event && event.sandbox_id === sandbox.id) load(); }),
-    ctx.store.on('resync', () => load()),
-  ];
-
-  return {
-    el,
-    load,
-    destroy() {
-      alive = false;
-      for (const off of offs) if (typeof off === 'function') off();
     },
   };
 }
@@ -563,7 +255,7 @@ export function shownPrompt(text) {
  * start, Send message, Stop task); a message is read to its end as a prompt is.
  * A decision the Superagent leaves to its person (Yes, No), its question read to its end too.
  */
-function createRequests(ctx, sandbox, onCount) {
+export function createRequests(ctx, sandbox, onCount) {
   const el = h('div', { class: 'agent-requests', hidden: true });
   const path = `/api/sandboxes/${enc(sandbox.id)}/superagent/requests`;
   let alive = true;
