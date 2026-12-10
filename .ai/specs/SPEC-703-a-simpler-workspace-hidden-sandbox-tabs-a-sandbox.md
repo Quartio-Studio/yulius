@@ -85,6 +85,7 @@ saved across a reload and that the tools under More are still reachable.
 - [x] Independent review in a fresh session, findings fixed test-first
 - [x] Every gate green, docs and the changes log updated
 - [x] Dev's after-merge gate green again: the live cross-sandbox test gives done_when
+- [x] Dev's after-merge gate green again: the terminal file-link test waits for the repaint
 
 ## Acceptance criteria
 
@@ -158,6 +159,14 @@ The cause was not the Backlog: 53c2da111 (#1943) made a Superagent's Create requ
 and updated `cross_sandbox.rs` but not this live test. A probe showed the request refused with
 "give done_when". The test now gives it; it failed on every run before and passed 3/3 with
 `--stress-count 3`, and `test(/cross_sandbox|cd_rollback/)` passed 56/56.
+
+The next gate on dev (run 1ef8ba67 at 93a14b069) failed in `terminal.e2e.ts › file paths in the
+task terminal open the editor at the file and line`: README.md#L3 was not on the screen 8 ms after
+Close panel. Closing the panel resizes the terminal, and the program's repaint for the new size
+arrives later on a busy runner. With the mock's repaint delayed 400 ms the test failed the same
+way. `hoverLink` now waits until the text is drawn and points at it again on each look. With the
+repaint delayed 400 ms and 1.5 s it passes; the editor still opens at line 3. `terminal terminals
+editor` passed 92/92.
 
 Not tested:
 - The CI security job is skipped: Vidoc is switched off for this project. It did not pass.
