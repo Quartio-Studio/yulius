@@ -54,7 +54,7 @@ Other frontends (for example a desktop app, OPS-002) use bearer tokens from the 
 | POST | `/api/auth/logout` | → 204 |
 | GET | `/api/me` | → `Me`; `user.control_ask_first` says whether teammates ask before taking control of the caller's tasks (SPEC-510); a playground's guest's `user` has `"login": "<name> (guest)"` and `"guest": {"sandbox_id", "slug", "expires_at"}` (SPEC-410) |
 | GET | `/api/guest-invites/{code}` | no session; a playground's guest link (SPEC-410, ADR-0260) → `{"playground", "invited_by", "expires_at"}`; 410 `gone` for an unknown, revoked or expired link or a playground removed or moved to GitHub (one answer); counts against 10 looks and joins per client a minute (429) |
-| POST | `/api/guest-invites/{code}/join` | no session; `{"name": "1-60 characters, no control character"}` → 201 `Me` with `"slug"` of the playground + cookie: a new guest account (no GitHub link, no password) whose session ends with the link; 410 as above, 409 once the link let in 20 guests, 422 for the name, 429 as above. A guest then reaches only `/api/me`, sign-out, the event stream (their playground's events), the sandbox list, their playground and its tasks, sessions, shells, files, Git, browser, attachments, notes, previews, stages, CI, intake and workflows, and the task, session and shell routes; everything else is 403 "a guest reaches only the playground they were let into", and Configure and Administer in the playground are 403 (their agents' `automation_*` tools too). Once a guest joined, no run of the playground gets an agent secret and `secret_state_restore`/`secret_state_save` there are refused |
+| POST | `/api/guest-invites/{code}/join` | no session; `{"name": "1-60 characters, no control character"}` → 201 `Me` with `"slug"` of the playground + cookie: a new guest account (no GitHub link, no password) whose session ends with the link; 410 as above, 409 once the link let in 20 guests, 422 for the name, 429 as above. A guest then reaches only `/api/me`, sign-out, the event stream (their playground's events), the sandbox list, their playground and its tasks, sessions, shells, files, Git, browser, attachments, notes, Backlog, previews, stages, CI, intake and workflows, and the task, session and shell routes; everything else is 403 "a guest reaches only the playground they were let into", and Configure and Administer in the playground are 403 (their agents' `automation_*` tools too). Once a guest joined, no run of the playground gets an agent secret and `secret_state_restore`/`secret_state_save` there are refused |
 
 ```json
 Me = {
@@ -1824,6 +1824,17 @@ resolves to nothing, the run gets the server without that variable or token.
     numbered; SPEC-170, ADR-0138). Relayed as `note.presence`, stored nowhere.
     422 for unknown fields, a negative `seq` or an offset over 1 Mi, 404 without read access, 429 past 20 updates a
     second per person and notepad. There is no presence for the personal notepad.
+- Backlog ([SPEC-703](../.ai/specs/SPEC-703-a-simpler-workspace-hidden-sandbox-tabs-a-sandbox.md)):
+  a sandbox's things to do, written down without starting a task.
+  - A playground's guests reach these routes (the guest fence lists `backlog`).
+  - `GET /api/sandboxes/{sid}/backlog` (read) → `[BacklogItem {"id","text","created_by","created_at"}]`,
+    oldest first; `id` is `bl_` and 16 hex digits, `created_by` the GitHub login, else the
+    display name.
+  - `POST /api/sandboxes/{sid}/backlog` (write) `{"text"}` → 201 `BacklogItem`: the text trimmed;
+    422 when it is empty, over 2,000 characters or the body has other fields; 409 `conflict` when
+    the sandbox holds 200 items. Nothing starts.
+  - `DELETE /api/sandboxes/{sid}/backlog/{id}` (write) → 204; 404 for an id this sandbox does not
+    have. Each stored change publishes `backlog.changed`.
 
 ## Administration, analytics, status
 
@@ -2293,6 +2304,7 @@ whose command line the notice cut (over 380 characters) is approved on the Secre
 `{"type":"account.updated","account":Account}` (instance administrators only),
 `{"type":"update.updated","phase":"building|pausing|restarting|resuming|null"}` (an update was
 found or moved; clients refetch `GET /api/update`),
+`{"type":"backlog.changed","sandbox_id"}` (a sandbox's Backlog changed, to its viewers; SPEC-703),
 `{"type":"note.updated","scope":"team|sandbox|me","sandbox_id","revision","updated_by"}` (a
 notepad was saved; a sandbox note's event reaches only that sandbox's viewers, a personal note's
 only its owner), `{"type":"note.presence","scope":"team|sandbox","sandbox_id","user_id","client","name",

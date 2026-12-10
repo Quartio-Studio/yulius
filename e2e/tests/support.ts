@@ -289,7 +289,7 @@ export async function showSource(screen: Screen): Promise<void> {
  * Presses tool `name` in the tools rail: shows the rail when it is hidden and, for Editor, Shell
  * and Notes, opens the rail's More group first when it is closed (SPEC-703 MOR-001).
  */
-export async function openTool(screen: Screen, name: 'Editor' | 'Shell' | 'Notes' | 'Browser' | 'Superagent'): Promise<void> {
+export async function openTool(screen: Screen, name: 'Editor' | 'Shell' | 'Notes' | 'Browser' | 'Backlog' | 'Superagent'): Promise<void> {
   // The tools toggle is there once the page is: "Show tools…" while the rail is hidden.
   const toggle = screen.getByRole('button', /^(Show|Hide) tools/);
   await expect(toggle).toBeVisible();
