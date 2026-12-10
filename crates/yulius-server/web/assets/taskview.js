@@ -1,5 +1,5 @@
-// Center views: the selected task (step strip + native terminal + phone quick input)
-// and the new-task composer shown when no task is selected.
+// Center view of the selected task: step strip, native terminal and phone quick input. The
+// new-task composer shown when no task is selected is in composer.js.
 
 import { enc } from './api.js';
 import { h, icon, iconButton, setChildren, errorToast, skeleton, statusMark, singleFlight, keepFocus } from './dom.js';

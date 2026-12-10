@@ -3,7 +3,7 @@
 //
 // Module map: api.js (HTTP client), router.js (routes), store.js (state + event stream),
 // termsocket.js (WebSocket protocols), terminal.js (xterm view, loaded on demand), layout.js (tab row,
-// sidebar, status), panels.js + browser.js (right rail), taskview.js (task + composer),
+// sidebar, status), panels.js + browser.js (right rail), taskview.js (task), composer.js (new task),
 // actions.js (task actions, dialogs), pages/*.js (pages), mock.js (?mock=1 backend).
 
 import { createApi, realTransport, enc } from './api.js';
