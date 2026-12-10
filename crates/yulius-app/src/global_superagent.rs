@@ -253,9 +253,11 @@ impl App {
             }
         }
         let _room = self.chat_room_slot(&user.id).await?;
-        self.make_room_for_chat(&user.id, &chat.id).await?;
+        // Where and on what it runs first: no chat ends for one that cannot start.
         let host = self.global_host(user, None).await?;
-        self.start_on_account(user, &host, Some(chat)).await
+        let account = self.place_default_run(None).await?;
+        self.make_room_for_chat(&user.id, &chat.id).await?;
+        self.start_placed(user, &host, Some(chat), &account).await
     }
 
     /// Launches `user`'s Global Superagent in `runtime` (GSA-002): only the Yulius MCP, no

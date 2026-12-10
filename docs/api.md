@@ -1779,7 +1779,8 @@ resolves to nothing, the run gets the server without that variable or token.
     viewers, keeps running across a restart, and the next call resumes its conversation.
   - `GET /api/superagent/chats[?archived=1]` (signed in) → 200 `[Chat]`: the caller's
     **Superagent chats** (SPEC-708, ADR-0490), those not archived (or only the archived ones),
-    pinned first, then by last opened, newest first. A `Chat` is `{id, title, pinned,
+    pinned first, then by last opened, newest first; at most 200 (a person has at most 200 not
+    archived; archived chats past the 200 opened last are kept but not listed). A `Chat` is `{id, title, pinned,
     origin_sandbox, created_at, opened_at, archived_at, running}`. The first call brings the
     Global Superagent's earlier conversation over as the chat "Global Superagent". 409 for a
     caller who can work in no sandbox, as below.

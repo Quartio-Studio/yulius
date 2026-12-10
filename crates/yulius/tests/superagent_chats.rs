@@ -658,6 +658,135 @@ async fn a_chat_moving_past_a_limit_keeps_three_running_for_an_open_meanwhile() 
     Ok(())
 }
 
+/// Review round 2 (CHT-005): an open that read its chat before an archive, and waits for a
+/// start of it under way, reads it again and does not answer with a session of the archived
+/// chat.
+#[tokio::test]
+async fn an_open_waiting_for_a_start_rereads_its_archived_chat() -> TestResult {
+    let f = fixture().await?;
+    let chat = new_chat(&f, &f.alice, "Stale").await?;
+    let alice = UserId::parse("u-alice")?;
+    f.gate.arm_spawn();
+    let (first, second) = tokio::join!(open(&f, &f.alice, &chat), async {
+        tokio::time::timeout(support::cockpit::WAIT, f.gate.spawn_reached()).await?;
+        tick(&f);
+        let later = async {
+            // The second open has read the chat (and marked it opened) before the archive.
+            let opened_now =
+                f.h.store
+                    .superagent_chat(&alice, &chat)
+                    .await?
+                    .ok_or("chat")?
+                    .opened_at;
+            eventually(
+                "the second open read its chat",
+                support::cockpit::WAIT,
+                || async {
+                    f.h.store
+                        .superagent_chat(&alice, &chat)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|c| c.opened_at.0 > opened_now.0)
+                },
+            )
+            .await?;
+            f.h.store
+                .update_superagent_chat(
+                    &alice,
+                    &chat,
+                    &ChatChange {
+                        archived_at: Some(Some(Timestamp(1))),
+                        ..ChatChange::default()
+                    },
+                    MAX_OPEN_CHATS,
+                )
+                .await?;
+            f.gate.release_spawn();
+            TestResult::Ok(())
+        };
+        let (second, later) = tokio::join!(open(&f, &f.alice, &chat), later);
+        later.map(|()| second)
+    });
+    assert_eq!(first?.status, StatusCode::OK);
+    let second = second??;
+    assert_eq!(second.status, StatusCode::CONFLICT, "{:?}", second.body);
+    assert!(
+        second.body.to_string().contains("Restore this chat first"),
+        "{:?}",
+        second.body
+    );
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 2 (CHT-004): a chat restarting after an update holds its person's room, so a
+/// chat opened meanwhile makes room after it and no more than three run.
+#[tokio::test]
+async fn a_chat_restarting_after_an_update_keeps_three_running_for_an_open_meanwhile() -> TestResult
+{
+    let f = fixture().await?;
+    let mut chats_ = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        chats_.push(new_chat(&f, &f.alice, title).await?);
+    }
+    let mut shells = Vec::new();
+    for chat in &chats_[..3] {
+        tick(&f);
+        shells.push(opened(&f, &f.alice, chat).await?);
+    }
+    // Three, idle with a conversation, was started by a Yulius that served something else.
+    let dir = project(&f, &chats_[2])?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("conv-1.jsonl"),
+        [
+            prompt_record("u0", None, -60),
+            answer_record("a0", "u0", -59),
+        ]
+        .concat(),
+    )?;
+    support::cockpit::predate_launch_digest(&f, &shells[2])?;
+    f.h.app.stop_workspace_services().await;
+
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    carry_chats(&f, &g).await?;
+    let alice = UserId::parse("u-alice")?;
+    // Three's restart is held at its new process's spawn.
+    g.gate.arm_spawn();
+    assert_eq!(g.h.app.adopt_shells().await, (3, 0));
+    tokio::time::timeout(support::cockpit::WAIT, g.gate.spawn_reached()).await?;
+    let turn = |shell: &str| g.h.app.cockpit_turn_open(shell);
+    eventually("One and Two read as idle", support::cockpit::WAIT, || {
+        ready(shells[..2].iter().all(|s| turn(s) == Some(false)))
+    })
+    .await?;
+    let (four, ()) = tokio::join!(opened(&g, &g.alice, &chats_[3]), async {
+        // Four's open waits for the room the restart holds, or (without it) has started.
+        let _ = eventually("Four waiting or started", support::cockpit::WAIT, || {
+            ready(
+                g.h.app.chat_room_holders(&alice) >= 2
+                    || g.h.app.chat_mcp_token(&alice, &chats_[3]).is_some(),
+            )
+        })
+        .await;
+        g.gate.release_spawn();
+    });
+    four?;
+    eventually("Three back", support::cockpit::WAIT, || {
+        ready(g.h.app.chat_mcp_token(&alice, &chats_[2]).is_some())
+    })
+    .await?;
+    let running: Vec<String> = chats_
+        .iter()
+        .filter(|chat| g.h.app.chat_mcp_token(&alice, chat).is_some())
+        .cloned()
+        .collect();
+    assert_eq!(running, chats_[1..].to_vec(), "One made room");
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// Review round 1: a running chat archived meanwhile is not adopted after a restart.
 #[tokio::test]
 async fn an_archived_chat_is_not_adopted_after_a_restart() -> TestResult {

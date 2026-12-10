@@ -94,7 +94,7 @@ pub fn clean_title(title: &str) -> AppResult<String> {
 
 /// The folder of a chat started in Yulius (not brought over): `chats/<id>`.
 #[must_use]
-pub fn chat_folder(id: &str) -> String {
+pub fn new_chat_folder(id: &str) -> String {
     format!("chats/{id}")
 }
 
@@ -308,7 +308,7 @@ impl App {
         let now = self.now();
         let id = self.new_shell_id();
         let chat = ChatRecord {
-            folder: chat_folder(&id),
+            folder: new_chat_folder(&id),
             id,
             user: user.clone(),
             title: title.unwrap_or_else(|| NEW_CHAT_TITLE.into()),

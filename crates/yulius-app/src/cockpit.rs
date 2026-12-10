@@ -745,6 +745,18 @@ impl App {
         // The Cockpit runs the default model, Opus 5.5 (SPEC-023, SPEC-493); a default model
         // with a fallback would run that while no subscription can run it (SPEC-482).
         let account = self.place_default_run(None).await?;
+        self.start_placed(user, record, chat, &account).await
+    }
+
+    /// [`Self::start_on_account`] on `account`, placed already; it redoes a turn a usage limit
+    /// cut when the move could not start it.
+    pub(crate) async fn start_placed(
+        self: &Arc<Self>,
+        user: &UserRecord,
+        record: &SandboxRecord,
+        chat: Option<&ChatRecord>,
+        account: &crate::supervisor::Placed,
+    ) -> AppResult<ShellInfo> {
         let seat = match chat {
             Some(chat) => Seat::Chat(chat.id.clone()),
             None => Seat::Sandbox(record.id.clone()),
@@ -760,7 +772,7 @@ impl App {
             })
         };
         let started = self
-            .start_cockpit(user, record, chat, &account, pending(false))
+            .start_cockpit(user, record, chat, account, pending(false))
             .await?;
         pending(true);
         Ok(started)
@@ -1007,9 +1019,12 @@ impl App {
             });
             let limit = limit.next_back();
             history_read = history_read || watch.caught_up();
-            runtime
-                .turn_open
-                .store(!(history_read && turn.idle(now)), Ordering::SeqCst);
+            // A turn a usage limit cut is open until its move redoes it: a chat waiting for
+            // its room to move is not ended to make room (SPEC-708 CHT-004).
+            runtime.turn_open.store(
+                !(history_read && turn.idle(now)) || limit.is_some(),
+                Ordering::SeqCst,
+            );
             // SPEC-355 SLR-004: an idle Cockpit's leftover processes, as an idle task's.
             if history_read
                 && turn.idle(now)
