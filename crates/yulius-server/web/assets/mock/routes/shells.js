@@ -4,7 +4,7 @@ import { clone, fail, ID, json, route } from '../base.js';
 import { emit, need, RANK, recount, sandboxOf, summary } from '../helpers.js';
 import { needClaude } from './auth.js';
 import { chosenHarness, drawHarness, taskModelSettings } from './tasks.js';
-import { BrowserSession } from '../terminals.js';
+import { BrowserSession, chatsOf, saveChats } from '../terminals.js';
 
 // ---- Shells (UI-016): the user's terminals per sandbox; at most 8 live ones per user and sandbox.
 /** Where a shell started, as its processes see it (the sandbox repository or the task's worktree). */
@@ -77,45 +77,115 @@ route('POST', `/api/sandboxes/${ID}/cockpit`, async ({ db, p }) => {
   }
   return shellDto(shell);
 });
-// The person's Global Superagent (SPEC-427): one per person outside every sandbox, hosted by a
-// sandbox they can work in; without one it is refused, as the server refuses it.
-route('POST', '/api/superagent', async ({ db }) => {
+// The person's Superagent chats (SPEC-708): each a Global Superagent session hosted by a sandbox
+// they can work in; without one they are refused, as the server refuses them. At most three
+// sessions run: a fourth ends the one opened least recently. A test reads
+// `__yuliusMock.chatOpens` (opens per chat) and `chatStarts` (sessions started); a chat it gives
+// `origin_lost: true` began in a sandbox its person no longer sees.
+const MAX_LIVE_CHATS = 3;
+let chatTick = 0;
+/** Now, after every earlier chat time: opens in one millisecond still order. */
+function chatNow() {
+  chatTick = Math.max(Date.now(), chatTick + 1);
+  return new Date(chatTick).toISOString();
+}
+function chatHost(db) {
   const host = db.sandboxes.find((s) => (RANK[s.access] || 0) >= RANK.write);
   if (!host) fail(409, 'conflict', 'the Global Superagent needs a sandbox you can work in (write access)');
+  return host;
+}
+const chatShell = (db, chat) => [...db.shells.values()].find((s) => s.chat === chat.id);
+const chatDto = (db, chat) => ({
+  id: chat.id, title: chat.title, pinned: Boolean(chat.pinned), origin_sandbox: chat.origin_sandbox || null, origin_access: !chat.origin_lost,
+  created_at: chat.created_at, opened_at: chat.opened_at, archived_at: chat.archived_at || null, running: Boolean(chatShell(db, chat)),
+});
+function chatOf(db, id) {
+  const chat = chatsOf(db).find((c) => c.id === id);
+  if (!chat) fail(404, 'not_found', 'not found');
+  return chat;
+}
+function chatTitle(value) {
+  const title = String(value ?? '').trim();
+  if (!title || title.length > 80 || /\p{Cc}/u.test(title)) fail(422, 'invalid', 'a chat title has 1 to 80 characters and no control characters');
+  return title;
+}
+function newChat(db, title) {
+  db.nextId += 1;
+  const at = chatNow();
+  const chat = { id: `chat${db.nextId}`, title: title ?? 'New chat', pinned: false, created_at: at, opened_at: at, archived_at: null, said: '' };
+  chatsOf(db).push(chat);
+  saveChats(db);
+  return chat;
+}
+/** Pinned first, then by last opened, newest first, as the server lists them. */
+const ordered = (list) => [...list].sort((a, b) => (Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))) || b.opened_at.localeCompare(a.opened_at));
+async function openChat(db, chat) {
+  const host = chatHost(db);
   needClaude(db);
-  // How often the page asked for it: one shared view asks once (SPEC-428 SAT-004).
-  db.globalOpens = (db.globalOpens || 0) + 1;
-  let shell = [...db.shells.values()].find((s) => s.global);
+  if (chat.archived_at) fail(409, 'conflict', 'Restore this chat first');
+  if (chat.origin_lost) fail(403, 'forbidden', 'You no longer have access to the sandbox this conversation began in');
+  // The Superagent's scenarios (`&cockpit=fail`, `&cockpit=gone`, `holdCockpit`), as above.
+  const scenario = new URLSearchParams(location.search).get('cockpit');
+  if (scenario === 'fail') fail(429, 'capacity', 'no subscription has capacity right now');
+  if (db.holdCockpit) await db.holdCockpit;
+  if (db.cockpitFailsOnce) { db.cockpitFailsOnce = false; fail(429, 'capacity', 'no subscription has capacity right now'); }
+  if (scenario === 'gone' && !db.cockpitGone) {
+    db.cockpitGone = true;
+    return { id: `gs_${chat.id}_gone`, name: 'Cockpit', task_id: null, folder: `/srv/yulius/users/you/superagent/chats/${chat.id}`, created_at: new Date().toISOString() };
+  }
+  db.chatOpens = { ...(db.chatOpens || {}), [chat.id]: ((db.chatOpens || {})[chat.id] || 0) + 1 };
+  chat.opened_at = chatNow();
+  saveChats(db);
+  let shell = chatShell(db, chat);
   if (!shell) {
+    const live = chatsOf(db).filter((c) => c.id !== chat.id && chatShell(db, c));
+    if (live.length >= MAX_LIVE_CHATS) {
+      const oldest = live.reduce((a, b) => (a.opened_at <= b.opened_at ? a : b));
+      const ended = chatShell(db, oldest);
+      db.shells.delete(ended.id);
+      if (ended.session) ended.session.end(0);
+    }
     db.nextId += 1;
-    shell = { id: `gs_${db.nextId}`, sandbox_id: host.id, name: 'Cockpit', task_id: null, created_at: new Date().toISOString(), session: null, cockpit: true, global: true, folder: '/srv/yulius/users/you/superagent/work' };
+    db.chatStarts = (db.chatStarts || 0) + 1;
+    shell = { id: `gs_${db.nextId}`, sandbox_id: host.id, name: 'Cockpit', task_id: null, created_at: new Date().toISOString(), session: null, cockpit: true, global: true, chat: chat.id, resumed: Boolean(chat.started), folder: `/srv/yulius/users/you/superagent/chats/${chat.id}` };
+    chat.started = true;
+    saveChats(db);
     db.shells.set(shell.id, shell);
   }
   return shellDto(shell);
+}
+route('GET', '/api/superagent/chats', ({ db, query }) => {
+  chatHost(db);
+  const archived = query.get('archived') === '1';
+  return ordered(chatsOf(db).filter((c) => Boolean(c.archived_at) === archived)).map((c) => chatDto(db, c));
 });
-// The Superagent's link to Yulius (SPEC-355): a test sets it with
-// `__yuliusMock.setCockpitLink('sb_studio', 'lost' | 'recovered' | 'ok', lostAt)`; a restart
-// ends the running Cockpit as `switched` and starts it again resuming its conversation.
-route('GET', `/api/sandboxes/${ID}/cockpit/link`, async ({ db, p }) => {
-  need(sandboxOf(db, p[0]), 'write');
-  return clone((db.cockpitLinks || {})[p[0]] || { state: 'unknown', lost_at: null });
+route('POST', '/api/superagent/chats', ({ db, body }) => {
+  chatHost(db);
+  const title = body && body.title !== undefined ? chatTitle(body.title) : undefined;
+  return json(201, chatDto(db, newChat(db, title)));
 });
-route('POST', `/api/sandboxes/${ID}/cockpit/restart`, async ({ db, p }) => {
-  need(sandboxOf(db, p[0]), 'write');
-  needClaude(db);
-  if (db.cockpitRestartFails) fail(409, 'conflict', 'The Superagent could not restart: its process could not be ended, so it keeps running.');
-  const old = [...db.shells.values()].find((s) => s.sandbox_id === p[0] && s.cockpit && !s.global);
-  db.nextId += 1;
-  db.cockpitStarts = (db.cockpitStarts || 0) + 1;
-  const shell = { id: `ck_${p[0]}_${db.nextId}`, sandbox_id: p[0], name: 'Cockpit', task_id: null, created_at: new Date().toISOString(), session: null, cockpit: true, resumed: true };
-  shell.folder = shellFolder(db, shell);
-  if (old) {
-    db.shells.delete(old.id);
-    if (old.session) old.session.end(null, 'switched');
+route('PATCH', `/api/superagent/chats/${ID}`, ({ db, p, body }) => {
+  chatHost(db);
+  const chat = chatOf(db, p[0]);
+  const patch = body || {};
+  if (patch.title !== undefined) chat.title = chatTitle(patch.title);
+  if (patch.pinned !== undefined) chat.pinned = Boolean(patch.pinned);
+  if (patch.archived === true && !chat.archived_at) {
+    chat.archived_at = new Date().toISOString();
+    const shell = chatShell(db, chat);
+    if (shell) { db.shells.delete(shell.id); if (shell.session) shell.session.end(0); }
   }
-  db.shells.set(shell.id, shell);
-  db.cockpitLinks = { ...(db.cockpitLinks || {}), [p[0]]: { state: 'ok', lost_at: null } };
-  return shellDto(shell);
+  if (patch.archived === false) chat.archived_at = null;
+  saveChats(db);
+  return chatDto(db, chat);
+});
+route('POST', `/api/superagent/chats/${ID}/open`, async ({ db, p }) => openChat(db, chatOf(db, p[0])));
+// The chat opened last, a new one without any (SPEC-708 CHT-008).
+route('POST', '/api/superagent', async ({ db }) => {
+  chatHost(db);
+  const open = chatsOf(db).filter((c) => !c.archived_at && !c.origin_lost);
+  const chat = open.length ? open.reduce((a, b) => (a.opened_at >= b.opened_at ? a : b)) : newChat(db);
+  return openChat(db, chat);
 });
 // What the person's Superagent asks them to approve (SPEC-335): a test asks with
 // `__yuliusMock.askSuperagent('sb_studio', { sandbox: 'product', prompt, title, options })`; an

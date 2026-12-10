@@ -216,6 +216,8 @@ test('three waiting requests keep the session in view and each is reached by scr
     await ask(browser, 'sb_studio', { sandbox: 'product', title: `Request ${n}`, prompt, options: { workflow: 'Feature', mode: 'goal' } });
   }
   await expect.poll(() => browser.locator('.agent-request').count()).toBe(3);
+  // The chat's session is up first (its chats are read before it starts).
+  await expect(browser.locator('.panel-view:not([hidden]) .agent-term .xterm-rows')).toHaveText(/Welcome to Claude Code/);
   // The session keeps room to be read and typed into.
   expect(await browser.evaluate(() => (document.querySelector('.panel-view:not([hidden]) .agent-term') as HTMLElement | null)?.clientHeight ?? 0))
     .toBeGreaterThan(150);
@@ -288,38 +290,41 @@ test('an answered card takes no second click while it goes', async ({ app, brows
   await expect(browser.locator('.agent-request')).toBeHidden();
 });
 
-// SPEC-428 review round 3: with All sandboxes in front, a request of this sandbox's Superagent marks
-// the This sandbox tab, also when that tab has not been shown in this page (no session is started for
-// it).
-test('a request while All sandboxes is in front marks the This sandbox tab', async ({ app, browser, screen }) => {
+// SPEC-708 CHT-011: a request of this sandbox's own Superagent shows above the chat in front, in
+// this sandbox only; the chat's session stays the same and no sandbox Superagent session starts.
+test('a request shows above the chat in its own sandbox only, and the chat stays the same', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/tasks'));
   await openSuperagent(browser, screen);
-  const strip = screen.getByRole('region', 'Tool panel').getByRole('tablist', 'Superagents');
-  await strip.getByRole('tab', 'All sandboxes').click();
-  await browser.reload();
-  await firstShown(screen.getByRole('heading', { level: 1 }));
-  await openSuperagent(browser, screen);
-  const all = strip.getByRole('tab', 'All sandboxes');
-  await expect(all).toHaveAttribute('aria-selected', 'true');
-  const marker = browser.locator('.superagent-tabs [data-key="sandbox"] .superagent-tab-dot');
-  await expect(marker).toBeHidden();
-
+  const rows = browser.locator('.panel-view:not([hidden]) .chat-body .xterm-rows');
+  await expect(rows).toHaveText(/Welcome to Claude Code/);
+  const card = screen.getByRole('group', 'Your Superagent asks to start a task in product');
   const id = await ask(browser, 'sb_studio', { sandbox: 'product', prompt: PROMPT, title: 'API client v2' });
-  await expect(marker).toBeVisible();
-  const here = strip.getByRole('tab', 'This sandbox');
+  await expect(card).toBeVisible();
+  // Above the chat: the card comes before the chat bar in the panel.
   expect(await browser.evaluate(() => {
-    const tab = document.querySelector('.superagent-tabs [data-key="sandbox"]');
-    const note = tab && document.getElementById(tab.getAttribute('aria-describedby') || '');
-    return note ? note.textContent : null;
-  })).toBe('Your Superagent asks to start a task');
-  expect(await browser.evaluate(() => (window as unknown as { __yuliusMock: { cockpitStarts?: number } }).__yuliusMock.cockpitStarts ?? 0)).toBe(0);
+    const view = document.querySelector('.panel-view:not([hidden]) .superagent');
+    const request = view && view.querySelector('.agent-requests');
+    const chats = view && view.querySelector('.chats');
+    return Boolean(request && chats && (request.compareDocumentPosition(chats) & Node.DOCUMENT_POSITION_FOLLOWING));
+  })).toBe(true);
   expect(await axeViolations(browser)).toEqual([]);
 
-  await here.click();
-  await expect(screen.getByRole('group', 'Your Superagent asks to start a task in product')).toBeVisible();
+  // In product the same chat is in front, without studio's request.
+  await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^product\b/).click();
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
+  await expect(rows).toHaveText(/Welcome to Claude Code/);
+  await expect(card).toBeHidden();
+  // One chat session started, and no sandbox Superagent session.
+  expect(await browser.evaluate(() => {
+    const db = (window as unknown as { __yuliusMock: { cockpitStarts?: number; chatStarts?: number } }).__yuliusMock;
+    return { chats: db.chatStarts ?? 0, sandbox: db.cockpitStarts ?? 0 };
+  })).toEqual({ chats: 1, sandbox: 0 });
+
+  // Back in studio the request is there again until it is withdrawn.
+  await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^studio\b/).click();
+  await expect(card).toBeVisible();
   await browser.evaluate((r) => (window as unknown as Asking).__yuliusMock.withdrawSuperagentRequest('sb_studio', r), id);
-  await expect(screen.getByRole('group', 'Your Superagent asks to start a task in product')).toBeHidden();
-  await expect(marker).toBeHidden();
+  await expect(card).toBeHidden();
 });
 
 /** The number of product's newest task. */

@@ -619,29 +619,25 @@ button.task-group-head:hover { color: var(--text); }
 /* The Agent (SPEC-035): its quick-work notice, then the user's plain Claude Code session filling
    the panel like a terminal. */
 .agent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* SPEC-428: This sandbox and All sandboxes as tabs, as the Notes tabs. */
+/* SPEC-708: the Superagent's chats, a chat bar above the chat in front. */
 .superagent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.superagent-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.superagent-pane[hidden] { display: none; }
-.superagent-tabs .term-tab { padding: 0 12px; border-top: 0; border-bottom: 0; border-left: 0; background: none; font: inherit; }
-.superagent-tabs .term-tab.active { background: var(--term-bg); }
-.superagent-tabs .term-tab[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
-.superagent-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
-.superagent-tab-dot[hidden] { display: none; }
-.agent-note .agent-note-tab { color: inherit; font-weight: 600; text-decoration: underline; }
+.superagent-chats, .chats, .chat-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.chat-switch { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 6px; }
+.chat-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pin { display: inline-flex; color: var(--muted); }
+.chat-pin[hidden] { display: none; }
+.chat-new { flex: none; }
+.chat-archived { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.chat-archived-item { display: flex; align-items: center; gap: 8px; }
+.chat-archived-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-note { flex: none; align-items: flex-start; margin: 8px; overflow-wrap: anywhere; }
 .agent-note .icon { margin-top: 2px; }
-.agent-note a { color: inherit; font-weight: 600; text-decoration: underline; }
 .agent-term { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term-bg); }
 .agent-msg { flex: 1; padding: 24px 16px; background: var(--surface); }
-/* SPEC-355: the Superagent's lost link to Yulius, with its restart, above its session. */
-.agent-link { flex: none; margin: 0 8px 8px; }
-.agent-link-banner { align-items: flex-start; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
-.agent-link-banner .icon { margin-top: 2px; }
-.agent-link-banner .banner-text { flex: 1 1 16em; }
 /* SPEC-335: what the Superagent asks its person to approve, above its session. */
 /* The list scrolls within part of the panel: the session below keeps room to be read. */
-.agent-requests { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0 8px 8px; max-height: 60%; overflow-y: auto; }
+.agent-requests { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 8px 8px 0; max-height: 60%; overflow-y: auto; }
 .agent-request { flex-direction: column; align-items: stretch; gap: 6px; overflow-wrap: anywhere; }
 .agent-request-head { display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap; }
 .agent-request-head .icon { margin-top: 2px; }

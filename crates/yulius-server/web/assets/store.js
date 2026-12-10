@@ -609,7 +609,6 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
       // A sandbox's offered models follow its agent secrets (SPEC-704): read them again.
       case 'secrets.updated': emit('secrets', event); scheduleCountsRefresh(); break;
       case 'superagent.requests': emit('superagent-requests', event); break;
-      case 'superagent.link': emit('superagent-link', event); break;
       case 'resync': emit('resync'); break;
       default: break;
     }
