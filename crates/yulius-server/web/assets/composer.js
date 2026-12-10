@@ -14,7 +14,7 @@ import { createPromptInput, ATOM, FILE_MARK, FILE_MARK_END, PLACE_TYPE, placeFil
 import { mentionOf, parsePrompt } from './promptparts.js';
 import { whenLabel } from './format.js';
 import { href, refreshRoute } from './router.js';
-import { findModel, findEffort, modelFields, modelMenuItems, effortMenuItems, modelPreferences } from './models.js';
+import { findModel, findEffort, modelFields, modelMenuItems, effortMenuItems, modelPreferences, RANDOM_AGENTS } from './models.js';
 import { randomQuote } from './quotes.js';
 import { brandSmoke } from './brandfx.js';
 import { BRAND } from './brand.js';
@@ -354,7 +354,7 @@ export function mountComposer(ctx, sandbox, draft) {
     startButton.title = write ? `${startAction()} (${SUBMIT_KEYS})` : 'Requires write access';
     const found = findModel(picks.model);
     setChildren(modelChip, h('span', { class: 'sr-only' }, 'Model: '), h('span', { class: 'chip-label' }, found ? found.model.name : 'Random agent'), icon('down', { size: 12 }));
-    modelChip.title = found ? `${found.provider.name} · ${found.model.name}` : 'Agent: drawn for each task, Claude Code (Opus 5.5), Codex (GPT-6.2 Astra) or Antigravity (Gemini 4 Neon)';
+    modelChip.title = found ? `${found.provider.name} · ${found.model.name}` : `Agent: drawn for each task, ${RANDOM_AGENTS}`;
     // A model without effort levels (Haiku) hides the effort choice and sends none.
     effortChip.hidden = found?.model.efforts?.length === 0;
     const effort = findEffort(picks.effort);

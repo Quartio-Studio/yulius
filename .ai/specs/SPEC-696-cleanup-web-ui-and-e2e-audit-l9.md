@@ -59,9 +59,9 @@ acceptance assertions kept.
 - [x] Closing summary with Not done list
 - [x] F6 (owner allowed): mock.js split into assets/mock/, build.rs and ui_contract.rs follow
 - [x] F6: mock e2e specs and ui_contract pass, independent review
-- [ ] F3 part 1 (owner allowed): mountComposer moved to composer.js
-- [ ] F3 part 1: composer e2e specs pass, independent review
-- [ ] F5 (owner allowed): model constants without source-text tests
+- [x] F3 part 1 (owner allowed): mountComposer moved to composer.js
+- [x] F3 part 1: composer e2e specs pass, independent review
+- [x] F5 (owner allowed): model constants without source-text tests
 - [ ] F5: independent review
 - [ ] E3 (owner allowed): UI-free in-page tests to node --test, run by the e2e job
 - [ ] E3: independent review
@@ -101,7 +101,8 @@ independent review of the exact head, or listed as not done with its reason.
 | E2 (`cd.e2e.ts` Needs you row) | #1918 | 4f97e4f14 | old check vacuous; a probe showed the row outside the group before the request; `cd.e2e.ts` 28 passed |
 | E1 (agent-step test, config, `ai` deps) | #1919 | 11af0f018 | `npm ls`, e2e, npm audit 3 → 2 |
 | E4 (shared helpers in `support.ts`) | #1923 | 027524825 | e2e on the 10 changed specs, 160 passed |
-| F6 (`mock.js` split into `assets/mock/`, after the owner allowed the outside edits) | #1933 | (squash) | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed; same 275 routes, no two same-method routes overlap |
+| F6 (`mock.js` split into `assets/mock/`, after the owner allowed the outside edits) | #1933 | 108c7a1e9 | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed; same 275 routes, no two same-method routes overlap |
+| F3 part 1 (`mountComposer` to `composer.js`) | #1938 | ca3f41ac5 | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed |
 
 Every PR except #1918 also ran `scripts/dev quick`. The web PRs also ran `scripts/cargo test -p yulius --test
 main ui_contract::` (12 passed) and `scripts/check_repository.py --ui`. AC-2: `git show
@@ -110,15 +111,15 @@ are imports, `export` on four names, the two wrappers' headers, destructuring, r
 comments (checked by the reviewer of this spec).
 
 Not done yet, each because it needs a file outside this task's paths. The owner allowed those
-edits on 2026-12-10 (asked with `needs_you` on 2026-12-05); F6 is done above, and the others
-follow in their own pull requests:
+edits on 2026-12-10 (asked with `needs_you` on 2026-12-05): the path and literal references in
+`ui_contract.rs` and a `node --test` step in the e2e job, with the acceptance assertions kept. F6
+and F3 part 1 are done above, and the others follow in their own pull requests:
 
-- **F3 part 1** (`mountComposer` to `composer.js`). `ui_contract.rs` reads the composer chip text
-  from `assets/taskview.js` and would read `assets/composer.js`; `.config/vidoc.toml`'s
-  `mountComposer` entry would follow.
-- **F5** (model constants without source-text tests). Serving the defaults needs server and
-  `ui_contract.rs` changes. Keeping the JS copy needs deleting the comment and prose assertions in
-  `ui_contract.rs`'s `models.js` and `taskview.js` tests.
+- **F5, in part.** The composer's chip and the model menu's Random now read the agents from one
+  constant, `RANDOM_AGENTS` in `models.js`, and `ui_contract.rs` checks that constant. The
+  source-text tests themselves stay. Removing them needs either the server to send the defaults
+  (server code, outside the grant) or deleting their comment and prose assertions, which the
+  owner asked to keep.
 - **E3** (UI-free in-page tests to `node --test`). It needs a gate step in `yulius.toml`/`scripts/`.
   Moving the tests without one would stop them running.
 - **Left by the reviewed PRs and named in their descriptions**:

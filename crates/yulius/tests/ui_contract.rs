@@ -716,11 +716,14 @@ fn the_ui_describes_default_as_the_model_and_effort_a_launch_uses() -> TestResul
     let gemini = named(DEFAULT_ANTIGRAVITY_MODEL)?;
     assert_eq!(DEFAULT_CODEX_MODEL, "gpt-6.2-astra");
     let random = format!("Claude Code ({name}), Codex (GPT-6.2 Astra) or Antigravity ({gemini})");
+    // The menu's Random and the composer's chip read the agents from one constant.
     assert!(
-        models.contains(&format!(
-            "{{ label: 'Random', description: '{random}, drawn for each task',"
-        )),
-        "the model menu's Random does not name {random}"
+        models.contains(&format!("export const RANDOM_AGENTS = '{random}';")),
+        "RANDOM_AGENTS does not name {random}"
+    );
+    assert!(
+        models.contains("{ label: 'Random', description: `${RANDOM_AGENTS}, drawn for each task`,"),
+        "the model menu's Random does not name RANDOM_AGENTS"
     );
     let level = named(DEFAULT_CLAUDE_EFFORT)?;
     assert!(
@@ -732,9 +735,16 @@ fn the_ui_describes_default_as_the_model_and_effort_a_launch_uses() -> TestResul
         "the module comment names another default"
     );
     let composer = std::fs::read_to_string(web_dir().join("assets/composer.js"))?;
+    let imports_random = composer.lines().any(|line| {
+        line.starts_with("import {")
+            && line.ends_with("} from './models.js';")
+            && line.contains(" RANDOM_AGENTS")
+    });
     assert!(
-        composer.contains(&format!("'Agent: drawn for each task, {random}'")),
-        "the composer's model chip names another default"
+        imports_random
+            && composer.contains("`Agent: drawn for each task, ${RANDOM_AGENTS}`")
+            && !composer.contains("const RANDOM_AGENTS"),
+        "the composer's model chip does not name RANDOM_AGENTS from models.js"
     );
     Ok(())
 }
