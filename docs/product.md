@@ -59,7 +59,8 @@ project may add an Asari AI key for Asari's open-weight models.
   by provider, each with its effort levels, and remember the person's choice. Codex defaults to
   GPT-6.2 Astra at High effort (Ultrafast on ChatGPT Pro 500); Antigravity to Gemini 4 Neon at
   High effort.
-- **Asari AI.** Where a project's agent secret `ASARI_API_KEY` is bound to `api.asari.ai`, the
+- **Asari AI.** Where a project's agent secret `ASARI_API_KEY` (or a global one switched on for
+  it) is bound to `api.asari.ai`, the
   composer also offers Asari AI's DeepSeek V4.1 Flash (no effort levels). Such a task runs Claude
   Code against Asari on that key, never on a subscription: no Claude subscription is needed, the
   pool never moves it, and when Asari refuses the key, limits it or wants its balance paid, the

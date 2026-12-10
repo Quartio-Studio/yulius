@@ -216,9 +216,9 @@ Profile = {"preset": "standard|product|studio|custom", "integration_branch": "de
            "gate": "scripts/ci.sh|null"}
 ```
 
-`asari` says whether Asari AI's models can run in the sandbox: the project's own agent secret
-`ASARI_API_KEY` is bound to `api.asari.ai` (SPEC-704; a person's own key is not read here). The
-composer lists them only then.
+`asari` says whether Asari AI's models can run in the sandbox: an agent secret `ASARI_API_KEY`
+of the project, or a global one switched on for it, is bound to `api.asari.ai` (SPEC-704; a
+person's own key is not read here). The composer lists them only then.
 
 The counts are three of the web UI sidebar's groups, by its rule (SPEC-001 UI-050,
 `AttentionFacts::group` in the domain); `counts.running` + `counts.queued` is the sidebar's Working

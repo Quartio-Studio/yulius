@@ -58,4 +58,5 @@ egress proxy replaces in requests to the hosts a person bound the secret to.
   `asari` flag); a person's own key is not read there, so every member sees the same list.
 - A Claude Code release that changes how it approves an API key, or Asari moving its Anthropic
   route, needs this launch revisited; a new Asari model is one catalog entry in
-  `yulius_domain::asari::MODELS`.
+  `yulius_domain::asari::MODELS` and its twin in the web UI's `models.js` (a contract test holds
+  the two equal).
