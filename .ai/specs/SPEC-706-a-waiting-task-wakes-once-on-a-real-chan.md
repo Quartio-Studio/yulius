@@ -1,6 +1,6 @@
 ---
 yulius-task: bc6fedbc-951e-45cc-b05a-d09db548430a
-status: in-progress
+status: done
 ---
 
 # SPEC-706: A waiting task wakes once on a real change
@@ -91,8 +91,9 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
 - **AWK-004 One wake per event.** The PR watch types nothing that is only progress toward the
   decision the agent waits for: that a merge candidate holds its armed merge ("number 1 of 1 in
   merge train …, hands off") is recorded as told in `pr-notices.json`, never typed, and the task
-  list still shows it. A merge that a `yulius wait` returned to the agent is recorded as told at
-  the watch's next pass, so the watch does not type it again. In the measured sample, 28 of the 30
+  list still shows it. A merge whose line a `yulius wait` printed to the agent (its outcome or
+  the delivery's move, by the wait's own rule) is recorded as told at the watch's next pass, so
+  the watch does not type it again. Each run's pass is typed once, a rerun at the same head too. In the measured sample, 28 of the 30
   pairs of a wait's end and a notice were these two kinds (26 holds, 2 merges); the other two were
   a green run and a conflict, once each, and stay as they are.
 - **AWK-005 No time-based wake while waiting.** Claude Code runs start with
@@ -111,11 +112,16 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
   still cannot end before its goal holds: a parked turn is not Done.
 - **SAW-001 Task-change check.** `superagent_check_set` takes `on: "task_changes"`. When such a
   check is due, it compares the states of its project's tasks with the snapshot it kept: each
-  task's number, its status, where the task list shows it, and its pull request's stage. If
+  task's number, its status, whether its goal was reached, whether it waits for a person (an
+  open needs-you request), and its
+  pull request's stage, all as Yulius recorded them, never what a process has seen since its
+  start (a restart forgets that, and a state derived from it would change with no task
+  changing). If
   nothing changed, nothing is typed and the next interval counts from then; that is not a missed
-  run. If a state changed, its prompt is typed once with the changes listed ("#12 working →
-  done"). The snapshot is taken at its first run and kept with the check in
-  `superagent-checks.json`, so a restart neither repeats nor loses a change.
+  run. If a state changed, its prompt is typed once with the changes listed ('#12 "Fix login":
+  running → closed, pull request merged_integration'). The snapshot is taken when the check is set and kept with the check in
+  `superagent-checks.json`, with a change found and not typed yet, so a restart neither repeats
+  nor loses a change.
 - **SAW-002 Time-based checks unchanged.** A check without `on` is typed every interval as
   before. The tool descriptions steer task-status monitoring to `on: "task_changes"`.
 - **MEA-001 Measurement.** `scripts/measure_wakes.py` counts the repeated wakes in Claude Code,
@@ -134,11 +140,12 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
 - [x] Claude Code runs start without goal check-ins, and the PR watch's quiet check-in waits for the awaited event
 - [x] The measurement script in the repository, ADR-0492, architecture, API and changes docs
 - [x] Independent review of the wait-and-wake pull request, findings fixed test-first
-- [ ] Review notes on the merged wake: a merge counts as heard only when the wait printed it, every awaited verdict is typed once, docs, tests for a live armed merge and a pause
-- [ ] A Superagent check on task changes types only when a task's state changed, kept across restarts
-- [ ] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
-- [ ] Independent review of the Superagent pull request, findings fixed test-first
-- [ ] Staging deploy of the merged changes and the measurement on a fresh sample in the Evidence
+- [x] Review notes on the merged wake: a merge counts as heard only when the wait printed it, every awaited verdict is typed once, docs, tests for a live armed merge and a pause
+- [x] A Superagent check on task changes types only when a task's state changed, kept across restarts
+- [x] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
+- [x] Follow-up review notes: an armed merge's outcome heard once, an older pass receipt upgraded to its run, the session's parked mark reset kept as an untested guard (why: Evidence)
+- [x] Independent review of the Superagent pull request, findings fixed test-first
+- [x] Staging deploy of the merged changes and the measurement on a fresh sample in the Evidence
 
 ## Acceptance criteria
 
@@ -213,9 +220,94 @@ session added to it.
   expected the "number 1 of 1 in merge train … Hands off" notice typed; it now expects nothing
   typed and the key under `keys.held` (AWK-004).
 - Mutation checks (each made the named test fail, then was reverted): the parked-verdict guard
-  off; `turn_began_ms` dropped from the parked comparison; the heard-merge `since` rule off.
+  off and `turn_began_ms` dropped from the parked comparison
+  (`a_not_met_verdict_of_a_waiting_turn_leaves_the_task_idle`); the heard-merge `since` rule off
+  (`a_merge_a_wait_reported_is_not_typed_again`).
 - `scripts/cargo nextest run -p yulius-app -p yulius-contracts -p yulius-harness`: 1134 passed;
   the whole `yulius::main` binary passed but for `cross_sandbox_live::a_prepared_task_of_another_sandbox_is_started_and_messaged_from_a_superagent`,
   a dev test fixed by #1951, which passed after merging it. Yulius CI run e5b9ed30 at e9f08b6f6
   passed; the merge train's run passed before the merge.
 - Security scan: Vidoc is turned off for this project (disabled, not passed).
+
+### Review round 2 notes: PR #1956, merged into `dev` at cb42c52f1 on green Yulius CI
+
+- `yulius-reviewer` approved 2b3089222: 0 blockers, 0 majors, 4 minors (3 own code, answered in
+  the next slice; 1 pre-existing, issue #1958), 5 nits.
+- `settled()` moved verbatim into `yulius-app` (the reviewer diffed both: identical); the
+  `OtherLine` case of `a_merge_a_wait_reported_is_not_typed_again` (a CD run's line comes first:
+  the merge is typed); `a_rerun_at_a_told_head_is_typed_once_when_it_passes`; the live arm and
+  the Turn pause's 202 in `each_awaited_event_ends_the_stop_and_the_gates_keep_their_order`.
+- 4876 tests of `yulius`, `yulius-app`, `yulius-contracts`, `yulius-harness` passed; Yulius CI
+  run 2106a64b at 2b3089222 passed, then the merge train's run.
+
+### Superagent task-change check and the follow-up notes (this pull request)
+
+- `cockpit::a_task_change_check_types_only_a_change_once_also_across_a_restart`: three
+  unchanged intervals type nothing, miss nothing, and are not due between an interval's end and
+  the tick; a task that starts is typed once with "#1 Fix the login page: queued (queued) →
+  working (running)"; a change found while the Superagent is stopped survives a restart of Yulius,
+  starts the Superagent, is typed once ("working (running) → ended (stopped_cancelled)"), and
+  the next interval types nothing. Passed 8 of 8 under `--stress-count 8`.
+- `superagent_checks::tests::a_task_change_check_is_due_only_with_a_change_it_lists`: due only
+  with a change, never overdue without one, new/moved/gone lines, 40 lines and a count, the paste,
+  and an unchanged time-based paste.
+- Mutation: the shared due rule reduced to `next_at <= now` failed both tests.
+- Follow-up notes: `agent_wait::tests::a_wait_says_the_merge_only_by_its_own_line` covers the
+  armed outcome's half of the rule (removing it failed the test); a receipt from an older Yulius
+  is rewritten to name its run, so a later rerun at that head is typed once (the extended
+  `a_rerun_at_a_told_head_is_typed_once_when_it_passes` failed without it). The reset of
+  `parked_stop_ms` at a new session has no test: reaching it needs a goal verdict in a new
+  session before its first turn, and Claude Code's judge answers only a Stop, which follows a
+  turn. It stays as a guard.
+- `scripts/cargo nextest run -p yulius -p yulius-app -p yulius-contracts -p yulius-harness`:
+  4879 passed, 26 skipped; `scripts/cargo clippy -p yulius-app -p yulius --all-targets -- -D
+  warnings` clean; `python3 -m unittest test_measure_wakes`: OK; `scripts/dev quick` passed.
+- Review round 1 of this pull request (`yulius-reviewer`, 15e7a8c34): request changes, 1 major
+  (a restarted Yulius read list groups before its runs were reattached), 6 minors, 5 nits.
+  Answered: `a_task_change_check_waits_until_a_restarted_yulius_knows_its_tasks` (a running task
+  with unknown background work is not looked at within the grace; the pull request stage in the
+  state; set again keeps a change; a disabled person is not looked for; a removed project drops
+  the check). Mutations each failed it: the grace off; the access rule always true; the gone
+  cleanup off. A first-tick skip was tried and dropped: it changed no test, the grace covers it.
+  Titles are quoted and filtered as data; `docs/api.md` documents `on` and `changes`.
+- Review round 2 (6420094dc): request changes. Blocker: the `docs` job failed on a rustdoc link
+  to a private constant. Major: the list group is derived from what a process has seen (pull
+  request readings, background work), which a restart forgets, so the grace did not cover it.
+  Answered by comparing only recorded states (status, an open needs-you request, pull request
+  stage), which removes the grace and the constant:
+  `a_task_change_check_compares_what_yulius_recorded_across_a_restart` (no change after a
+  restart with the same records; a request and a merge are one listed change; a clock set back
+  two hours looks within one interval; set again keeps a change; access and gone as before) and,
+  in the first test, a terminal that takes no input keeps the change until it is typed once.
+  `a_later_kind_is_dropped_and_titles_are_cleaned` covers the unknown kind and the title
+  filter. Mutations each failed a test: the clamp removed; a failed write dropping the change.
+- Review round 3 (`yulius-reviewer-opus`, 14b8b719f): approved, 2 minors and 1 nit, fixed after
+  it within the approval's bound: a goal reached (activity done) is a change and a subscription
+  switch is not (the restart test's last part failed without it); the spec's example.
+- Security scan: Vidoc is turned off for this project (disabled, not passed).
+
+### Superagent slice: PR #1963, merged into `dev` at 1a2ac0d0f on green Yulius CI
+
+- Review: round 1 and round 2 requested changes (answered above), round 3
+  (`yulius-reviewer-opus`) approved 14b8b719f; its two minors were fixed in 9 product lines
+  within the approval's bound, armed at 02f74eff7 and merged from PR head 3e891c8c5 (Yulius's
+  `dev` merge on top of it) after the merge train's run passed.
+
+### Staging deploy and the fresh sample (2026-12-10)
+
+- `cd_deploy {"environment":"dev"}`: staging request 998716e9 for 1a2ac0d0f; the full gate (CI
+  run 464d9213) passed, CD run 59388481 deployed and verified 1a2ac0d0f on the staging VM
+  (`/internal/version` reports it, the contained doctor and the Docker smoke pass).
+- Fresh sample, `python3 -I scripts/measure_wakes.py --days 1` from this sandbox's home at
+  20:52Z (the window starts 2026-12-09 20:52Z, so it overlaps the baseline above): Claude Code, 15 sessions, 188 Stop blocks (129 with nothing running in the background),
+  19 streaks ended by the CLI's goal pause (streak lengths 11, 10, seventeen of 9, and 3), 18 check-ins, 78 PR notices (17 merge-train
+  holds, 41 "no merge armed"), 15 pairs of a wait's end and a notice within 5 min; Codex and
+  Antigravity: no transcripts.
+- That sample is still the old behaviour: the Yulius this sandbox runs on reports commit
+  8b47793d5 (the promotion of 2026-12-05), which holds neither PR #1948 nor PR #1963, and the
+  staging VM's sessions are not readable from here. The change reaches these sessions once a person
+  promotes `dev` to `main` and the instance installs that release ("Update now"); the same
+  command then measures it over a window that starts after that update. Until
+  then the regression tests above are the proof, per harness.
+- Not tested here: Codex and Antigravity transcripts (none in this sandbox; their behaviour is
+  covered by `awaited_wake.rs`), and a measured sample on the new build.
