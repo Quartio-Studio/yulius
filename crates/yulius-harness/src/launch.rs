@@ -86,6 +86,11 @@ pub const BASH_TIMEOUT_ENV: [(&str, &str); 2] = [
     ("BASH_DEFAULT_TIMEOUT_MS", "600000"),
     ("BASH_MAX_TIMEOUT_MS", "1800000"),
 ];
+/// Claude Code's goal check-ins, in minutes: at a Stop with background work running it pauses
+/// its goal judge and types a check-in after this long, then twice as long, up to three times
+/// (30 by default; 0 would also end its retry of a goal turn an API error cut, ADR-0225). A
+/// week is its maximum: the task's event is typed by Yulius instead (SPEC-706 AWK-005).
+pub const GOAL_CHECKIN_ENV: (&str, &str) = ("CLAUDE_CODE_GOAL_CHECKIN_MINUTES", "10080");
 /// The model and effort of a task that names none (Opus 5.5 at high effort).
 pub use yulius_domain::harness::{DEFAULT_CLAUDE_EFFORT, DEFAULT_CLAUDE_MODEL};
 /// Name of the always-attached Yulius MCP server.
@@ -1051,6 +1056,7 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
     // A cold build or a test run takes minutes: a 2-minute Bash default pushed such commands
     // into the background mid-run, and agents then polled them (F 2026-10-12).
     env.extend(BASH_TIMEOUT_ENV.map(var));
+    env.push(var(GOAL_CHECKIN_ENV));
     env.extend([
         (
             TASK_WORKTREE_ENV.into(),

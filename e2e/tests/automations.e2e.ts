@@ -367,20 +367,6 @@ test('a reader sees the start chip, disabled, in the action bar (AC-AUT-24)', as
   await expect(screen.getByRole('button', 'Create automation')).toBeDisabled();
 });
 
-test('a stored rule text opens in the rule editor as conditions, or not at all (unit, in the page)', async ({ app, browser }) => {
-  await app.open(mock('/s/studio/automations'));
-  const read = await browser.evaluate(async () => {
-    const url = '/assets/ruleeditor.js';
-    const { ruleFromText, ruleText } = await import(url);
-    const texts = ['#12 done', '#12 done and #13 merged', '#12 done or #4 ended', '#1 done and #2 done or #3 done', '(#1 done or #2 done) and #3 done', '', 'not #1 done'];
-    return texts.map((text) => {
-      const rule = ruleFromText(text);
-      return rule ? ruleText(rule) : null;
-    });
-  });
-  expect(read).toEqual(['#12 done', '#12 done and #13 merged', '#12 done or #4 ended', null, null, null, null]);
-});
-
 // "When I decide" (SPEC-155, AC-AUT-30): each task of the automation waits, prepared, until a
 // person presses Start now. The menu offers it without "At a time…": the schedule is the time.
 

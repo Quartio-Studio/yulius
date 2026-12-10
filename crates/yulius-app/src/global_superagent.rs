@@ -1,17 +1,19 @@
-//! The Global Superagent (SPEC-427, ADR-0271): every person's one Superagent outside every
-//! sandbox, which sees every sandbox they can see and keeps them in sync through Yulius.
+//! The Global Superagent (SPEC-427, ADR-0271): a person's Superagent outside every sandbox,
+//! which sees every sandbox they can see and keeps them in sync through Yulius. Each of their
+//! Superagent chats is one (SPEC-708, ADR-0490, `superagent_chats`).
 //!
 //! Contract:
-//! - one per person, a Cockpit shell marked `global` (its seat is `Seat::Global`):
-//!   [`App::global_superagent_open`] returns the running one or starts it, resuming its newest
-//!   conversation; it shares the sandbox Superagent's start lock, usage-limit moves and update
-//!   refreshes (GSA-001, GSA-005);
+//! - one per chat, a Cockpit shell marked `global` (its seat is `Seat::Chat`):
+//!   [`App::chat_open`] returns the running one or starts it, resuming the newest
+//!   conversation of the chat's folder; it shares the sandbox Superagent's start lock,
+//!   usage-limit moves and update refreshes (GSA-001, GSA-005);
 //! - it is hosted (registered) by a sandbox its person can work in, which only keeps the shell
 //!   machinery (private terminal, idle end, removal); a lost or removed host ends it and the next
 //!   open starts it under another, resuming the same conversation (GSA-005);
-//! - it is plain Claude Code without built-in tools and with only the Yulius MCP, its folder and
-//!   config in `users/<id>/superagent`, which no run binds; contained, in a bubblewrap root of
-//!   that folder, without a sandbox holder, repository, agent secrets or egress proxy (GSA-002);
+//! - it is plain Claude Code without built-in tools and with only the Yulius MCP, its config in
+//!   `users/<id>/superagent` and its working folder its chat's there, which no run binds;
+//!   contained, in a bubblewrap root of that folder, without a sandbox holder, repository, agent
+//!   secrets or egress proxy (GSA-002);
 //! - its `gs_` bearer is served the remote MCP's tools for its person in every project, without
 //!   [`WITHHELD_TOOLS`], checked per call as an operate token's (GSA-003), and a project's browser
 //!   ([`GLOBAL_ONLY_TOOLS`], SPEC-437).
@@ -33,6 +35,7 @@ use crate::ports::harness::CockpitLaunch;
 use crate::ports::session::{Bind, Containment, PlannedFile, RunReader};
 use crate::remote::{RemoteCaller, remote_tool_descriptors};
 use crate::shells::{GLOBAL_TOKEN_PREFIX, ShellInfo, ShellRuntime};
+use crate::superagent_chats::ChatRecord;
 
 /// Bump when a Global Superagent's launch changes in a way a running one must get: running ones
 /// then start again once idle (SPEC-186 SAV-006). Its instructions and tools are in the digest by
@@ -144,33 +147,36 @@ impl App {
         self.users_dir().join(user.as_str()).join("superagent")
     }
 
-    /// The folder it works in.
-    pub(crate) fn global_superagent_work(&self, user: &UserId) -> PathBuf {
-        self.global_superagent_dir(user).join("work")
-    }
-
-    /// [`Self::global_superagent_work`], made (owner-only) when missing.
-    ///
-    /// # Errors
-    /// `Internal` when it cannot be made.
-    pub(crate) fn global_superagent_folder(&self, user: &UserId) -> AppResult<PathBuf> {
-        let work = self.global_superagent_work(user);
-        crate::remote_files::private_dir(&self.global_superagent_dir(user))?;
-        crate::remote_files::private_dir(&work)?;
-        Ok(work)
-    }
-
-    /// The person's running Global Superagent.
-    pub(crate) fn running_global_superagent(&self, user: &UserId) -> Option<Arc<ShellRuntime>> {
-        self.live_cockpits()
+    /// The person's running chats (SPEC-708), newest start first.
+    pub(crate) fn running_chats(&self, user: &UserId) -> Vec<Arc<ShellRuntime>> {
+        let mut chats: Vec<_> = self
+            .live_cockpits()
             .into_iter()
-            .find(|shell| shell.global && shell.creator() == user)
+            .filter(|shell| shell.global && shell.creator() == user)
+            .collect();
+        chats.sort_by_key(|shell| std::cmp::Reverse(shell.started_ms()));
+        chats
     }
 
-    /// The Yulius MCP bearer of `user`'s running Global Superagent (tests, diagnostics).
+    /// The person's running session of chat `chat`.
+    pub(crate) fn running_chat(&self, user: &UserId, chat: &str) -> Option<Arc<ShellRuntime>> {
+        self.running_chats(user)
+            .into_iter()
+            .find(|shell| shell.chat.as_deref() == Some(chat))
+    }
+
+    /// The Yulius MCP bearer of `user`'s chat started last (tests, diagnostics).
     #[must_use]
     pub fn global_superagent_mcp_token(&self, user: &UserId) -> Option<String> {
-        self.running_global_superagent(user)
+        self.running_chats(user)
+            .first()
+            .map(|shell| shell.cockpit_token(self.deps.crypto.as_ref()))
+    }
+
+    /// The Yulius MCP bearer of `user`'s running chat `chat` (tests, diagnostics).
+    #[must_use]
+    pub fn chat_mcp_token(&self, user: &UserId, chat: &str) -> Option<String> {
+        self.running_chat(user, chat)
             .map(|shell| shell.cockpit_token(self.deps.crypto.as_ref()))
     }
 
@@ -198,35 +204,41 @@ impl App {
             .ok_or_else(|| AppError::Conflict(NO_HOST.into()))
     }
 
-    /// `POST /api/superagent`: the caller's Global Superagent, started (resuming its newest
-    /// conversation) when it is not running, or when its host is no longer a sandbox they can
-    /// work in (GSA-001, GSA-005).
+    /// `POST /api/superagent`: the caller's chat opened last, started "New chat" when they have
+    /// none (SPEC-708 CHT-008), opened as [`Self::chat_open`].
     ///
     /// # Errors
-    /// `Conflict` without a sandbox they can work in or when the old session could not be
-    /// ended, `AccountRequired` without a usable Claude account, `Capacity` while none has
-    /// capacity, `Upstream` when the session cannot start.
+    /// As [`Self::chat_open`] and [`Self::chat_create`].
     pub async fn global_superagent_open(
         self: &Arc<Self>,
         ctx: &AuthContext,
     ) -> AppResult<ShellInfo> {
-        if let Some(running) = self.running_global_superagent(&ctx.user.id)
-            && self
-                .require_for(ctx, running.sandbox(), Action::Work)
-                .await
-                .is_ok()
-        {
-            return Ok(running.info());
-        }
-        // Detached from the request, as the sandbox Superagent's start (SPEC-077 DRS-001).
-        let app = Arc::clone(self);
-        let user = ctx.user.clone();
-        Self::run_detached(async move { app.start_requested_global(&user).await }).await
+        let chat = self.last_opened_chat(ctx).await?;
+        self.chat_open(ctx, &chat.id).await
     }
 
-    async fn start_requested_global(self: &Arc<Self>, user: &UserRecord) -> AppResult<ShellInfo> {
-        let _starting = self.cockpit_start_slot(&user.id, Seat::Global).await?;
-        if let Some(running) = self.running_global_superagent(&user.id) {
+    /// Starts `user`'s session of `chat` unless another open of it just did; a session whose
+    /// host is no longer a sandbox they can work in ends there and starts under another,
+    /// resuming its conversation (GSA-005). Room is made for it here (CHT-004), and its chat is
+    /// read again under its start lock: one archived meanwhile does not start (CHT-005).
+    pub(crate) async fn start_requested_chat(
+        self: &Arc<Self>,
+        user: &UserRecord,
+        chat: &ChatRecord,
+    ) -> AppResult<ShellInfo> {
+        let _starting = self
+            .cockpit_start_slot(&user.id, Seat::Chat(chat.id.clone()))
+            .await?;
+        let chat = &self
+            .deps
+            .store
+            .superagent_chat(&user.id, &chat.id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if chat.archived_at.is_some() {
+            return Err(AppError::Conflict(crate::superagent_chats::ARCHIVED.into()));
+        }
+        if let Some(running) = self.running_chat(&user.id, &chat.id) {
             match self.require(user, running.sandbox(), Action::Work).await {
                 Ok(_) => return Ok(running.info()),
                 // Its host is no longer one its person works in: it ends there and starts under
@@ -235,13 +247,17 @@ impl App {
                 // Anything else (GitHub not answering) says nothing about the host: it stays.
                 Err(err) => return Err(err),
             }
-            tracing::info!(shell = %running.id(), user = %user.id, "the Global Superagent moves to another host sandbox");
+            tracing::info!(shell = %running.id(), user = %user.id, chat = %chat.id, "a Superagent chat moves to another host sandbox");
             if !self.end_shells(std::slice::from_ref(&running)).await {
                 return Err(AppError::Conflict(NOT_MOVED.into()));
             }
         }
+        let _room = self.chat_room_slot(&user.id).await?;
+        // Where and on what it runs first: no chat ends for one that cannot start.
         let host = self.global_host(user, None).await?;
-        self.start_on_account(user, &host, true).await
+        let account = self.place_default_run(None).await?;
+        self.make_room_for_chat(&user.id, &chat.id).await?;
+        self.start_placed(user, &host, Some(chat), &account).await
     }
 
     /// Launches `user`'s Global Superagent in `runtime` (GSA-002): only the Yulius MCP, no
@@ -275,7 +291,7 @@ impl App {
             .cockpit_unresumable
             .lock()
             .ok()
-            .and_then(|failed| failed.get(&(user.id.clone(), Seat::Global)).cloned());
+            .and_then(|failed| failed.get(&(user.id.clone(), runtime.seat())).cloned());
         let resume = newest.filter(|id| Some(id) != unresumable.as_ref());
         let bearer = runtime.cockpit_token(self.deps.crypto.as_ref());
         debug_assert!(bearer.starts_with(GLOBAL_TOKEN_PREFIX));
@@ -416,6 +432,11 @@ impl App {
             .filter(|u| u.disabled_at.is_none())
             .ok_or(AppError::Unauthenticated)?;
         self.global_host(&user, Some(shell.sandbox()))
+            .await
+            .map_err(|_| AppError::Unauthenticated)?;
+        // Its chat still there and not archived (SPEC-708 CHT-005), read at every call: an
+        // archive whose session could not be ended yet stops its tools at once.
+        self.runtime_chat(&shell)
             .await
             .map_err(|_| AppError::Unauthenticated)?;
         let id = shell.id().to_owned();
