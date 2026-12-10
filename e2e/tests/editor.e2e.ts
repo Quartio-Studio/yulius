@@ -1311,3 +1311,76 @@ test('a folder chosen while the worktrees are read switches to it once the quest
   await expect.poll(() => statusText(browser)).toBe('Task #12 worktree · feat/checkout-api');
   expect(await browser.evaluate(() => (document.querySelector('select[aria-label="Folder"]') as HTMLSelectElement).value)).toMatch(/^task:/);
 });
+
+// #1931 (SPEC-705): a Markdown file opens formatted, not as its source: headings by level, the
+// lists with their bullets and numbers, bold text. The Preview switch goes to the source and back,
+// the preview follows the file's text, and other files have no switch.
+const GUIDE = '# Guide\n\nIntro with **bold words**.\n\n## Steps\n\n1. First step\n2. Second step\n\n### Notes\n\n- One point\n- Another point\n';
+type PreviewMock = { __yuliusMock: { repoFile(s: string, p: string, t: string): void } };
+/** What the preview shows: headings, list markers, bold text and the text people read. */
+const previewShown = (browser: Browser) => browser.evaluate(() => {
+  const region = document.querySelector('[role="region"][aria-label="Markdown preview"]') as HTMLElement | null;
+  if (!region || region.hidden || !region.getClientRects().length) return null;
+  const marker = (el: Element) => getComputedStyle(el, '::before').content.replace(/^"|"$/g, '');
+  return {
+    headings: [...region.querySelectorAll('[role="heading"]')].map((el) => [Number(el.getAttribute('aria-level')), el.textContent, parseFloat(getComputedStyle(el).fontSize)]),
+    bullets: [...region.querySelectorAll('.md-block[data-type="ul"]')].map((el) => [marker(el), el.textContent]),
+    numbers: [...region.querySelectorAll('.md-block[data-type="ol"]')].map((el) => [marker(el), el.textContent]),
+    bold: [...region.querySelectorAll('strong')].map((el) => [el.textContent, Number(getComputedStyle(el).fontWeight) >= 600]),
+    text: region.innerText,
+  };
+});
+
+test('a Markdown file opens formatted, its source one switch away; other files have no switch', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12'));
+  await browser.evaluate((text) => (window as unknown as PreviewMock).__yuliusMock.repoFile('sb_studio', 'guide.md', text), GUIDE);
+  await openEditor(screen);
+  const tree = screen.getByRole('tree', 'Files');
+  await tree.getByRole('treeitem', 'guide.md').click();
+  await editorShown(browser);
+  await expect(screen.getByRole('tab', /^guide\.md/)).toHaveAttribute('aria-selected', 'true');
+
+  await expect.poll(() => previewShown(browser).then((shown) => shown && shown.headings.length)).toBe(3);
+  const shown = await previewShown(browser);
+  expect(shown!.headings.map(([level, text]) => [level, text])).toEqual([[1, 'Guide'], [2, 'Steps'], [3, 'Notes']]);
+  const sizes = shown!.headings.map(([, , size]) => size as number);
+  expect(sizes[0], 'h1 larger than h2').toBeGreaterThan(sizes[1]);
+  expect(sizes[1], 'h2 larger than h3').toBeGreaterThan(sizes[2]);
+  expect(shown!.numbers).toEqual([['1.', 'First step'], ['2.', 'Second step']]);
+  expect(shown!.bullets).toEqual([['•', 'One point'], ['•', 'Another point']]);
+  expect(shown!.bold).toEqual([['bold words', true]]);
+  for (const mark of ['**', '# ', '1. ', '- ']) expect(shown!.text, `no "${mark}" shows`).not.toContain(mark);
+  await expect(browser.locator('.ed-host')).toBeHidden();
+
+  // The switch: the source in Monaco, and back.
+  const toggle = screen.getByRole('button', 'Markdown preview');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(browser.locator('.ed-host')).toBeVisible();
+  expect(await previewShown(browser)).toBeNull();
+  await toggle.click();
+  await expect.poll(() => previewShown(browser).then((s) => s && s.headings.length)).toBe(3);
+
+  // The preview follows the file's text.
+  await browser.evaluate((text) => (window as unknown as PreviewMock).__yuliusMock.repoFile('sb_studio', 'guide.md', text), `${GUIDE}\n## Later\n`);
+  await expect.poll(() => previewShown(browser).then((s) => s && s.headings.map(([, text]) => text).join(',')), { timeout: LOOKS_MS }).toBe('Guide,Steps,Notes,Later');
+
+  // A double-click on the preview goes to the source.
+  await browser.locator('[aria-label="Markdown preview"]').dblclick();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(browser.locator('.ed-host')).toBeVisible();
+
+  // Not Markdown: no preview, no switch.
+  for (const folder of [/\bsrc$/, /\bapi$/]) {
+    await tree.getByRole('treeitem', folder).click();
+    await expect(tree.getByRole('treeitem', folder)).toHaveAttribute('aria-expanded', 'true');
+  }
+  await tree.getByRole('treeitem', 'checkout.rs').click();
+  await expect(screen.getByRole('tab', /^checkout\.rs/)).toHaveAttribute('aria-selected', 'true');
+  await expect(toggle).toBeHidden();
+  expect(await previewShown(browser)).toBeNull();
+  // Back on the Markdown tab: the choice it had (the source).
+  await screen.getByRole('tab', /^guide\.md/).click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+});
