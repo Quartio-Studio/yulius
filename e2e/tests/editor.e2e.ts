@@ -1454,7 +1454,7 @@ test('closing a previewed file or switching folder from one leaves no preview be
 // to a heading scrolls there; web links open a new tab as before. The preview passes WCAG A/AA with
 // a divider, code, a to-do and frontmatter; each tab keeps where its preview was scrolled; a
 // person reading the preview shows teammates no caret.
-const LINKED = `---\ntitle: Linked\n---\n\n# Linked\n\n[the agents](../AGENTS.md) · [install](#install-it) · [web](https://example.com/)\n\n---\n\n- [x] Done thing\n\n\`\`\`sh\nnpm ci\n\`\`\`\n\n${Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join('\n\n')}\n\n## Install it\n\nRun it.\n`;
+const LINKED = `---\ntitle: Linked\n---\n\n# Linked\n\n[the agents](../AGENTS.md) · [install](#install-it) · [web](https://example.com/) · [bad](./50%.md) · [frag](#100%) · [out](../../x.md)\n\n---\n\n- [x] Done thing\n\n\`\`\`sh\nnpm ci\n\`\`\`\n\n${Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join('\n\n')}\n\n## Install it\n\nRun it.\n`;
 test('links in the preview open files and headings; it is accessible and keeps its scroll per tab', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
   await browser.evaluate((text) => (window as unknown as PreviewMock).__yuliusMock.repoFile('sb_studio', 'docs/linked.md', text), LINKED);
@@ -1497,6 +1497,18 @@ test('links in the preview open files and headings; it is accessible and keeps i
 
   // A web link keeps its new tab (noopener).
   await expect(region.getByRole('link', 'web')).toHaveAttribute('target', '_blank');
+
+  // A link leaving the folder says so; a stray `%` is no escape and throws nothing (the page-error
+  // check), the file it names is looked for as written.
+  const tabsNow = await browser.evaluate(() => document.querySelectorAll('.ed-tab').length);
+  await region.getByRole('link', 'out').click();
+  await expect(browser.locator('.toast-msg:has-text("../../x.md is outside this folder.")')).toBeVisible();
+  await region.getByRole('link', 'frag').click();
+  await region.getByRole('link', 'bad').click();
+  await expect(browser.locator('.toast-msg:has-text("Couldn’t open docs/50%.md")')).toBeVisible();
+  expect(await browser.evaluate(() => document.querySelectorAll('.ed-tab').length)).toBe(tabsNow);
+  // The heading link scrolled the preview, not the page.
+  expect(await browser.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
 });
 
 test('a person reading a preview shows teammates no caret; in the source they see it again', async ({ app, browser, screen }) => {
