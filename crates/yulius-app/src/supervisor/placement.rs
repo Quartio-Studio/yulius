@@ -326,7 +326,8 @@ impl App {
             LimitScope::Model(Some(other)) if other != family
         );
         tracing::info!(task = %task_id, %message, ?scope, binds_session, "usage limit reached by a subagent");
-        if binds_session {
+        // On Asari AI every agent runs the session's model: any limit is Asari's (SPEC-704).
+        if binds_session || on_asari(attempt) {
             self.limit_met(task_id, attempt, limit, *at, ObservationSource::Live)
                 .await;
             return;
@@ -362,6 +363,10 @@ impl App {
         let family = self.run_family_of(attempt).await;
         let ran = switched_model(&limit, family);
         runtime.limit_cut_the_turn(&attempt.id, at, ran);
+        if on_asari(attempt) {
+            self.asari_stopped(task_id, None).await;
+            return;
+        }
         if let Some(account) = &attempt.account_id {
             // A hand-over may place the replacement itself. The reporting account and
             // model still count if the pool later exhausts its retry without an answer.
@@ -518,6 +523,12 @@ impl App {
             }
         }
     }
+}
+
+/// Whether `attempt` runs on Asari AI: on no subscription, with an Asari model (SPEC-704). Its
+/// limits and refusals are Asari's, never a subscription's.
+pub(crate) fn on_asari(attempt: &AttemptRecord) -> bool {
+    attempt.account_id.is_none() && yulius_domain::asari::runs_on_asari(attempt.model.as_deref())
 }
 
 #[cfg(test)]

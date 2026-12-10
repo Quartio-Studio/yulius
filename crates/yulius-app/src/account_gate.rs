@@ -116,6 +116,24 @@ pub(crate) fn asari_key_required() -> AppError {
     ))
 }
 
+/// Refuses a subscription a person names (or a move) for a task on an Asari AI model: it runs on
+/// the project's key and on no subscription (SPEC-704 ASR-005).
+///
+/// # Errors
+/// `Conflict` for a model of Asari AI.
+pub(crate) fn no_subscription_on_asari(model: Option<&str>) -> AppResult<()> {
+    if asari::runs_on_asari(model) {
+        Err(AppError::Conflict(format!(
+            "{name} runs this task on the project's key {secret}, never on a subscription: it \
+             cannot be moved to one.",
+            name = asari::NAME,
+            secret = asari::KEY_SECRET,
+        )))
+    } else {
+        Ok(())
+    }
+}
+
 /// Why a start that failed ended (CLA-005): no usable account, a precondition, or the spawn.
 pub(crate) fn fail_reason(err: &AppError) -> FailReason {
     match err {

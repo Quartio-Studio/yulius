@@ -3,7 +3,9 @@
 //! `SubagentStart` and `SubagentStop` link and end it, and a merge closes a pull request's
 //! rounds.
 
-use crate::support::subscription_pool::{add_account, hook, running_task, seed};
+use crate::support::subscription_pool::{
+    add_account, hook, running_task, running_task_of_agent, seed,
+};
 use crate::support::{TestResult, harness};
 
 use serde_json::{Value, json};
@@ -2376,5 +2378,37 @@ async fn an_unlinked_round_its_decided_reviewer_reported_keeps_its_reason() -> T
             Some("approve")
         )
     );
+    Ok(())
+}
+
+/// SPEC-704 ASR-005: a session on Asari AI runs its reviewer on Asari's model (Claude Code is
+/// made to), on no subscription: a round neither moves the session to a Claude subscription that
+/// could run Fable, nor gives the round up to the Opus reviewer.
+#[tokio::test]
+async fn a_round_on_asari_moves_nothing() -> TestResult {
+    let h = harness()?;
+    seed(&h).await?;
+    add_account(&h, "acc-2", None).await?;
+    // The session could start elsewhere: only its being on Asari keeps it.
+    std::fs::create_dir_all(h.app.config.data_dir.join("sandboxes/s1/repo/.git"))?;
+    let asari = Some("deepseek-v4.1-flash-1017");
+    let task = running_task_of_agent(
+        &h,
+        yulius_domain::harness::Harness::ClaudeCode,
+        TaskMode::Prompt,
+        None,
+        "/nonexistent/run",
+        asari,
+        asari,
+    )
+    .await?;
+    let (_, _, answer) = hook(&h.internal, "PreToolUse", agent_start("yulius-reviewer")).await?;
+    assert_eq!(
+        reviewer_run(&answer, "yulius-reviewer"),
+        "yulius-reviewer",
+        "{answer}"
+    );
+    assert!(h.store.switches(&task).await?.is_empty());
+    assert_eq!(rounds(&h, &task, true).await?[0].reason, "round");
     Ok(())
 }

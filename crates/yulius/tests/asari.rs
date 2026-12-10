@@ -250,3 +250,333 @@ fn an_asari_task_is_refused_until_the_projects_key_is_bound_to_asari() -> TestRe
         Ok(())
     })
 }
+
+fn notices(watch: &mut tokio::sync::broadcast::Receiver<yulius_app::hub::HubFrame>) -> Vec<String> {
+    let mut said = Vec::new();
+    while let Ok(frame) = watch.try_recv() {
+        if let yulius_app::hub::HubFrame::Notice(text) = frame {
+            said.push(text);
+        }
+    }
+    said
+}
+
+/// SPEC-704 ASR-005: Asari's usage limit or its refusal of the key is Asari's, never a Claude
+/// subscription's. With a healthy Claude subscription beside it, the run is not moved to it, the
+/// subscription is not marked, and the task asks a person, naming Asari AI and what to do.
+fn asari_stop_stays_off_the_claude_pool(access_lost: bool) -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            transcript: true,
+            limit_after: Some(1),
+            // Long enough for the request to be seen first (the condition waits poll often).
+            limit_continues_ms: Some(5_000),
+            access_lost,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, Arc::new(ScriptedUsage::default()), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-claude"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let created = app
+            .create_task(&ctx, sandbox.as_str(), &asari_task("Say hello"))
+            .await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the Asari run", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("FAKE-AGENT READY") }
+        })
+        .await?;
+        let mut watch = app.runtime(&id).hub.watch();
+        app.send_input(&id, b"hello\r").await?;
+        eventually("the request", Duration::from_secs(30), || async {
+            app.deps
+                .store
+                .task_needs_you(&id)
+                .await
+                .is_ok_and(|n| n.is_some())
+        })
+        .await?;
+        let request = app.deps.store.task_needs_you(&id).await?.ok_or("request")?;
+        let happened = request.happened.clone().unwrap_or_default();
+        assert!(happened.contains("Asari AI"), "{request:?}");
+        let wanted = if access_lost {
+            "ASARI_API_KEY"
+        } else {
+            "usage limit"
+        };
+        assert!(
+            request.action.contains(wanted) || happened.contains(wanted),
+            "{request:?}"
+        );
+        assert!(!happened.contains("Claude refused"), "{request:?}");
+        let said = notices(&mut watch);
+        assert!(
+            said.iter()
+                .any(|n| n.contains("Asari AI") && n.contains(wanted)),
+            "{said:?}"
+        );
+        // Nothing moved or marked: one run, on no subscription; the Claude one untouched.
+        let attempts = app.deps.store.attempts(&id).await?;
+        assert_eq!(attempts.len(), 1, "{attempts:?}");
+        assert!(attempts.iter().all(|a| a.account_id.is_none()));
+        let claude = app
+            .deps
+            .store
+            .account(&yulius_domain::ids::AccountId::parse("a-claude")?)
+            .await?
+            .ok_or("account")?;
+        assert_eq!(claude.status, yulius_app::model::AccountStatus::Ok);
+        assert_eq!(claude.last_error, None);
+        assert!(app.deps.store.task_pin(&id).await?.is_none());
+        let task = task(&app, &id).await?;
+        assert_eq!(task.status, TaskStatus::Running);
+        // The session goes on at Asari again (as Claude Code does at a limit's reset): the
+        // agent's work ends the request.
+        eventually("the request's end", Duration::from_secs(30), || async {
+            app.deps
+                .store
+                .task_needs_you(&id)
+                .await
+                .is_ok_and(|n| n.is_none())
+        })
+        .await
+        .map_err(|err| format!("{err}\n{}", screen(&app, &id)))?;
+        assert_eq!(app.deps.store.attempts(&id).await?.len(), 1);
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn an_asari_usage_limit_stays_off_the_claude_pool() -> TestResult {
+    asari_stop_stays_off_the_claude_pool(false)
+}
+
+#[test]
+fn an_asari_refusal_stays_off_the_claude_pool() -> TestResult {
+    asari_stop_stays_off_the_claude_pool(true)
+}
+
+/// SPEC-704 ASR-005: a task on Asari AI runs on no subscription, so a person cannot move it to
+/// one, continue it on one or fork it onto one; a fork without a model runs the default Claude
+/// model and needs a Claude subscription like any Claude task.
+#[test]
+fn an_asari_task_is_never_put_on_a_subscription_by_hand() -> TestResult {
+    use yulius_contracts::api::tasks::{ContinueTask, ForkTask};
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            transcript: true,
+            answers_first_message: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, Arc::new(ScriptedUsage::default()), agent)?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let created = app
+            .create_task(&ctx, sandbox.as_str(), &asari_task("Say hello"))
+            .await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the Asari answer", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("ECHO: Say hello") }
+        })
+        .await?;
+        let fork = |model: Option<&str>, account: Option<&str>| ForkTask {
+            model: model.map(str::to_owned),
+            account_id: account.map(str::to_owned),
+            ..ForkTask::default()
+        };
+        let default_fork = app
+            .fork_task(&ctx, id.as_str(), &fork(None, None))
+            .await
+            .map(|t| t.id)
+            .map_err(|err| err.code());
+        assert_eq!(default_fork, Err("claude_account_required"));
+        crate::support::live::pool::add_account(&app, "a-claude").await?;
+        let on_asari = |result: Result<String, yulius_app::error::AppError>| match result {
+            Ok(id) => Err(format!("accepted: {id}")),
+            Err(err) if err.code() == "conflict" && err.to_string().contains("Asari AI") => Ok(()),
+            Err(err) => Err(format!("{}: {err}", err.code())),
+        };
+        let claude = || ContinueTask {
+            account_id: Some("a-claude".into()),
+            prompt: None,
+        };
+        on_asari(
+            app.switch_task(&ctx, id.as_str(), &claude())
+                .await
+                .map(|t| t.id),
+        )?;
+        on_asari(
+            app.switch_task(&ctx, id.as_str(), &ContinueTask::default())
+                .await
+                .map(|t| t.id),
+        )?;
+        on_asari(
+            app.fork_task(
+                &ctx,
+                id.as_str(),
+                &fork(Some(ASARI_MODEL), Some("a-claude")),
+            )
+            .await
+            .map(|t| t.id),
+        )?;
+        app.stop_task_now(&id).await?;
+        eventually("the stop", Duration::from_secs(30), || async {
+            task(&app, &id).await.is_ok_and(|t| t.status.is_resting())
+        })
+        .await?;
+        on_asari(
+            app.continue_task(&ctx, id.as_str(), &claude())
+                .await
+                .map(|t| t.id),
+        )?;
+        assert_eq!(app.deps.store.attempts(&id).await?.len(), 1);
+        assert!(app.deps.store.task_pin(&id).await?.is_none());
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-005: the pool never holds a prompt of a run on Asari AI (the prompt hook's look,
+/// with no Claude subscription to wait for) nor moves it at a turn's end (the Stop hook's, with a
+/// healthy one beside it): the session goes on in its one process.
+fn an_asari_run_stays_put(accounts: &[&str]) -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        // Its hooks reach Yulius: each turn's Stop asks whether the run moves.
+        let agent = FakeAgentOptions {
+            transcript: true,
+            hooks: true,
+            answers_first_message: true,
+            ..FakeAgentOptions::default()
+        };
+        let (app, _) = crate::support::live::pool::pool_live(&fake, agent)
+            .start(&data, 0, |_| {})
+            .await?;
+        let (sandbox, user) = seed(&app, &data, accounts).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let created = app
+            .create_task(&ctx, sandbox.as_str(), &asari_task("Say hello"))
+            .await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        for (typed, echoed) in [
+            (None, "ECHO: Say hello"),
+            (Some("again"), "ECHO: again"),
+            (Some("more"), "ECHO: more"),
+        ] {
+            if let Some(text) = typed {
+                app.send_input(&id, format!("{text}\r").as_bytes()).await?;
+            }
+            let turn = eventually("the turn", Duration::from_secs(30), || {
+                let (app, id) = (app.clone(), id.clone());
+                async move { screen(&app, &id).contains(echoed) }
+            })
+            .await;
+            if let Err(err) = turn {
+                let record = task(&app, &id).await?;
+                let attempts = app.deps.store.attempts(&id).await?;
+                return Err(format!(
+                    "{err}: {:?} {:?} {attempts:?}\n{}",
+                    record.status,
+                    record.activity,
+                    screen(&app, &id)
+                )
+                .into());
+            }
+        }
+        let attempts = app.deps.store.attempts(&id).await?;
+        assert_eq!(attempts.len(), 1, "{attempts:?}");
+        assert_eq!(attempts[0].account_id, None);
+        assert_eq!(screen(&app, &id).matches("FAKE-AGENT READY").count(), 1);
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
+
+#[test]
+fn an_asari_run_is_never_moved_at_its_turns_ends() -> TestResult {
+    an_asari_run_stays_put(&["a-claude"])
+}
+
+#[test]
+fn an_asari_prompt_waits_for_no_subscription() -> TestResult {
+    an_asari_run_stays_put(&[])
+}
+
+/// SPEC-704 ASR-005: a reviewer of a session on Asari AI runs on Asari's model, so a limit that
+/// cuts it off is Asari's: the session is not moved at its turn's end to a Claude subscription
+/// that could run the round's Fable, and the task asks a person, as at the session's own limit.
+#[test]
+fn a_cut_off_reviewer_on_asari_moves_nothing() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            transcript: true,
+            hooks: true,
+            ..FakeAgentOptions::default()
+        };
+        let (app, _) = crate::support::live::pool::pool_live(&fake, agent)
+            .start(&data, 0, |_| {})
+            .await?;
+        let (sandbox, user) = seed(&app, &data, &["a-claude"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let created = app
+            .create_task(&ctx, sandbox.as_str(), &asari_task("Review it"))
+            .await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the Asari run", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("FAKE-AGENT READY") }
+        })
+        .await?;
+        let mut watch = app.runtime(&id).hub.watch();
+        for (typed, shown) in [
+            ("hello", "ECHO: hello"),
+            ("/reviewer-limit yulius-reviewer", "CUT OFF"),
+            ("more", "ECHO: more"),
+        ] {
+            app.send_input(&id, format!("{typed}\r").as_bytes()).await?;
+            let seen = eventually("the turn", Duration::from_secs(30), || {
+                let (app, id) = (app.clone(), id.clone());
+                async move { screen(&app, &id).contains(shown) }
+            })
+            .await;
+            if let Err(err) = seen {
+                let attempts = app.deps.store.attempts(&id).await?;
+                return Err(format!("{err}: {attempts:?}\n{}", screen(&app, &id)).into());
+            }
+        }
+        // The turn after the cut-off ended: a move would have been decided at its Stop.
+        eventually("the turn's end", Duration::from_secs(30), || async {
+            task(&app, &id)
+                .await
+                .is_ok_and(|t| t.activity != Some(yulius_domain::task::Activity::Working))
+        })
+        .await?;
+        let attempts = app.deps.store.attempts(&id).await?;
+        assert_eq!(attempts.len(), 1, "{attempts:?}");
+        assert!(app.deps.store.switches(&id).await?.is_empty());
+        let said = notices(&mut watch);
+        assert!(
+            said.iter()
+                .any(|n| n.contains("Asari AI") && n.contains("usage limit")),
+            "{said:?}"
+        );
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}

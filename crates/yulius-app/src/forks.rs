@@ -120,6 +120,9 @@ impl App {
             .filter(|m| !m.is_empty());
         model_of_its_harness(source.harness, model)?;
         let account = self.fork_account(source.harness, req).await?;
+        if account.is_some() {
+            crate::account_gate::no_subscription_on_asari(model)?;
+        }
         let session = store
             .provider_sessions(&source.id)
             .await?
@@ -145,12 +148,12 @@ impl App {
         .ok_or_else(|| no_commit(source))?;
         self.ensure_tasks_may_start(&source.sandbox_id, origin)
             .await?;
-        // The fork runs the model it is given, else its source's (SPEC-704 ASR-004).
+        // The fork runs the model it is given, else its harness's default (SPEC-704 ASR-004).
         self.ensure_agent_for(
             &source.sandbox_id,
             crate::vault::Holder::of_new_task(&user.id, origin),
             source.harness,
-            model.or(source.model.as_deref()),
+            model,
         )
         .await?;
         // Read before the copy, so a failure leaves nothing staged.

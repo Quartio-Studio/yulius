@@ -84,15 +84,25 @@ pub(crate) async fn running_task_set_to(
     own: Option<&str>,
     model: Option<&str>,
 ) -> Result<TaskId, Box<dyn std::error::Error>> {
-    running_task_of_agent(h, Agent::ClaudeCode, mode, account, run_dir, own, model).await
+    running_task_of_agent(
+        h,
+        Agent::ClaudeCode,
+        mode,
+        Some(account),
+        run_dir,
+        own,
+        model,
+    )
+    .await
 }
 
-/// [`running_task_set_to`] for a task and run of `agent`.
+/// [`running_task_set_to`] for a task and run of `agent`, on `account` (`None`: on no
+/// subscription, as a run on Asari AI).
 pub(crate) async fn running_task_of_agent(
     h: &Harness,
     agent: Agent,
     mode: TaskMode,
-    account: &AccountId,
+    account: Option<&AccountId>,
     run_dir: &str,
     own: Option<&str>,
     model: Option<&str>,
@@ -137,7 +147,7 @@ pub(crate) async fn running_task_of_agent(
             task_id: task.id.clone(),
             seq: 1,
             harness: agent,
-            account_id: Some(account.clone()),
+            account_id: account.cloned(),
             provider_session_id: Some("session-1".into()),
             launch_kind: LaunchKind::New,
             model: model.map(str::to_owned),

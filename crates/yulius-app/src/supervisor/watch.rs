@@ -854,31 +854,36 @@ impl App {
                 tracing::warn!(task = %task_id, %message, "subscription access refused");
                 runtime.end_turn();
                 runtime.limit_cut_the_turn(&attempt.id, at, None);
-                let refused = match &attempt.account_id {
-                    Some(account) => {
-                        self.record_access_lost(account, Path::new(&attempt.run_dir), &message)
-                            .await
-                    }
-                    None => None,
-                };
-                let app = self.clone();
-                let tid = task_id.clone();
-                let account = attempt.account_id.clone();
-                let provider = attempt.harness.provider();
-                let attempt_id = attempt.id.clone();
-                tokio::spawn(async move {
-                    app.rotate_limited_attempt(&tid, &attempt_id, account, false, None, source)
-                        .await;
-                    // Said in one line, with a Needs you when nothing is left.
-                    if let Some(label) = refused {
-                        let left = crate::moves::Left::Refused {
-                            provider,
-                            label,
-                            message,
-                        };
-                        app.tell_left(&tid, &left).await;
-                    }
-                });
+                // Asari's refusal is of the project's key, never of a subscription (SPEC-704).
+                if super::on_asari(&attempt) {
+                    self.asari_stopped(&task_id, Some(&message)).await;
+                } else {
+                    let refused = match &attempt.account_id {
+                        Some(account) => {
+                            self.record_access_lost(account, Path::new(&attempt.run_dir), &message)
+                                .await
+                        }
+                        None => None,
+                    };
+                    let app = self.clone();
+                    let tid = task_id.clone();
+                    let account = attempt.account_id.clone();
+                    let provider = attempt.harness.provider();
+                    let attempt_id = attempt.id.clone();
+                    tokio::spawn(async move {
+                        app.rotate_limited_attempt(&tid, &attempt_id, account, false, None, source)
+                            .await;
+                        // Said in one line, with a Needs you when nothing is left.
+                        if let Some(label) = refused {
+                            let left = crate::moves::Left::Refused {
+                                provider,
+                                label,
+                                message,
+                            };
+                            app.tell_left(&tid, &left).await;
+                        }
+                    });
+                }
             }
             Observation::UserTurn { at, wake } => {
                 crate::race::reached(

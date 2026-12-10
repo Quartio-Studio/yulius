@@ -757,6 +757,9 @@ impl App {
             .await?;
         self.ensure_task_agent(&task).await?;
         let account = parse_account(req)?;
+        if account.is_some() {
+            crate::account_gate::no_subscription_on_asari(task.model.as_deref())?;
+        }
         // A subscription asked for by name must still exist: "Continue on…" never lands elsewhere
         // unsaid. It must be of the task's provider too, refused before the task starts: a task
         // never changes harness.
@@ -809,6 +812,8 @@ impl App {
     ) -> AppResult<TaskSummary> {
         let task = self.load_task(ctx, id, Action::Work).await?;
         let account = parse_account(req)?;
+        // The pool's choice too: a task on Asari AI has nowhere to be moved to.
+        crate::account_gate::no_subscription_on_asari(task.model.as_deref())?;
         // A paused run would be ended by the switch.
         if self.is_paused_by_person(&task.id).await {
             return Err(AppError::Conflict("Resume the task first.".into()));
