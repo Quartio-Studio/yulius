@@ -23,6 +23,23 @@ test('a held merge reads as a wait with its pull request open or its goal achiev
   expect(rows).toEqual([row, row]);
 });
 
+// SPEC-712: a task Claude Code stopped retrying after API errors waits for its provider: it reads
+// as a wait in the Working group, whatever its pull request's checks say, and says why.
+test('a task waiting for its provider reads as a wait nobody acts on', async () => {
+  const rows = await (async () => {
+    const statusUrl = '/assets/status.js';
+    const { taskInfo, activityLine, PROVIDER_WAIT_LINE } = await import(statusUrl);
+    const waiting = { status: 'running', activity: 'waiting', yulius_wait: true, goal_unfinished: true, provider_wait: { since: '2026-12-10T20:00:00Z', text: 'Goal paused after 3 automatic retries · the API was unavailable' } };
+    return [null, { state: 'open', number: 8, checks: 'failure' }].map((pr) => {
+      const info = taskInfo(waiting, null, pr);
+      const plain = taskInfo({ ...waiting, provider_wait: null, yulius_wait: false }, null, pr);
+      return [info.group, info.label, info.detail, activityLine(waiting, info) === PROVIDER_WAIT_LINE, plain.group];
+    });
+  })();
+  const row = ['working', 'Waiting for the provider', 'Goal paused after 3 automatic retries · the API was unavailable', true, 'needs'];
+  expect(rows).toEqual([row, row]);
+});
+
 // SPEC-229 (task #215, 2026-10-19): after the host rebooted, idle and finished tasks read
 // "Yulius restarted while the agent was working", which was untrue. A finished task now comes
 // back Closed (server side); a stopped one says the restart ended its session.

@@ -253,6 +253,15 @@ fn waits_for(
              is made by Yulius once the gate is green",
             crate::mcp_text::gate_repairers(tasks)
         ));
+    } else if brief
+        .get("provider_wait")
+        .is_some_and(|wait| !wait.is_null())
+    {
+        waits.push(
+            "its provider to answer again after Claude Code stopped retrying on API errors: \
+             Yulius wakes it once then, nobody is asked"
+                .to_owned(),
+        );
     } else if merge_armed {
         waits.push("its armed merge, which Yulius makes once its checks pass".to_owned());
     } else if yulius_wait {
@@ -353,6 +362,18 @@ mod tests {
             ["Yulius's news of its pull request: checks, delivery or merge"]
         );
         assert!(waits_for(TaskStatus::Running, &json!({}), false, false).is_empty());
+        // SPEC-712: a task waiting for its provider waits for it, not for its pull request news.
+        let waits = waits_for(
+            TaskStatus::Running,
+            &json!({"provider_wait": {"since": "2026-12-10T21:00:00Z"}}),
+            false,
+            true,
+        );
+        assert_eq!(waits.len(), 1, "{waits:?}");
+        assert!(
+            waits[0].starts_with("its provider to answer again") && !waits[0].contains("news"),
+            "{waits:?}"
+        );
         // SPEC-688 GHW-004: an armed merge the red gate holds waits for the repair, not for its
         // checks.
         assert_eq!(

@@ -918,7 +918,7 @@ impl App {
     }
 
     /// The account's stored credential, opened.
-    fn usage_credential(&self, account: &AccountRecord) -> Result<Secret, UsageFailure> {
+    pub(crate) fn usage_credential(&self, account: &AccountRecord) -> Result<Secret, UsageFailure> {
         let sealed = account
             .credential
             .as_ref()

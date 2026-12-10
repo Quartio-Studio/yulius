@@ -387,7 +387,7 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
       'state_since', 'working_since', 'account_label', 'mode', 'resumes_at', 'waits_for_account',
       'background_shells', 'background_shells_since', 'yulius_wait', 'merge_armed', 'after', 'next', 'attention',
       'auto', 'supertask', 'held_by', 'queue_reason', 'start_at', 'not_started', 'awaits_start_onboarding',
-      'pause', 'pr_stalled', 'overlaps', 'gate_wait']) {
+      'pause', 'pr_stalled', 'overlaps', 'gate_wait', 'provider_wait']) {
       if (key in detail) summary[key] = detail[key];
       else if (key in prior) summary[key] = prior[key];
     }

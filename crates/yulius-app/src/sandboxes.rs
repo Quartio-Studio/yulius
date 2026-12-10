@@ -891,8 +891,11 @@ impl App {
                 && self
                     .background_shells_of(&task.id)
                     .is_some_and(|count| count > 0),
+            // A wait for the provider goes on by itself too: Yulius wakes it (SPEC-712).
             yulius_wait: live
-                && (self.agent_waits_on_yulius(&task.id) || self.pr_news_due(task).await),
+                && (self.agent_waits_on_yulius(&task.id)
+                    || self.provider_waiting(&task.id)
+                    || self.pr_news_due(task).await),
             staging_wait: if finished {
                 store.task_staging_wait(&task.id).await?
             } else {

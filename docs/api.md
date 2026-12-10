@@ -564,6 +564,12 @@ open failures to (empty when it names none) and the waiting note; null otherwise
 The pull request watch sets it at each pass and publishes the task when it changes (SPEC-688
 GHW-004).
 
+A running task whose goal Claude Code paused after spending its retries on API errors, and whose
+run Yulius can ask the provider about, has `provider_wait` `{"since", "text"}` (RFC 3339, Claude
+Code's notice and what Yulius does); null otherwise. It reads as "Waiting for the provider" among
+the working tasks and no `needs_you` is opened: Yulius asks the provider and types one wake when
+it answers (audited `task.provider_wait`, `task.provider_wait.woken`; SPEC-712, ADR-0493).
+
 A parked task in the sandbox task list or the task detail includes `parked_needs_you`, the server’s classification from its
 local work, owner decisions and current ordinary PR checks. When a PR is known, `parked_pr`
 gives its `number` and whether it is `open`. A branch lookup can identify a replacement

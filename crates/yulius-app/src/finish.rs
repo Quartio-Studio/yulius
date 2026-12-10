@@ -1109,6 +1109,8 @@ impl App {
                     }
                     if !goal_stays_open(outcome) {
                         self.goal_ended_during_retry(task_id, achieved).await;
+                        // Nothing left to wake for (SPEC-712 PWT-004).
+                        self.provider_wait_ended(task_id);
                     }
                     runtime
                         .goal_open
@@ -1236,7 +1238,8 @@ impl App {
             Some(GoalRetryFact::Stopped(notice))
                 if task.activity != Some(Activity::NeedsAttention) =>
             {
-                self.goal_retries_spent(&task, notice).await;
+                // Spent retries wait for the provider when Yulius can ask it (SPEC-712 PWT-006).
+                self.goal_paused_on_api_errors(&task, notice).await;
                 return;
             }
             Some(GoalRetryFact::Stopped(_)) => return,

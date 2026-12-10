@@ -189,6 +189,10 @@ pub(crate) enum Sender {
     /// [`Self::Yulius`] otherwise. Its caller passes the admission check that confirms the news is
     /// still due (`tell_staging_outcomes`, `reviewer_move_target`).
     YuliusAwaited,
+    /// Yulius itself, with the one wake of a task that waited for its provider (SPEC-712): the
+    /// only message typed while that wait stands; its caller passes the admission check that
+    /// the wait is still current.
+    YuliusProviderWake,
 }
 
 impl Sender {
@@ -196,7 +200,7 @@ impl Sender {
     fn tells_person(self, held: BoxHeld) -> bool {
         match self {
             Self::Person | Self::OwnerPastDraft => false,
-            Self::Yulius | Self::YuliusAwaited => held.tells_person(),
+            Self::Yulius | Self::YuliusAwaited | Self::YuliusProviderWake => held.tells_person(),
             Self::YuliusLastTry => matches!(held, BoxHeld::Draft { .. }),
         }
     }
@@ -205,7 +209,7 @@ impl Sender {
     fn is_yulius(self) -> bool {
         matches!(
             self,
-            Self::Yulius | Self::YuliusLastTry | Self::YuliusAwaited
+            Self::Yulius | Self::YuliusLastTry | Self::YuliusAwaited | Self::YuliusProviderWake
         )
     }
 }
@@ -830,6 +834,16 @@ impl App {
         if self.parking(&task.id) || runtime.park_end_recording() {
             return Err(AppError::Conflict(format!(
                 "task #{} is parking its idle session: try again in a few seconds",
+                task.number
+            )));
+        }
+        // While it waits for its provider, Yulius's own messages wait for its one wake, untold
+        // (SPEC-712 PWT-004): each caller tries again at its next pass.
+        if from.is_yulius() && from != Sender::YuliusProviderWake && self.provider_waiting(&task.id)
+        {
+            return Err(AppError::Conflict(format!(
+                "task #{} waits for its provider to answer again: Yulius types this after it \
+                 wakes the task",
                 task.number
             )));
         }

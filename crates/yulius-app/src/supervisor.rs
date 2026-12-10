@@ -410,6 +410,13 @@ pub struct TaskRuntime {
     /// worked since: its next work ends that request. It outlives the run: a session Yulius
     /// restarts answers it too.
     pub(crate) goal_pause_asked: AtomicBool,
+    /// The run's wait for the provider after Claude Code spent its goal retries (SPEC-712).
+    pub(crate) provider_wait: Mutex<Option<crate::provider_wait::ProviderWait>>,
+    /// Numbers the waits for the provider, so a question of an ended wait types nothing.
+    pub(crate) provider_wait_generation: AtomicU64,
+    /// Yulius woke the session after the provider answered, and its agent has not worked since:
+    /// a pause now is no outage Yulius can wait out (SPEC-712 PWT-005).
+    pub(crate) provider_woken: AtomicBool,
     /// When Yulius last answered a Stop hook of this run, whatever it decided (ms, 0 = never). A
     /// turn that began later and closes had no Stop Yulius answered: its hook failed open.
     pub(crate) stop_answered_ms: AtomicI64,
@@ -905,6 +912,9 @@ impl TaskRuntime {
             goal_retry_armed: AtomicBool::new(false),
             parked_stop_ms: AtomicI64::new(0),
             goal_pause_asked: AtomicBool::new(false),
+            provider_wait: Mutex::new(None),
+            provider_wait_generation: AtomicU64::new(0),
+            provider_woken: AtomicBool::new(false),
             launches: Mutex::new(std::collections::BTreeMap::new()),
             ended_stretch: Mutex::new(None),
             goal_open: AtomicBool::new(false),

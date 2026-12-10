@@ -194,7 +194,8 @@ impl App {
                 }
                 return;
             }
-            self.goal_retries_spent(&task, notice).await;
+            // Spent retries wait for the provider when Yulius can ask it (SPEC-712).
+            self.goal_paused_on_api_errors(&task, notice).await;
             return;
         }
         tracing::info!(task = %task_id, notice, "Claude Code retries the goal turn an error ended");

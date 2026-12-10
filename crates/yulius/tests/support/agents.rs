@@ -107,6 +107,9 @@ pub struct FakeAgentOptions {
     pub paused_wake_file: Option<PathBuf>,
     /// With `paused_wake_file`: the API refuses the woken turn again (`--paused-wake-dies`).
     pub paused_wake_dies: bool,
+    /// With `goal_api_errors`: every prompt after the goal's pause dies on the API error and
+    /// pauses the goal again (`--paused-prompts-die`).
+    pub paused_prompts_die: bool,
     /// With `paused_wake_file`: the session goes on with no prompt anyone sees, a hidden
     /// continuation with no prompt hook (`--paused-wake-hidden`).
     pub paused_wake_hidden: bool,
@@ -496,6 +499,9 @@ impl HarnessPort for FakeAgentHarness {
         }
         if self.options.paused_wake_dies {
             argv.push("--paused-wake-dies".into());
+        }
+        if self.options.paused_prompts_die {
+            argv.push("--paused-prompts-die".into());
         }
         if self.options.paused_wake_hidden {
             argv.push("--paused-wake-hidden".into());
