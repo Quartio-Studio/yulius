@@ -16,7 +16,11 @@ while true; do
   timeout 5 openssl s_client -proxy "$hp" -proxy_user "${creds%%:*}" -proxy_pass "pass:${creds#*:}" \
     -connect api.span.example:443 -servername api.span.example -CAfile "$SSL_CERT_FILE" \
     -verify_return_error </dev/null >/tmp/s 2>&1
-  l="$(openssl x509 -noout -issuer </tmp/s 2>/dev/null | sed 's/.*CN *= *//') $(grep -o 'Server public key is [0-9]* bit' /tmp/s) $(openssl x509 -noout -text </tmp/s 2>/dev/null | grep -m1 'Signature Algorithm' | sed 's/.*: //') $(grep -m1 -oE 'errno=[0-9]+|Connection refused|s_client: [^ ]+.*' /tmp/s) $(grep -o 'Verify return code: [0-9]*' /tmp/s)"
+  issuer=$(openssl x509 -noout -issuer </tmp/s 2>/dev/null | sed 's/.*CN *= *//')
+  key=$(grep -o 'Server public key is [0-9]* bit' /tmp/s)
+  sig=$(openssl x509 -noout -text </tmp/s 2>/dev/null | grep -m1 'Signature Algorithm' | sed 's/.*: //')
+  err=$(grep -m1 -oE 'errno=[0-9]+|Connection refused|s_client: [^ ]+.*' /tmp/s)
+  l="$issuer $key $sig $err $(grep -o 'Verify return code: [0-9]*' /tmp/s)"
   echo "$t curl=[$c] python=[$p] git=[$g] leaf=[$l]"
   sleep 1
 done > /log/clients.log 2>&1
