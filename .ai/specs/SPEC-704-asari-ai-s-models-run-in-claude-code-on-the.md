@@ -158,7 +158,11 @@ providers.
   docs configure `ANTHROPIC_API_KEY` (`x-api-key`); a Bearer token on the Anthropic route is
   undocumented and could not be tried without a live call.
 - **No effort levels.** Claude Code's `--effort` maps to Claude reasoning settings that Asari does
-  not document for this model.
+  not document for this model, so Yulius passes none and a task's effort does not apply. Claude
+  Code 2.1.337 still sends its own default (`output_config: {"effort": "high"}`, `thinking:
+  {"type": "adaptive"}`, the effort beta; review round 1, measured against the stub), and a
+  reviewer agent's `effort` is sent as given. Whether Asari's Anthropic route accepts those
+  fields is unverified: no live model call was made (Context).
 
 ## Evidence
 

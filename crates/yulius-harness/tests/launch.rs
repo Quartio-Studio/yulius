@@ -2354,6 +2354,26 @@ fn an_asari_launch_points_claude_code_at_asari_with_the_key_placeholder() -> Tes
         "{:?}",
         plan.argv
     );
+    // Contained, it bypasses approvals as a Claude run does; uncontained it never does.
+    assert!(
+        plan.argv
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions"),
+        "{:?}",
+        plan.argv
+    );
+    let uncontained = plan_launch(&LaunchRequest {
+        contained: false,
+        ..asari_request()
+    })?;
+    assert!(
+        !uncontained
+            .argv
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions"),
+        "{:?}",
+        uncontained.argv
+    );
     assert_eq!(plan.argv.last().map(String::as_str), Some("Say hello"));
     let env: Vec<(&str, &str)> = plan
         .env
@@ -2442,5 +2462,14 @@ fn asari_and_subscription_credentials_never_cross() {
     assert_eq!(
         plan_launch(&key_to_codex).map(|_| ()),
         Err(LaunchError::CredentialMismatch(Harness::Codex))
+    );
+    let key_to_antigravity = LaunchRequest {
+        harness: Harness::Antigravity,
+        antigravity_home: Some(PathBuf::from("/data/sandboxes/s1/antigravity/a1")),
+        ..asari_request()
+    };
+    assert_eq!(
+        plan_launch(&key_to_antigravity).map(|_| ()),
+        Err(LaunchError::CredentialMismatch(Harness::Antigravity))
     );
 }

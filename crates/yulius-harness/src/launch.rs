@@ -821,17 +821,12 @@ fn claude_auth(request: &LaunchRequest) -> Result<ClaudeAuth<'_>, LaunchError> {
 /// The environment that sends a Claude Code run to Asari (Asari's Claude Code integration): its
 /// Anthropic route, the key's placeholder, and the model for every alias Claude Code may ask for.
 fn asari_env(env: &mut Vec<(String, String)>, model: &asari::Model) {
-    let placeholder = format!(
-        "{}{}",
-        yulius_domain::vault::PLACEHOLDER_PREFIX,
-        asari::KEY_SECRET
-    );
     env.extend([
         (
             "ANTHROPIC_BASE_URL".into(),
             asari::ANTHROPIC_BASE_URL.into(),
         ),
-        ("ANTHROPIC_API_KEY".into(), placeholder),
+        ("ANTHROPIC_API_KEY".into(), asari::key_placeholder()),
     ]);
     env.extend(
         [
@@ -869,7 +864,8 @@ fn claude_settings(
     Ok(())
 }
 
-/// `--model`, the `--effort` Yulius gives the model, and the approval bypass.
+/// `--model`, the `--effort` Yulius gives the model (none for an Asari model, SPEC-704), and the
+/// approval bypass.
 fn claude_model_args(
     argv: &mut Vec<String>,
     model: &str,
@@ -877,7 +873,9 @@ fn claude_model_args(
     skip_permissions: bool,
 ) {
     argv.extend(["--model".into(), model.to_owned()]);
-    if let Some(effort) = yulius_domain::harness::claude_effort(model, effort) {
+    let effort = yulius_domain::harness::claude_effort(model, effort)
+        .filter(|_| asari::model(model).is_none());
+    if let Some(effort) = effort {
         argv.extend(["--effort".into(), effort.to_owned()]);
     }
     if skip_permissions {
@@ -1034,16 +1032,14 @@ fn plan_claude(request: &LaunchRequest) -> Result<LaunchPlan, LaunchError> {
         || request.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL),
         |model| model.id,
     );
-    // Asari documents no reasoning effort for its models, so an Asari run sends none.
-    let effort = request.effort.as_deref().filter(|_| asari.is_none());
-    if asari.is_some() {
-        argv.extend(["--model".into(), model.to_owned()]);
-        if request.contained {
-            argv.push("--dangerously-skip-permissions".into());
-        }
-    } else {
-        claude_model_args(&mut argv, model, effort, request.contained);
-    }
+    // Asari documents no reasoning effort for its models: Yulius passes no `--effort`, so the
+    // task's effort does not apply and Claude Code sends its own default (`high` on 2.1.337).
+    claude_model_args(
+        &mut argv,
+        model,
+        request.effort.as_deref(),
+        request.contained,
+    );
     push_prompt(&mut argv, prompt);
     let mut env = claude_env(&config_dir, "sandbox_home", Some(base_url(request)))?;
     // A cold build or a test run takes minutes: a 2-minute Bash default pushed such commands

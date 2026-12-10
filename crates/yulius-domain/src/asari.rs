@@ -16,6 +16,13 @@ pub const ANTHROPIC_BASE_URL: &str = "https://api.asari.ai/api/v1/serving/anthro
 /// The agent secret holding the project's Asari API key.
 pub const KEY_SECRET: &str = "ASARI_API_KEY";
 
+/// The placeholder of [`KEY_SECRET`] an Asari run names as its key: the egress proxy replaces it in
+/// requests to [`API_HOST`] alone.
+#[must_use]
+pub fn key_placeholder() -> String {
+    format!("{}{KEY_SECRET}", crate::vault::PLACEHOLDER_PREFIX)
+}
+
 /// A model Asari serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Model {
@@ -67,6 +74,7 @@ mod tests {
             assert!(!runs_on_asari(Some(other)), "{other}");
         }
         assert!(!runs_on_asari(None));
+        assert_eq!(key_placeholder(), "yulius-secret-ASARI_API_KEY");
         assert!(ANTHROPIC_BASE_URL.starts_with(&format!("https://{API_HOST}/")));
     }
 }

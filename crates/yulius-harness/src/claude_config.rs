@@ -604,6 +604,21 @@ mod tests {
             value["customApiKeyResponses"],
             json!({"approved": ["short-key"], "rejected": []})
         );
+        // Answers of a shape Claude Code does not write are replaced, so the key is still approved.
+        for broken in [
+            r#"{"customApiKeyResponses":"x"}"#,
+            r#"{"customApiKeyResponses":{"approved":"x","rejected":7}}"#,
+        ] {
+            std::fs::write(fresh.join(CLAUDE_GLOBAL_CONFIG), broken)?;
+            approve_custom_api_key(&fresh, "yulius-secret-ASARI_API_KEY")?;
+            let value: Value =
+                serde_json::from_str(&std::fs::read_to_string(fresh.join(CLAUDE_GLOBAL_CONFIG))?)?;
+            assert_eq!(
+                value["customApiKeyResponses"],
+                json!({"approved": ["secret-ASARI_API_KEY"], "rejected": []}),
+                "{broken}"
+            );
+        }
         Ok(())
     }
 
