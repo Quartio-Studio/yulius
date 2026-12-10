@@ -5,14 +5,14 @@
 # `function` and `line` of the accepted code, which match a reworded repeat there; SPEC-273) are
 # reviewed like code.
 enabled = true
-# mock.js is the web UI's in-browser fake backend for the e2e tests (`?mock=1`, loaded only by
-# `import('./mock.js')` then): its "missing authorization" holds fake data in the viewer's own
-# browser and guards nothing. The real API's checks are in yulius-app and are scanned. (Its first
+# mock.js and its parts in mock/ are the web UI's in-browser fake backend for the e2e tests
+# (`?mock=1`, loaded only by `import('./mock.js')` then): its "missing authorization" holds fake
+# data in the viewer's own browser and guards nothing. The real API's checks are in yulius-app and are scanned. (Its first
 # scan, PR #600, reported 3 high findings of that kind there.) A real instance does not ship it
 # (ADR-0206: not embedded, `?mock=1` redirected away). Keep it free of DOM sinks (innerHTML, eval,
 # document.write, location assignment) anyway: rendering stays in scanned code. Remove the
 # exclusion if it gains one.
-exclude = ["crates/yulius-server/web/assets/mock.js"]
+exclude = ["crates/yulius-server/web/assets/mock.js", "crates/yulius-server/web/assets/mock/**"]
 
 # `yulius gh-token` holds no credential: it asks `/internal/git-credential` (loopback) with the
 # caller's own bearer (`YULIUS_TASK_TOKEN`, a shell's workspace token), and the server decides what
