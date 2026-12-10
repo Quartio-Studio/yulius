@@ -191,6 +191,39 @@ touched test file runs in full; `scripts/dev quick`, clippy on the touched crate
   Rejected: one card for every access request of a sandbox (different grants would answer each
   other), and a new table of shared requests (a second version of what exists).
 
+- **D9 Automations already enabled keep their text.** An enabled catalog automation is a copy
+  of its template's prompt with no link back, so the open-issues automation's new step 6 (a
+  short brief with `done_when`, outsiders' comments still untrusted) reaches new copies only.
+  An older copy's first `task_create` is refused with what to give, and its agent writes the
+  short brief. Rejected: rewriting stored automation prompts in a migration (a person may have
+  edited theirs), and exempting automations' tasks from the rule (the long briefs it asked for
+  are the ones the owner measured).
+
 ## Evidence
 
-(Filled in when the work is done.)
+Pull request 1 (#1943), briefs and once:
+
+- `agent_hooks::needs_you_asked_again_unchanged_keeps_the_open_request` failed before the fix
+  (the second call was recorded again) and passes after it; all 41 tests matching `needs_you` in
+  the `yulius` binary pass, and `needs_you::tests::the_same_people_in_any_order_are_the_same`.
+- `manage_tools`: `an_agents_task_states_when_it_is_done`, `an_agents_brief_is_a_few_sentences`
+  and `a_superagent_briefs_and_a_persons_own_agent_need_not` fail when the rule is switched off
+  (mutation `briefs_a_child` → false) and pass with it; the bounds are tested at 200/201 and
+  400/401 characters.
+- `cross_sandbox::what_cannot_be_asked_is_refused_without_asking` fails without the request-time
+  check, and `cross_sandbox::a_request_saved_before_the_brief_rules_is_created_on_approval` fails
+  when an approval re-applies the rule (both mutations run after review round 1).
+- Synthetic cases (`owner_intent.rs`, `--no-capture`): "SPEC-702 briefs: 60 cases, mean copied
+  brief 1944 characters, mean short brief and test 86 characters" (the owner's own baseline was
+  1907 and 84); every copied brief and every brief without its test is refused with its own
+  reason and creates nothing; `a_valid_brief_still_needs_write_access` passes.
+- Every touched test file run in full after the `origin/dev` merge: `manage_tools`,
+  `cross_sandbox`, `cockpit`, `global_superagent`, `remote_mcp`, `harness_draw`, `agent_hooks`,
+  `delivery`, `prepared`, `supertask`, `claude_gate`, `secrets_scopes`, `scope_overlaps`,
+  `peer_status`, `parking` (753 tests) and the `yulius-app` unit tests (783) pass;
+  `scripts/dev quick` and `cargo clippy -p yulius-app -p yulius --all-targets -D warnings` pass.
+- Review round 1 (Fable 5.2) requested changes: three majors (no test of the request-time check,
+  a saved request refused after approval, the open-issues automation asking for briefs the rule
+  refuses) and four minors, each fixed above in 2003d7fba.
+- Measurements for task #690: D5.
+- Vidoc: turned off for this project; not run, not passed.
