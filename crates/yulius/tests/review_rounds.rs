@@ -2409,6 +2409,13 @@ async fn a_round_on_asari_moves_nothing() -> TestResult {
         "{answer}"
     );
     assert!(h.store.switches(&task).await?.is_empty());
-    assert_eq!(rounds(&h, &task, true).await?[0].reason, "round");
+    let round = &rounds(&h, &task, true).await?[0];
+    assert_eq!(round.reason, "round");
+    // The reviewer runs on the session's Asari model (its agent definition names it), and the
+    // round says and records that one, not a Claude model.
+    assert_eq!(round.model, "deepseek-v4.1-flash-1017");
+    let answer = answer.to_string();
+    assert!(answer.contains("runs on DeepSeek V4.1 Flash"), "{answer}");
+    assert!(!answer.contains("Fable"), "{answer}");
     Ok(())
 }
