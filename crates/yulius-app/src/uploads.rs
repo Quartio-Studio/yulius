@@ -822,12 +822,12 @@ impl App {
         .await
     }
 
-    /// Starts an image pasted (or dropped) into the caller's running Global Superagent, kept in
-    /// its own folder, inside its root at the same path; images older than a week there are
-    /// removed first (SPEC-433).
+    /// Starts an image pasted (or dropped) into one of the caller's running Superagent chats,
+    /// kept in their Global Superagent folder, inside every chat's root at the same path; images
+    /// older than a week there are removed first (SPEC-433, SPEC-708).
     ///
     /// # Errors
-    /// `NotFound` while the caller's Global Superagent is not running; `Forbidden` for a disabled
+    /// `NotFound` while none of the caller's chats runs; `Forbidden` for a disabled
     /// account; `Invalid` for a name that is not an image Claude Code reads, before the body is
     /// read, and otherwise as [`App::begin_task_attachment`].
     pub async fn begin_global_superagent_attachment(
@@ -836,7 +836,8 @@ impl App {
         name: &str,
         declared: Option<u64>,
     ) -> AppResult<Upload> {
-        if self.running_global_superagent(&ctx.user.id).is_none() {
+        // Kept beside every chat of theirs, in the root they share (SPEC-708 CHT-008).
+        if self.running_chats(&ctx.user.id).is_empty() {
             return Err(AppError::NotFound);
         }
         if ctx.user.disabled_at.is_some() {

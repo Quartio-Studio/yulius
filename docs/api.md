@@ -1777,12 +1777,31 @@ resolves to nothing, the run gets the server without that variable or token.
     terminals. Its terminal is `WS /api/shells/{id}/terminal`; files go to
     `POST …/shells/{id}/attachments`. It ends when Claude Code exits or after 24 h without
     viewers, keeps running across a restart, and the next call resumes its conversation.
-  - `POST /api/superagent` (signed in) → 200 `Shell`: the caller's **Global Superagent**
-    (SPEC-427, ADR-0271), started when none runs or when its host sandbox is no longer one the
+  - `GET /api/superagent/chats[?archived=1]` (signed in) → 200 `[Chat]`: the caller's
+    **Superagent chats** (SPEC-708, ADR-0490), those not archived (or only the archived ones),
+    pinned first, then by last opened, newest first; at most 200 (a person has at most 200 not
+    archived; archived chats past the 200 opened last are kept but not listed). A `Chat` is `{id, title, pinned,
+    origin_sandbox, created_at, opened_at, archived_at, running}`. The first call brings the
+    Global Superagent's earlier conversation over as the chat "Global Superagent". 409 for a
+    caller who can work in no sandbox, as below.
+  - `POST /api/superagent/chats {title?}` → 201 `Chat` ("New chat" without a title; 1 to 80
+    characters, no control characters, else 422; 409 past 200 chats not archived).
+    `PATCH /api/superagent/chats/{id} {title?, pinned?, archived?}` → 200 `Chat`: rename, pin or
+    unpin, archive (its session ends and its bearer is refused) or restore (409 past 200); 404 for
+    a chat that is not the caller's.
+  - `POST /api/superagent/chats/{id}/open` → 200 `Shell`: the chat's running session, or a new
+    one resuming the newest conversation of its own folder (`users/<id>/superagent/chats/<chat>`,
+    the Global Superagent chat `…/work`), launched as the Global Superagent below; 409 for an
+    archived chat ("Restore this chat first"). At most three chats of a person run: a fourth ends
+    the one opened least recently that is not in a turn, and with all three in a turn it is 409
+    ("Three chats are working: …").
+  - `POST /api/superagent` (signed in) → 200 `Shell`: the caller's chat opened last, opened as
+    above, a new "New chat" when they have none (SPEC-708 CHT-008). Each chat is a **Global
+    Superagent** session (SPEC-427, ADR-0271), started when none runs or when its host sandbox is no longer one the
     caller can work in (concurrent calls start one), as `claude [--resume <newest conversation>]
     --settings '{"disableAllHooks":true,"outputStyle":"Concise"}' --setting-sources ""
     --strict-mcp-config --tools "" --model claude-opus-5-5 --effort high
-    [--dangerously-skip-permissions]` in `users/<id>/superagent/work` with
+    [--dangerously-skip-permissions]` in the chat's folder with
     `CLAUDE_CONFIG_DIR=users/<id>/superagent/.claude` and `CLAUDE_CODE_SHELL_PREFIX`/`SHELL` naming
     a script that refuses every command, contained in a bubblewrap root of that folder; its only MCP server is Yulius with a `gs_…` bearer, served the remote MCP's tools
     (with `project`) for the caller as an operate token (120 requests a minute), without `secret_update`,
@@ -1794,11 +1813,11 @@ resolves to nothing, the run gets the server without that variable or token.
     `WS /api/shells/{id}/terminal`, written by the caller alone (SPEC-430); it is never in a
     sandbox's `GET …/shells`. `task_merge` is withheld by SPEC-487 MRG-005; `instance_update` and `docker_restart` (SPEC-494: restart the sandbox's Docker front and engine now; running containers stop, volumes stay; 409 with why on a server without sandbox Docker or without a running holder) are the sandbox Superagent's only (INS-004).
   - `POST /api/superagent/attachments?name` (signed in), raw body → 201 `UploadedFile`: an image
-    pasted into (or dropped on) the caller's running Global Superagent (SPEC-433, ADR-0277), stored
+    pasted into (or dropped on) one of the caller's running chats (SPEC-433, ADR-0277), stored
     as other attachments (streamed, the upload limit, a free safe name) in its own folder,
     `users/<id>/superagent/attachments/`, whose absolute path is the same inside its root; 422 for
     a name that is not `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp` (it has no file tools), before
-    the body is read; 404 while the caller's Global Superagent is not running (also while it moves
+    the body is read; 404 while none of the caller's chats runs (also while one moves
     to another host sandbox), while a running one takes images until it ends or moves, whatever
     its person's access meanwhile (they land in the person's own folder); at most 500 files,
     those older than a week removed at the next upload.

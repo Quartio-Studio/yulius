@@ -39,6 +39,7 @@ use crate::error::{AppError, AppResult};
 use crate::model::{SandboxRecord, UserRecord};
 use crate::ports::harness::{CockpitLaunch, Observation, TranscriptWatch, WatchFrom};
 use crate::shells::{COCKPIT_NOT_MOVED, COCKPIT_TOKEN_PREFIX, ShellInfo, ShellKind, ShellRuntime};
+use crate::superagent_chats::ChatRecord;
 use crate::superagent_checks::{CHECK_GAP_MS, CheckWait};
 
 /// The Cockpit's display name.
@@ -482,14 +483,16 @@ impl TurnState {
     }
 }
 
-/// Where a Cockpit sits, one per person each: a sandbox's Superagent, or the person's Global
-/// Superagent, which a sandbox only hosts (SPEC-427).
+/// Where a Cockpit sits, one per person each: a sandbox's Superagent, or one of the person's
+/// Superagent chats, Global Superagent sessions a sandbox only hosts (SPEC-427, SPEC-708).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Seat {
     /// The Superagent of this sandbox.
     Sandbox(SandboxId),
-    /// The Global Superagent.
-    Global,
+    /// The chat of this id.
+    Chat(String),
+    /// A person's chats as a whole, while one makes room and starts (SPEC-708 CHT-004).
+    ChatRoom,
 }
 
 /// The model a Cockpit was launched with: the default one, Opus 5.5 (SPEC-023, SPEC-493), or
@@ -727,25 +730,35 @@ impl App {
                 "the sandbox repository is not cloned yet".into(),
             ));
         }
-        self.start_on_account(user, record, false).await
+        self.start_on_account(user, record).await
     }
 
-    /// Starts `user`'s Cockpit hosted by `record` (its sandbox, or a Global Superagent's host) on
-    /// a subscription with capacity; one a usage limit ended, whose move failed, continues the
-    /// cut turn now. The caller holds the start lock.
+    /// Starts `user`'s Cockpit of sandbox `record` on a subscription with capacity, as
+    /// [`Self::start_placed`]. The caller holds the start lock.
     pub(crate) async fn start_on_account(
         self: &Arc<Self>,
         user: &UserRecord,
         record: &SandboxRecord,
-        global: bool,
     ) -> AppResult<ShellInfo> {
         // The Cockpit runs the default model, Opus 5.5 (SPEC-023, SPEC-493); a default model
         // with a fallback would run that while no subscription can run it (SPEC-482).
         let account = self.place_default_run(None).await?;
-        let seat = if global {
-            Seat::Global
-        } else {
-            Seat::Sandbox(record.id.clone())
+        self.start_placed(user, record, None, &account).await
+    }
+
+    /// Starts `user`'s Cockpit hosted by `record` (its sandbox, or a chat's host) on `account`,
+    /// placed already; one a usage limit ended, whose move failed, continues the cut turn now.
+    /// The caller holds the start lock.
+    pub(crate) async fn start_placed(
+        self: &Arc<Self>,
+        user: &UserRecord,
+        record: &SandboxRecord,
+        chat: Option<&ChatRecord>,
+        account: &crate::supervisor::Placed,
+    ) -> AppResult<ShellInfo> {
+        let seat = match chat {
+            Some(chat) => Seat::Chat(chat.id.clone()),
+            None => Seat::Sandbox(record.id.clone()),
         };
         let key = (user.id.clone(), seat);
         let pending = |remove: bool| {
@@ -758,28 +771,29 @@ impl App {
             })
         };
         let started = self
-            .start_cockpit(user, record, global, &account, pending(false))
+            .start_cockpit(user, record, chat, account, pending(false))
             .await?;
         pending(true);
         Ok(started)
     }
 
-    /// Starts `user`'s Cockpit in `record` (or, `global`, their Global Superagent hosted by it,
-    /// SPEC-427) on `account`, resuming the newest conversation; with `continue_interrupted`, it
-    /// redoes the turn a usage limit cut (SPEC-074 SUP-004). The caller holds the start lock.
+    /// Starts `user`'s Cockpit in `record` (or their `chat`, a Global Superagent session hosted
+    /// by it, SPEC-427, SPEC-708) on `account`, resuming the newest conversation; with
+    /// `continue_interrupted`, it redoes the turn a usage limit cut (SPEC-074 SUP-004). The
+    /// caller holds the start lock.
     async fn start_cockpit(
         self: &Arc<Self>,
         user: &UserRecord,
         record: &SandboxRecord,
-        global: bool,
+        chat: Option<&ChatRecord>,
         placed: &crate::supervisor::Placed,
         continue_interrupted: bool,
     ) -> AppResult<ShellInfo> {
         let account = &placed.account;
-        let folder = if global {
-            self.global_superagent_folder(&user.id)?
-        } else {
-            self.sandbox_repo(&record.id)
+        let global = chat.is_some();
+        let folder = match chat {
+            Some(chat) => self.chat_folder(&user.id, chat)?,
+            None => self.sandbox_repo(&record.id),
         };
         let credential = self.open_credential(account)?;
         let id = self.new_shell_id();
@@ -791,7 +805,7 @@ impl App {
             None,
             &folder,
             COCKPIT_NAME.to_owned(),
-            global,
+            chat.map(|chat| chat.id.clone()),
         );
         let _ = runtime.account.set(account.id.clone());
         if let Some(fallback) = placed.fallback {
@@ -959,6 +973,8 @@ impl App {
                 }
             }
             let Some((watched_path, watch)) = watched.as_mut() else {
+                // No conversation, so no turn (SPEC-708 CHT-004).
+                runtime.turn_open.store(false, Ordering::SeqCst);
                 // No conversation yet: a new start cuts nothing (SPEC-186 SAV-006).
                 if self
                     .cockpit_refresh_now(&runtime, &mut refresh_from, None)
@@ -978,7 +994,9 @@ impl App {
                 Ok(observations) => observations,
                 Err(err) => {
                     tracing::debug!(error = %err, shell = %runtime.id(), "cockpit conversation poll failed");
-                    // Whether a turn is open cannot be told: a due check waits, and says so.
+                    // Whether a turn is open cannot be told: a due check waits, and says so, and
+                    // a chat is not ended to make room (SPEC-708 CHT-004).
+                    runtime.turn_open.store(true, Ordering::SeqCst);
                     self.note_check_wait(&runtime, Some(CheckWait::Unreadable));
                     continue;
                 }
@@ -1000,6 +1018,13 @@ impl App {
             });
             let limit = limit.next_back();
             history_read = history_read || watch.caught_up();
+            // A turn a usage limit cut is open until its move redoes it, although Claude Code
+            // closes it after the limit's record: a chat waiting for its room to move is not
+            // ended to make room (SPEC-708 CHT-004).
+            runtime.turn_open.store(
+                !(history_read && turn.idle(now)) || limit.is_some(),
+                Ordering::SeqCst,
+            );
             // SPEC-355 SLR-004: an idle Cockpit's leftover processes, as an idle task's.
             if history_read
                 && turn.idle(now)
@@ -1155,7 +1180,7 @@ impl App {
                         return Err(AppError::Conflict(COCKPIT_NOT_RESTARTED.into()));
                     }
                     tracing::info!(shell = %running.id(), user = %user.id, "the person restarts their Superagent");
-                    return app.start_cockpit(&user, &record, false, &account, false).await;
+                    return app.start_cockpit(&user, &record, None, &account, false).await;
                 }
             }
             app.start_requested_cockpit(&user, &record).await
@@ -1282,6 +1307,9 @@ impl App {
         else {
             return Refresh::Failed;
         };
+        let Ok(_room) = self.chat_room_of(runtime).await else {
+            return Refresh::Failed;
+        };
         if !runtime.is_live() {
             return Refresh::Ended;
         }
@@ -1290,6 +1318,9 @@ impl App {
             _ => return Refresh::Failed,
         };
         let Ok(record) = self.cockpit_host(&owner, runtime).await else {
+            return Refresh::Failed;
+        };
+        let Ok(chat) = self.runtime_chat(runtime).await else {
             return Refresh::Failed;
         };
         let account = match self.place_default_run(None).await {
@@ -1317,7 +1348,7 @@ impl App {
             return Refresh::Failed;
         }
         match self
-            .start_cockpit(&owner, &record, runtime.global, &account, false)
+            .start_cockpit(&owner, &record, chat.as_ref(), &account, false)
             .await
         {
             Ok(started) => {
@@ -1355,6 +1386,9 @@ impl App {
         else {
             return false;
         };
+        let Ok(_room) = self.chat_room_of(runtime).await else {
+            return false;
+        };
         if !runtime.is_live() {
             return true;
         }
@@ -1364,6 +1398,9 @@ impl App {
             _ => return false,
         };
         let Ok(record) = self.cockpit_host(&owner, runtime).await else {
+            return false;
+        };
+        let Ok(chat) = self.runtime_chat(runtime).await else {
             return false;
         };
         // Off its subscription, unless the model changes: the fallback may run where the default
@@ -1395,7 +1432,7 @@ impl App {
             return false;
         }
         match self
-            .start_cockpit(&owner, &record, runtime.global, &account, true)
+            .start_cockpit(&owner, &record, chat.as_ref(), &account, true)
             .await
         {
             Ok(started) => {
@@ -1410,6 +1447,19 @@ impl App {
             }
         }
         true
+    }
+
+    /// For a chat's session, its person's chat room lock (SPEC-708 CHT-004), taken after its own
+    /// start lock as every start takes them: its restart replaces it while no other chat starts
+    /// or makes room, so the bound of live chats holds.
+    async fn chat_room_of(
+        &self,
+        runtime: &ShellRuntime,
+    ) -> AppResult<Option<CockpitStartSlot<'_>>> {
+        if runtime.chat.is_none() {
+            return Ok(None);
+        }
+        self.chat_room_slot(runtime.creator()).await.map(Some)
     }
 
     /// The sandbox a running Cockpit starts again in for `owner`: its own, while they may work

@@ -65,6 +65,8 @@ acceptance assertions kept.
 - [ ] F5: independent review
 - [ ] E3 (owner allowed): UI-free in-page tests to node --test, run by the e2e job
 - [ ] E3: independent review
+- [ ] E3 part 2: the store.js tests of parked.e2e.ts to node --test
+- [ ] E3 part 2: independent review
 - [ ] Updated closing summary
 
 A ticked item records the plan's end, not that the work happened. F6, F3 part 1, F5 and E3 were
