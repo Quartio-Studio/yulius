@@ -327,6 +327,7 @@ read-only binds by descriptor ([decision
 ```mermaid
 flowchart TD
   IN["Intake: composer, task_create, Telegram, automation, handoff, fork, onboarding"]
+  N["Task namer: English title and brief (headless Claude, background)"]
   Q["start_run: supertask hold, session limit, account gate"]
   P["Pool: choose_account by model, fallback and limits"]
   L["Launch: worktree, harness plan, ptyhost, containment"]
@@ -338,6 +339,8 @@ flowchart TD
   ST["Merge-first staging: full gate, deploy, verify, drill"]
   PR["Production: verified revision promoted, rollback proven"]
   IN --> Q --> P --> L --> W --> R --> D --> MQ --> M --> ST --> PR
+  IN -.-> N
+  N -.->|"title, branch before the worktree"| L
   MQ -.->|"PR watch types notices; yulius wait wakes the agent"| W
 ```
 
@@ -351,6 +354,15 @@ path (`create_task_as`, `create_task_drawn`). A task's owner is its creator unti
 owner's GitHub token, commit identity and authority are the task's. Its harness is fixed at
 creation. A task can wait `prepared` (for a person or a time) or `chained` (after a task or a rule)
 before it is queued; each of these moves is a compare-and-set.
+
+Every new task but a fork is then named in English in the background (`naming.rs`,
+[decision 0491](decisions/0491-new-tasks-are-named-in-english-in-the-background.md)): the task
+namer, a headless Claude Code run that shares the split proposer's runner (`wiring/split.rs`,
+`wiring/naming.rs`), turns the request in any language into a concise English title and brief. The
+brief goes to `task_briefs`; the title replaces only the one derived from the request, with its
+branch while the task has no worktree. The request stays as written. The launch waits for the
+naming (at most `NAMING_WAIT`, 45 s) before it creates the worktree, so the branch and the spec are
+named in English; a launch that stopped waiting leaves the branch as it read it.
 
 ### Start and launch
 

@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-10
+
+- New tasks are named in concise English whatever language the request is in: a small Claude model on a subscription of the pool writes the title and a short brief in the background a few seconds after the task is created, and the branch and spec file follow the English title (a task's first start waits up to 45 s for it). The request stays exactly as the person wrote it: the agent gets it as before, the briefing quotes it after a `Brief:` line, `task_get` shows `brief` beside `prompt`, and the task overview has a Request card with the brief and the original request under it. A title given by a person or an agent is kept and only briefed; without a Claude subscription, or when the model fails, the title comes from the request's first line as before. Split proposals now have English titles with each item kept word for word, and `task_create` asks agents for English titles and prompts.
+
 ## 2026-12-06
 
 - A new top-level table of `yulius.toml`, `[cd_optional_secrets]`, names per environment the agent secrets its CD runs get only when they exist and are allowed for that stage (`prod = "A B"`). A secret that is not allowed is left out without refusing the run, and the run's output says which ("[yulius] optional secrets left out of this run: …; it runs without them"); a secret in `[cd.<name>]`'s `secrets` still refuses the run as before. Yulius's own production names the two release-signing secrets there, so signing starts once a person allows them for production deploys, and nothing waits until then.
