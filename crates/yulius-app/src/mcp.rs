@@ -1752,6 +1752,9 @@ mod tests {
             );
         }
         assert!(!description.contains("follow-up work"), "{description}");
+        // SPEC-702 ZC-004: a fix beyond the request is a Fix task, not a question.
+        assert!(description.contains("start a Fix task for it with task_create instead of asking"));
+        assert!(!description.contains("ask with needs_you"), "{description}");
         assert!(!description.contains("Never the defect"), "{description}");
         // The Fix workflow files the bug it fixes; the tool must not forbid that (SPEC-517
         // review round 1).

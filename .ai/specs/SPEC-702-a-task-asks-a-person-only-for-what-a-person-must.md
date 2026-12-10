@@ -165,6 +165,9 @@ with `needs_you` null, task #677's and task #696's):
   human-only `kind` raise one.
 - AC-6 Synthetic: three tasks asking the same owner-only access change show one card and send one
   notification; the owner's answer to one ends all three.
+- AC-9 The Research workflow, the delivery-pipeline skill and `issue_create` tell an agent to
+  answer and start a Fix task when a fix is beyond the request, and none tells it to ask the
+  person (ZC-004).
 
 - AC-7 Synthetic (#677's shape): a running idle task and a parked one whose only open step is
   blocked with `decided: true` are not in Needs you and their summary counts the step as
@@ -293,3 +296,12 @@ Pull request 2, zero unnecessary cards:
   is now scoped to the task's owner), the others not told (fixed above), and the research
   workflow and `issue_create` telling agents to ask about a reversible choice (they now start
   a Fix task); its minors and nits are fixed.
+- Review round 2 requested changes: ADR-0371 and the delivery-pipeline skill still said to ask
+  (refined in place; ZC-004, D10), the end of a Docker trouble dropped a pending access answer
+  (`docker_trouble_notices::a_sandboxs_tasks_hear_of_its_docker_trouble_once_and_of_its_end`
+  now expects Docker's notice, then the access one, and fails with the old arm: "no notice was
+  typed"), and requests naming different people were joined (the key now holds the named
+  people; `shared_access` asserts it). Round 3 approved aa46c3cde; its two nits (this Evidence,
+  AC-9 pinned by `skills::tests::answer_or_fix_is_decided_not_asked`,
+  `mcp::tests::issue_create_is_only_for_what_lies_outside_the_change` and the catalog test,
+  each failing on the old texts) are answered after it, in tests and this spec only.
