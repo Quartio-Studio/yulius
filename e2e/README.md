@@ -30,7 +30,7 @@ disable`); CI sets it.
 
 `unit/*.test.ts` are tests of web modules that need no page: they import a module and check what
 it returns (status words, times, parsers, the API client's retries, text operations). They run
-with Node's own test runner, `npm run unit`, in about a second, with no browser or mock app.
+with Node's own test runner, `npm run unit`, in seconds, with no browser or mock app.
 `unit/setup.ts` resolves the page's module paths (`/assets/x.js`) to the source tree, and the
 tests use the e2e runner's `expect`. Each file holds the unit tests of the suite of the same name
 below. A test of a module that draws into the page stays a browser test. Yulius CI's `e2e` job
