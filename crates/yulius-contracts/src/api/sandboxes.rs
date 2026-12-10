@@ -30,8 +30,9 @@ pub struct Sandbox {
     pub port_count: u16,
     /// Live task counters.
     pub counts: SandboxCounts,
-    /// Asari AI's models can run here: the project's agent secret `ASARI_API_KEY` is bound to
-    /// `api.asari.ai` (SPEC-704 ASR-006), so the composer lists them.
+    /// Asari AI's models can run here: an agent secret `ASARI_API_KEY` of the project, or a
+    /// global one switched on for it, is bound to `api.asari.ai` (SPEC-704 ASR-006), so the
+    /// composer lists them.
     #[serde(default)]
     pub asari: bool,
     /// Only in the answer to creating a project in an organization, when its creator is not made

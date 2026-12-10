@@ -1022,6 +1022,7 @@ fn the_composer_offers_asaris_models_as_the_server_knows_them() -> TestResult {
         composer.contains(".asari)"),
         "the composer reads the sandbox's flag"
     );
-    assert!(mock_text()?.contains("asari: true"));
+    assert!(mock_text()?.contains("name: 'ASARI_API_KEY'"));
+    assert!(mock_text()?.contains("hosts: ['api.asari.ai']"));
     Ok(())
 }

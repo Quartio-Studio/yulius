@@ -2,6 +2,7 @@
 
 import { agentOfProvider, aName } from '../../agents.js';
 import { clone, fail, ID, json, ORIGIN, route } from '../base.js';
+import { vaultOf } from './secrets.js';
 
 
 // The server's validate_new_password (SPEC-242 PWM-001): the repeat matches, 8 code points.
@@ -132,7 +133,11 @@ const shown = (sandbox) => {
   }
   return sandbox;
 };
-route('GET', '/api/sandboxes', ({ db }) => db.sandboxes.map(shown));
+// Asari AI's models run where the project's ASARI_API_KEY is bound to api.asari.ai, or a global
+// one is switched on for it (SPEC-704); a personal one does not count.
+const asariIn = (db, sandbox) => vaultOf(db).agent.some((s) => s.name === 'ASARI_API_KEY' && s.hosts.includes('api.asari.ai')
+  && (s.scope === 'sandbox' ? s.sandbox === sandbox.id : s.scope === 'instance' && (s.on || []).includes(sandbox.id)));
+route('GET', '/api/sandboxes', ({ db }) => db.sandboxes.map((sandbox) => shown(Object.assign(sandbox, { asari: asariIn(db, sandbox) }))));
 route('GET', '/api/github/repositories', ({ db }) => {
   if (!db.me.user.github_linked && !db.me.user.is_superadmin) fail(403, 'forbidden', 'sign in with GitHub to work with repositories');
   if (!db.me.instance.github_configured) fail(409, 'conflict', 'the GitHub App is not configured');
@@ -151,4 +156,4 @@ route('GET', '/api/templates', () => [
   { id: 'rust-service', name: 'Rust service', description: 'Rust HTTP service on std::net with unit tests; no dependencies.' },
 ]);
 
-export { needClaude, shown, usableOf };
+export { asariIn, needClaude, shown, usableOf };

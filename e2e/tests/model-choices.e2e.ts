@@ -190,14 +190,18 @@ test('each provider group lists its reasoning models with the tiers the CLI acce
 });
 
 // SPEC-704 ASR-006: Asari AI's DeepSeek V4.1 Flash is offered only where the project's
-// ASARI_API_KEY is bound to api.asari.ai (the mock's product sandbox, `asari: true`); it runs in
+// ASARI_API_KEY is bound to api.asari.ai (the mock's product sandbox holds one); it runs in
 // Claude Code on that key, with no effort level and no Claude subscription.
 test('DeepSeek V4.1 Flash is offered only where the Asari key is configured, and starts with no subscription', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio', '&claude=0'));
   await screen.getByRole('button', /^Model:/).click();
   await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
   await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+  // The first Escape clears the filter, the second closes the menu: none is left over the next
+  // page, whose layout differs (its random quote).
   await screen.getByRole('searchbox', 'Filter').press('Escape');
+  await screen.getByRole('searchbox', 'Filter').press('Escape');
+  await expect(browser.locator('.menu')).toHaveCount(0);
   await app.open(mock('/s/product', '&claude=0'));
   await screen.getByRole('button', /^Model:/).click();
   await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
@@ -231,4 +235,42 @@ test('a saved DeepSeek V4.1 Flash starts on Opus 5.5 where the Asari key is not 
   // The saved choice stays for the sandboxes that have the key.
   const saved = await browser.evaluate(() => localStorage.getItem('yulius.composer.model'));
   expect(saved).toBe(JSON.stringify('deepseek-v4.1-flash-1017'));
+});
+
+type Vaulted = { __yuliusMock: { vault: { agent: { name: string }[] } } };
+
+test('deleting the Asari key takes DeepSeek V4.1 Flash out of the composer without a reload', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/product/secrets'));
+  await screen.getByRole('button', 'Delete ASARI_API_KEY').click();
+  await screen.getByRole('dialog', 'Delete ASARI_API_KEY?').getByRole('button', 'Delete').click();
+  await expect(screen.getByText('ASARI_API_KEY')).toHaveCount(0);
+  await app.open(mock('/s/product'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+});
+
+test('Settings offers no Asari model when no project has its key', async ({ app, screen }) => {
+  await app.open(mock('/settings', '&asari=0'));
+  await screen.getByRole('button', /^Model for new tasks:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await expect(screen.getByRole('menuitemradio', /^DeepSeek/)).toHaveCount(0);
+});
+
+test('a DeepSeek V4.1 Flash start after the key went away says what to add', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/product'));
+  await screen.getByRole('button', /^Model:/).click();
+  await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
+  await screen.getByRole('menuitemradio', /^DeepSeek V4\.1 Flash/).click();
+  // Removed elsewhere while this page still offers the model.
+  await browser.evaluate(() => {
+    const vault = (window as unknown as Vaulted).__yuliusMock.vault;
+    vault.agent = vault.agent.filter((secret) => secret.name !== 'ASARI_API_KEY');
+  });
+  const prompt = screen.getByRole('textbox', 'Task prompt');
+  await prompt.fill('Say hello');
+  await prompt.press('ControlOrMeta+Enter');
+  await expect(browser.locator('.toast-error')).toContainText("Add Asari AI's key first");
+  await expect(browser.locator('.toast-error')).toContainText('ASARI_API_KEY');
+  await expect(browser).toHaveURL(/#\/s\/product$/);
 });

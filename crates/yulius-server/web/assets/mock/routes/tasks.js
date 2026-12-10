@@ -7,7 +7,7 @@ import { agentOfHarness, agentOfProvider, aName } from '../../agents.js';
 import { parsePrompt } from '../../promptparts.js';
 import { clone, delay, fail, ID, json, LIVE, MOCK_GONE, MOCK_PNG, MOCK_SANDBOXES, MOCK_UPLOADS, route } from '../base.js';
 import { chainAfter, detail, emit, hasStarted, later, mockHeldBy, need, needTaskTidy, needTaskWrite, ownerOf, pullOf, recount, sandboxOf, summary, taskOf, touch, WAITING } from '../helpers.js';
-import { needClaude, usableOf } from './auth.js';
+import { asariIn, needClaude, usableOf } from './auth.js';
 import { preparationTask } from './sandboxes.js';
 import { c } from '../terminals.js';
 
@@ -47,7 +47,7 @@ route('POST', `/api/sandboxes/${ID}/tasks`, async ({ db, p, body }) => {
   const startAt = body.start_at ? mockStartAt(body.start_at) : null;
   // A model of Asari AI runs on the project's key, never on a subscription (SPEC-704 ASR-004).
   const asari = findModel(model)?.provider.id === 'asari';
-  if (!prepared && asari && !sandbox.asari) fail(409, 'asari_key_required', "Add Asari AI's key first: a task on DeepSeek V4.1 Flash runs on the project's agent secret ASARI_API_KEY bound to api.asari.ai, and none is set up. A person who manages this project's secrets adds it in Secrets.");
+  if (!prepared && asari && !asariIn(db, sandbox)) fail(409, 'asari_key_required', "Add Asari AI's key first: a task on Asari AI runs on the project's agent secret ASARI_API_KEY bound to api.asari.ai, and none is set up. A person who manages this project's secrets adds it in Secrets.");
   if (!prepared && !asari) needClaude(db, agentOfHarness(harness).provider);
   let rule = null;
   if (body.start_rule && body.start_rule.trim()) {

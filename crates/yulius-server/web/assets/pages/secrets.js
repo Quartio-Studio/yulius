@@ -887,7 +887,13 @@ function mountAgents(ctx, sandbox, host, actions, scope = 'sandbox') {
     })));
   }
 
-  const reload = loader(list, 'the agent secrets', () => ctx.api.get(`/api/sandboxes/${enc(sandbox.id)}/agent-secrets`), render, { shape: 'items' });
+  const readSecrets = loader(list, 'the agent secrets', () => ctx.api.get(`/api/sandboxes/${enc(sandbox.id)}/agent-secrets`), render, { shape: 'items' });
+  // Which models a sandbox offers follows its agent secrets (Asari AI's key, SPEC-704): each read
+  // after a change reads the sandboxes again too.
+  const reload = () => {
+    readSecrets();
+    ctx.store.loadSandboxes().catch(() => {});
+  };
   // An answer on its way holds live updates back: they would bring its buttons back for a request
   // about to be gone. The read after the answer catches up.
   let answering = 0;
