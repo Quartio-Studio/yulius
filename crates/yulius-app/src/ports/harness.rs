@@ -299,6 +299,18 @@ pub enum Observation {
         /// When the CLI recorded it, if known.
         at: Option<Timestamp>,
     },
+    /// The API refused a request with a rate limit (429) or an unpaid balance (402) that is no
+    /// Claude usage limit: the limit of a run on Asari AI, nothing for one on a subscription
+    /// (SPEC-704 ASR-005). Read for the run as soon as it is seen
+    /// (`supervisor::of_the_run`), so nothing else meets it.
+    ApiRefused {
+        /// The HTTP status.
+        status: u16,
+        /// Provider text.
+        message: String,
+        /// When the CLI recorded it, if known.
+        at: Option<Timestamp>,
+    },
 }
 
 impl Observation {
@@ -393,6 +405,15 @@ impl Observation {
                 at: map(at),
             },
             Self::AccessLost { message, at } => Self::AccessLost {
+                message,
+                at: map(at),
+            },
+            Self::ApiRefused {
+                status,
+                message,
+                at,
+            } => Self::ApiRefused {
+                status,
                 message,
                 at: map(at),
             },

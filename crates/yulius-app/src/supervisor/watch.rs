@@ -661,6 +661,7 @@ impl App {
             let observations: Vec<Observation> = observations
                 .into_iter()
                 .map(|observation| observation.with_record_times(|at| self.deps.clock.of_wall(at)))
+                .filter_map(|observation| super::of_the_run(observation, super::on_asari(&attempt)))
                 .collect();
             // A workflow agent's limit of another model than the session runs is not the session's:
             // it goes into the subscription's reading when it is read live, and never into what is
@@ -824,12 +825,20 @@ impl App {
                 at,
             } => {
                 tracing::info!(task = %task_id, %message, ?scope, "usage limit reached");
-                let limit = ReportedLimit {
-                    scope,
-                    window_minutes,
-                    resets_at,
-                };
-                self.limit_met(task_id, attempt, limit, at, source).await;
+                // Asari's limit, said in its words (SPEC-704 ASR-005).
+                if super::on_asari(attempt) {
+                    runtime.end_turn();
+                    runtime.limit_cut_the_turn(&attempt.id, at, None);
+                    self.asari_stopped(task_id, crate::moves::AsariStop::Limit(Some(&message)))
+                        .await;
+                } else {
+                    let limit = ReportedLimit {
+                        scope,
+                        window_minutes,
+                        resets_at,
+                    };
+                    self.limit_met(task_id, attempt, limit, at, source).await;
+                }
             }
             Observation::WorkflowLimitReached {
                 resets_at,
@@ -849,14 +858,17 @@ impl App {
                 };
                 self.limit_met(task_id, attempt, limit, at, source).await;
             }
+            // Read for its run before it gets here (`super::of_the_run`).
+            Observation::ApiRefused { .. } => {}
             Observation::AccessLost { message, at } => {
                 // The refused turn moves on like a limit's, including after another sign-in.
                 tracing::warn!(task = %task_id, %message, "subscription access refused");
                 runtime.end_turn();
                 runtime.limit_cut_the_turn(&attempt.id, at, None);
                 // Asari's refusal is of the project's key, never of a subscription (SPEC-704).
-                if super::on_asari(&attempt) {
-                    self.asari_stopped(&task_id, Some(&message)).await;
+                if super::on_asari(attempt) {
+                    self.asari_stopped(task_id, crate::moves::AsariStop::Refused(&message))
+                        .await;
                 } else {
                     let refused = match &attempt.account_id {
                         Some(account) => {

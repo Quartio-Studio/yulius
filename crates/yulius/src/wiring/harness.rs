@@ -1016,6 +1016,15 @@ impl TranscriptWatch for Watch {
                     Observed::AccessLost { message, at } => {
                         out.push(Observation::AccessLost { message, at });
                     }
+                    Observed::ApiRefused {
+                        status,
+                        message,
+                        at,
+                    } => out.push(Observation::ApiRefused {
+                        status,
+                        message,
+                        at,
+                    }),
                     Observed::RateLimits(usage) => out.push(Observation::RateLimits(usage)),
                     Observed::AssistantMessage { .. }
                     | Observed::TurnContext { .. }

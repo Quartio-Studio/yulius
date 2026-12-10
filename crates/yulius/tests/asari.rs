@@ -261,10 +261,12 @@ fn notices(watch: &mut tokio::sync::broadcast::Receiver<yulius_app::hub::HubFram
     said
 }
 
-/// SPEC-704 ASR-005: Asari's usage limit or its refusal of the key is Asari's, never a Claude
-/// subscription's. With a healthy Claude subscription beside it, the run is not moved to it, the
-/// subscription is not marked, and the task asks a person, naming Asari AI and what to do.
-fn asari_stop_stays_off_the_claude_pool(access_lost: bool) -> TestResult {
+/// SPEC-704 ASR-005: Asari's limit (429), unpaid balance (402) or refusal of the key (401) is
+/// Asari's, never a Claude subscription's. Each is the record Claude Code 2.1.337 writes for
+/// Asari's route (no Claude limit structure). With a healthy Claude subscription beside it, the
+/// run is not moved to it, the subscription is not marked, and the task asks a person, in
+/// Asari's words, naming Asari AI and what to do.
+fn asari_stop_stays_off_the_claude_pool(status: u16) -> TestResult {
     let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
     let (_dir, data) = temp()?;
     let rt = runtime()?;
@@ -274,7 +276,7 @@ fn asari_stop_stays_off_the_claude_pool(access_lost: bool) -> TestResult {
             limit_after: Some(1),
             // Long enough for the request to be seen first (the condition waits poll often).
             limit_continues_ms: Some(5_000),
-            access_lost,
+            api_error_status: Some(status),
             ..FakeAgentOptions::default()
         };
         let app = build_with(&data, &fake, Arc::new(ScriptedUsage::default()), agent)?;
@@ -292,33 +294,42 @@ fn asari_stop_stays_off_the_claude_pool(access_lost: bool) -> TestResult {
         .await?;
         let mut watch = app.runtime(&id).hub.watch();
         app.send_input(&id, b"hello\r").await?;
+        // Kept as the poll saw it: the session goes on by itself a few seconds later.
+        let seen = std::sync::Mutex::new(None);
         eventually("the request", Duration::from_secs(30), || async {
-            app.deps
-                .store
-                .task_needs_you(&id)
-                .await
-                .is_ok_and(|n| n.is_some())
+            let request = app.deps.store.task_needs_you(&id).await.ok().flatten();
+            let found = request.is_some();
+            if let (Some(request), Ok(mut kept)) = (request, seen.lock()) {
+                *kept = Some(request);
+            }
+            found
         })
         .await?;
-        let request = app.deps.store.task_needs_you(&id).await?.ok_or("request")?;
+        let request = seen
+            .into_inner()
+            .map_err(|_| "poisoned")?
+            .ok_or("request")?;
         let happened = request.happened.clone().unwrap_or_default();
         assert!(happened.contains("Asari AI"), "{request:?}");
-        let wanted = if access_lost {
-            "ASARI_API_KEY"
-        } else {
-            "usage limit"
+        let (wanted, words) = match status {
+            401 => ("ASARI_API_KEY", "The API key is not valid"),
+            402 => ("usage limit", "Insufficient balance"),
+            _ => ("usage limit", "Rate limit exceeded for this key"),
         };
-        assert!(
-            request.action.contains(wanted) || happened.contains(wanted),
-            "{request:?}"
-        );
+        for part in [wanted, words] {
+            assert!(
+                request.action.contains(part) || happened.contains(part),
+                "{request:?}"
+            );
+        }
         assert!(!happened.contains("Claude refused"), "{request:?}");
         let said = notices(&mut watch);
         assert!(
             said.iter()
-                .any(|n| n.contains("Asari AI") && n.contains(wanted)),
+                .any(|n| n.contains("Asari AI") && n.contains(wanted) && n.contains(words)),
             "{said:?}"
         );
+        assert!(said.iter().all(|n| !n.contains("..")), "{said:?}");
         // Nothing moved or marked: one run, on no subscription; the Claude one untouched.
         let attempts = app.deps.store.attempts(&id).await?;
         assert_eq!(attempts.len(), 1, "{attempts:?}");
@@ -353,12 +364,17 @@ fn asari_stop_stays_off_the_claude_pool(access_lost: bool) -> TestResult {
 
 #[test]
 fn an_asari_usage_limit_stays_off_the_claude_pool() -> TestResult {
-    asari_stop_stays_off_the_claude_pool(false)
+    asari_stop_stays_off_the_claude_pool(429)
+}
+
+#[test]
+fn an_asari_balance_stays_off_the_claude_pool() -> TestResult {
+    asari_stop_stays_off_the_claude_pool(402)
 }
 
 #[test]
 fn an_asari_refusal_stays_off_the_claude_pool() -> TestResult {
-    asari_stop_stays_off_the_claude_pool(true)
+    asari_stop_stays_off_the_claude_pool(401)
 }
 
 /// SPEC-704 ASR-005: a task on Asari AI runs on no subscription, so a person cannot move it to
