@@ -489,6 +489,13 @@ pub fn public() -> Router<AppState> {
         // The user's Cockpit (SPEC-021): opened or started, never deleted.
         .route("/api/sandboxes/{sid}/cockpit", post(shells::cockpit))
         .route("/api/superagent", post(shells::global_superagent))
+        // Superagent chats (SPEC-708).
+        .route(
+            "/api/superagent/chats",
+            get(shells::chats).post(shells::chat_create),
+        )
+        .route("/api/superagent/chats/{id}", patch(shells::chat_update))
+        .route("/api/superagent/chats/{id}/open", post(shells::chat_open))
         // Its link to Yulius, and its restart in place (SPEC-355).
         .route(
             "/api/sandboxes/{sid}/cockpit/link",

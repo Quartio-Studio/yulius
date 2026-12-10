@@ -134,6 +134,7 @@ mod strays;
 mod subscription_moves;
 mod subscription_pool;
 mod superagent_browser;
+mod superagent_chats;
 mod supertask;
 mod supervision;
 mod task_delete;

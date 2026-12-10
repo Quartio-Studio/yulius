@@ -1,0 +1,515 @@
+//! Superagent chats (SPEC-708) end to end with the real detached ptyhost and the Cockpit tests'
+//! fake `claude`: independent chats per person, each a Global Superagent session in its own
+//! folder resuming its own conversation, at most three running, archived ones refused.
+
+use crate::support;
+use crate::support::cockpit::{
+    Fixture, answer_record, attach, carry_chats, conversation, fixture, fixture_with, mcp, printed,
+    prompt_record, read_until,
+};
+use crate::support::eventually;
+use std::future::ready;
+use std::path::PathBuf;
+
+use axum::http::{Method, StatusCode};
+use serde_json::{Value, json};
+use support::{Creds, Resp, TestResult, call, seed_github_user, serve};
+use yulius_domain::ids::UserId;
+
+async fn chats(
+    f: &Fixture,
+    creds: &Creds,
+    query: &str,
+) -> Result<Resp, Box<dyn std::error::Error>> {
+    call(
+        &f.h.router,
+        Method::GET,
+        &format!("/api/superagent/chats{query}"),
+        None,
+        creds,
+    )
+    .await
+}
+
+/// Starts a chat of the caller's, titled `title`; its id.
+async fn new_chat(
+    f: &Fixture,
+    creds: &Creds,
+    title: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let resp = call(
+        &f.h.router,
+        Method::POST,
+        "/api/superagent/chats",
+        Some(json!({"title": title})),
+        creds,
+    )
+    .await?;
+    assert_eq!(resp.status, StatusCode::CREATED, "{:?}", resp.body);
+    assert_eq!(resp.body["title"], title);
+    assert_eq!(resp.body["running"], false);
+    Ok(resp.body["id"].as_str().ok_or("id")?.to_owned())
+}
+
+async fn open(f: &Fixture, creds: &Creds, chat: &str) -> Result<Resp, Box<dyn std::error::Error>> {
+    call(
+        &f.h.router,
+        Method::POST,
+        &format!("/api/superagent/chats/{chat}/open"),
+        None,
+        creds,
+    )
+    .await
+}
+
+/// Opens the chat and answers its session's id.
+async fn opened(
+    f: &Fixture,
+    creds: &Creds,
+    chat: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let resp = open(f, creds, chat).await?;
+    assert_eq!(resp.status, StatusCode::OK, "{:?}", resp.body);
+    Ok(resp.body["id"].as_str().ok_or("id")?.to_owned())
+}
+
+async fn patch(
+    f: &Fixture,
+    creds: &Creds,
+    chat: &str,
+    body: Value,
+) -> Result<Resp, Box<dyn std::error::Error>> {
+    call(
+        &f.h.router,
+        Method::PATCH,
+        &format!("/api/superagent/chats/{chat}"),
+        Some(body),
+        creds,
+    )
+    .await
+}
+
+/// The Claude project directory of alice's chat `chat` (its conversations).
+fn project(f: &Fixture, chat: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let own = f.data.join("users/u-alice/superagent");
+    let work = std::fs::canonicalize(own.join("chats").join(chat))?;
+    Ok(yulius_harness::paths::claude_project_dir(
+        &own.join(".claude"),
+        &work,
+    ))
+}
+
+/// Moves the clock on a second, so the next open is later than the last.
+fn tick(f: &Fixture) {
+    f.h.clock
+        .0
+        .fetch_add(1_000, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn ids(list: &Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|chat| chat["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// CHT-001 to CHT-003: two chats run side by side, each in its own folder with its own bearer;
+/// only their owner sees them; renames and pins order the list.
+#[tokio::test]
+async fn two_chats_run_side_by_side_each_in_its_own_folder() -> TestResult {
+    let f = fixture().await?;
+    let served = serve(f.h.router.clone()).await?;
+    let first = new_chat(&f, &f.alice, "Sync clients").await?;
+    let second = new_chat(&f, &f.alice, "Release notes").await?;
+
+    let (a, b) = tokio::join!(opened(&f, &f.alice, &first), opened(&f, &f.alice, &second));
+    let (a, b) = (a?, b?);
+    assert_ne!(a, b, "a session each");
+    tick(&f);
+    assert_eq!(opened(&f, &f.alice, &first).await?, a, "the same one again");
+    let mut screens = Vec::new();
+    for id in [&a, &b] {
+        let mut socket = attach(served.addr, id, &f.alice).await?;
+        let mut screen = String::new();
+        read_until(&mut socket, &mut screen, "ready").await?;
+        screens.push(screen);
+    }
+    let own = std::fs::canonicalize(f.data.join("users/u-alice/superagent"))?;
+    assert_eq!(
+        PathBuf::from(printed(&screens[0], "cwd")?),
+        own.join("chats").join(&first)
+    );
+    assert_eq!(
+        PathBuf::from(printed(&screens[1], "cwd")?),
+        own.join("chats").join(&second)
+    );
+    let bearers = [
+        printed(&screens[0], "bearer")?,
+        printed(&screens[1], "bearer")?,
+    ];
+    assert!(bearers.iter().all(|b| b.starts_with("gs_")), "{bearers:?}");
+    assert_ne!(bearers[0], bearers[1]);
+    let alice = UserId::parse("u-alice")?;
+    assert_eq!(
+        f.h.app.chat_mcp_token(&alice, &first).as_deref(),
+        Some(bearers[0].as_str())
+    );
+
+    // Only alice's: carol cannot list, open, rename or archive them.
+    for resp in [
+        open(&f, &f.carol, &first).await?,
+        patch(&f, &f.carol, &first, json!({"archived": true})).await?,
+    ] {
+        assert_eq!(resp.status, StatusCode::NOT_FOUND, "{:?}", resp.body);
+    }
+    assert_eq!(chats(&f, &f.carol, "").await?.body, json!([]));
+    // bob only reads `s1`: no chats without a sandbox to work in (GSA-001).
+    assert_eq!(chats(&f, &f.bob, "").await?.status, StatusCode::CONFLICT);
+
+    // Opened last first; a pinned one before them; a rename kept.
+    let list = chats(&f, &f.alice, "").await?;
+    assert_eq!(
+        ids(&list.body),
+        [first.clone(), second.clone()],
+        "{:?}",
+        list.body
+    );
+    assert!(
+        list.body
+            .as_array()
+            .ok_or("list")?
+            .iter()
+            .all(|c| c["running"] == true)
+    );
+    let pinned = patch(
+        &f,
+        &f.alice,
+        &second,
+        json!({"pinned": true, "title": "  Notes  "}),
+    )
+    .await?;
+    assert_eq!(pinned.status, StatusCode::OK, "{:?}", pinned.body);
+    assert_eq!(
+        (pinned.body["pinned"].clone(), pinned.body["title"].clone()),
+        (json!(true), json!("Notes"))
+    );
+    assert_eq!(
+        ids(&chats(&f, &f.alice, "").await?.body),
+        [second.clone(), first.clone()]
+    );
+    for bad in [
+        json!({"title": " "}),
+        json!({"title": "x".repeat(81)}),
+        json!({"colour": "red"}),
+    ] {
+        let resp = patch(&f, &f.alice, &first, bad.clone()).await?;
+        assert_eq!(
+            resp.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}: {:?}",
+            resp.body
+        );
+    }
+
+    // `POST /api/superagent` opens the chat opened last (CHT-008).
+    tick(&f);
+    assert_eq!(opened(&f, &f.alice, &second).await?, b);
+    let compat = call(&f.h.router, Method::POST, "/api/superagent", None, &f.alice).await?;
+    assert_eq!(compat.body["id"], b.as_str(), "{:?}", compat.body);
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// CHT-003: each chat resumes the newest conversation in its own folder, never another chat's.
+#[tokio::test]
+async fn each_chat_resumes_its_own_conversation() -> TestResult {
+    let f = fixture().await?;
+    let served = serve(f.h.router.clone()).await?;
+    let first = new_chat(&f, &f.alice, "First").await?;
+    let second = new_chat(&f, &f.alice, "Second").await?;
+    opened(&f, &f.alice, &first).await?;
+    opened(&f, &f.alice, &second).await?;
+    conversation(&project(&f, &first)?, "conv-first", 100)?;
+    conversation(&project(&f, &second)?, "conv-second", 200)?;
+    f.h.app.end_all_shells().await;
+
+    for (chat, expected) in [(&first, "conv-first"), (&second, "conv-second")] {
+        let id = opened(&f, &f.alice, chat).await?;
+        let mut socket = attach(served.addr, &id, &f.alice).await?;
+        let mut screen = String::new();
+        read_until(&mut socket, &mut screen, "ready").await?;
+        let args = printed(&screen, "cockpit-args")?;
+        assert!(
+            args.contains(&format!("--resume {expected}")),
+            "{chat}: {args}"
+        );
+    }
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// CHT-004: with three chats running in a turn a fourth is refused; once turns end, it starts
+/// and the one opened least recently ends, its conversation kept.
+#[tokio::test]
+async fn a_fourth_chat_ends_the_idle_one_opened_least_recently() -> TestResult {
+    let f = fixture().await?;
+    let mut chats_ = Vec::new();
+    let mut shells = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        chats_.push(new_chat(&f, &f.alice, title).await?);
+    }
+    for chat in &chats_[..3] {
+        shells.push(opened(&f, &f.alice, chat).await?);
+    }
+    let turn = |shell: &str| f.h.app.cockpit_turn_open(shell);
+    eventually("the three read as idle", support::cockpit::WAIT, || {
+        ready(shells.iter().all(|s| turn(s) == Some(false)))
+    })
+    .await?;
+    for chat in &chats_[..3] {
+        let dir = project(&f, chat)?;
+        std::fs::create_dir_all(&dir)?;
+        // A turn each process opened after its start and has not closed.
+        std::fs::write(dir.join("conv-1.jsonl"), prompt_record("u0", None, 5))?;
+    }
+    eventually("the three in a turn", support::cockpit::WAIT, || {
+        ready(shells.iter().all(|s| turn(s) == Some(true)))
+    })
+    .await?;
+    let refused = open(&f, &f.alice, &chats_[3]).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{:?}", refused.body);
+    assert!(
+        refused.body.to_string().contains("Three chats are working"),
+        "{:?}",
+        refused.body
+    );
+
+    // One and Two finish their turns: One, opened before Two, makes room.
+    for chat in &chats_[..2] {
+        let path = project(&f, chat)?.join("conv-1.jsonl");
+        std::fs::write(
+            &path,
+            [prompt_record("u0", None, 5), answer_record("a0", "u0", 6)].concat(),
+        )?;
+    }
+    eventually("One and Two idle", support::cockpit::WAIT, || {
+        ready(shells[..2].iter().all(|s| turn(s) == Some(false)))
+    })
+    .await?;
+    opened(&f, &f.alice, &chats_[3]).await?;
+    let running: Vec<(String, Value)> = chats(&f, &f.alice, "")
+        .await?
+        .body
+        .as_array()
+        .ok_or("list")?
+        .iter()
+        .map(|c| {
+            (
+                c["title"].as_str().unwrap_or_default().to_owned(),
+                c["running"].clone(),
+            )
+        })
+        .collect();
+    let running_of = |title: &str| {
+        running
+            .iter()
+            .find(|(t, _)| t == title)
+            .map(|(_, r)| r.clone())
+    };
+    assert_eq!(running_of("One"), Some(json!(false)), "{running:?}");
+    for title in ["Two", "Three", "Four"] {
+        assert_eq!(running_of(title), Some(json!(true)), "{title}: {running:?}");
+    }
+    assert!(
+        project(&f, &chats_[0])?.join("conv-1.jsonl").is_file(),
+        "its conversation stays"
+    );
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// CHT-002, CHT-005: an archived chat's session ends and its bearer is refused; it is listed
+/// apart and not opened; restored, it resumes its conversation.
+#[tokio::test]
+async fn an_archived_chat_is_closed_to_its_bearer_and_resumes_once_restored() -> TestResult {
+    let f = fixture().await?;
+    let served = serve(f.h.router.clone()).await?;
+    let chat = new_chat(&f, &f.alice, "Old work").await?;
+    opened(&f, &f.alice, &chat).await?;
+    let alice = UserId::parse("u-alice")?;
+    let token = f.h.app.chat_mcp_token(&alice, &chat).ok_or("bearer")?;
+    let tools = mcp(&f, &token, "tools/list", json!({})).await?;
+    assert!(
+        tools["result"]["tools"]
+            .to_string()
+            .contains("projects_list"),
+        "{tools}"
+    );
+    conversation(&project(&f, &chat)?, "conv-old", 100)?;
+
+    let archived = patch(&f, &f.alice, &chat, json!({"archived": true})).await?;
+    assert_eq!(archived.status, StatusCode::OK, "{:?}", archived.body);
+    assert!(
+        archived.body["archived_at"].is_string(),
+        "{:?}",
+        archived.body
+    );
+    assert_eq!(archived.body["running"], false);
+    let refused = mcp(&f, &token, "tools/list", json!({})).await?;
+    assert_eq!(refused["error"]["code"], -32001, "{refused}");
+    let reopened = open(&f, &f.alice, &chat).await?;
+    assert_eq!(reopened.status, StatusCode::CONFLICT, "{:?}", reopened.body);
+    assert_eq!(
+        ids(&chats(&f, &f.alice, "").await?.body),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        ids(&chats(&f, &f.alice, "?archived=1").await?.body),
+        std::slice::from_ref(&chat)
+    );
+
+    let restored = patch(&f, &f.alice, &chat, json!({"archived": false})).await?;
+    assert_eq!(
+        restored.body["archived_at"],
+        Value::Null,
+        "{:?}",
+        restored.body
+    );
+    let id = opened(&f, &f.alice, &chat).await?;
+    let mut socket = attach(served.addr, &id, &f.alice).await?;
+    let mut screen = String::new();
+    read_until(&mut socket, &mut screen, "ready").await?;
+    assert!(printed(&screen, "cockpit-args")?.contains("--resume conv-old"));
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// CHT-003, CHT-006: a running chat is adopted after a restart as the same chat; a Global
+/// Superagent record from before chats is adopted as its person's "Global Superagent" chat,
+/// which resumes its old conversation.
+#[tokio::test]
+async fn a_global_superagent_from_before_chats_becomes_its_persons_first_chat() -> TestResult {
+    let f = fixture().await?;
+    let own = f.data.join("users/u-alice/superagent");
+    // Its folder from before chats, with its conversation.
+    std::fs::create_dir_all(own.join("work"))?;
+    let work = std::fs::canonicalize(own.join("work"))?;
+    conversation(
+        &yulius_harness::paths::claude_project_dir(&own.join(".claude"), &work),
+        "conv-before",
+        100,
+    )?;
+    let first = call(&f.h.router, Method::POST, "/api/superagent", None, &f.alice).await?;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.body);
+    let id = first.body["id"].as_str().ok_or("id")?.to_owned();
+    let list = chats(&f, &f.alice, "").await?;
+    assert_eq!(
+        list.body[0]["title"], "Global Superagent",
+        "{:?}",
+        list.body
+    );
+    // Brought over once.
+    assert_eq!(
+        chats(&f, &f.alice, "").await?.body.as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // Its record as a Yulius before chats wrote it.
+    let path = f.data.join("shells").join(&id).join("shell.json");
+    let mut record: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+    let fields = record.as_object_mut().ok_or("record")?;
+    fields.remove("chat").ok_or("chat")?;
+    fields.insert("version".into(), json!(2));
+    std::fs::write(&path, serde_json::to_vec(&record)?)?;
+    f.h.app.stop_workspace_services().await;
+
+    // A restart whose database never had chats.
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    let list = chats(&g, &g.alice, "").await?;
+    assert_eq!(
+        list.body.as_array().map(Vec::len),
+        Some(1),
+        "{:?}",
+        list.body
+    );
+    assert_eq!(list.body[0]["title"], "Global Superagent");
+    assert_eq!(list.body[0]["running"], true);
+    let chat = list.body[0]["id"].as_str().ok_or("id")?.to_owned();
+    assert_eq!(
+        opened(&g, &g.alice, &chat).await?,
+        id,
+        "the adopted session"
+    );
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// CHT-003: a chat running across a restart is adopted as the same chat.
+#[tokio::test]
+async fn a_running_chat_is_adopted_as_itself_after_a_restart() -> TestResult {
+    let f = fixture().await?;
+    let chat = new_chat(&f, &f.alice, "Kept").await?;
+    let id = opened(&f, &f.alice, &chat).await?;
+    f.h.app.stop_workspace_services().await;
+
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    carry_chats(&f, &g).await?;
+    assert_eq!(g.h.app.adopt_shells().await, (1, 0));
+    assert_eq!(opened(&g, &g.alice, &chat).await?, id);
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// A chat whose record names a chat its database does not have is not adopted.
+#[tokio::test]
+async fn a_chat_its_database_lost_is_not_adopted() -> TestResult {
+    let f = fixture().await?;
+    let chat = new_chat(&f, &f.alice, "Gone").await?;
+    opened(&f, &f.alice, &chat).await?;
+    f.h.app.stop_workspace_services().await;
+
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    assert_eq!(g.h.app.adopt_shells().await, (0, 1));
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// A person with no chat yet gets one "New chat" from `POST /api/superagent`, also when two
+/// opens race (CHT-008); a person in no sandbox they can work in gets none (GSA-001).
+#[tokio::test]
+async fn the_superagent_link_starts_one_new_chat() -> TestResult {
+    let f = fixture().await?;
+    let (a, b) = tokio::join!(
+        call(&f.h.router, Method::POST, "/api/superagent", None, &f.alice),
+        call(&f.h.router, Method::POST, "/api/superagent", None, &f.alice)
+    );
+    let (a, b) = (a?, b?);
+    assert_eq!(a.body["id"], b.body["id"], "{:?} {:?}", a.body, b.body);
+    let list = chats(&f, &f.alice, "").await?;
+    assert_eq!(
+        list.body.as_array().map(Vec::len),
+        Some(1),
+        "{:?}",
+        list.body
+    );
+    assert_eq!(list.body[0]["title"], "New chat");
+
+    let dave = seed_github_user(&f.h, "u-dave", "dave").await?;
+    for resp in [
+        chats(&f, &dave, "").await?,
+        call(
+            &f.h.router,
+            Method::POST,
+            "/api/superagent/chats",
+            None,
+            &dave,
+        )
+        .await?,
+    ] {
+        assert_eq!(resp.status, StatusCode::CONFLICT, "{:?}", resp.body);
+    }
+    f.h.app.end_all_shells().await;
+    Ok(())
+}

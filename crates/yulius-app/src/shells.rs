@@ -101,9 +101,12 @@ const MAX_ORPHANS: usize = 1024;
 const SHELL_FILE: &str = "shell.json";
 /// Version of [`ShellFile`].
 const SHELL_FILE_VERSION: u32 = 1;
-/// A Global Superagent's record (SPEC-427): a Yulius from before it ends and removes the record
-/// it cannot read, instead of adopting it as its host sandbox's Superagent (review round 1).
-const GLOBAL_SHELL_FILE_VERSION: u32 = 2;
+/// A Superagent chat's record (SPEC-708 CHT-003), naming its chat: a Yulius from before chats
+/// ends and removes the record it cannot read, instead of adopting it as the Global Superagent.
+const GLOBAL_SHELL_FILE_VERSION: u32 = 3;
+/// A Global Superagent's record from before chats (SPEC-427): adopted as its person's Global
+/// Superagent chat (SPEC-708 CHT-006).
+const PRE_CHAT_GLOBAL_SHELL_FILE_VERSION: u32 = 2;
 /// Time allowed to reattach to one surviving shell at startup.
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -170,8 +173,14 @@ pub struct ShellRuntime {
     /// [`crate::cockpit::REFRESH_NONE`], `REFRESH_DUE`, `REFRESH_WAITING` (for its turn) or
     /// `REFRESH_HELD` (by its person's draft, SPEC-487 SES-002).
     pub(crate) refresh: AtomicU8,
-    /// A Cockpit that is its person's Global Superagent (SPEC-427): `sandbox` only hosts it.
+    /// A Cockpit that is one of its person's Superagent chats (SPEC-427, SPEC-708): `sandbox`
+    /// only hosts it.
     pub(crate) global: bool,
+    /// That chat's id (SPEC-708); `None` for every other shell.
+    pub(crate) chat: Option<String>,
+    /// Whether a Cockpit may be in a turn: `false` only once its watch read its conversation
+    /// and found no turn or background work open (SPEC-708 CHT-004).
+    pub(crate) turn_open: AtomicBool,
     sandbox: SandboxId,
     creator: UserId,
     task: Option<TaskId>,
@@ -281,6 +290,9 @@ struct ShellFile {
     /// A Global Superagent's record (absent for every other shell, SPEC-427).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     global: bool,
+    /// Its chat (SPEC-708 CHT-003; absent before chats and for every other shell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat: Option<String>,
     /// A Cockpit started to redo the turn its predecessor was cut in (SPEC-688 SCF-001).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     redoes: bool,
@@ -293,7 +305,8 @@ struct ShellFile {
 struct ShellSeed {
     id: String,
     kind: ShellKind,
-    global: bool,
+    /// A Superagent chat's id (SPEC-708): the shell is a Global Superagent session.
+    chat: Option<String>,
     sandbox: SandboxId,
     creator: UserId,
     task: Option<TaskId>,
@@ -320,7 +333,9 @@ impl ShellRuntime {
             limit_handled_ms: AtomicI64::new(0),
             launch: OnceLock::new(),
             refresh: AtomicU8::new(crate::cockpit::REFRESH_NONE),
-            global: seed.global,
+            global: seed.chat.is_some(),
+            chat: seed.chat,
+            turn_open: AtomicBool::new(true),
             sandbox: seed.sandbox,
             creator: seed.creator,
             task: seed.task,
@@ -387,8 +402,8 @@ impl ShellRuntime {
 
     /// Where a Cockpit sits: its sandbox, or its person's global seat (SPEC-427).
     pub(crate) fn seat(&self) -> Seat {
-        if self.global {
-            Seat::Global
+        if let Some(chat) = &self.chat {
+            Seat::Chat(chat.clone())
         } else {
             Seat::Sandbox(self.sandbox.clone())
         }
@@ -830,7 +845,7 @@ impl App {
                 task_id,
                 &cwd,
                 name,
-                false,
+                None,
             );
             map.insert(id.clone(), Arc::clone(&runtime));
             runtime
@@ -973,6 +988,7 @@ impl App {
             )
             .then(|| runtime.typed_ms.load(Ordering::SeqCst)),
             global: runtime.global,
+            chat: runtime.chat.clone(),
             redoes: runtime.redoes.load(Ordering::SeqCst),
             token: hex_token(&sealed.0),
         };
@@ -996,13 +1012,13 @@ impl App {
         task: Option<TaskId>,
         cwd: &Path,
         name: String,
-        global: bool,
+        chat: Option<String>,
     ) -> Arc<ShellRuntime> {
         Arc::new(ShellRuntime::new(
             ShellSeed {
                 id: id.to_owned(),
                 kind,
-                global,
+                chat,
                 sandbox: sandbox.clone(),
                 creator: creator.clone(),
                 task,
@@ -1560,7 +1576,8 @@ impl App {
         let bytes = std::fs::read(run_dir.join(SHELL_FILE)).map_err(AppError::internal)?;
         let file: ShellFile = serde_json::from_slice(&bytes).map_err(AppError::internal)?;
         let known = if file.global {
-            file.version == GLOBAL_SHELL_FILE_VERSION
+            (file.version == GLOBAL_SHELL_FILE_VERSION && file.chat.is_some())
+                || (file.version == PRE_CHAT_GLOBAL_SHELL_FILE_VERSION && file.chat.is_none())
         } else {
             file.version == SHELL_FILE_VERSION
         };
@@ -1589,11 +1606,15 @@ impl App {
             .map_err(|_| AppError::NotFound)?;
         let creator = UserId::parse(&file.creator).map_err(|_| AppError::NotFound)?;
         let global = file.global && file.kind == ShellKind::Cockpit;
-        let folder = if global {
-            named_folder(
-                &self.sandbox_dir(&sandbox),
-                &self.global_superagent_work(&creator),
-            )
+        // A chat's folder is its own; one from before chats is its person's Global Superagent
+        // chat (SPEC-708 CHT-006). A chat gone or archived meanwhile is not adopted.
+        let chat = if global {
+            Some(self.adopted_chat(&creator, file.chat.as_deref()).await?)
+        } else {
+            None
+        };
+        let folder = if let Some(chat) = &chat {
+            named_folder(&self.sandbox_dir(&sandbox), &self.chat_work(&creator, chat))
         } else {
             self.shell_folder(&sandbox, task.as_ref()).await
         };
@@ -1610,7 +1631,7 @@ impl App {
             ShellSeed {
                 id: file.id.clone(),
                 kind: file.kind,
-                global,
+                chat: chat.map(|chat| chat.id),
                 sandbox,
                 creator,
                 task,

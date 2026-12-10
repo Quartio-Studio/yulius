@@ -1,7 +1,8 @@
 //! Sandbox shells: `GET`/`POST /api/sandboxes/{sid}/shells`, `PATCH`/`DELETE
 //! /api/sandboxes/{sid}/shells/{id}`, the Cockpit `POST /api/sandboxes/{sid}/cockpit`, its link
 //! and restart (`…/cockpit/link`, `…/cockpit/restart`, SPEC-355), its
-//! requests `/api/sandboxes/{sid}/superagent/requests` (SPEC-335) and
+//! requests `/api/sandboxes/{sid}/superagent/requests` (SPEC-335), the Superagent chats
+//! `/api/superagent/chats` (SPEC-708) and
 //! `WS /api/shells/{id}/terminal` (docs/api.md; SPEC-001 UI-015, UI-016, AC-UI-7; SPEC-021).
 //! The WebSocket speaks the task terminal protocol.
 
@@ -19,6 +20,7 @@ use yulius_app::auth::{AuthContext, rfc3339};
 use yulius_app::error::AppError;
 use yulius_app::hub::HubFrame;
 use yulius_app::shells::{ShellAttach, ShellInfo};
+use yulius_app::superagent_chats::{ChatPatch, ChatView};
 use yulius_contracts::api::shells::{CreateShell, RenameShell, Shell};
 use yulius_contracts::terminal::{
     CLOSE_LAGGING, KIND_OUTPUT, KIND_SNAPSHOT, TerminalClientMsg, TerminalServerMsg, encode_binary,
@@ -86,13 +88,93 @@ pub async fn cockpit(
     Ok(Json(dto(app.cockpit_open(&ctx, &sid).await?)))
 }
 
-/// `POST /api/superagent`: the caller's Global Superagent, started when it is not running
-/// (SPEC-427 GSA-001). Its terminal is `WS /api/shells/{id}/terminal`.
+/// `POST /api/superagent`: the caller's chat opened last, started when it is not running
+/// (SPEC-427 GSA-001, SPEC-708 CHT-008). Its terminal is `WS /api/shells/{id}/terminal`.
 pub async fn global_superagent(
     State(app): State<AppState>,
     Auth(ctx): Auth,
 ) -> ApiResult<Json<Shell>> {
     Ok(Json(dto(app.global_superagent_open(&ctx).await?)))
+}
+
+/// `?archived=1` of `GET /api/superagent/chats`.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct ChatsQuery {
+    #[serde(default)]
+    archived: Option<String>,
+}
+
+/// `POST /api/superagent/chats` and `PATCH /api/superagent/chats/{id}` bodies (SPEC-708 CHT-002).
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatBody {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    pinned: Option<bool>,
+    #[serde(default)]
+    archived: Option<bool>,
+}
+
+fn chat_body(body: &Bytes) -> Result<ChatBody, AppError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(ChatBody::default());
+    }
+    serde_json::from_slice(body)
+        .map_err(|err| AppError::Invalid(format!("invalid request body: {err}")))
+}
+
+/// `GET /api/superagent/chats[?archived=1]`: the caller's Superagent chats (SPEC-708 CHT-002).
+pub async fn chats(
+    State(app): State<AppState>,
+    Auth(ctx): Auth,
+    Query(q): Query<ChatsQuery>,
+) -> ApiResult<Json<Vec<ChatView>>> {
+    let archived = q
+        .archived
+        .as_deref()
+        .is_some_and(|v| v == "1" || v == "true");
+    Ok(Json(app.chats_list(&ctx, archived).await?))
+}
+
+/// `POST /api/superagent/chats {title?}`: a new chat (SPEC-708 CHT-002).
+pub async fn chat_create(
+    State(app): State<AppState>,
+    Auth(ctx): Auth,
+    body: Bytes,
+) -> ApiResult<(StatusCode, Json<ChatView>)> {
+    let body = chat_body(&body)?;
+    if body.pinned.is_some() || body.archived.is_some() {
+        return Err(AppError::Invalid("a new chat takes only a title".into()).into());
+    }
+    let chat = app.chat_create(&ctx, body.title.as_deref()).await?;
+    Ok((StatusCode::CREATED, Json(chat)))
+}
+
+/// `PATCH /api/superagent/chats/{id} {title?, pinned?, archived?}` (SPEC-708 CHT-002).
+pub async fn chat_update(
+    State(app): State<AppState>,
+    Auth(ctx): Auth,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<ChatView>> {
+    let body = chat_body(&body)?;
+    let patch = ChatPatch {
+        title: body.title,
+        pinned: body.pinned,
+        archived: body.archived,
+    };
+    Ok(Json(app.chat_update(&ctx, &id, &patch).await?))
+}
+
+/// `POST /api/superagent/chats/{id}/open`: the chat's session, started when it is not running,
+/// resuming its conversation (SPEC-708 CHT-002). Its terminal is `WS /api/shells/{id}/terminal`.
+pub async fn chat_open(
+    State(app): State<AppState>,
+    Auth(ctx): Auth,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Shell>> {
+    Ok(Json(dto(app.chat_open(&ctx, &id).await?)))
 }
 
 /// `GET /api/sandboxes/{sid}/cockpit/link`: `{"state": "ok"|"lost"|"recovered"|"unknown",

@@ -10,6 +10,7 @@ use crate::automations::{AuditEntry, AutomationRecord, AutomationRunRecord, RunS
 use crate::error::AppResult;
 use crate::mcp_config::McpServerRecord;
 use crate::notes::NoteRecord;
+use crate::superagent_chats::{ChatChange, ChatRecord};
 use crate::workflows::WorkflowRecord;
 
 /// Workflow persistence (CP7).
@@ -1726,6 +1727,36 @@ pub trait NoteStore: Send + Sync {
     ) -> AppResult<Option<NoteRecord>>;
 }
 
+/// A person's Superagent chats (SPEC-708, table `superagent_chats`).
+#[async_trait]
+pub trait SuperagentChatStore: Send + Sync {
+    /// `user`'s chats: those not archived, or (`archived`) only the archived ones; pinned first,
+    /// then by last opened, newest first.
+    async fn superagent_chats(&self, user: &UserId, archived: bool) -> AppResult<Vec<ChatRecord>>;
+    /// `user`'s chat `id`.
+    async fn superagent_chat(&self, user: &UserId, id: &str) -> AppResult<Option<ChatRecord>>;
+    /// Stores a new chat unless its person already has `max_open` chats not archived (`false`);
+    /// with `source`, only when nothing was brought over from that source for its person yet,
+    /// marking it in the same transaction (`false` otherwise).
+    async fn insert_superagent_chat(
+        &self,
+        chat: &ChatRecord,
+        max_open: usize,
+        source: Option<&str>,
+    ) -> AppResult<bool>;
+    /// Applies `change` to `user`'s chat `id` and returns it; `None` when there is none. A
+    /// restore beyond `max_open` chats not archived is refused (`Conflict`).
+    async fn update_superagent_chat(
+        &self,
+        user: &UserId,
+        id: &str,
+        change: &ChatChange,
+        max_open: usize,
+    ) -> AppResult<Option<ChatRecord>>;
+    /// Whether something was brought over from `source` for `user` (SPEC-708 CHT-006, CHT-007).
+    async fn superagent_chat_imported(&self, user: &UserId, source: &str) -> AppResult<bool>;
+}
+
 /// Spans: the measured stages of tasks, CI runs and CD runs (SPEC-137, table `spans`). The
 /// store's triggers write the spans that follow a state; these methods write the rest.
 #[async_trait]
@@ -1814,6 +1845,7 @@ pub trait ExtensionStores:
     + StagingStore
     + crate::ports::session_docs::SessionDocStore
     + NoteStore
+    + SuperagentChatStore
     + SpanStore
     + crate::ports::notify::ChatLinkStore
 {
@@ -1845,6 +1877,7 @@ impl<T> ExtensionStores for T where
         + StagingStore
         + crate::ports::session_docs::SessionDocStore
         + NoteStore
+        + SuperagentChatStore
         + SpanStore
         + crate::ports::notify::ChatLinkStore
 {

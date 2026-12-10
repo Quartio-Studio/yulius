@@ -39,6 +39,7 @@ use crate::error::{AppError, AppResult};
 use crate::model::{SandboxRecord, UserRecord};
 use crate::ports::harness::{CockpitLaunch, Observation, TranscriptWatch, WatchFrom};
 use crate::shells::{COCKPIT_NOT_MOVED, COCKPIT_TOKEN_PREFIX, ShellInfo, ShellKind, ShellRuntime};
+use crate::superagent_chats::ChatRecord;
 use crate::superagent_checks::{CHECK_GAP_MS, CheckWait};
 
 /// The Cockpit's display name.
@@ -482,14 +483,14 @@ impl TurnState {
     }
 }
 
-/// Where a Cockpit sits, one per person each: a sandbox's Superagent, or the person's Global
-/// Superagent, which a sandbox only hosts (SPEC-427).
+/// Where a Cockpit sits, one per person each: a sandbox's Superagent, or one of the person's
+/// Superagent chats, Global Superagent sessions a sandbox only hosts (SPEC-427, SPEC-708).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Seat {
     /// The Superagent of this sandbox.
     Sandbox(SandboxId),
-    /// The Global Superagent.
-    Global,
+    /// The chat of this id.
+    Chat(String),
 }
 
 /// The model a Cockpit was launched with: the default one, Opus 5.5 (SPEC-023, SPEC-493), or
@@ -727,25 +728,24 @@ impl App {
                 "the sandbox repository is not cloned yet".into(),
             ));
         }
-        self.start_on_account(user, record, false).await
+        self.start_on_account(user, record, None).await
     }
 
-    /// Starts `user`'s Cockpit hosted by `record` (its sandbox, or a Global Superagent's host) on
-    /// a subscription with capacity; one a usage limit ended, whose move failed, continues the
+    /// Starts `user`'s Cockpit hosted by `record` (its sandbox, or a chat's host) on a
+    /// subscription with capacity; one a usage limit ended, whose move failed, continues the
     /// cut turn now. The caller holds the start lock.
     pub(crate) async fn start_on_account(
         self: &Arc<Self>,
         user: &UserRecord,
         record: &SandboxRecord,
-        global: bool,
+        chat: Option<&ChatRecord>,
     ) -> AppResult<ShellInfo> {
         // The Cockpit runs the default model, Opus 5.5 (SPEC-023, SPEC-493); a default model
         // with a fallback would run that while no subscription can run it (SPEC-482).
         let account = self.place_default_run(None).await?;
-        let seat = if global {
-            Seat::Global
-        } else {
-            Seat::Sandbox(record.id.clone())
+        let seat = match chat {
+            Some(chat) => Seat::Chat(chat.id.clone()),
+            None => Seat::Sandbox(record.id.clone()),
         };
         let key = (user.id.clone(), seat);
         let pending = |remove: bool| {
@@ -758,28 +758,29 @@ impl App {
             })
         };
         let started = self
-            .start_cockpit(user, record, global, &account, pending(false))
+            .start_cockpit(user, record, chat, &account, pending(false))
             .await?;
         pending(true);
         Ok(started)
     }
 
-    /// Starts `user`'s Cockpit in `record` (or, `global`, their Global Superagent hosted by it,
-    /// SPEC-427) on `account`, resuming the newest conversation; with `continue_interrupted`, it
-    /// redoes the turn a usage limit cut (SPEC-074 SUP-004). The caller holds the start lock.
+    /// Starts `user`'s Cockpit in `record` (or their `chat`, a Global Superagent session hosted
+    /// by it, SPEC-427, SPEC-708) on `account`, resuming the newest conversation; with
+    /// `continue_interrupted`, it redoes the turn a usage limit cut (SPEC-074 SUP-004). The
+    /// caller holds the start lock.
     async fn start_cockpit(
         self: &Arc<Self>,
         user: &UserRecord,
         record: &SandboxRecord,
-        global: bool,
+        chat: Option<&ChatRecord>,
         placed: &crate::supervisor::Placed,
         continue_interrupted: bool,
     ) -> AppResult<ShellInfo> {
         let account = &placed.account;
-        let folder = if global {
-            self.global_superagent_folder(&user.id)?
-        } else {
-            self.sandbox_repo(&record.id)
+        let global = chat.is_some();
+        let folder = match chat {
+            Some(chat) => self.chat_folder(&user.id, chat)?,
+            None => self.sandbox_repo(&record.id),
         };
         let credential = self.open_credential(account)?;
         let id = self.new_shell_id();
@@ -791,7 +792,7 @@ impl App {
             None,
             &folder,
             COCKPIT_NAME.to_owned(),
-            global,
+            chat.map(|chat| chat.id.clone()),
         );
         let _ = runtime.account.set(account.id.clone());
         if let Some(fallback) = placed.fallback {
@@ -959,6 +960,8 @@ impl App {
                 }
             }
             let Some((watched_path, watch)) = watched.as_mut() else {
+                // No conversation, so no turn (SPEC-708 CHT-004).
+                runtime.turn_open.store(false, Ordering::SeqCst);
                 // No conversation yet: a new start cuts nothing (SPEC-186 SAV-006).
                 if self
                     .cockpit_refresh_now(&runtime, &mut refresh_from, None)
@@ -1000,6 +1003,9 @@ impl App {
             });
             let limit = limit.next_back();
             history_read = history_read || watch.caught_up();
+            runtime
+                .turn_open
+                .store(!(history_read && turn.idle(now)), Ordering::SeqCst);
             // SPEC-355 SLR-004: an idle Cockpit's leftover processes, as an idle task's.
             if history_read
                 && turn.idle(now)
@@ -1155,7 +1161,7 @@ impl App {
                         return Err(AppError::Conflict(COCKPIT_NOT_RESTARTED.into()));
                     }
                     tracing::info!(shell = %running.id(), user = %user.id, "the person restarts their Superagent");
-                    return app.start_cockpit(&user, &record, false, &account, false).await;
+                    return app.start_cockpit(&user, &record, None, &account, false).await;
                 }
             }
             app.start_requested_cockpit(&user, &record).await
@@ -1292,6 +1298,9 @@ impl App {
         let Ok(record) = self.cockpit_host(&owner, runtime).await else {
             return Refresh::Failed;
         };
+        let Ok(chat) = self.runtime_chat(runtime).await else {
+            return Refresh::Failed;
+        };
         let account = match self.place_default_run(None).await {
             Ok(account) => account,
             Err(err) => {
@@ -1317,7 +1326,7 @@ impl App {
             return Refresh::Failed;
         }
         match self
-            .start_cockpit(&owner, &record, runtime.global, &account, false)
+            .start_cockpit(&owner, &record, chat.as_ref(), &account, false)
             .await
         {
             Ok(started) => {
@@ -1366,6 +1375,9 @@ impl App {
         let Ok(record) = self.cockpit_host(&owner, runtime).await else {
             return false;
         };
+        let Ok(chat) = self.runtime_chat(runtime).await else {
+            return false;
+        };
         // Off its subscription, unless the model changes: the fallback may run where the default
         // model was refused, and the other way round (SPEC-482 FBK-003); and the default model
         // runs where the model its person switched it to was refused.
@@ -1395,7 +1407,7 @@ impl App {
             return false;
         }
         match self
-            .start_cockpit(&owner, &record, runtime.global, &account, true)
+            .start_cockpit(&owner, &record, chat.as_ref(), &account, true)
             .await
         {
             Ok(started) => {
