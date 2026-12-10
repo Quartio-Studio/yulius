@@ -851,10 +851,13 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
   previewEl.addEventListener('dblclick', () => { if (active && active.preview) setPreview(active, false); });
 
+  /** `text` with its %-escapes decoded; a `%` that is no escape (`50%.md`) stays as written. */
+  const decoded = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
+
   /** `href` of a link in `path`'s preview as a path of the folder, or null when it leaves it. */
   function linkedPath(path, href) {
     const parts = href.startsWith('/') ? [] : path.split('/').slice(0, -1);
-    for (const part of decodeURIComponent(href.replace(/[?#].*$/, '')).split('/')) {
+    for (const part of decoded(href.replace(/[?#].*$/, '')).split('/')) {
       if (part === '..') { if (!parts.length) return null; parts.pop(); } else if (part && part !== '.') parts.push(part);
     }
     return parts.length ? parts.join('/') : null;
@@ -871,9 +874,10 @@ export function createEditorView(ctx, sandbox, getTask) {
     if (!link || !active || /^(https?:|mailto:|\/\/)/i.test(href)) return;
     event.preventDefault();
     if (href.startsWith('#')) {
-      const wanted = decodeURIComponent(href.slice(1)).toLowerCase();
+      const wanted = decoded(href.slice(1)).toLowerCase();
       const heading = [...previewEl.querySelectorAll('[role="heading"]')].find((el) => anchorOf(el.textContent || '') === wanted);
-      if (heading) heading.scrollIntoView({ block: 'start' });
+      // The preview alone scrolls (scrollIntoView would move the page too).
+      if (heading) previewEl.scrollTop += heading.getBoundingClientRect().top - previewEl.getBoundingClientRect().top;
       return;
     }
     const target = linkedPath(active.path, href);
