@@ -360,9 +360,11 @@ Every new task but a fork is then named in English in the background (`naming.rs
 namer, a headless Claude Code run that shares the split proposer's runner (`wiring/split.rs`,
 `wiring/naming.rs`), turns the request in any language into a concise English title and brief. The
 brief goes to `task_briefs`; the title replaces only the one derived from the request, with its
-branch while the task has no worktree. The request stays as written. The launch waits for the
-naming (at most `NAMING_WAIT`, 45 s) before it creates the worktree, so the branch and the spec are
-named in English; a launch that stopped waiting leaves the branch as it read it.
+branch while the task has no worktree. The request stays as written. At most `MAX_NAMINGS` (2)
+namer runs go at once, and a newer naming of a task supersedes an older one. A start waits for a
+naming that may retitle its task (at most `NAMING_WAIT`, 45 s) before it takes the launch lock, so
+the branch and the spec are named in English while other starts go on; under the lock a naming
+still running is abandoned, and the branch stays as the launch read it.
 
 ### Start and launch
 

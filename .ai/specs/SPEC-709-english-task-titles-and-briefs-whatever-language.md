@@ -63,9 +63,10 @@ Confirmed against `dev` at cbd38e0c7.
   from the request and no brief: creation never fails or waits for it.
 - **ENG-003 Branch and spec follow the English title.** A task whose title is replaced before
   its first launch gets the branch of the new title (`feat/<n>-<english-slug>`), so its spec
-  file is named in English too. The launch of a task waits for its naming (at most
-  `NAMING_WAIT`, 45 s) before it creates the worktree; once a launch stopped waiting, the namer
-  no longer changes the branch. A title a person changed meanwhile is never overwritten.
+  file is named in English too. The start of a task waits for a naming that may retitle it (at
+  most `NAMING_WAIT`, 45 s) before it takes the launch lock, so other starts go on; under the
+  lock, a naming still running is abandoned and the namer no longer changes the branch. A title
+  a person changed meanwhile is never overwritten.
 - **ENG-004 The original request stays.** The request (`prompt`) is never rewritten: the agent
   gets it as its first message as before, the task page and `task_get` show it, and the
   briefing quotes it as the goal. The brief is shown beside it: in the briefing's "Your task"
@@ -76,8 +77,9 @@ Confirmed against `dev` at cbd38e0c7.
 - **ENG-006 Agent-created tasks.** `task_create` and `sandbox_task_create` ask the agent for a
   concise English title and an English prompt whatever language the person writes in, with the
   person's own words quoted where they matter.
-- **ENG-007 Edited request.** When a person changes a task's request (`task_edit`), its brief is
-  made again from the new request; its title stays.
+- **ENG-007 Edited request.** When a person changes a task's request (`task_edit`, or a message
+  queued before the start), its brief is made again from the new request; its title stays. The
+  newest request's naming wins whichever namer answers last. At most two namer runs go at once.
 
 ## Plan
 

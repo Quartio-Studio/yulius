@@ -601,10 +601,17 @@ pub fn check_name(title: &str, brief: &str) -> Option<TaskName> {
     let brief = normalize(brief);
     let fits = |text: &str, max: usize| {
         let length = text.chars().count();
-        (1..=max).contains(&length) && !text.chars().any(char::is_control)
+        (1..=max).contains(&length) && !text.chars().any(|c| c.is_control() || is_format(c))
     };
     (fits(&title, MAX_NAMED_TITLE_CHARS) && fits(&brief, MAX_BRIEF_CHARS))
         .then_some(TaskName { title, brief })
+}
+
+/// Invisible format characters a title or brief never needs: zero-width and joiner characters,
+/// directional marks, embeddings, overrides and isolates, invisible operators and the byte-order
+/// mark.
+fn is_format(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{00ad}')
 }
 
 /// How long a "send anyway" stays valid for the identical prompt.
@@ -982,5 +989,9 @@ mod tests {
         assert!(check_name("title", "").is_none());
         assert!(check_name("bell\u{7}", "brief").is_none());
         assert!(check_name("title", "zero\u{0}width").is_none());
+        // Invisible format characters (a bidi override, a zero-width space) are no answer either.
+        assert!(check_name("Fix the \u{202e}footer", "brief").is_none());
+        assert!(check_name("title", "zero\u{200b}width").is_none());
+        assert!(check_name("title", "\u{feff}brief").is_none());
     }
 }

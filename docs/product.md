@@ -71,11 +71,11 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   holds.
 - **Intake** (Jev, with the optional instance key) splits mixed requests, holds scope changes and
   chains dependent tasks; broad work started another way is stopped and offered as a supertask.
+  Agents claim the paths they work on (`scope_claim`), and an overlap names the holding task.
 - **English names.** Whatever language a request is in, a new task gets a concise English title
   and brief from a small Claude model on a subscription of the pool, so its branch and spec are
   named in English too; a title the person or an agent gave stays. The request stays as written:
   the agent gets it, and the task overview shows it under the brief.
-  Agents claim the paths they work on (`scope_claim`), and an overlap names the holding task.
 - **Waiting and parking.** A queued task says what it waits for, on its page and in `tasks_list`
   and `task_get`: a free session ("8 of 8 in use"), an update, or the supertask it is queued
   after, with what that task is doing and what clears the wait; when nothing holds it and the

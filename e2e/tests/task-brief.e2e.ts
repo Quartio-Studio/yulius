@@ -11,6 +11,7 @@ type Mocked = {
   __yuliusMock: {
     tasks: { prompt: string; number: number; brief?: string }[];
     request(method: string, path: string, body: unknown): Promise<number>;
+    touchTask(sandboxId: string, number: number, changes: Record<string, unknown>): void;
   };
 };
 
@@ -58,4 +59,18 @@ test('without a brief the request shows open, as written', async ({ app, browser
   await app.open(mock(`/s/studio/tasks/${number}`, '&ambient=0'));
   await firstShown(screen.getByRole('heading', { level: 2, name: 'Request' }));
   await expect.poll(() => card(browser)).toEqual({ brief: null, summary: 'As written', open: true, request: 'Dodaj tryb ciemny' });
+});
+
+test('a brief that comes after the overview opened shows without a reload', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/tasks', '&ambient=0'));
+  const number = await created(browser, POLISH, null);
+  await app.open(mock(`/s/studio/tasks/${number}`, '&ambient=0'));
+  await firstShown(screen.getByRole('heading', { level: 2, name: 'Request' }));
+  await expect.poll(async () => (await card(browser))?.summary).toBe('As written');
+  // The namer answers: the server stores the brief and announces the task, its title kept.
+  await browser.evaluate(({ number, brief }) => {
+    const db = (window as unknown as Mocked).__yuliusMock;
+    db.touchTask('sb_studio', number, { brief });
+  }, { number, brief: BRIEF });
+  await expect.poll(() => card(browser)).toEqual({ brief: BRIEF, summary: 'Original request', open: false, request: POLISH });
 });

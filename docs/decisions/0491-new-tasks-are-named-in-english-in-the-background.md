@@ -27,18 +27,26 @@ of `tasks.rs`.
   of the same kind as the split proposer, sharing its runner: it turns a request in any language
   into a concise English title (at most 80 characters) and a brief (at most 600 characters). The
   domain's `check_name` refuses anything else. It runs on a Claude subscription of the pool, like
-  a split proposal.
+  a split proposal, whatever harness the task itself runs on. At most two namer runs go at once;
+  later namings wait for a run in creation order.
 - **Every new task but a fork is named in the background** right after it is stored. Creation
   never waits and never fails because of it. The title is replaced only while it is still the one
   derived from the request; a title a person or an agent gave stays, and gets only the brief. A
-  person's new request (`task_edit`) gets a new brief; its title stays.
-- **The launch waits for the name** before it creates the worktree, at most 45 s (the namer's own
-  bound is 30 s), then reads the task again: the branch and the spec are named after the English
-  title. A launch that stopped waiting marks the naming abandoned under the naming's lock, and a
-  late namer then changes the title and brief but never the branch.
+  person's new request (`task_edit`, or a message queued before the start) gets a new brief; its
+  title stays. A newer naming of a task supersedes an older one still running, which then writes
+  nothing, so the newest request's brief is kept whichever namer answers last.
+- **The start waits for the name** that may retitle its task, at most 45 s (the namer's own bound
+  is 30 s), before it takes the launch lock, so other starts go on meanwhile; a naming that only
+  briefs is not waited for. Under the lock, before the worktree is created, the task is read
+  again: the branch and the spec are named after the English title. A naming still running then
+  is marked abandoned under its lock, and a late namer changes the title and brief but never the
+  branch.
 - **The request is never rewritten.** The agent gets it as its first message, the briefing
   quotes it as the goal after a `Brief:` line, `task_get` shows `brief` beside `prompt`, and the
-  task overview has a Request card with the brief and the original request folded under it.
+  task overview has a Request card with the brief and the original request folded under it. The
+  brief is the request's words: another person's personal task withholds it like its request
+  (SPEC-625 PSV-004), and in a tight briefing it shrinks, then drops, before an optional part
+  loses its heading.
 - **The brief is its own table** (`task_briefs`, migration 0099, removed with the task).
 - Split proposals ask for English titles while each task's prompt keeps its items word for word
   in the request's language; `task_create` asks agents for an English title and prompt.
@@ -64,5 +72,10 @@ of `tasks.rs`.
   Without a Claude subscription, or when the run fails, the task keeps the title its request
   gives and has no brief.
 - A queued task's first launch may wait up to 45 s for its name; normally a few seconds.
+- The request of a Codex or Antigravity task also goes to Anthropic to be named, as a split
+  proposal's does; requests Yulius writes itself (onboarding, imported sessions, automation runs)
+  are named too.
+- Namings live in the server's memory: a task created just before a restart keeps its derived
+  title and has no brief.
 - To reverse it: drop `.with_namer(...)` in `serve.rs`; titles come from requests again and no
   brief is written, while stored briefs stay shown.

@@ -314,9 +314,12 @@ export function mountTaskInfoView(ctx, sandbox, task) {
       // A session that starts again may run another model on the same subscription (the
       // fallback, SPEC-482), and is a new entry of the sessions: the detail is read again.
       const restarted = t.status !== current.status;
+      // The task namer's English title and brief come a few seconds after creation (SPEC-709):
+      // an unstarted task without a brief, or a new title, reads the detail again.
+      const named = t.title !== current.title || Boolean(detail && !detail.brief && !detail.started);
       // TaskSummary is a complete snapshot. Omitted owner notices and PRs have cleared.
       current = t;
-      if (moved || restarted) load();
+      if (moved || restarted || named) load();
       render();
     }),
     ctx.store.on('steps', (taskId) => { if (taskId === task.id) load(); }),
