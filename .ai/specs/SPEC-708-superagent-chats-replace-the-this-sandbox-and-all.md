@@ -189,8 +189,8 @@ after an independent review approved their heads; #1966 is delivered the same wa
   recheck, an unconfirmed loss counted as lost), of `opened_at`, the anchored walk and the cleanup
   each failed a test.
 - Panel: the full e2e suite passed (1321 tests in 108 files) at 36bd0fb0f; after review round 1,
-  `npx e2e run` of `superagent-chats` (18), `agent-panel`, `global-superagent`,
-  `superagent-requests` and `places` passed (95 tests; AC-CHT-5: chat bar without tabs, + New chat,
+  `npx e2e run` of `superagent-chats` (21), `agent-panel`, `global-superagent`,
+  `superagent-requests` and `places` passed (98 tests; AC-CHT-5: chat bar without tabs, + New chat,
   rename, pin, switch, archive and restore, the chat in front and its conversation after a reload,
   a request of the sandbox's Superagent above the chat, a chat whose sandbox was lost not opened).
   Before the rewrite the full e2e run had 50 failures in those four files, all on the removed tabs.
@@ -199,7 +199,9 @@ after an independent review approved their heads; #1966 is delivered the same wa
   after review round 1 eleven more (opened last as the first listed, no busy guard on + New chat, no
   release of the earlier terminal on a switch, Unpin sending `true`, no Undo, the chat shown on load
   not stored, no re-read after an archive, no focus on + New chat, no refresh after a refused open,
-  the list opening after the keyboard moved on, the loading state inside the archived list).
+  the list opening after the keyboard moved on, the loading state inside the archived list), and
+  after round 2 three more (the list opening only on a focused switcher, Undo offered before the
+  archive's read, a refused open ignoring a lost origin).
 - `npm run unit` (e2e/unit): 95 passed. `cargo test -p yulius --test main -- superagent
   global_superagent cockpit ui_contract` after merging dev: 176 passed.
 - `python3 scripts/check_repository.py --sync-brand`, `--ui` and the default checks passed.
