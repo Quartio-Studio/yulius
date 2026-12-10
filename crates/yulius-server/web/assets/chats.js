@@ -37,7 +37,7 @@ export function createChatsView(ctx) {
     pinMark, name, icon('down', { size: 14 }));
   const add = h('button', { type: 'button', class: 'btn btn-sm chat-new', onClick: () => startNew() }, '+ New chat');
   const more = h('button', { type: 'button', class: 'btn-icon chat-more', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Chat actions', title: 'Chat actions', onClick: () => actionsMenu() }, icon('more', { size: 16 }));
-  const bar = h('div', { class: 'chat-bar', role: 'toolbar', 'aria-label': 'Chats' }, switcher, add, more);
+  const bar = h('div', { class: 'chat-bar', role: 'group', 'aria-label': 'Chats' }, switcher, add, more);
   const note = h('div', { class: 'banner banner-info agent-note small', role: 'note', 'aria-label': 'About Superagent chats' },
     icon('info', { size: 16 }),
     h('span', { class: 'banner-text' },
@@ -80,8 +80,39 @@ export function createChatsView(ctx) {
     if (!alive) return;
     const remembered = readJson(CHAT_KEY, null);
     const chat = chats.find((c) => c.id === remembered) || openedLast(chats);
-    if (chat) select(chat, { focus, remember: false });
+    // Stored, so a reload shows this chat even once another device opens another (CHT-010).
+    if (chat) select(chat, { focus });
     else await startNew({ focus });
+  }
+
+  /** Shows the next chat in front: the one opened last, or none (`current` left the list). */
+  function showNext(focusAdd) {
+    if (session) session.destroy();
+    session = null;
+    current = null;
+    const next = openedLast(chats);
+    if (next) { select(next, { focus: false }); return; }
+    paint();
+    setChildren(body, h('div', { class: 'agent-msg' }, h('p', null, 'No chats. Start one with + New chat.')));
+    if (focusAdd) add.focus();
+  }
+
+  /**
+   * The chat in front was refused (archived or lost on another device or tab): read the chats
+   * again and show what the server says now. Any other refusal (three chats in a turn) stays shown.
+   */
+  async function refused(chat) {
+    let list;
+    try { list = await readChats(); } catch { return; }
+    if (!alive || !current || current.id !== chat.id) return;
+    chats = list;
+    const now = chats.find((c) => c.id === chat.id);
+    if (!now) { showNext(false); return; }
+    if (!lostOrigin(now)) return;
+    if (session) session.destroy();
+    session = null;
+    current = null;
+    select(now, { focus: false });
   }
 
   /** Shows `chat`'s session in front; the one shown before is let go (its session runs on). */
@@ -101,7 +132,7 @@ export function createChatsView(ctx) {
       paint();
       return;
     }
-    session = createChatSession(ctx, chat);
+    session = createChatSession(ctx, chat, { onRefused: () => refused(chat) });
     setChildren(body, session.el);
     paint();
     if (shown) session.show({ context: !focus });
@@ -124,13 +155,18 @@ export function createChatsView(ctx) {
 
   /** The chat list: pinned first, then by last opened (the server's order), and the archived ones. */
   async function listMenu() {
+    if (switcher.getAttribute('aria-busy') === 'true') return;
+    switcher.setAttribute('aria-busy', 'true');
     try {
       chats = await readChats();
     } catch (err) {
       errorToast(err, 'Couldn’t load your chats');
       return;
+    } finally {
+      switcher.removeAttribute('aria-busy');
     }
-    if (!alive) return;
+    // Read slowly, it opens only where the person still is: keys typed elsewhere stay there.
+    if (!alive || document.activeElement !== switcher) return;
     const item = (chat) => ({
       label: chat.title,
       icon: chat.pinned ? 'pin' : 'chat',
@@ -198,22 +234,22 @@ export function createChatsView(ctx) {
     setTimeout(() => { input.focus(); input.select(); }, 0);
   }
 
-  /** Archives `chat`: its session ends; the chat opened last of the others comes to the front. */
+  /**
+   * Archives `chat`: its session ends; the chat opened last of the others, as the server has them
+   * now, comes to the front. With none left the keyboard goes to + New chat.
+   */
   async function archive(chat) {
     const archived = await change(chat, { archived: true });
     if (!archived || !alive) return;
-    chats = chats.filter((c) => c.id !== chat.id);
     toast('Chat archived.', { action: { label: 'Undo', run: () => restore(archived) } });
-    if (!current || current.id !== chat.id) return;
-    if (session) session.destroy();
-    session = null;
-    current = null;
-    const next = openedLast(chats);
-    if (next) select(next, { focus: false });
-    else {
-      paint();
-      setChildren(body, h('div', { class: 'agent-msg' }, h('p', null, 'No chats. Start one with + New chat.')));
+    try {
+      chats = await readChats();
+    } catch {
+      chats = chats.filter((c) => c.id !== chat.id);
     }
+    if (!alive || !current || current.id !== chat.id) return;
+    const focusAdd = bar.contains(document.activeElement) || document.activeElement === document.body;
+    showNext(focusAdd);
   }
 
   async function restore(chat) {
@@ -224,17 +260,20 @@ export function createChatsView(ctx) {
   }
 
   async function archivedDialog() {
+    // The loading and error states sit beside the list, never inside it (a list holds items only).
+    const holder = h('div', { class: 'chat-archived-body' });
     const list = h('ul', { class: 'chat-archived', 'aria-label': 'Archived chats' });
-    const modal = openModal({ title: 'Archived chats', body: list, actions: [{ label: 'Close', value: false }] });
-    setChildren(list, skeleton('Loading archived chats…', 2));
+    const modal = openModal({ title: 'Archived chats', body: holder, actions: [{ label: 'Close', value: false }] });
+    setChildren(holder, skeleton('Loading archived chats…', 2));
     let archived;
     try {
       archived = await readChats(true);
     } catch (err) {
-      setChildren(list, loadError(`Couldn’t load archived chats: ${err.message}`, () => { modal.close(); archivedDialog(); }));
+      setChildren(holder, loadError(`Couldn’t load archived chats: ${err.message}`, () => { modal.close(); archivedDialog(); }));
       return;
     }
-    if (!archived.length) { setChildren(list, h('li', { class: 'muted' }, 'No archived chats.')); return; }
+    if (!archived.length) { setChildren(holder, h('p', { class: 'muted' }, 'No archived chats.')); return; }
+    setChildren(holder, list);
     setChildren(list, archived.map((chat) => h('li', { class: 'chat-archived-item' },
       h('span', { class: 'chat-archived-name' }, chat.title),
       h('button', { type: 'button', class: 'btn btn-sm', 'aria-label': `Restore ${chat.title}`, onClick: () => { modal.close(); restore(chat); } }, 'Restore'))));
@@ -266,7 +305,7 @@ export function createChatsView(ctx) {
  */
 export function createSuperagentPanel(ctx, sandbox, { chats }) {
   const holder = h('div', { class: 'superagent-chats' });
-  const requests = sandbox ? createRequests(ctx, sandbox, () => {}) : null;
+  const requests = sandbox ? createRequests(ctx, sandbox) : null;
   const el = h('div', { class: 'superagent' }, requests && requests.el, holder);
   let shown = false;
   return {

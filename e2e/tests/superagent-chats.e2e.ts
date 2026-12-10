@@ -9,7 +9,7 @@ failOnPageErrors();
 // working in every sandbox they can access, in place of the This sandbox and All sandboxes tabs.
 
 const panel = (screen: Screen) => screen.getByRole('region', 'Tool panel');
-const bar = (screen: Screen) => panel(screen).getByRole('toolbar', 'Chats');
+const bar = (screen: Screen) => panel(screen).getByRole('group', 'Chats');
 const terminal = (browser: Browser) => browser.locator('.panel-view:not([hidden]) .chat-body .xterm-rows');
 const opens = (browser: Browser) => browser.evaluate(() => {
   const db = (window as unknown as { __yuliusMock: { chatOpens?: Record<string, number>; chatStarts?: number; cockpitStarts?: number } }).__yuliusMock;
@@ -102,17 +102,19 @@ test('after a reload the chat in front comes back with its history', async ({ ap
   await bar(screen).getByRole('button', '+ New chat').click();
   await expect(terminal(browser)).not.toHaveText(/remember this line/);
   await say(browser, 'and the other one');
+  // Back to the first chat: the chat in front is now not the one made last.
   await bar(screen).getByRole('button', /^Chat: /).click();
-  await screen.getByRole('menuitemradio', /New chat/).first().click();
+  await browser.locator('.menu [role="menuitemradio"][aria-checked="false"]').click();
+  await expect(terminal(browser)).toHaveText(/remember this line/);
 
   await browser.reload();
   await openSuperagent(browser, screen);
   // The chat switched to last is in front again, its conversation resumed.
   await expect(terminal(browser)).toHaveText(/resumed your last/);
-  const shown = await terminal(browser).textContent();
-  expect(/remember this line/.test(shown || '') !== /and the other one/.test(shown || '')).toBe(true);
+  await expect(terminal(browser)).toHaveText(/remember this line/);
+  await expect(terminal(browser)).not.toHaveText(/and the other one/);
   // The other keeps its own.
-  const other = /remember this line/.test(shown || '') ? /and the other one/ : /remember this line/;
+  const other = /and the other one/;
   await bar(screen).getByRole('button', /^Chat: /).click();
   await browser.locator('.menu [role="menuitemradio"][aria-checked="false"]').click();
   await expect(terminal(browser)).toHaveText(other);
@@ -189,4 +191,224 @@ test('a chat begun in a sandbox its person no longer sees does not open and says
   await bar(screen).getByRole('button', 'Chat actions').click();
   await screen.getByRole('menuitem', 'Archive').click();
   await expect(bar(screen).getByRole('button', /^Chat: studio Superagent/)).toBeVisible();
+});
+
+type MockChat = { id: string; title: string; pinned?: boolean; origin_sandbox?: string; origin_lost?: boolean; created_at: string; opened_at: string; archived_at: string | null; said: string };
+type ChatsMock = { __yuliusMock: { chats: MockChat[]; sent: Record<string, number>; shells: Map<string, { chat?: string; session?: { viewers: Set<unknown>; end: (code: number) => void } }>; failPath: string | null; holdPath: string | null; held: Promise<void> | null; release: () => void } };
+const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+const chatOf = (id: string, title: string, minute: number, more: Partial<MockChat> = {}): MockChat => ({ id, title, pinned: false, created_at: at(0), opened_at: at(minute), archived_at: null, said: '', ...more });
+
+/** Gives the mock person `chats`, as if they had them before this page (a reload keeps them). */
+async function seed(browser: Browser, chats: MockChat[]): Promise<void> {
+  await browser.evaluate((list) => {
+    const db = (window as unknown as ChatsMock).__yuliusMock;
+    db.chats = list;
+    sessionStorage.setItem('yulius.mock.chats', JSON.stringify(list));
+  }, chats);
+}
+/** Changes the mock's chat `id` as another device or tab would. */
+async function elsewhere(browser: Browser, id: string, patch: Partial<MockChat>): Promise<void> {
+  await browser.evaluate(([chatId, change]) => {
+    const db = (window as unknown as ChatsMock).__yuliusMock;
+    const chat = db.chats.find((c) => c.id === chatId)!;
+    Object.assign(chat, change);
+    if (change.archived_at) {
+      for (const [key, shell] of db.shells) if (shell.chat === chatId) { db.shells.delete(key); shell.session?.end(0); }
+    }
+    sessionStorage.setItem('yulius.mock.chats', JSON.stringify(db.chats));
+  }, [id, patch] as const);
+}
+const sent = (browser: Browser, key: string) => browser.evaluate((k) => (window as unknown as ChatsMock).__yuliusMock.sent[k] ?? 0, key);
+
+test('the remembered chat gone, the chat opened last comes to the front, not the pinned one listed first', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Pinned early', 1, { pinned: true }), chatOf('chat_b', 'Opened later', 5), chatOf('chat_c', 'Remembered', 3)]);
+  await browser.evaluate(() => localStorage.setItem('yulius.superagentChat', JSON.stringify('chat_c')));
+  await elsewhere(browser, 'chat_c', { archived_at: at(9) });
+  await browser.reload();
+  await openSuperagent(browser, screen);
+  await expect(bar(screen).getByRole('button', /^Chat: Opened later/)).toBeVisible();
+});
+
+test('the chat shown first is remembered, so a reload keeps it when another device opens another', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'First', 1), chatOf('chat_b', 'Second', 5)]);
+  await openSuperagent(browser, screen);
+  await expect(bar(screen).getByRole('button', /^Chat: Second/)).toBeVisible();
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await elsewhere(browser, 'chat_a', { opened_at: '2999-01-01T00:00:00.000Z' });
+  await browser.reload();
+  await openSuperagent(browser, screen);
+  await expect(bar(screen).getByRole('button', /^Chat: Second/)).toBeVisible();
+});
+
+test('a double press of + New chat starts one chat', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Only', 1)]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await browser.evaluate(() => { const b = document.querySelector('.chat-new') as HTMLButtonElement; b.click(); b.click(); });
+  await expect(bar(screen).getByRole('button', /^Chat: New chat/)).toBeVisible();
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  expect(await sent(browser, 'POST /api/superagent/chats')).toBe(1);
+});
+
+test('a switch lets the earlier chat\'s terminal go; its session runs on', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Alpha', 1), chatOf('chat_b', 'Beta', 5)]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  const viewers = (id: string) => browser.evaluate((chatId) => {
+    const shell = [...(window as unknown as ChatsMock).__yuliusMock.shells.values()].find((s) => s.chat === chatId);
+    return shell && shell.session ? shell.session.viewers.size : -1;
+  }, id);
+  await expect.poll(() => viewers('chat_b')).toBe(1);
+  await bar(screen).getByRole('button', /^Chat: /).click();
+  await screen.getByRole('menuitemradio', /Alpha/).click();
+  await expect(terminal(browser)).toHaveText(/chats\/chat_a/);
+  await expect.poll(() => viewers('chat_b')).toBe(0);
+});
+
+test('Unpin takes the mark and the chat out of the pinned group', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Kept on top', 1, { pinned: true }), chatOf('chat_b', 'Recent', 5)]);
+  await openSuperagent(browser, screen);
+  expect(await listed(browser, screen)).toEqual(['Kept on top', 'Recent']);
+  await bar(screen).getByRole('button', /^Chat: /).click();
+  await screen.getByRole('menuitemradio', /Kept on top/).click();
+  await expect(browser.locator('.chat-pin:not([hidden])')).toBeVisible();
+  await bar(screen).getByRole('button', 'Chat actions').click();
+  await screen.getByRole('menuitem', 'Unpin').click();
+  await expect(browser.locator('.chat-pin')).toBeHidden();
+  expect(await browser.evaluate(() => (window as unknown as ChatsMock).__yuliusMock.chats.find((c) => c.id === 'chat_a')!.pinned)).toBe(false);
+  await bar(screen).getByRole('button', /^Chat: /).click();
+  expect(await browser.locator('.menu .menu-header').allTextContents()).not.toContain('Pinned');
+  await browser.keyboard.press('Escape');
+});
+
+test('Undo after Archive brings the chat back to the front with its conversation', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Other', 1), chatOf('chat_b', 'Keep', 5)]);
+  await openSuperagent(browser, screen);
+  await say(browser, 'still here');
+  await bar(screen).getByRole('button', 'Chat actions').click();
+  await screen.getByRole('menuitem', 'Archive').click();
+  await expect(bar(screen).getByRole('button', /^Chat: Other/)).toBeVisible();
+  await screen.getByRole('button', 'Undo').click();
+  await expect(bar(screen).getByRole('button', /^Chat: Keep/)).toBeVisible();
+  await expect(terminal(browser)).toHaveText(/still here/);
+});
+
+test('after an archive the chat opened last on the server comes forward', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Alpha', 3), chatOf('chat_b', 'Beta', 1), chatOf('chat_c', 'Gamma', 5)]);
+  await openSuperagent(browser, screen);
+  await expect(bar(screen).getByRole('button', /^Chat: Gamma/)).toBeVisible();
+  await elsewhere(browser, 'chat_b', { opened_at: '2999-01-01T00:00:00.000Z' });
+  await bar(screen).getByRole('button', 'Chat actions').click();
+  await screen.getByRole('menuitem', 'Archive').click();
+  await expect(bar(screen).getByRole('button', /^Chat: Beta/)).toBeVisible();
+});
+
+test('archiving the last chat says so and hands the keyboard to + New chat', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Only', 1)]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await bar(screen).getByRole('button', 'Chat actions').click();
+  await screen.getByRole('menuitem', 'Archive').click();
+  await expect(panel(screen)).toHaveText(/No chats\. Start one with \+ New chat\./);
+  await expect(bar(screen).getByRole('button', 'Chat actions')).toBeDisabled();
+  await expect(bar(screen).getByRole('button', '+ New chat')).toBeFocused();
+  expect(await axeViolations(browser)).toEqual([]);
+});
+
+test('a chat archived on another device, then started again here, gives way to the next chat', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Stays', 1), chatOf('chat_b', 'Goes', 5)]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await elsewhere(browser, 'chat_b', { archived_at: at(9) });
+  await panel(screen).getByRole('button', 'Start again').click();
+  await expect(bar(screen).getByRole('button', /^Chat: Stays/)).toBeVisible();
+  await expect(terminal(browser)).toHaveText(/chats\/chat_a/);
+});
+
+test('a failed read of the chats says why and Try again reads them; the list does not open after it', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Alpha', 1)]);
+  await browser.evaluate(() => { (window as unknown as ChatsMock).__yuliusMock.failPath = '/api/superagent/chats'; });
+  await openSuperagent(browser, screen);
+  await expect(panel(screen).getByRole('alert')).toHaveText(/Couldn’t load your chats/);
+  expect(await axeViolations(browser)).toEqual([]);
+  await browser.evaluate(() => { (window as unknown as ChatsMock).__yuliusMock.failPath = null; });
+  await panel(screen).getByRole('button', 'Try again').click();
+  await expect(bar(screen).getByRole('button', /^Chat: Alpha/)).toBeVisible();
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+
+  // The switcher's read fails: a toast says why and no menu opens.
+  await browser.evaluate(() => { (window as unknown as ChatsMock).__yuliusMock.failPath = '/api/superagent/chats'; });
+  await bar(screen).getByRole('button', /^Chat: /).click();
+  await expect(screen.getByRole('alert').filter({ hasText: /Couldn’t load your chats/ })).toBeVisible();
+  expect(await browser.locator('.menu').count()).toBe(0);
+});
+
+test('the list read slowly does not open once the keyboard moved on', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Alpha', 1)]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await browser.evaluate(() => {
+    const db = (window as unknown as ChatsMock).__yuliusMock;
+    db.holdPath = '/api/superagent/chats';
+    db.held = new Promise<void>((resolve) => { db.release = resolve; });
+  });
+  const switcher = bar(screen).getByRole('button', /^Chat: /);
+  await switcher.click();
+  await expect(switcher).toHaveAttribute('aria-busy', 'true');
+  await browser.locator('.panel-view:not([hidden]) .chat-body .xterm-helper-textarea').focus();
+  await browser.evaluate(() => (window as unknown as ChatsMock).__yuliusMock.release());
+  await expect(switcher).not.toHaveAttribute('aria-busy', 'true');
+  expect(await browser.locator('.menu').count()).toBe(0);
+});
+
+test('Rename with an empty name says a chat needs one and changes nothing', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Named', 1)]);
+  await openSuperagent(browser, screen);
+  await bar(screen).getByRole('button', 'Chat actions').click();
+  await screen.getByRole('menuitem', 'Rename…').click();
+  const dialog = screen.getByRole('dialog', 'Rename chat');
+  await dialog.getByRole('textbox', 'Chat name').fill('   ');
+  await dialog.getByRole('button', 'Rename').click();
+  await expect(dialog).toHaveText(/A chat needs a name\./);
+  expect(await sent(browser, 'PATCH /api/superagent/chats/chat_a')).toBe(0);
+  await dialog.getByRole('button', 'Cancel').click();
+  await expect(bar(screen).getByRole('button', /^Chat: Named/)).toBeVisible();
+});
+
+test('Archived chats says when there are none and when they cannot be read', async ({ app, browser, screen }) => {
+  await app.open(mock('/'));
+  await seed(browser, [chatOf('chat_a', 'Alpha', 1)]);
+  await openSuperagent(browser, screen);
+  await expect(terminal(browser)).toHaveText(/Welcome to Claude Code/);
+  await bar(screen).getByRole('button', /^Chat: /).click();
+  await screen.getByRole('menuitem', 'Archived chats…').click();
+  const dialog = screen.getByRole('dialog', 'Archived chats');
+  await expect(dialog).toHaveText(/No archived chats\./);
+  expect(await axeViolations(browser)).toEqual([]);
+  await browser.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  await browser.evaluate(() => { (window as unknown as ChatsMock).__yuliusMock.failPath = '/api/superagent/chats'; });
+  await bar(screen).getByRole('button', /^Chat: /).click();
+  await expect(screen.getByRole('alert').filter({ hasText: /Couldn’t load your chats/ })).toBeVisible();
+  await browser.evaluate(() => { (window as unknown as ChatsMock).__yuliusMock.failPath = null; });
+  await bar(screen).getByRole('button', /^Chat: /).click();
+  const item = screen.getByRole('menuitem', 'Archived chats…');
+  await expect(item).toBeVisible();
+  await browser.evaluate(() => { (window as unknown as ChatsMock).__yuliusMock.failPath = '/api/superagent/chats'; });
+  await item.click();
+  await expect(screen.getByRole('dialog', 'Archived chats').getByRole('alert')).toHaveText(/Couldn’t load archived chats/);
+  expect(await axeViolations(browser)).toEqual([]);
 });

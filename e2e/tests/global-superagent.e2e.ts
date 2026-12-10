@@ -29,7 +29,7 @@ test('outside a sandbox the rail opens the Superagent\'s chat, which stays open 
   await expect(browser.locator('.panel .panel-title')).toHaveText('Superagent');
   // No tabs: the chat bar (SPEC-708 CHT-009).
   expect(await browser.locator('[role="tablist"][aria-label="Superagents"]').count()).toBe(0);
-  await expect(screen.getByRole('toolbar', 'Chats')).toBeVisible();
+  await expect(screen.getByRole('group', 'Chats')).toBeVisible();
   const note = screen.getByRole('note', 'About Superagent chats');
   await expect(note).toHaveText(/Works in every sandbox you can access/);
   await expect(note).toHaveText(/Code work belongs in a task in its sandbox/);
@@ -54,7 +54,7 @@ test('outside a sandbox the rail opens the Superagent\'s chat, which stays open 
 
 test('/superagent opens the Superagent with the chat in front', async ({ app, browser, screen }) => {
   await app.open(mock('/superagent'));
-  await expect(screen.getByRole('toolbar', 'Chats').getByRole('button', /^Chat: New chat/)).toBeVisible();
+  await expect(screen.getByRole('group', 'Chats').getByRole('button', /^Chat: New chat/)).toBeVisible();
   await expect(browser.locator(`${shownAgent} .xterm-rows`)).toHaveText(/Welcome to Claude Code/);
 });
 

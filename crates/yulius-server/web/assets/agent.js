@@ -13,8 +13,9 @@ import { isPhone } from './theme.js';
 /**
  * One Superagent chat's session (SPEC-708): its terminal, started on the first show, resuming the
  * chat's conversation, and followed to a new session when a usage limit or an update restarts it.
+ * `onRefused` hears an open the server refuses as archived, gone or out of reach (403, 404, 409).
  */
-export function createChatSession(ctx, chat) {
+export function createChatSession(ctx, chat, { onRefused } = {}) {
   const name = 'Superagent';
   // Opens (or starts) the chat's session, resuming its conversation (SPEC-708 CHT-002).
   const openShell = () => ctx.api.post(`/api/superagent/chats/${enc(chat.id)}/open`);
@@ -63,6 +64,8 @@ export function createChatSession(ctx, chat) {
       held = [];
       if (keep) drop();
       if (alive) setChildren(body, h('div', { class: 'agent-msg' }, loadError(`Couldn’t start the ${name}: ${err.message}`, () => open())));
+      // Archived, gone or no longer reachable: the panel reads the chats again (SPEC-708).
+      if (alive && onRefused && [403, 404, 409].includes(err.status)) onRefused(err);
       return;
     }
     opening = false;
