@@ -862,7 +862,7 @@ impl App {
             Observation::ApiRefused { .. } => {}
             Observation::AccessLost { message, at } => {
                 // The refused turn moves on like a limit's, including after another sign-in.
-                tracing::warn!(task = %task_id, %message, "subscription access refused");
+                tracing::warn!(task = %task_id, %message, "the provider refused the session's credential");
                 runtime.end_turn();
                 runtime.limit_cut_the_turn(&attempt.id, at, None);
                 // Asari's refusal is of the project's key, never of a subscription (SPEC-704).
