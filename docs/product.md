@@ -16,7 +16,8 @@ Yulius.
 A small team of about 2-5 people who trust each other's agents, works in many repositories and
 wants agents to deliver on their own while people watch, steer and unblock them. The instance runs
 on one server, the founders are its superadmins, and GitHub decides who may do what in a project.
-The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscriptions.
+The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscriptions, and a
+project may add an Asari AI key for Asari's open-weight models.
 
 ## What it does
 
@@ -58,6 +59,13 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   by provider, each with its effort levels, and remember the person's choice. Codex defaults to
   GPT-6.2 Astra at High effort (Ultrafast on ChatGPT Pro 500); Antigravity to Gemini 4 Neon at
   High effort.
+- **Asari AI.** Where a project's agent secret `ASARI_API_KEY` is bound to `api.asari.ai`, the
+  composer also offers Asari AI's DeepSeek V4.1 Flash (no effort levels). Such a task runs Claude
+  Code against Asari on that key, never on a subscription: no Claude subscription is needed, the
+  pool never moves it, and when Asari refuses the key, limits it or wants its balance paid, the
+  task keeps its session and asks a person in Asari's words. Without the key the start is
+  refused with what to add where. Asari lists no "DeepSeek Fast" model, so none is offered
+  ([decision 0489](decisions/0489-asari-ai-models-run-in-claude-code-on-the-projects-vault-key.md)).
 - **Attachments.** Images and files pasted or dropped into a prompt sit in the text as placeholders
   (`Image 1`) and reach the agent at that place; a file can be up to 1 GB, so a screen recording
   fits (the agent extracts frames with `ffmpeg`). A person keeps several **drafts** per sandbox,

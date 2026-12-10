@@ -119,8 +119,8 @@ providers.
 - [x] An Asari run's refusals and limits stay off the Claude pool
 - [x] A fake-agent integration test runs an Asari task end to end and reads its answer
 - [ ] Slice 2 reviewed, findings fixed test-first, and merged
-- [ ] The composer and Settings offer DeepSeek V4.1 Flash where the sandbox's Asari key is configured
-- [ ] Product, architecture, API documents, ADR-0489 and the changes log describe Asari AI
+- [x] The composer and Settings offer DeepSeek V4.1 Flash where the sandbox's Asari key is configured
+- [x] Product, architecture, API documents, ADR-0489 and the changes log describe Asari AI
 - [ ] Independent review in a fresh session, findings fixed test-first
 - [ ] Every gate green, docs and the changes log updated
 
