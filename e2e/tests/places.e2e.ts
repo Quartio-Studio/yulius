@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { editorShown, failOnPageErrors, firstShown, MONACO_LOAD_MS, mock, openSuperagent, openEditor } from './support.ts';
+import { editorShown, failOnPageErrors, firstShown, MONACO_LOAD_MS, mock, openSuperagent, openEditor, showSource } from './support.ts';
 
 failOnPageErrors();
 
@@ -154,6 +154,7 @@ test('the editor keeps open files and unsaved text across a sandbox switch, with
   await openEditor(screen);
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  await showSource(screen);
   const content = screen.getByRole('textbox', 'Editor content');
   await expect(content).toBeAttached();
   // The text saves itself (SPEC-411): its saves are held so it stays unsaved across the switch.
@@ -322,6 +323,9 @@ test('a file opened just before a sandbox switch shows when the sandbox is back'
   await expect.poll(() => browser.evaluate(() => document.querySelectorAll('.ed-tab').length)).toBe(1);
   await tab(screen, 'studio').click();
   await expect(screen.getByRole('tab', /^README\.md/)).toHaveAttribute('aria-selected', 'true');
+  // A Markdown file shows formatted (SPEC-705), its source behind the switch.
+  await expect(screen.getByRole('region', 'Markdown preview')).toContainText('studio');
+  await showSource(screen);
   await expect(screen.getByRole('textbox', 'Editor content')).toBeAttached();
 });
 
