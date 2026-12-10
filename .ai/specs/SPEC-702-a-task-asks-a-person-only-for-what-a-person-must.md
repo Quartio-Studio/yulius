@@ -241,6 +241,20 @@ touched test file runs in full; `scripts/dev quick`, clippy on the touched crate
   question as `needs_you` (the card ZC-001 forbids, and the tool now refuses it), and fixing it
   in the research task always (a large fix would widen a question).
 
+- **D11 A person's decision marks the blocked step, not a new status.** `decided` is a flag on
+  a blocked step (migration 0100, `steps.decided`), set only with its note and ended by any later
+  update; the plan counts the step open, so progress never reads as all done. Rejected: marking
+  it `skipped` (it would read as finished and hide unverified work, which the owner asked to keep
+  visible), and a new step status (every reader of statuses, the web and the spec sync would
+  change for one case). A task whose spec keeps the step's Plan box unticked still reads as an
+  unfinished spec; the spec's own status is the agent's to settle, as before.
+- **D12 Another pull request's delivery is verified, not inferred.** `delivery_merge
+  {delivered_by: N}` asks GitHub whether N is merged into the integration branch and records it
+  in `task_delivered_by`; only then does the unmet goal stop asking. Rejected: inferring it from
+  an issue a merged pull request closed (not every task has an issue, and the link proves
+  nothing about this task's goal), and letting the agent mark its goal met (unverifiable, and the
+  goal judge is Claude Code's).
+
 ## Evidence
 
 Pull request 1 (#1943), briefs and once:

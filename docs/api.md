@@ -409,7 +409,7 @@ TaskSummary = {
   "control_request": {"by": {"login": "…"}, "at": "…"}|null,
   "control_from": {"login": "…"}|null, "owner_asks_first": false,
   "created_at": "…", "updated_at": "…", "state_since": "…", "working_since": "…|null",
-  "steps": {"done": 3, "total": 7, "current": "Implement API|null", "percent": 42, "active_percent": 14, "first_total?": 4},
+  "steps": {"done": 3, "total": 7, "current": "Implement API|null", "percent": 42, "active_percent": 14, "first_total?": 4, "decided?": 1},
   "archived": false, "account_label": "Claude #2|null", "account_id?": "…",
   "mode": "goal|prompt",
   "resumes_at": "2026-10-09T08:20:00Z|null",
@@ -461,6 +461,10 @@ active_percent` is the finished and in-progress share rounded down; the task str
 second segment in the working colour. Older servers omit it (read 0). `steps.first_total` is
 how many steps the plan had when its first step was finished, sent only where the plan has more
 steps now (SPEC-484): the plan grew by `total - first_total`, and the strip says "· 4 at first".
+`steps.decided` (sent when not 0) counts blocked steps a person decided to leave undone
+(`step_update {status: "blocked", note, decided: true}`, SPEC-702 FB-001): they stay open and
+shown ("· 1 left by a decision", `decided: true` on the step), but are no work left, so the task
+raises no Needs you for them; any later update of the step ends the decision.
 A plan holds all the work its agent knows of, 1 to 60 steps; a pull request delivers the
 finished part of it.
 
@@ -741,6 +745,7 @@ ChecksAccess = {"repo":"owner/name", "missing":["Checks","Commit statuses"],
   "read_from":["check runs","commit statuses","Actions runs"], "message":"…",
   "settings_url":"https://github.com/…/settings/apps/<slug>/permissions|null"}
 Delivery = {"evidence"?:MergeEvidence,"stage":"none|pr_open|merged_integration|env_done|promoted|production_done",
+  "delivered_by":{"pr":1951,"merged_sha":"…|null"}|null,
   "environment":"dev-vm|null", "pr":PR|null, "spec_path":"docs/specs/…|null",
   "spec_valid":bool, "spec_problems":["…"], "steps_open":0,
   "next_actions":["open_pr|merge|run_env:<name>|confirm_env:<name>|promote"],
@@ -837,7 +842,12 @@ Behavior (SPEC-001 GIT-001/002, DLV-001..005, DSC-002/007/008; SPEC-002 §6.7, �
   new, `delivery_merge` answers `merged: true` and that it is merged already, arming nothing,
   and what Yulius cannot judge (a rewritten branch, a merged head missing from the clone, a
   conflict with the integration branch, a failed fetch, GitHub not answering, new work while a
-  live merge train holds the task) it refuses with the reason (SPEC-425). Agents never promote:
+  live merge train holds the task) it refuses with the reason (SPEC-425).
+  When another task's pull request already merged this task's result, `delivery_merge
+  {delivered_by: N}` (no `reviewed_head`) checks with GitHub that N is merged into the
+  integration branch, records it (audited `task.delivered_by`) and `delivery_status` names it;
+  the task's unmet goal then raises no Needs you. An open, unknown or elsewhere-merged pull
+  request is refused, as is a task whose own pull request is still open (SPEC-702 FB-002). Agents never promote:
   production is always a person's (ADR-0110; there is no `delivery_promote` any more), and they
   deploy with CD (below). `issue_create`
   opens a GitHub issue only when it meets the Definition of Ready (one `type:`, one `priority:`,
