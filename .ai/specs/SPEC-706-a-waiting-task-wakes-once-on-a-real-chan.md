@@ -1,0 +1,182 @@
+---
+yulius-task: bc6fedbc-951e-45cc-b05a-d09db548430a
+status: in-progress
+---
+
+# SPEC-706: A waiting task wakes once on a real change
+
+## Goal
+
+The owner asked (MrFishPL, 2026-12-10, through task #688): "Uwzględnij budzenie sesji. Zmierz
+powtarzalne pingi w transkryptach. Agent ma czekać na konkretną zmianę i wznowić się raz po
+zdarzeniu, także po restarcie, niezależnie od harnessu. Bez wiadomości ani tur modelu, gdy stan
+się nie zmienił." A task's agent waits for one concrete change (its CI run's verdict, an armed
+merge decided, a staging outcome) and is resumed exactly once after it, also across a Yulius
+restart, on Claude Code, Codex and Antigravity alike. While the awaited state is unchanged, nothing
+is typed into its session and no model turn runs.
+
+Added the same day: the Superagent's hourly task-status check types a prompt even when no task
+changed. A durable watch on task state transitions replaces such a check, with no idle model
+turn and across restarts. Explicit time-based reminders stay as they are.
+
+## Context
+
+Measured on this sandbox's transcripts (2026-12-10, the last 14 days; method and scripts under
+Evidence):
+
+- **Claude Code's `/goal` judge.** There were 162 "Stop hook feedback" blocks in 18 sessions, in
+  streaks of 9 to 28. Of these, 127 followed a turn that called no tool. Background work was
+  running at only 13 of them, so 149 came with none. Task #688 counted 69 blocks "while a
+  background `yulius wait` ran", but its script never saw those waits end. The judge
+  answers "not met" because the pull request has not merged yet, and every block is a model turn
+  that changes nothing. Claude Code 2.1.337 overrides the hook after 9 blocks in a row and pauses
+  the goal ("goal checks kept finding it unmet"). Yulius's next typed notice resumes it. The
+  streaks end like this: 14 by that override, 8 by a background command's end, 3 by a Yulius
+  notice, 3 by a check-in, 1 by a person.
+- **Claude Code's check-ins.** "Goal check-in: background work still running" woke a session
+  27 times. Claude Code skips the goal judge while background work runs, and then wakes the
+  session after `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` (default 30), doubling up to 120. At most 3
+  idle check-ins come before the next message.
+- **Two wakes for one event.** 24 times a `yulius wait` ended (its task notification is a turn)
+  and the PR watch typed a notice into the same session within 5 minutes. The watch types its
+  events whatever a running wait has already returned.
+- **Yulius's own time-based pings.** The PR watch types a check-in after 45 quiet minutes
+  (PRN-008), even while the PR's CI run is still going (6 records). Its stall notice had 14
+  records and the armed-merge check-in 4. Repeats per event key are rare: 4 of 107 notices
+  (pr_watch.rs PRN-007).
+- **Codex and Antigravity.** This sandbox holds no Codex (`$HOME/.codex/sessions`) or Antigravity
+  (`$HOME/.gemini/antigravity-cli/brain`) transcript, so the measurement found 0 sessions there.
+  The code shows the same cause: they have no native judge. At their clean Stop, Yulius's own gate
+  continues a goal task with an open step (ADR-0428) while it waits for its CI run. That is up to
+  three continuations with no change, and after them the task is flagged.
+
+A probe of the installed Claude Code 2.1.337 (a PTY against a local stub of the Messages API,
+launched with `/goal` as its prompt the way Yulius launches it; scripts in
+`$HOME/.cache/yulius-task-690/probe`) showed:
+
+1. With no background work, a "not met" judge blocks 9 times. That is 9 model turns, then an
+   override and "Goal paused · goal checks kept finding it unmet this turn".
+2. If Yulius's Stop hook answers `{"continue": false, "stopReason": …}`, the judge runs once and
+   its block is recorded (a `Stop hook feedback` record and `goal_status` not met). The turn then
+   ends with `preventedContinuation: true` and "Goal paused · a hook ended the turn", and no model
+   turn follows. A typed message later resumes the goal: one turn, then the judge runs again.
+3. A background command defers the judge: no judge request is sent while it runs. With
+   `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=1`, a check-in came after 60 s. With `10080` (the maximum the
+   CLI accepts) none came in 100 s, and the command's end was one turn. A value of `0` would also
+   switch off Claude Code's re-prompt after an API error (`R9i`), which ADR-0225 relies on.
+
+Related decisions: ADR-0063 (verdict from the transcript), 0095, 0225, 0386, 0428 (a goal turn
+continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finished task), 0287
+(PR events typed), 0335 (Superagent checks), 0465 (script watches).
+
+## Requirements
+
+- **AWK-001 Awaited event.** For a running goal task, Yulius decides from its own records whether
+  the task awaits an event: a staging request of the task that is not decided yet; its armed merge
+  (armed or being decided); or the newest Yulius CI run of its open pull request, at the commit
+  its worktree is on, that is queued or running. If the PR watch holds news for the task that it
+  has not typed yet, that counts too: the event happened and its notice is on the way. A read that
+  fails counts as no event, so the gates work as before. No GitHub request is made.
+- **AWK-002 Stop.** A clean Stop of a goal task that awaits an event continues nothing on any
+  harness: no gate continuation, no step nudge, no charge to the Stop budget. On Claude Code the
+  hook answers `continue: false`. Its `stopReason` names the awaited event and says Yulius types
+  the outcome once, so the native judge's block starts no turn. A spec the gate finds invalid
+  still continues, because that is the agent's own work. A capacity hold, a subscription move and
+  a pause keep their precedence.
+- **AWK-003 Parked turn.** Such a Stop settles the turn idle at once, without waiting for the
+  judge's verdict, so the merge queue and staging may take the task (`queue_readiness`). The
+  judge's "not met" for that Stop does not make the task Working again. A later prompt, typed
+  notice or agent work is followed as before. Claude Code's "Goal paused · a hook ended the turn"
+  raises no request (already so, ADR-0225).
+- **AWK-004 One wake per event.** An event that a `yulius wait` returned to the agent (its run's
+  verdict, its armed merge's outcome, its merge) is recorded as told under the PR watch's key for
+  that event, so the watch does not type it again. The record is kept in `pr-notices.json`.
+- **AWK-005 No time-based wake while waiting.** Claude Code runs start with
+  `CLAUDE_CODE_GOAL_CHECKIN_MINUTES=10080`, so Claude Code's own background check-ins do not come.
+  The PR watch's quiet check-in (PRN-008) is not typed while the task awaits an event. Claude
+  Code's API-error re-prompts (ADR-0225), stall notices and needs-you escalations are unchanged.
+- **AWK-006 Restart.** The awaited state, what was told and the armed merges are records that a
+  restart keeps. After a restart with an event still pending, nothing is typed and no Stop
+  continues. Once the event comes, one notice is typed, and a restart after that types it again
+  neither.
+- **AWK-007 Unchanged.** When nothing is awaited, ADR-0428's continuations, ADR-0464's
+  continuation on a told red run (a failed run is no awaited event), ADR-0466's staging outcome,
+  the merge queue's order and readiness, and every permission boundary stay as they are. A task
+  still cannot end before its goal holds: a parked turn is not Done.
+- **SAW-001 Task-change check.** `superagent_check_set` takes `on: "task_changes"`. When such a
+  check is due, it compares the states of its project's tasks with the snapshot it kept: each
+  task's number, its status, where the task list shows it, and its pull request's stage. If
+  nothing changed, nothing is typed and the next interval counts from then; that is not a missed
+  run. If a state changed, its prompt is typed once with the changes listed ("#12 working →
+  done"). The snapshot is taken at its first run and kept with the check in
+  `superagent-checks.json`, so a restart neither repeats nor loses a change.
+- **SAW-002 Time-based checks unchanged.** A check without `on` is typed every interval as
+  before. The tool descriptions steer task-status monitoring to `on: "task_changes"`.
+- **MEA-001 Measurement.** `scripts/measure_wakes.py` counts the repeated wakes in Claude Code,
+  Codex and Antigravity transcripts: judge blocks and their streaks, with or without background
+  work running; check-ins (Claude Code's and Yulius's); PR notices repeated per key; and a wait's
+  end paired with a notice. It prints counts and metadata only, never message content.
+
+## Plan
+
+- [ ] Measure the repeated wakes in this sandbox's transcripts, probe Claude Code's goal judge, and write and validate the spec
+- [ ] A goal task's awaited event (CI run, armed merge, staging, pending news) is read from Yulius's records
+- [ ] A Stop that awaits an event continues nothing on any harness, and Claude Code's judge is answered with continue:false
+- [ ] The parked turn settles idle at once and a not-met verdict for it does not reopen it
+- [ ] Regression test per harness: no typed message and no continuation while the run is pending, one wake after the verdict, still one after a restart
+- [ ] An event a yulius wait returned is recorded as told, so the PR watch does not type it again
+- [ ] Claude Code runs start without goal check-ins, and the PR watch's quiet check-in waits for the awaited event
+- [ ] The measurement script in the repository, ADR-0492, architecture, API and changes docs
+- [ ] Independent review of the wait-and-wake pull request, findings fixed test-first
+- [ ] A Superagent check on task changes types only when a task's state changed, kept across restarts
+- [ ] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
+- [ ] Independent review of the Superagent pull request, findings fixed test-first
+- [ ] Staging deploy of the merged changes and the measurement on a fresh sample in the Evidence
+
+## Acceptance criteria
+
+- A test per harness (Claude Code, Codex, Antigravity), with synthetic hook calls and records,
+  shows a goal task waiting on a pending CI run receives zero typed messages and zero Stop
+  continuations until the run's verdict, exactly one wake after it, and still exactly one after a
+  simulated restart in between.
+- The existing agent_hooks, pr_watch, queue_wait, task_done, codex, antigravity and Superagent
+  check tests pass unchanged, except where a test asserted a ping this spec removes; such a test
+  is named in Evidence.
+- A Superagent task-change check types nothing while no task changed, types once with the change
+  listed, and after a restart neither repeats nor loses one.
+- The measurement script's numbers on a fresh sample after the staging deploy are in Evidence.
+
+## Test plan
+
+- `crates/yulius/tests/awaited_wake.rs` (new, in the one test binary): one fixture per harness
+  with a live attempt, an open pull request and a running CI run at the worktree head. It calls
+  the Stop hook several times and runs PR watch passes, with a writer that records every byte
+  typed. It moves the run to Passed and checks for one typed notice, rebuilds the app over the
+  same store and data directory, and checks that no further notice comes. It also covers an
+  armed merge and the verdict "not met" after a parked Stop.
+- Unit tests in `yulius-app` for the awaited-event read, the watch's check-in rule and the
+  wait's told keys. Launch tests in `yulius-harness` for the check-in environment variable.
+- `crates/yulius/tests/cockpit.rs` and `superagent_checks` unit tests for the task-change check,
+  including a restart.
+- Each touched test binary is run in full; `scripts/dev quick` before each commit.
+
+## Decisions
+
+- **Claude Code: `continue: false` at a Stop that awaits an event.** Rejected: keeping only the
+  guidance to run `yulius wait` in the background. It does defer the judge, but 149 of 162 blocks
+  came with nothing running, and a guidance-only rule cannot hold for Codex or Antigravity.
+  Rejected: holding the Stop hook until the event. Hook timeouts are seconds, and a held hook
+  holds the CLI, its queue and a person's input. Rejected: clearing the goal while waiting. That
+  drops the judge's purpose, and Yulius would have to type `/goal` again. The cost is the judge's
+  one evaluation of that Stop, not a model turn (probe 2).
+- **`CLAUDE_CODE_GOAL_CHECKIN_MINUTES=10080`, not `0`.** `0` also switches off the re-prompt after
+  an API error. The CLI clamps the variable to 0..10080, so 10080 (a week) is the most it
+  accepts.
+- **Awaited events from Yulius's own records**, like ADR-0464's evidence. A failed read counts as
+  nothing awaited, so the existing gates decide as before.
+- **One rule for all three harnesses in the shared Stop gate.** Only the reply differs per
+  harness. Codex and Antigravity have no native judge to override, so a plain Stop is enough.
+- **The Superagent check gets a filter, not a new tool.** Checks already have the scheduling,
+  persistence, start-up and overdue paths. A second tool would copy them. A script watch (ADR-0465)
+  cannot read Yulius's task list.
+- Reversible choices, recorded in ADR-0492.
