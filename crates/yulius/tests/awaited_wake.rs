@@ -641,6 +641,54 @@ async fn a_not_met_verdict_of_a_waiting_turn_leaves_the_task_idle() -> TestResul
         idle().await
     );
     assert_eq!(messages_typed(&f), 0);
+
+    // A turn that begins after the park is followed as before: its "not met" while the task
+    // reads idle makes it Working again (STA-004).
+    f.h.clock.0.fetch_add(1_000, Ordering::SeqCst);
+    let prompt = call(
+        &f.h.internal,
+        Method::POST,
+        &format!("/hooks/{}/UserPromptSubmit", f.agent.as_str()),
+        Some(json!({"prompt": "Look at the run again"})),
+        &agent_creds(),
+    )
+    .await?;
+    assert_eq!(prompt.status, 200, "{}", prompt.body);
+    support::eventually(
+        "the prompt's turn is working",
+        std::time::Duration::from_secs(10),
+        || async { idle().await == Some(Activity::Working) },
+    )
+    .await?;
+    // That turn's end settled it idle without a verdict to wait for.
+    f.h.app
+        .deps
+        .store
+        .transition_task(
+            &f.task,
+            None,
+            TaskStatus::Running,
+            Some(Activity::Waiting),
+            f.h.app.now(),
+        )
+        .await?;
+    f.h.clock.0.fetch_add(1_000, Ordering::SeqCst);
+    let before = runtime.transcript_rounds();
+    writeln!(
+        file,
+        "{}",
+        json!({"type": "attachment",
+            "timestamp": yulius_domain::time::format_rfc3339(f.h.app.now()),
+            "attachment": {"type": "goal_status", "condition": "merged on green", "met": false}})
+    )?;
+    support::eventually(
+        "the later turn's verdict makes the task working",
+        std::time::Duration::from_secs(15),
+        || async {
+            runtime.transcript_rounds() >= before + 2 && idle().await == Some(Activity::Working)
+        },
+    )
+    .await?;
     Ok(())
 }
 
