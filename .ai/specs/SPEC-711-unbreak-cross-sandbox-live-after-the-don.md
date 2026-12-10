@@ -1,6 +1,6 @@
 ---
 yulius-task: b23f2762-72c0-45b4-b5de-5b9f05895348
-status: in-progress
+status: done
 ---
 
 # SPEC-711: unbreak cross_sandbox_live after the done_when rule
@@ -20,8 +20,9 @@ The live cross-sandbox test passes on dev again.
 Since #1943 a cross-sandbox `sandbox_task_create` without `done_when` never reaches the person's
 panel. The live test in `crates/yulius/tests/cross_sandbox_live.rs` still sent Create without it,
 so it waited for a panel request and failed with "timed out waiting for the request on the panel".
-The other cross-sandbox tests (`cross_sandbox.rs`) were updated in #1943; this one runs only with
-fake-agent built, so it was missed.
+#1943 updated the other Create callers (`cross_sandbox.rs`, `scope_overlaps.rs`) but not this file,
+and its pull request did not run the `test` job (merge-first: it runs on the merged revision), so
+the miss showed only on dev (run `2147fb04`, the one failure among 6779 tests).
 
 ## Requirements
 
@@ -30,8 +31,7 @@ fake-agent built, so it was missed.
 ## Plan
 
 - [x] Live cross-sandbox test passes with done_when
-- [ ] Independent review approves the change
-- [ ] Green Yulius CI and merge into dev
+- [x] Review findings on the spec answered
 
 ## Acceptance criteria
 
@@ -53,3 +53,6 @@ fake-agent built, so it was missed.
   panel".
 - After: 1 passed in 1.0 s. No other `CrossAction::Create` call in tests lacks `done_when` (grep).
 - `scripts/dev quick` passed.
+- Yulius CI run `41ecbe75` at `2f7515825` passed (test and e2e run on the merged revision).
+- Independent review (Fable 5.2) approved `2f7515825`; its two spec findings (the cause in Context,
+  process items in the Plan) are fixed here.
