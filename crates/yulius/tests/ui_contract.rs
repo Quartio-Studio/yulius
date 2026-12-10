@@ -519,7 +519,7 @@ async fn ui_routes_serve_the_shell_and_unknown_api_paths_stay_json_404() -> Test
 /// Relative module specifiers of `import … from './x.js'` and `import('./x.js')`.
 fn imports_of(source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for marker in ["from '", "import('"] {
+    for marker in ["from '", "import('", "import '"] {
         for (pos, _) in source.match_indices(marker) {
             let rest = source.get(pos + marker.len()..).unwrap_or_default();
             if let Some((spec, _)) = rest.split_once('\'')
@@ -591,9 +591,12 @@ fn the_composer_offers_antigravity_on_its_default_model() -> TestResult {
         )),
         "the mock creates an Antigravity task without a model on another default"
     );
+    let uses_default_effort = mock_sources()?.iter().any(|(_, source)| {
+        source.contains("import { DEFAULT_EFFORT } from '../../models.js';")
+            && source.contains("const effort = options.effort || DEFAULT_EFFORT;")
+    });
     assert!(
-        mock.contains("import { DEFAULT_EFFORT } from '../../models.js';")
-            && mock.contains("const effort = options.effort || DEFAULT_EFFORT;")
+        uses_default_effort
             && models.contains(&format!(
                 "export const DEFAULT_EFFORT = '{DEFAULT_ANTIGRAVITY_EFFORT}';"
             )),
@@ -787,10 +790,10 @@ async fn embedded_assets_serve_with_content_types_and_every_import_resolves() ->
     for path in unshipped {
         assert!(referenced.contains(path), "{path} is imported by the UI");
     }
-    assert!(
-        referenced.contains("/assets/mock/base.js"),
-        "the mock's parts are imported"
-    );
+    // `mock/routes/git.js` is reached only by a bare `import './…';`.
+    for part in ["/assets/mock/base.js", "/assets/mock/routes/git.js"] {
+        assert!(referenced.contains(part), "{part} is imported by the mock");
+    }
     for path in referenced.iter().filter(|path| is_unshipped(path)) {
         let response = probe(&h.router, "GET", path).await?;
         assert_eq!(response.status, StatusCode::NOT_FOUND, "GET {path}");
@@ -931,6 +934,10 @@ fn literal_scanner_handles_templates_methods_and_partial_segments() -> TestResul
         "/api/tasks/probe-id/stop"
     );
     assert!(probe_path("/api/tasks/x{}").is_err());
+    assert_eq!(
+        imports_of("import './a.js';\nimport { b } from '../b.js';\nimport('./c.js');"),
+        vec!["../b.js", "./c.js", "./a.js"]
+    );
     let mock =
         "route('GET', `/api/sandboxes/${ID}/git`, () => 1);\nroute('POST', '/api/setup', h);";
     let routes: Vec<(String, String)> = mock_routes("m.js", mock)

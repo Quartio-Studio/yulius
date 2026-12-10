@@ -6,7 +6,7 @@ failOnPageErrors();
 
 // Settings → Instance, "Move to another host" (SPEC-470 MVB-030..MVB-037): a superadmin moves the
 // instance from the page. The mock plays root's helper and its command: `move=…` picks what
-// happens (see mock.js), `movepoll=<ms>` makes the card read a move in flight that often, and
+// happens (see mock/routes/move.js), `movepoll=<ms>` makes the card read a move in flight that often, and
 // `__yuliusMock.migration.stepMs` sets the helper's pace. A move freezes the mock at its cutover
 // until the page asked twice in vain; then the new instance answers, this address redirects
 // (`move=redirect`) or the old instance answers again (`move=rollback`).

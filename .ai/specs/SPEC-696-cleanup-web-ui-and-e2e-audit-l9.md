@@ -57,8 +57,8 @@ acceptance assertions kept.
 - [x] E4: shared helpers in support.ts
 - [x] E4: review approved, merged
 - [x] Closing summary with Not done list
-- [ ] F6 (owner allowed): mock.js split into assets/mock/, build.rs and ui_contract.rs follow
-- [ ] F6: mock e2e specs and ui_contract pass, independent review
+- [x] F6 (owner allowed): mock.js split into assets/mock/, build.rs and ui_contract.rs follow
+- [x] F6: mock e2e specs and ui_contract pass, independent review
 - [ ] F3 part 1 (owner allowed): mountComposer moved to composer.js
 - [ ] F3 part 1: composer e2e specs pass, independent review
 - [ ] F5 (owner allowed): model constants without source-text tests
@@ -101,6 +101,7 @@ independent review of the exact head, or listed as not done with its reason.
 | E2 (`cd.e2e.ts` Needs you row) | #1918 | 4f97e4f14 | old check vacuous; a probe showed the row outside the group before the request; `cd.e2e.ts` 28 passed |
 | E1 (agent-step test, config, `ai` deps) | #1919 | 11af0f018 | `npm ls`, e2e, npm audit 3 → 2 |
 | E4 (shared helpers in `support.ts`) | #1923 | 027524825 | e2e on the 10 changed specs, 160 passed |
+| F6 (`mock.js` split into `assets/mock/`, after the owner allowed the outside edits) | #1933 | (squash) | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed; same 275 routes, no two same-method routes overlap |
 
 Every PR except #1918 also ran `scripts/dev quick`. The web PRs also ran `scripts/cargo test -p yulius --test
 main ui_contract::` (12 passed) and `scripts/check_repository.py --ui`. AC-2: `git show
@@ -108,20 +109,10 @@ main ui_contract::` (12 passed) and `scripts/check_repository.py --ui`. AC-2: `g
 are imports, `export` on four names, the two wrappers' headers, destructuring, returns and two module
 comments (checked by the reviewer of this spec).
 
-Not done, each because it needs a file outside this task's paths (`ui_contract.rs` is listed, not
-edited, as the task asks). A person was asked with `needs_you` on 2026-12-05 at 18:54 UTC whether
-this task may make these edits, and had not answered when it closed:
+Not done yet, each because it needs a file outside this task's paths. The owner allowed those
+edits on 2026-12-10 (asked with `needs_you` on 2026-12-05); F6 is done above, and the others
+follow in their own pull requests:
 
-- **F6** (split `mock.js` into `assets/mock/`). `crates/yulius/tests/ui_contract.rs` would need:
-  `mock_routes` and `mock_backend_only_fakes_real_routes` to read every file of `assets/mock/`;
-  the model-default tests to read the mock part that holds them, with the exact line they match
-  (`import { DEFAULT_EFFORT } from './models.js';`, line 567) becoming `'../models.js'`; the
-  origin label `assets/mock.js:` (line 228); the literal API-path scan to skip the `assets/mock/`
-  prefix; and the imports test's unshipped list to take the `assets/mock/` prefix (the `build.rs`
-  rule excludes it), its `/assets/mock.js` import (line 747) holding only while the entry file
-  keeps that path. Also outside the paths: `scripts/check_repository.py` (brand exemption for
-  `mock.js`), `scripts/test_repository_tests.py:75`, `.config/vidoc.toml` (the
-  `mock.js` exclude), `docs/architecture.md`, `docs/engineering/development.md`.
 - **F3 part 1** (`mountComposer` to `composer.js`). `ui_contract.rs` reads the composer chip text
   from `assets/taskview.js` and would read `assets/composer.js`; `.config/vidoc.toml`'s
   `mountComposer` entry would follow.

@@ -6,7 +6,7 @@ failOnPageErrors();
 
 // The Tasks page's Graph view (SPEC-164): the queue in start order, the chains, start rules and
 // supertask holds drawn as a graph, the prepared tasks and the tasks on their own. `tasks=graph`
-// seeds studio with that structure (mock.js).
+// seeds studio with that structure (mock/seed.js).
 
 const GRAPH = '&tasks=graph';
 
