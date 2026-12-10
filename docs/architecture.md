@@ -776,7 +776,10 @@ section holds the details.
   `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).
   A person has several of them, their **chats** (`superagent_chats`, ADR-0490): each a Cockpit
   seat (person, chat) in its own folder `users/<id>/superagent/chats/<chat>`, at most three
-  running; a bearer also needs its chat not archived.
+  running; a bearer also needs its chat not archived. A sandbox Superagent's newest
+  conversation is copied once into a chat of its own (`origin_sandbox`, `superagent_import`,
+  read through folder handles that follow no link), which opens, answers and keeps running only
+  while its person still sees that sandbox.
   [details](archive/architecture-until-2026-11-26.md#the-global-superagent)
 - **MCP server scopes.** One server per name by rank for the run's holder; secret values reach a run
   only as `YULIUS_MCP_<SERVER>_<VAR>`; servers imported from `.mcp.json` are never started by the

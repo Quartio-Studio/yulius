@@ -1795,10 +1795,14 @@ resolves to nothing, the run gets the server without that variable or token.
   - `GET /api/superagent/chats[?archived=1]` (signed in) → 200 `[Chat]`: the caller's
     **Superagent chats** (SPEC-708, ADR-0490), those not archived (or only the archived ones),
     pinned first, then by last opened, newest first; at most 200 (a person has at most 200 not
-    archived; archived chats past the 200 opened last are kept but not listed). A `Chat` is `{id, title, pinned,
-    origin_sandbox, created_at, opened_at, archived_at, running}`. The first call brings the
-    Global Superagent's earlier conversation over as the chat "Global Superagent". 409 for a
-    caller who can work in no sandbox, as below.
+    archived; archived chats past the 200 opened last are kept but not listed). A `Chat` is
+    `{id, title, pinned, origin_sandbox, origin_access, created_at, opened_at, archived_at,
+    running}`. The first call brings the Global Superagent's earlier conversation over as the
+    chat "Global Superagent". Each call also brings over, once per sandbox, the newest
+    conversation of the caller's Superagent in each live sandbox they can work in (a regular
+    file of at most 16 MiB, copied) as the chat "<sandbox> Superagent" with that
+    `origin_sandbox`; `origin_access` is false once the caller no longer sees that sandbox. 409
+    for a caller who can work in no sandbox, as below.
   - `POST /api/superagent/chats {title?}` → 201 `Chat` ("New chat" without a title; 1 to 80
     characters, no control characters, else 422; 409 past 200 chats not archived).
     `PATCH /api/superagent/chats/{id} {title?, pinned?, archived?}` → 200 `Chat`: rename, pin or
@@ -1807,7 +1811,9 @@ resolves to nothing, the run gets the server without that variable or token.
   - `POST /api/superagent/chats/{id}/open` → 200 `Shell`: the chat's running session, or a new
     one resuming the newest conversation of its own folder (`users/<id>/superagent/chats/<chat>`,
     the Global Superagent chat `…/work`), launched as the Global Superagent below; 409 for an
-    archived chat ("Restore this chat first"). At most three chats of a person run: a fourth ends
+    archived chat ("Restore this chat first"), 403 for a chat brought over from a sandbox the
+    caller no longer sees ("You no longer have access to the sandbox this conversation began
+    in"). At most three chats of a person run: a fourth ends
     the one opened least recently that is not in a turn, and with all three in a turn it is 409
     ("Three chats are working: …").
   - `POST /api/superagent` (signed in) → 200 `Shell`: the caller's chat opened last, opened as

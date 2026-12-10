@@ -541,6 +541,10 @@ impl HarnessPort for HarnessAdapter {
             .map(|s| (s.session_id, s.path)))
     }
 
+    fn claude_project_slug(&self, cwd: &Path) -> String {
+        paths::claude_project_slug(cwd)
+    }
+
     fn watch(
         &self,
         harness: Harness,

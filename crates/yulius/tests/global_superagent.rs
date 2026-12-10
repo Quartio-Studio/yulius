@@ -8,7 +8,7 @@ use crate::support::cockpit::{
     fixture_with, insert_account, limit_record, limited_conversation, mcp, predate_launch_digest,
     printed, project_of, prompt_record, read_message, read_until, task_rests,
 };
-use crate::support::cockpit::{carry_chats, only_chat_work};
+use crate::support::cockpit::{carry_chats, only_chat_work, second_sandbox};
 use crate::support::eventually;
 use std::future::ready;
 
@@ -42,15 +42,6 @@ async fn global_id(
     let resp = open_global(f, creds).await?;
     assert_eq!(resp.status, StatusCode::OK, "{:?}", resp.body);
     Ok(resp.body["id"].as_str().ok_or("id")?.to_owned())
-}
-
-/// alice and carol also work in `s2` (acme/website).
-async fn second_sandbox(f: &Fixture) -> TestResult {
-    seed_sandbox(&f.h, "s2", "website", "u-alice").await?;
-    f.h.github.set_perm("alice", "acme/website", perms("write"));
-    f.h.github.set_perm("carol", "acme/website", perms("write"));
-    std::fs::create_dir_all(f.data.join("sandboxes/s2/repo"))?;
-    Ok(())
 }
 
 fn sandbox(id: &str) -> SandboxId {

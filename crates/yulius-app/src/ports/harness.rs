@@ -591,6 +591,9 @@ pub trait HarnessPort: Send + Sync {
         worktree: &Path,
         since: Timestamp,
     ) -> AppResult<Option<(String, PathBuf)>>;
+    /// The folder name Claude Code gives the conversations of working folder `cwd` below its
+    /// config's `projects` (SPEC-708 CHT-007).
+    fn claude_project_slug(&self, cwd: &Path) -> String;
     /// Opens a transcript observer.
     ///
     /// # Errors
