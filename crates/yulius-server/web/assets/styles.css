@@ -577,7 +577,7 @@ button.task-group-head:hover { color: var(--text); }
 .backlog-form { display: flex; gap: 8px; }
 .backlog-input { flex: 1; min-width: 0; }
 .backlog-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.backlog-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
+.backlog-item { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
 .backlog-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .backlog-meta { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
 .backlog-meta > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
