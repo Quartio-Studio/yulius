@@ -48,6 +48,8 @@ pub struct FakeGitHub {
     pub users_by_code: Mutex<HashMap<String, GhUser>>,
     pub perms: Mutex<HashMap<(String, String), GitHubPermissions>>,
     pub fail_permissions: std::sync::atomic::AtomicBool,
+    /// When set, permission lookups of this repository (`owner/name`) alone fail.
+    pub fail_repo: Mutex<Option<String>>,
     /// While set, permission lookups never answer (a GitHub that hangs; SPEC-118).
     pub hang_permissions: std::sync::atomic::AtomicBool,
     /// The callback URLs registered in the App; unset, GitHub gives no answer.
@@ -263,6 +265,17 @@ impl GitHubPort for FakeGitHub {
     }
     async fn repo_access(&self, token: &Secret, owner: &str, name: &str) -> AppResult<RepoAccess> {
         if self.fail_permissions.load(Ordering::SeqCst) {
+            return Err(AppError::Upstream("github down".into()));
+        }
+        let repo = format!("{owner}/{name}");
+        if self
+            .fail_repo
+            .lock()
+            .ok()
+            .and_then(|r| r.clone())
+            .as_deref()
+            == Some(repo.as_str())
+        {
             return Err(AppError::Upstream("github down".into()));
         }
         if self.hang_permissions.load(Ordering::SeqCst) {

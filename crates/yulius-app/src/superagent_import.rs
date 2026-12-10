@@ -25,7 +25,9 @@ use crate::superagent_chats::{
     ChatRecord, MAX_BROUGHT_OVER_BYTES, MAX_OPEN_CHATS, MAX_TITLE_CHARS, new_chat_folder,
 };
 
-/// The most entries of a conversations folder looked at for the newest one.
+/// The most entries of a conversations folder looked at for the newest one: past them a newer
+/// transcript may be missed (Claude Code keeps one per conversation; this is a bound against a
+/// folder filled on purpose, not a count a person reaches).
 const MAX_LISTED: usize = 10_000;
 
 /// A sandbox Superagent's newest conversation, read to be brought over.
@@ -48,9 +50,12 @@ fn folder_below(anchor: &Path, parts: &[&OsStr]) -> AppResult<Option<OwnedFd>> {
     }
 }
 
-/// The newest conversation in `<home>/.claude/projects/<slug>`: a regular file `<session>.jsonl`
-/// of at most [`MAX_BROUGHT_OVER_BYTES`], newest by modification (then by name, as Claude Code's
-/// resume picks it). `None` when there is none to bring over. Blocks.
+/// The newest conversation in `<home>/.claude/projects/<slug>`, the regular file
+/// `<session>.jsonl` written last (then the greatest name), among the first [`MAX_LISTED`]
+/// entries. `None` when there is none, or when that newest one is larger than
+/// [`MAX_BROUGHT_OVER_BYTES`] or no longer a regular file when read: an older one is never
+/// brought over in its place, since the chat would resume another conversation than the one
+/// its person had last. Blocks.
 pub(crate) fn newest_conversation(home: &Path, slug: &str) -> AppResult<Option<Conversation>> {
     let parts = [
         OsStr::new(".claude"),
@@ -145,20 +150,23 @@ pub(crate) fn write_conversation(
 }
 
 /// Removes what [`write_conversation`] and the chat's folder left for a chat not stored: the
-/// copy, its conversations folder and the chat's working folder, each only when it is what was
-/// made (empty folders). Blocks.
-pub(crate) fn remove_unstored(own: &Path, slug: &str, session: &str, work: &Path) {
-    let projects = own.join(".claude").join("projects");
-    let parts = [
-        OsStr::new(".claude"),
-        OsStr::new("projects"),
-        OsStr::new(slug),
-    ];
-    if let Ok(Some(dir)) = folder_below(own, &parts) {
+/// copy, its conversations folder and the chat's folder `folder` (`chats/<id>`), the folders
+/// only when empty, each through its parent's handle (ADR-0174). Blocks.
+pub(crate) fn remove_unstored(own: &Path, slug: &str, session: &str, folder: &str) {
+    use nix::unistd::{UnlinkatFlags, unlinkat};
+    let projects = [OsStr::new(".claude"), OsStr::new("projects")];
+    if let Ok(Some(dir)) = folder_below(own, &[projects[0], projects[1], OsStr::new(slug)]) {
         let _ = crate::files::remove_at(&dir, OsStr::new(&format!("{session}.jsonl")));
     }
-    let _ = std::fs::remove_dir(projects.join(slug));
-    let _ = std::fs::remove_dir(work);
+    if let Ok(Some(dir)) = folder_below(own, &projects) {
+        let _ = unlinkat(&dir, OsStr::new(slug), UnlinkatFlags::RemoveDir);
+    }
+    let parts: Vec<&OsStr> = folder.split('/').map(OsStr::new).collect();
+    if let Some((name, parents)) = parts.split_last()
+        && let Ok(Some(dir)) = folder_below(own, parents)
+    {
+        let _ = unlinkat(&dir, *name, UnlinkatFlags::RemoveDir);
+    }
 }
 
 /// The title of the chat a sandbox's Superagent conversation becomes.
@@ -257,13 +265,20 @@ impl App {
             origin_sandbox: Some(sandbox.id.clone()),
             created_at: now,
             // Listed by when it was used, not above the chats its person used since.
-            opened_at: Timestamp(conversation.modified.0.min(now.0)),
+            opened_at: Timestamp(conversation.modified.0.min(now.0).max(0)),
             archived_at: None,
         };
-        let work = self.chat_folder(&user.id, &chat)?;
-        let own = std::fs::canonicalize(self.global_superagent_dir(&user.id))
-            .map_err(AppError::internal)?;
-        let work = std::fs::canonicalize(&work).map_err(AppError::internal)?;
+        let made = self.chat_folder(&user.id, &chat)?;
+        let resolved = std::fs::canonicalize(self.global_superagent_dir(&user.id))
+            .and_then(|own| Ok((own, std::fs::canonicalize(&made)?)));
+        let (own, work) = match resolved {
+            Ok(both) => both,
+            Err(err) => {
+                // An empty folder named by a random id, made just now.
+                let _ = std::fs::remove_dir(&made);
+                return Err(AppError::internal(err));
+            }
+        };
         let slug = self.deps.harness.claude_project_slug(&work);
         let session = conversation.session.clone();
         let written = {
@@ -285,7 +300,8 @@ impl App {
         // Not stored (another listing brought it over first, the bound, a failure): nothing of
         // it stays.
         if !matches!(stored, Ok(true)) {
-            tokio::task::spawn_blocking(move || remove_unstored(&own, &slug, &session, &work))
+            let folder = chat.folder.clone();
+            tokio::task::spawn_blocking(move || remove_unstored(&own, &slug, &session, &folder))
                 .await
                 .map_err(AppError::internal)?;
         }
@@ -431,7 +447,7 @@ mod tests {
             write_conversation(&own, SLUG, &conversation).is_err(),
             "never over a file already there"
         );
-        remove_unstored(&own, SLUG, "s1", &work);
+        remove_unstored(&own, SLUG, "s1", "chats/c1");
         assert!(!own.join(".claude/projects").join(SLUG).exists());
         assert!(!work.exists());
         assert!(own.join("chats").is_dir());

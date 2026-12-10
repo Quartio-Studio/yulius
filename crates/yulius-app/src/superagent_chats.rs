@@ -188,7 +188,9 @@ impl App {
     /// Cockpit.
     ///
     /// # Errors
-    /// `NotFound` when its chat is gone, `Conflict` when it is archived.
+    /// `NotFound` when its chat is gone, `Conflict` when it is archived, `Forbidden` when its
+    /// person no longer sees the sandbox it was brought over from (CHT-005); store and GitHub
+    /// failures.
     pub(crate) async fn runtime_chat(
         &self,
         user: &UserRecord,
@@ -281,11 +283,11 @@ impl App {
     }
 
     /// `chat` as the API shows it; `running` names the chats of its person with a session,
-    /// `seen` the sandboxes they see.
+    /// `lost` the origin sandboxes they no longer see.
     fn chat_view(
         chat: &ChatRecord,
         running: &HashSet<String>,
-        seen: &HashSet<SandboxId>,
+        lost: &HashSet<SandboxId>,
     ) -> ChatView {
         ChatView {
             id: chat.id.clone(),
@@ -295,7 +297,7 @@ impl App {
             origin_access: chat
                 .origin_sandbox
                 .as_ref()
-                .is_none_or(|s| seen.contains(s)),
+                .is_none_or(|s| !lost.contains(s)),
             created_at: rfc3339(chat.created_at),
             opened_at: rfc3339(chat.opened_at),
             archived_at: chat.archived_at.map(rfc3339),
@@ -315,24 +317,21 @@ impl App {
         self.chat_person(ctx).await?;
         let visible = self.visible_sandboxes(&ctx.user).await?;
         self.bring_over_sandbox_chats(&ctx.user, &visible).await?;
-        let seen = Self::seen_of(&visible);
         let chats = self
             .deps
             .store
             .superagent_chats(&ctx.user.id, archived)
             .await?;
+        let lost = self.lost_origins(&ctx.user, &chats, &visible).await;
         let running = self.running_chat_ids(&ctx.user.id);
         let views: Vec<ChatView> = chats
             .iter()
-            .map(|chat| Self::chat_view(chat, &running, &seen))
+            .map(|chat| Self::chat_view(chat, &running, &lost))
             .collect();
-        // A running chat whose origin is out of sight, confirmed, ends (CHT-005).
-        for (chat, view) in chats.iter().zip(&views) {
-            if view.running
-                && !view.origin_access
-                && matches!(self.origin_lost(&ctx.user, chat).await, Ok(true))
-            {
-                self.end_chat_detached(&ctx.user.id, &chat.id);
+        // A running chat whose origin is out of sight ends (CHT-005).
+        for view in &views {
+            if view.running && !view.origin_access {
+                self.end_chat_detached(&ctx.user.id, &view.id);
             }
         }
         Ok(views)
@@ -422,11 +421,14 @@ impl App {
             })
             .await?;
         }
-        let seen = Self::seen_of(&self.visible_sandboxes(&ctx.user).await?);
+        let visible = self.visible_sandboxes(&ctx.user).await?;
+        let lost = self
+            .lost_origins(&ctx.user, std::slice::from_ref(&chat), &visible)
+            .await;
         Ok(Self::chat_view(
             &chat,
             &self.running_chat_ids(&ctx.user.id),
-            &seen,
+            &lost,
         ))
     }
 
@@ -442,8 +444,8 @@ impl App {
         if let Some(running) = self.running_chat(user, id)
             && !self.end_shells(std::slice::from_ref(&running)).await
         {
-            // Its bearer is refused anyway: its chat is archived.
-            tracing::warn!(shell = %running.id(), chat = %id, "an archived chat's session could not be ended yet");
+            // Its bearer is refused anyway: its chat is archived or its origin out of sight.
+            tracing::warn!(shell = %running.id(), chat = %id, "a chat's session could not be ended yet");
         }
     }
 
@@ -577,13 +579,34 @@ impl App {
             .map(|runtime| runtime.turn_open.load(Ordering::SeqCst))
     }
 
-    /// The live sandboxes of `visible` (CHT-005).
-    fn seen_of(visible: &[(SandboxRecord, AccessLevel)]) -> HashSet<SandboxId> {
-        visible
+    /// The origin sandboxes of `chats` that `user` no longer sees (CHT-005): those not among
+    /// the live sandboxes of `visible` (which leaves out a sandbox whose lookup failed), each
+    /// confirmed by [`Self::origin_lost`]; a failed lookup is not a lost sight.
+    async fn lost_origins(
+        &self,
+        user: &UserRecord,
+        chats: &[ChatRecord],
+        visible: &[(SandboxRecord, AccessLevel)],
+    ) -> HashSet<SandboxId> {
+        let seen: HashSet<&SandboxId> = visible
             .iter()
             .filter(|(sandbox, _)| sandbox.removed_at.is_none())
-            .map(|(sandbox, _)| sandbox.id.clone())
-            .collect()
+            .map(|(sandbox, _)| &sandbox.id)
+            .collect();
+        let mut checked = HashSet::new();
+        let mut lost = HashSet::new();
+        for chat in chats {
+            let Some(origin) = &chat.origin_sandbox else {
+                continue;
+            };
+            if seen.contains(origin) || !checked.insert(origin.clone()) {
+                continue;
+            }
+            if matches!(self.origin_lost(user, chat).await, Ok(true)) {
+                lost.insert(origin.clone());
+            }
+        }
+        lost
     }
 
     /// Whether `user` no longer sees the sandbox `chat` was brought over from (CHT-005): false

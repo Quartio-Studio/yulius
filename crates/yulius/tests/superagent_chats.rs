@@ -1248,3 +1248,167 @@ async fn a_brought_over_chat_is_listed_by_when_it_was_used() -> TestResult {
     f.h.app.end_all_shells().await;
     Ok(())
 }
+
+/// alice's chat brought over from s2 ("website Superagent"), opened: it runs in s1.
+async fn running_website_chat(f: &Fixture) -> Result<(String, String), Box<dyn std::error::Error>> {
+    second_sandbox(f).await?;
+    conversation(&sandbox_project(f, "s2")?, "conv-s2", 100)?;
+    let list = chats(f, &f.alice, "").await?;
+    let id = titled(&list.body, "website Superagent")
+        .and_then(|chat| chat["id"].as_str())
+        .ok_or("brought over")?
+        .to_owned();
+    let shell = opened(f, &f.alice, &id).await?;
+    Ok((id, shell))
+}
+
+/// alice no longer sees s2, past the permission cache.
+fn lose_website(f: &Fixture) {
+    f.h.github.set_perm("alice", "acme/website", no_access());
+    f.h.clock.0.fetch_add(
+        f.h.app.config.permission_ttl_ms + 1,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+}
+
+/// Review round 2 of the second pull request (CHT-007): listings at once bring one
+/// conversation over once and leave nothing of the others' copies behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn listings_at_once_bring_one_chat_and_leave_nothing_else() -> TestResult {
+    let f = fixture().await?;
+    conversation(&sandbox_project(&f, "s1")?, "conv-s1", 100)?;
+    let (a, b, c, d) = tokio::join!(
+        chats(&f, &f.alice, ""),
+        chats(&f, &f.alice, ""),
+        chats(&f, &f.alice, ""),
+        chats(&f, &f.alice, "")
+    );
+    for list in [a?, b?, c?, d?] {
+        assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+        assert_eq!(
+            list.body.as_array().map(Vec::len),
+            Some(1),
+            "{:?}",
+            list.body
+        );
+    }
+    assert_eq!(chat_folders(&f)?, 1, "chat folders");
+    let projects = f.data.join("users/u-alice/superagent/.claude/projects");
+    assert_eq!(
+        std::fs::read_dir(&projects)?.count(),
+        1,
+        "conversation folders"
+    );
+    Ok(())
+}
+
+/// Review round 2 of the second pull request (CHT-005): a brought-over chat whose origin is
+/// lost is not adopted after a restart; with its origin in sight it is.
+#[tokio::test]
+async fn adoption_after_a_restart_follows_the_origin() -> TestResult {
+    for lost in [false, true] {
+        let f = fixture().await?;
+        running_website_chat(&f).await?;
+        f.h.app.stop_workspace_services().await;
+        let g = fixture_with(true, Some(f.data.clone())).await?;
+        second_sandbox(&g).await?;
+        carry_chats(&f, &g).await?;
+        if lost {
+            g.h.github.set_perm("alice", "acme/website", no_access());
+        }
+        let adopted = g.h.app.adopt_shells().await;
+        assert_eq!(adopted, if lost { (0, 1) } else { (1, 0) }, "lost={lost}");
+        g.h.app.end_all_shells().await;
+    }
+    Ok(())
+}
+
+/// Review round 2 of the second pull request (CHT-005): opening a running chat whose origin
+/// is lost is refused and ends its session.
+#[tokio::test]
+async fn opening_a_running_chat_whose_origin_is_lost_ends_it() -> TestResult {
+    let f = fixture().await?;
+    let (id, _) = running_website_chat(&f).await?;
+    let alice = UserId::parse("u-alice")?;
+    assert!(f.h.app.chat_mcp_token(&alice, &id).is_some());
+    lose_website(&f);
+    let refused = open(&f, &f.alice, &id).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{:?}", refused.body);
+    eventually("its session ended", support::cockpit::WAIT, || {
+        ready(f.h.app.chat_mcp_token(&alice, &id).is_none())
+    })
+    .await?;
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 2 of the second pull request (CHT-005): a viewer attached to a chat's terminal
+/// is cut at its next re-check once its chat is archived or its origin lost.
+#[tokio::test]
+async fn an_attached_viewer_is_cut_once_its_chat_is_archived_or_its_origin_lost() -> TestResult {
+    let f = fixture().await?;
+    let (id, shell) = running_website_chat(&f).await?;
+    let alice = UserId::parse("u-alice")?;
+    let ctx = yulius_app::auth::AuthContext {
+        user: f.h.app.deps.store.user(&alice).await?.ok_or("alice")?,
+        csrf_token: None,
+        session_hash: None,
+        token: None,
+    };
+    let attach = f.h.app.shell_open(&ctx, &shell, None).await?;
+    assert_eq!(f.h.app.shell_recheck(&ctx, &attach).await, None);
+
+    let archive = |at: Option<Timestamp>| ChatChange {
+        archived_at: Some(at),
+        ..ChatChange::default()
+    };
+    f.h.store
+        .update_superagent_chat(&alice, &id, &archive(Some(Timestamp(1))), MAX_OPEN_CHATS)
+        .await?;
+    assert_eq!(
+        f.h.app.shell_recheck(&ctx, &attach).await,
+        Some("access revoked")
+    );
+    f.h.store
+        .update_superagent_chat(&alice, &id, &archive(None), MAX_OPEN_CHATS)
+        .await?;
+    assert_eq!(f.h.app.shell_recheck(&ctx, &attach).await, None);
+
+    lose_website(&f);
+    assert_eq!(
+        f.h.app.shell_recheck(&ctx, &attach).await,
+        Some("access revoked")
+    );
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 2 of the second pull request (CHT-005): a failed lookup of the origin sandbox
+/// alone is not a lost sight: the listing keeps `origin_access`, the open answers the failure,
+/// not 403, and the session runs on.
+#[tokio::test]
+async fn a_failed_lookup_of_the_origin_is_not_a_lost_sight() -> TestResult {
+    let f = fixture().await?;
+    let (id, _) = running_website_chat(&f).await?;
+    let alice = UserId::parse("u-alice")?;
+    if let Ok(mut repo) = f.h.github.fail_repo.lock() {
+        *repo = Some("acme/website".to_owned());
+    }
+    f.h.clock.0.fetch_add(
+        f.h.app.config.permission_stale_ms + 1,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    let list = chats(&f, &f.alice, "").await?;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    let chat = titled(&list.body, "website Superagent").ok_or("listed")?;
+    assert_eq!(chat["origin_access"], true, "{chat}");
+    let failed = open(&f, &f.alice, &id).await?;
+    assert_ne!(failed.status, StatusCode::FORBIDDEN, "{:?}", failed.body);
+    assert_ne!(failed.status, StatusCode::OK, "{:?}", failed.body);
+    assert!(
+        f.h.app.chat_mcp_token(&alice, &id).is_some(),
+        "still running"
+    );
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
