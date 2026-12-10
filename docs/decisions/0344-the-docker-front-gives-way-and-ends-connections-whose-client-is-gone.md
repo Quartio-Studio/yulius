@@ -68,9 +68,10 @@ whether the client half-closed or hung up entirely.
   who may write to one of those tasks answers them all: the problem is the sandbox's, not one
   owner's. The agent names the cause: Yulius cannot tell from free text that requests are the
   same. Refined by SPEC-702 (ZC-003): a request for an access change (`kind: access`) gets a
-  cause Yulius derives itself, `access:` and a digest of the task's owner and the action's words
-  with case and spacing aside. Only one owner's tasks asking the very same change share it, so
-  whoever may answer one of them may answer each; a differently worded request stays its own
+  cause Yulius derives itself, `access:` and a digest of the task's owner, the people it names
+  and the action's words with case and spacing aside. Only one owner's tasks asking the very
+  same change of the same people share it, so whoever may answer one of them may answer each
+  (SPEC-512 ANS-002 holds); a differently worded request stays its own
   card, which is safe, and unrelated requests never merge. The others are told as for Docker,
   and a parked one is resumed with the answer.
 

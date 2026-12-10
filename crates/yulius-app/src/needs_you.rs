@@ -236,13 +236,20 @@ impl App {
     /// give the same cause, so only the people who may answer each of them share it. A digest,
     /// so no words of the action (which may hold a secret) are kept in a key that is not redacted.
     #[must_use]
-    pub fn access_cause(&self, owner: &yulius_domain::ids::UserId, action: &str) -> String {
+    pub fn access_cause(
+        &self,
+        owner: &yulius_domain::ids::UserId,
+        action: &str,
+        who: &[String],
+    ) -> String {
         let words = action
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        let keyed = format!("{}\n{words}", owner.as_str());
+        let mut who: Vec<String> = who.iter().map(|w| w.to_lowercase()).collect();
+        who.sort_unstable();
+        let keyed = format!("{}\n{}\n{words}", owner.as_str(), who.join(" "));
         let digest = self.deps.crypto.sha256_hex(keyed.as_bytes());
         format!("{ACCESS_CAUSE}{}", &digest[..16])
     }
@@ -332,14 +339,15 @@ impl App {
                 )));
             }
         };
-        // The same access change asked by several tasks of the sandbox is one request
-        // (SPEC-702 ZC-003): it shares a cause, as the sandbox's Docker does.
-        let cause = cause.or_else(|| {
-            (kind == Some("access")).then(|| self.access_cause(&ctx.task.owner, &action))
-        });
         let who = self
             .named_people(&ctx.task, args.who.as_deref().unwrap_or_default())
             .await?;
+        // The same access change asked by several tasks of one owner, answerable by the same
+        // people, is one request (SPEC-702 ZC-003): it shares a cause, as the sandbox's Docker
+        // does.
+        let cause = cause.or_else(|| {
+            (kind == Some("access")).then(|| self.access_cause(&ctx.task.owner, &action, &who))
+        });
         self.refuse_a_disabled_deploy(ctx, &action, &who).await?;
         // The open request asked again unchanged is not asked again (SPEC-702 ONC-001): its time
         // keys the people's notification, so a new time would tell them twice.
@@ -394,7 +402,7 @@ impl App {
             self.needs_you_audit(ctx, DOCKER_NEEDS_YOU, &action).await;
         }
         let next = match cause.as_deref() {
-            Some(cause) if cause.starts_with(ACCESS_CAUSE) => "People see the tasks of this sandbox that ask for this same access change under one shared \"Needs you\" card, told once; a person's answer to one of them closes yours too, and you are told so here. Print the request in the session as it is; go on with other work.".to_owned(),
+            Some(cause) if cause.starts_with(ACCESS_CAUSE) => "People see your owner's tasks that ask for this same access change (naming the same people) under one shared \"Needs you\" card, told once; a person's answer to one of them closes yours too, and you are told so here. Print the request in the session as it is; go on with other work.".to_owned(),
             Some(cause) => format!(
                 "People see the tasks of this sandbox that name cause {cause} under one shared \"Needs you\" card; a person's answer to one of them, the end of the sandbox's Docker trouble, or a restart of its Docker asked through the Superagent closes yours too, and you are told so here. Print the request in the session as it is; go on with other work."
             ),

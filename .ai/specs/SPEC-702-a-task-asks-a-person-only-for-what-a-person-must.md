@@ -98,9 +98,12 @@ Pull request 2, zero unnecessary cards:
   no notification, no audit entry; the answer says to decide the reversible choice and record why.
   A request with a sandbox-level `cause` and `resolved: true` keep their contract.
 - **ZC-002** The Superagent's `person_ask` takes the same `kind`, with the same refusal.
-- **ZC-003** Requests with `kind: access` and the same action (case and spacing aside) from tasks
-  of one sandbox are one shared request: one card listing the tasks, one notification per
-  episode, and a person's answer to one answers all, as a sandbox-level cause does.
+- **ZC-003** Requests with `kind: access`, the same action (case and spacing aside) and the same
+  named people, from tasks of one owner, are one shared request: one card listing the tasks, one
+  notification per episode, and a person's answer to one answers all, as a sandbox-level cause
+  does; the others hear it (a parked one is resumed with it).
+- **ZC-004** A research task unsure whether a fix is wanted answers and starts a Fix task for
+  the defect instead of asking (refines SPEC-517's rule and ADR-0371).
 - **REG-001** Synthetic cases, 30 for tasks and 30 for the Superagent per pull request, show the
   rules and the unchanged boundaries: write access is still needed, a remote MCP caller keeps its
   contract, Yulius's own requests (a usage limit, a goal pause, Docker) are unchanged.
@@ -212,10 +215,12 @@ touched test file runs in full; `scripts/dev quick`, clippy on the touched crate
   list has no entry for an engineering choice. Rejected: keyword rules over the text (brittle,
   language-dependent), and refusing every `decision: true` (paid plans and production are a
   person's decisions).
-- **D8 An access request is shared by its action within a sandbox.** Its cause is stored as
-  `access:` and the cleaned action, so the shared-card machinery of SPEC-494 applies unchanged.
-  Rejected: one card for every access request of a sandbox (different grants would answer each
-  other), and a new table of shared requests (a second version of what exists).
+- **D8 An access request is shared by its owner, action and named people.** Its cause is stored
+  as `access:` and a digest of the task's owner, the sorted named people and the cleaned action,
+  so the shared-card machinery of SPEC-494 applies unchanged and the same people may answer
+  each request it joins (review round 2 of pull request 2). Rejected: one card for every access
+  request of a sandbox (different grants would answer each other, another owner's tasks too),
+  and a new table of shared requests (a second version of what exists).
 
 - **D9 Automations already enabled keep their text.** An enabled catalog automation is a copy
   of its template's prompt with no link back, so the open-issues automation's new step 6 (a
@@ -224,6 +229,13 @@ touched test file runs in full; `scripts/dev quick`, clippy on the touched crate
   short brief. Rejected: rewriting stored automation prompts in a migration (a person may have
   edited theirs), and exempting automations' tasks from the rule (the long briefs it asked for
   are the ones the owner measured).
+
+- **D10 Answer or fix is the agent's choice.** Whether a defect met while answering a question
+  is fixed is reversible: the research task answers and starts a short Fix task (`task_create`
+  with `done_when`), which the person may stop. ADR-0371 is refined in place, and the Research
+  workflow, the delivery-pipeline skill and `issue_create` say the same. Rejected: keeping the
+  question as `needs_you` (the card ZC-001 forbids, and the tool now refuses it), and fixing it
+  in the research task always (a large fix would widen a question).
 
 ## Evidence
 

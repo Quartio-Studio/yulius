@@ -95,12 +95,7 @@ impl App {
 
     /// Has `tasks` hear `text` at the next pass: a person answered their shared request through
     /// another task of `sandbox` (SPEC-494 DFJ-011, SPEC-702 ZC-003).
-    pub(crate) fn tell_shared_answered(
-        &self,
-        sandbox: &str,
-        tasks: Vec<TaskId>,
-        text: &'static str,
-    ) {
+    pub fn tell_shared_answered(&self, sandbox: &str, tasks: Vec<TaskId>, text: &'static str) {
         if tasks.is_empty() {
             return;
         }
@@ -241,14 +236,19 @@ impl App {
             .map(|(id, _)| id.clone())
             .collect();
         for id in parked {
-            if let Ok(Some(task)) = self.deps.store.task(&id).await
-                && task.status == TaskStatus::Parked
-                && matches!(
-                    self.resume_parked(&task, Some(crate::needs_you::ACCESS_ANSWERED.to_owned()))
-                        .await,
-                    Ok(true)
-                )
-            {
+            let Ok(Some(task)) = self.deps.store.task(&id).await else {
+                continue;
+            };
+            if task.status != TaskStatus::Parked {
+                continue;
+            }
+            let resumed = self
+                .resume_parked(&task, Some(crate::needs_you::ACCESS_ANSWERED.to_owned()))
+                .await;
+            if let Err(e) = &resumed {
+                tracing::debug!(task = %id, error = %e, "the access answer waits for a resume");
+            }
+            if matches!(resumed, Ok(true)) {
                 for entry in self.docker_told().values_mut() {
                     entry.answered.remove(&id);
                 }
@@ -301,12 +301,15 @@ impl App {
                     .await
                 {
                     Ok(()) => {
-                        tracing::info!(task = %task.id, sandbox, back, "told the task of its sandbox's Docker trouble");
+                        tracing::info!(task = %task.id, sandbox, back, text, "told the task a shared notice");
                         if let Some(entry) = self.docker_told().get_mut(&sandbox) {
                             match text {
                                 DOCKER_BACK => {
                                     entry.tasks.remove(&task.id);
-                                    entry.answered.remove(&task.id);
+                                    // A pending access answer is still told (review round 2).
+                                    if entry.answered.get(&task.id) == Some(&DOCKER_ANSWERED) {
+                                        entry.answered.remove(&task.id);
+                                    }
                                 }
                                 DOCKER_FULL => {
                                     entry.tasks.insert(task.id.clone());

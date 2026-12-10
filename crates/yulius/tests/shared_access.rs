@@ -62,6 +62,14 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
         // As `needs_you {kind: "access"}` records them (the tool's mapping is tested in
         // telegram.rs): the same change, case and spacing aside, shares one cause.
         let wanted = "Give the deploy bot write access to acme/infra";
+        // Only requests the same people may answer are one (review round 2): naming someone
+        // makes another request, whatever the order of the names.
+        let key = |who: &[&str]| {
+            let who: Vec<String> = who.iter().map(|w| (*w).to_owned()).collect();
+            app.access_cause(&user, wanted, &who)
+        };
+        assert_ne!(key(&[]), key(&["bob"]));
+        assert_eq!(key(&["bob", "carol"]), key(&["carol", "bob"]));
         let ask = |id: &TaskId, action: &str, at: i64| {
             let record = yulius_app::needs_you::NeedsYouRecord {
                 action: action.into(),
@@ -70,7 +78,7 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
                 decision: false,
                 link: None,
                 at,
-                cause: Some(app.access_cause(&user, action)),
+                cause: Some(app.access_cause(&user, action, &[])),
                 named: Default::default(),
             };
             let (app, id) = (std::sync::Arc::clone(&app), id.clone());
@@ -157,6 +165,10 @@ fn a_persons_answer_to_one_access_request_answers_all() -> TestResult {
         {
             heard.extend(app.tell_docker_troubles().await);
             tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        // Once: later passes tell nothing more.
+        for _ in 0..3 {
+            heard.extend(app.tell_docker_troubles().await);
         }
         for id in &waited {
             assert_eq!(
