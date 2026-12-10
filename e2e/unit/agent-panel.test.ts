@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import { expect } from 'e2e';
 
-// The API client's side of SPEC-337 (unit, in the page, with a stand-in transport): who asks for
+// The API client's side of SPEC-337 (with a stand-in transport): who asks for
 // the new token, how often, and when nothing is sent again.
 test('the API client rereads a stale CSRF token once for concurrent refusals and retries each write once', async () => {
   const result = await (async () => {

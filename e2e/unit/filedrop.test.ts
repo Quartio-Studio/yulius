@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import { expect } from 'e2e';
 
-// SPEC-325: the limit is 1 GiB by default, so sizes read in GB from there (unit, in the page).
+// SPEC-325: the limit is 1 GiB by default, so sizes read in GB from there.
 test('sizes from a gibibyte read in GB, as the server words the limit', async () => {
   const sizes = await (async () => {
     // SPEC-483 slice 28 (W6): one home for the size wordings and the short commit.

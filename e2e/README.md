@@ -32,7 +32,8 @@ disable`); CI sets it.
 it returns (status words, times, parsers, the API client's retries, text operations). They run
 with Node's own test runner, `npm run unit`, in seconds, with no browser or mock app.
 `unit/setup.ts` resolves the page's module paths (`/assets/x.js`) to the source tree, and the
-tests use the e2e runner's `expect`. Each file holds the unit tests of the suite of the same name
+tests use the e2e runner's `expect`. Like a browser test, a unit test fails after 120 s
+(`--test-timeout`), and `--test-force-exit` ends a file whose test left a loop running. Each file holds the unit tests of the suite of the same name
 below. A test of a module that draws into the page stays a browser test. Yulius CI's `e2e` job
 runs them before the browser suite.
 
