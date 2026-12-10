@@ -273,3 +273,22 @@ providers.
   - the switch record's `to_desc` (`Claude Code` before) and the balance wording failed first.
   `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius-server
   -p fake-agent -p yulius`: 5608 passed; clippy `-D warnings` and `cargo fmt --check` clean.
+- Slice 3 (after slice 2 merged as `bd442aed1`), test-first:
+  - `a_sandbox_says_when_asari_models_can_run_there` failed (`asari` false) before the sandbox
+    list and view read the project's key;
+  - `e2e/tests/model-choices.e2e.ts`: "DeepSeek V4.1 Flash is offered only where the Asari key is
+    configured, and starts with no subscription" and "a saved DeepSeek V4.1 Flash starts on Opus
+    5.5 where the Asari key is not configured" failed before `models.js`, the composer, Settings
+    and the mock; then 11 of 11, and `codex`, `intake`, `drafts`, `antigravity` specs: 82 of 82;
+    `npm run unit` passed;
+  - `ui_contract::the_composer_offers_asaris_models_as_the_server_knows_them`: a changed Asari id in
+    `models.js` fails it;
+  - slice 2 review round 3's minor finding: `a_pool_move_of_a_held_run_set_to_asari_says_asari`
+    failed ("on another Claude subscription", inputs naming `a-two`) before `switch_from` dropped
+    the pool's account for a task set to Asari; restoring the account fails it again.
+  `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius-server
+  -p yulius-contracts -p fake-agent -p yulius`: 5697 passed. `scripts/dev docs`, `scripts/dev
+  lint`, `scripts/dev quality` (325 passed) and `python3 scripts/repository_tests.py` (38 passed)
+  exit 0. The security scan is disabled for this project (Vidoc off), not passed. The key's value
+  was never read in this task: the repository holds only its name and the placeholder
+  `yulius-secret-ASARI_API_KEY`, and tests use a made-up value.
