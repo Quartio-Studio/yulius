@@ -340,4 +340,8 @@ providers.
   - nits: the contract test's comment and constants, the e2e README row. Not changed: a landing on
     Asari that is not running is a failed move, so the pass keeps skipping that subscription, at
     most one pass (`rebalance.rs`).
-
+- Slice 3 review round 3 approved `2e7151c67` (one minor, one nit). The minor, the delete-key
+  test's baseline read after the deletion's refresh could already be asked: the page now notes
+  the count the moment the mock's vault loses the key (test only); 40 of 40 with
+  `--repeat-each 40`, `model-choices.e2e.ts` 15 of 15. The nit (a failed quiet read after a
+  person's own change keeps the previous list until the next event) needs no change.

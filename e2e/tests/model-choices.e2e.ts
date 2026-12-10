@@ -243,20 +243,25 @@ type Counted = { __yuliusMock: { asked: Record<string, number>; unanswered: numb
 test('deleting the Asari key takes DeepSeek V4.1 Flash out of the composer without a reload', async ({ app, browser, screen }) => {
   // No ambient task events: only the deletion's own announcement reads the sandboxes again.
   await app.open(mock('/s/product/secrets', '&ambient=0'));
+  // The moment the mock's vault loses the key, the page notes how many sandboxes reads were
+  // asked: a later one reads the deletion (the announcement's refresh comes 1.5 s after it).
+  await browser.evaluate(() => {
+    const page = window as unknown as Counted & Vaulted & { afterDelete?: number };
+    const watch = setInterval(() => {
+      const db = page.__yuliusMock;
+      if (!db.vault || db.vault.agent.some((secret) => secret.name === 'ASARI_API_KEY')) return;
+      page.afterDelete = db.asked['/api/sandboxes'] || 0;
+      clearInterval(watch);
+    }, 5);
+  });
   await screen.getByRole('button', 'Delete ASARI_API_KEY').click();
   await screen.getByRole('dialog', 'Delete ASARI_API_KEY?').getByRole('button', 'Delete').click();
   await expect(screen.getByText('ASARI_API_KEY')).toHaveCount(0);
-  // The deletion's secrets.updated has the store read the sandboxes again: wait for a read asked
-  // after it to be answered before the menu reads the store.
-  const sandboxReads = () => browser.evaluate(() => {
-    const db = (window as unknown as Counted).__yuliusMock;
-    return { asked: db.asked['/api/sandboxes'] || 0, unanswered: db.unanswered };
-  });
-  const before = (await sandboxReads()).asked;
-  await expect.poll(async () => {
-    const now = await sandboxReads();
-    return now.asked > before && now.unanswered === 0;
-  }).toBe(true);
+  await expect.poll(() => browser.evaluate(() => {
+    const page = window as unknown as Counted & { afterDelete?: number };
+    const db = page.__yuliusMock;
+    return page.afterDelete !== undefined && (db.asked['/api/sandboxes'] || 0) > page.afterDelete && db.unanswered === 0;
+  })).toBe(true);
   await app.open(mock('/s/product', '&ambient=0'));
   await screen.getByRole('button', /^Model:/).click();
   await screen.getByRole('searchbox', 'Filter').fill('DeepSeek');
