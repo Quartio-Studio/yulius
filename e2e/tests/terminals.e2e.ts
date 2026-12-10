@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, DRAG_GRIP, DRAG_HINT, dragTab, failOnPageErrors, firstShown, mock, pressAndMove, tabGrips, tabMenu, tabNames, tabsInPlace, terminalShown } from './support.ts';
+import { axeViolations, DRAG_GRIP, DRAG_HINT, dragTab, failOnPageErrors, firstShown, mock, pressAndMove, tabGrips, tabMenu, tabNames, tabsInPlace, terminalShown, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -11,7 +11,7 @@ async function openShellPanel(screen: Screen): Promise<void> {
   // Task #12's page first: a tool opened before the page has its sandbox waits for it (SPEC-450).
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
 }
 
 /** The visible terminal's rows in the Shell panel. */
@@ -185,10 +185,8 @@ const studioTasks = '&hold=/api/sandboxes/sb_studio/tasks';
 const studioLoading = (screen: Screen) => expect(screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^studio\b/)).toHaveAttribute('aria-current', 'page');
 /** The rail's Shell, chosen while the page is held (openShellPanel is for a page that is there). */
 async function chooseShell(screen: Screen) {
-  await screen.getByRole('button', /^Show tools/).click();
-  const shell = screen.getByRole('navigation', 'Tools').getByRole('button', 'Shell');
-  await shell.click();
-  return shell;
+  await openTool(screen, 'Shell');
+  return screen.getByRole('navigation', 'Tools').getByRole('button', 'Shell');
 }
 const releaseHeld = (browser: Browser) => browser.evaluate(() => (window as unknown as { __yuliusMock: { release: () => void } }).__yuliusMock.release());
 
@@ -245,9 +243,9 @@ test('the tool chosen last on the way into a sandbox opens there', async ({ app,
 
   await browser.evaluate(() => { window.location.hash = '#/s/studio/t/12'; });
   await studioLoading(screen);
-  await tools.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect(tools.getByRole('button', 'Shell')).toHaveAttribute('aria-pressed', 'true');
-  await tools.getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(tools.getByRole('button', 'Notes')).toHaveAttribute('aria-pressed', 'true');
   await expect(tools.getByRole('button', 'Shell')).toHaveAttribute('aria-pressed', 'false');
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
@@ -430,13 +428,13 @@ test('terminal tabs move by drag, keyboard and menu and stay so', async ({ app, 
 
   // Kept after a reload (the panel closed first, so the terminals are read once seeded); a new
   // terminal comes last.
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect(tabs).toBeHidden();
   await browser.reload();
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   await seedThreeShells(browser);
   if (await browser.locator('.rail:not([hidden])').count() === 0) await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect(tab('Terminal 3')).toBeVisible();
   expect(await tabNames(browser, termStrip)).toEqual(['Terminal 3', 'Terminal 2', 'Terminal 1']);
   await screen.getByRole('button', 'New terminal').click();

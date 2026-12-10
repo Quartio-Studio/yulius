@@ -17,7 +17,8 @@ function railLayout(browser: Browser) {
     const right = left + rail.clientWidth;
     const outside: string[] = [];
     const pressed: string[] = [];
-    for (const item of rail.querySelectorAll('button')) {
+    for (const item of rail.querySelectorAll<HTMLElement>('button')) {
+      if (!item.offsetParent) continue; // in the closed More group
       const name = item.getAttribute('aria-label') ?? '';
       const r = item.getBoundingClientRect();
       if (r.left < left - 0.5 || r.right > right + 0.5 || item.scrollWidth > item.clientWidth) outside.push(name);
@@ -36,6 +37,11 @@ function railLayout(browser: Browser) {
   });
 }
 
+/** The names of the rail's buttons a person sees, top to bottom. */
+function shownTools(browser: Browser) {
+  return browser.evaluate(() => [...document.querySelectorAll<HTMLElement>('nav.rail button')].filter((b) => b.offsetParent).map((b) => b.getAttribute('aria-label')));
+}
+
 // F 2026-10-09: the rail looked "a little broken": highlighted items ran past its right edge.
 test('the tools rail keeps its items inside it, with one open tool', async ({ app, browser, screen }) => {
   // Without the sandbox browser's sign-in request 5 s after the start (`browserask=0`): it names
@@ -46,9 +52,10 @@ test('the tools rail keeps its items inside it, with one open tool', async ({ ap
   await expect(rail).toBeVisible();
 
   // SPEC-028 (MSR-005): there are no Messages; SPEC-035 (AGT-001): the Superagent (SPEC-074) comes first; then
-  // Browser, Editor, Shell and Notes (SPEC-041).
-  expect(await browser.evaluate(() => [...document.querySelectorAll('nav.rail button')].map((b) => b.getAttribute('aria-label'))))
-    .toEqual(['Superagent', 'Browser', 'Editor', 'Shell', 'Notes']);
+  // Browser; Editor, Shell and Notes (SPEC-041) sit under More at the rail's foot (SPEC-703).
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  await rail.getByRole('button', 'More tools').click();
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'Editor', 'Shell', 'Notes', 'More tools']);
   await rail.getByRole('button', 'Editor').click();
   await expect(rail.getByRole('button', 'Editor')).toHaveAttribute('aria-pressed', 'true');
   expect(await railLayout(browser)).toEqual({ outside: [], pressed: ['Editor'], railInWindow: true, pageScrollsSideways: false });
@@ -66,6 +73,7 @@ test('the rail stays in the window when the window narrows with a panel open', a
   await app.open(mock('/s/studio/t/12'));
   await screen.getByRole('button', /^Show tools/).click();
   const rail = screen.getByRole('navigation', 'Tools');
+  await rail.getByRole('button', 'More tools').click();
   await rail.getByRole('button', 'Editor').click();
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
 
@@ -89,7 +97,7 @@ test('on a 390 px phone the rail sits in the top bar without covering it', async
     const rail = document.querySelector('nav.rail')!.getBoundingClientRect();
     const bar = document.querySelector('.tabrow')!;
     const reach = Math.max(...[...bar.querySelectorAll('button, select')].filter((e) => (e as HTMLElement).offsetParent).map((e) => e.getBoundingClientRect().right));
-    const items = [...document.querySelectorAll('nav.rail button')].map((b) => b.getBoundingClientRect());
+    const items = [...document.querySelectorAll<HTMLElement>('nav.rail button')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect());
     return {
       topBarClearOfRail: reach <= rail.left + 0.5,
       railInWindow: rail.right <= window.innerWidth + 0.5,
@@ -98,4 +106,71 @@ test('on a 390 px phone the rail sits in the top bar without covering it', async
     };
   });
   expect(layout).toEqual({ topBarClearOfRail: true, railInWindow: true, itemsCentred: true, pageScrollsSideways: false });
+});
+
+// Task #689 (SPEC-703): "Editor, Shell i Notes przenieś pod More na dole".
+test('Editor, Shell and Notes sit under More at the rail’s foot, which stays as it was left', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12', '&browserask=0'));
+  await screen.getByRole('button', /^Show tools/).click();
+  const rail = screen.getByRole('navigation', 'Tools');
+  const more = rail.getByRole('button', 'More tools');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  // At the foot: More's bottom is the rail's, the top tools are at the top.
+  const foot = () => browser.evaluate(() => {
+    const rail = document.querySelector('nav.rail')!.getBoundingClientRect();
+    const toggle = document.querySelector('nav.rail .rail-more-toggle')!.getBoundingClientRect();
+    return rail.bottom - toggle.bottom < 16 && toggle.top - rail.top > rail.height / 2;
+  });
+  expect(await foot()).toBe(true);
+
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  expect(await foot()).toBe(true);
+  for (const tool of ['Editor', 'Shell', 'Notes']) {
+    await rail.getByRole('button', tool).click();
+    await expect(browser.locator('.panel .panel-title')).toHaveText(tool);
+    await expect(rail.getByRole('button', tool)).toHaveAttribute('aria-pressed', 'true');
+  }
+  expect(await axeViolations(browser)).toEqual([]);
+
+  // Kept after a reload, open; then closed, and closed after a reload.
+  await browser.reload();
+  await expect(rail.getByRole('button', 'More tools')).toHaveAttribute('aria-expanded', 'true');
+  await expect(rail.getByRole('button', 'Shell')).toBeVisible();
+  await rail.getByRole('button', 'More tools').click();
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  await browser.reload();
+  await expect(rail.getByRole('button', 'More tools')).toHaveAttribute('aria-expanded', 'false');
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+});
+
+test('a tool of the closed More group brought back with its sandbox shows the group while it is open', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12', '&browserask=0'));
+  await screen.getByRole('button', /^Show tools/).click();
+  const rail = screen.getByRole('navigation', 'Tools');
+  const more = rail.getByRole('button', 'More tools');
+  await more.click();
+  await rail.getByRole('button', 'Notes').click();
+  await expect(browser.locator('.panel .panel-title')).toHaveText('Notes');
+  // Closed by the person with Notes open: the group hides and More says it holds the open tool.
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  await expect(more).toHaveAttribute('aria-current', 'true');
+
+  // Another sandbox and back: Notes comes back with studio, and the group shows it.
+  const tabs = screen.getByRole('navigation', 'Sandboxes');
+  await tabs.getByRole('link', /^product\b/).click();
+  // A sandbox seen first takes the open tool along; closed there, product keeps none.
+  await expect(screen.getByRole('heading', { level: 1 })).not.toHaveText(/^#12/);
+  await screen.getByRole('button', 'Close panel').click();
+  await expect(browser.locator('.panel:not([hidden])')).toHaveCount(0);
+  await tabs.getByRole('link', /^studio\b/).click();
+  await expect(rail.getByRole('button', 'Notes')).toHaveAttribute('aria-pressed', 'true');
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  // Closed again: the group goes back to the person's choice, closed.
+  await screen.getByRole('button', 'Close panel').click();
+  expect(await shownTools(browser)).toEqual(['Superagent', 'Browser', 'More tools']);
+  await browser.reload();
+  await expect(rail.getByRole('button', 'More tools')).toHaveAttribute('aria-expanded', 'false');
 });

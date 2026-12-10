@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import type { Browser, Screen } from '@e2e-dev/web';
-import { axeViolations, DRAG_GRIP, DRAG_HINT, dragTab, failOnPageErrors, firstShown, mock, openSuperagent, tabGrips, tabMenu, tabNames, tabsInPlace, dropFiles } from './support.ts';
+import { axeViolations, DRAG_GRIP, DRAG_HINT, dragTab, failOnPageErrors, firstShown, mock, openSuperagent, tabGrips, tabMenu, tabNames, tabsInPlace, dropFiles, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -220,7 +220,7 @@ test('the Global Superagent in front stays in front in a sandbox that had anothe
   await app.open(mock('/s/studio/t/12'));
   await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
   if (await browser.locator('.rail:not([hidden])').count() === 0) await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   await expect(browser.locator('.panel .panel-title')).toHaveText('Notes');
   await app.open(mock('/superagent'));
   await expect(browser.locator(`${shownAgent} .xterm-rows`)).toHaveText(/superagent\/work/);
