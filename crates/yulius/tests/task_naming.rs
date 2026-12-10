@@ -20,9 +20,9 @@ use support::{
 use yulius_app::intake::IntakeServices;
 use yulius_app::model::{AccountRecord, AccountStatus, Secret, TaskRecord};
 use yulius_app::ports::intake::{ProposerFailure, TaskNamer};
-use yulius_app::ports::store::{AccountStore, TaskFieldUpdate, TaskStore};
+use yulius_app::ports::store::{AccountStore, TaskFieldUpdate, TaskStore, UserStore};
 use yulius_domain::harness::Provider;
-use yulius_domain::ids::{AccountId, TaskId};
+use yulius_domain::ids::{AccountId, TaskId, UserId};
 use yulius_domain::time::Timestamp;
 
 /// A Polish request (the person's own words) and what the namer answers for it.
@@ -315,6 +315,62 @@ async fn a_launch_waits_for_the_name_and_a_late_one_leaves_the_branch() -> TestR
     assert_eq!(
         n.h.store.task_brief(&task.id).await?.as_deref(),
         Some(ENGLISH_BRIEF)
+    );
+    Ok(())
+}
+
+/// SPEC-709 AC-6 (ENG-004) and ENG-007: the task's detail carries the English brief beside the
+/// request as the person wrote it; a person's new request gets a new brief, and the title the
+/// namer gave stays.
+#[tokio::test]
+async fn the_detail_shows_the_brief_and_a_new_request_is_briefed_again() -> TestResult {
+    let n = naming_with(FakeNamer::answering(&[
+        ("Popraw", ENGLISH_TITLE, ENGLISH_BRIEF),
+        (
+            "Zmień",
+            "Change the footer colour",
+            "Make the home page footer dark blue.",
+        ),
+    ]))
+    .await?;
+    let r = create(&n, json!({"prompt": POLISH})).await?;
+    let id = r.body["id"].as_str().ok_or("id")?.to_owned();
+    named(&n, &id).await?;
+    let detail = call(
+        &n.h.router,
+        Method::GET,
+        &format!("/api/tasks/{id}"),
+        None,
+        &n.alice,
+    )
+    .await?;
+    assert_eq!(detail.status, StatusCode::OK, "{:?}", detail.body);
+    assert_eq!(detail.body["title"], ENGLISH_TITLE);
+    assert_eq!(detail.body["brief"], ENGLISH_BRIEF);
+    assert_eq!(detail.body["request"], POLISH);
+
+    let ctx = yulius_app::auth::AuthContext {
+        user: n
+            .h
+            .store
+            .user(&UserId::parse("u-alice")?)
+            .await?
+            .ok_or("alice")?,
+        csrf_token: None,
+        session_hash: None,
+        token: None,
+    };
+    let edit = yulius_app::task_edit::EditTask {
+        title: None,
+        prompt: Some("Zmień kolor stopki na ciemnoniebieski.".into()),
+    };
+    n.h.app.edit_task(&ctx, &id, &edit).await?;
+    let task = named(&n, &id).await?;
+    assert_eq!(task.title, ENGLISH_TITLE, "the title stays");
+    assert_eq!(task.prompt, "Zmień kolor stopki na ciemnoniebieski.");
+    assert_eq!(
+        n.h.store.task_brief(&task.id).await?.as_deref(),
+        Some("Make the home page footer dark blue.")
     );
     Ok(())
 }

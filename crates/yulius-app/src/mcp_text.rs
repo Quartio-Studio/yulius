@@ -1220,6 +1220,9 @@ fn task_get(value: &Value) -> Option<String> {
             push_line(&mut out, &line);
         }
     }
+    if let Some(brief) = text(value, "brief") {
+        push_line(&mut out, &format!("Brief: {}", one_line(brief)));
+    }
     if let Some(prompt) = text(value, "prompt") {
         push_line(&mut out, "Prompt:");
         push_line(&mut out, prompt.trim_end());

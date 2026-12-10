@@ -827,6 +827,10 @@ pub struct TaskDetail {
     /// The whole request the agent gets when the task starts, queued messages included
     /// (SPEC-052 QMS-005).
     pub request: String,
+    /// The request's concise English brief by the task namer (SPEC-709 ENG-004); none until
+    /// it has named the task, or without a namer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
     /// Whether the task ever had a run or a provider session; until then it takes queued
     /// messages while it waits (SPEC-052 QMS-001).
     pub started: bool,

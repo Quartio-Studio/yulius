@@ -27,6 +27,22 @@ const LAUNCH_KIND = { resume: 'resumed', continue: 'continued' };
 const LIMIT_REASON = { pids: 'the sandbox hit its process limit', memory: 'the sandbox ran out of memory' };
 const exitReason = (reason) => EXIT_REASON[reason] || LIMIT_REASON[limitCause(reason)] || (String(reason).startsWith('exited') ? 'exited with an error' : null);
 
+/**
+ * The request card (SPEC-709 ENG-004): the task namer's English brief, and the person's own
+ * request as they wrote it, in any language, folded under it. Without a brief the request shows
+ * open.
+ */
+function requestCard(detail) {
+  const request = (detail.request || '').trim();
+  if (!detail.brief && !request) return null;
+  return h('section', { class: 'card ti-card', 'aria-labelledby': 'ti-request' },
+    h('h2', { class: 'card-title', id: 'ti-request' }, icon('chat', { size: 14 }), 'Request'),
+    detail.brief ? h('p', { class: 'ti-brief' }, detail.brief) : null,
+    request ? h('details', { class: 'ti-request', open: !detail.brief },
+      h('summary', { class: 'small' }, detail.brief ? 'Original request' : 'As written'),
+      h('div', { class: 'ti-request-text small' }, request)) : null);
+}
+
 /** A person beside their initials, on one line: a name too long for the card ends in an ellipsis, whole in its title (SPEC-679). */
 function person(login) {
   return h('span', { class: 'ti-person' }, h('span', { class: 'avatar ti-avatar', 'aria-hidden': 'true' }, initials(login)), h('span', { class: 'ti-person-name', title: login }, login));
@@ -242,6 +258,7 @@ export function mountTaskInfoView(ctx, sandbox, task) {
             entry.problem ? h('div', { class: 'muted small' }, `Problem: ${entry.problem}`) : null,
             entry.action ? h('div', { class: 'small' }, h('strong', null, entry.decision ? 'Decide: ' : 'To do: '), entry.action) : null);
         }))) : null,
+      requestCard(detail),
       h('div', { class: 'ti-columns' },
         h('section', { class: 'card ti-card', 'aria-labelledby': 'ti-plan' }, h('h2', { class: 'card-title', id: 'ti-plan' }, icon('tasks', { size: 14 }), 'Plan'), steps()),
         h('section', { class: 'card ti-card', 'aria-labelledby': 'ti-details' }, h('h2', { class: 'card-title', id: 'ti-details' }, icon('target', { size: 14 }), 'Details'),

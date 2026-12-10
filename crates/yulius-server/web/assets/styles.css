@@ -929,6 +929,9 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .ti-step.st-done .ti-step-text > :first-child { color: var(--text-2); }
 .ti-step.st-in_progress .ti-step-text > :first-child { font-weight: 600; }
 .ti-kv { grid-template-columns: max-content minmax(0, 1fr); row-gap: 8px; }
+.ti-brief { margin: 0; }
+.ti-request summary { cursor: pointer; color: var(--muted); }
+.ti-request-text { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
 .ti-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* A name stays on one line beside its initials, cut with an ellipsis rather than broken (SPEC-679). */
 .ti-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }

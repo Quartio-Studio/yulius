@@ -163,6 +163,8 @@ pub struct TaskBrief {
     pub title: String,
     /// Goal (the user's request; may be long and multi-line).
     pub goal: String,
+    /// The request's concise English brief by the task namer (SPEC-709), when it has one.
+    pub brief: Option<String>,
     /// Repository path of the task spec.
     pub spec_path: String,
     /// Current steps, in order, with their effort and timing.
@@ -1049,6 +1051,9 @@ fn security_scan(input: &BriefingInput<'_>) -> String {
 const GOAL_QUOTE_BYTES: usize = 600;
 /// The least a shrunk goal quote keeps.
 const GOAL_QUOTE_MIN_BYTES: usize = 40;
+/// The longest English brief line (SPEC-709 ENG-004); the namer's brief is at most 600
+/// characters, so a long one ends in a marker.
+const BRIEF_BYTES: usize = 300;
 /// Room kept for the optional parts when the goal quote shrinks, so each keeps its heading.
 const OPTIONAL_HEADROOM_BYTES: usize = 600;
 
@@ -1060,6 +1065,14 @@ fn task_header(input: &BriefingInput<'_>, goal_bytes: usize) -> String {
         // The whole request (and its attached files) is in the task's request file (SPEC-011).
         quoted(task.goal.trim(), goal_bytes)
     };
+    // The English brief before the person's own words (SPEC-709 ENG-004).
+    let brief = task
+        .brief
+        .as_deref()
+        .filter(|brief| !brief.trim().is_empty())
+        .map_or_else(String::new, |brief| {
+            format!("Brief: {}\n", inline(brief, BRIEF_BYTES))
+        });
     let workflow = task
         .workflow
         .as_deref()
@@ -1085,7 +1098,7 @@ fn task_header(input: &BriefingInput<'_>, goal_bytes: usize) -> String {
          Task #{}: {}\n\
          Task id: `{}` · Branch: {} · Workflow: {workflow}\n\
          Spec: {} ({spec})\n\n\
-         Goal:\n{goal}\n{files}",
+         {brief}Goal:\n{goal}\n{files}",
         task.number,
         inline(&task.title, 200),
         task.id,
@@ -1488,6 +1501,7 @@ mod tests {
                 number: 12,
                 title: "Checkout API".to_owned(),
                 goal: "Customers can pay by card.\nUse the hosted page.".to_owned(),
+                brief: None,
                 spec_path: "docs/specs/2026-10-07-checkout-api.md".to_owned(),
                 steps: vec![
                     step("Spec for card payments", StepStatus::Done, 1),
@@ -2803,6 +2817,42 @@ mod tests {
             DEFAULT_BUDGET_BYTES,
         );
         assert!(!plain.contains("## Containers"), "{plain}");
+        Ok(())
+    }
+
+    /// SPEC-709 ENG-004: a Polish request is quoted as the goal, word for word, after its
+    /// English brief; the longest brief is cut to one line and the briefing still fits a tight
+    /// budget with every mandatory part.
+    #[test]
+    fn the_english_brief_comes_before_the_persons_own_request() -> TestResult {
+        let profile = DeliveryProfile::standard();
+        for layout in decision_layouts() {
+            let mut input = base(&profile, &layout)?;
+            input.task.goal = "Popraw literówkę w stopce strony głównej.".to_owned();
+            input.task.brief = Some("Fix the typo in the\nhome page footer.".to_owned());
+            let text = build_briefing(&input, DEFAULT_BUDGET_BYTES);
+            assert!(
+                text.contains(
+                    "Brief: Fix the typo in the home page footer.\nGoal:\n> Popraw literówkę w stopce strony głównej."
+                ),
+                "{text}"
+            );
+            input.task.brief = Some("Fix it. ".repeat(75));
+            input.task.goal = "deployer ".repeat(80);
+            let budget = DEFAULT_BUDGET_BYTES - 1_650;
+            let text = build_briefing(&input, budget);
+            assert!(text.len() <= budget, "{} bytes", text.len());
+            for heading in MANDATORY_HEADINGS {
+                assert!(text.contains(heading), "{heading} cut\n{text}");
+            }
+            let line = text
+                .lines()
+                .find(|l| l.starts_with("Brief: "))
+                .ok_or("no brief")?;
+            assert!(line.len() <= BRIEF_BYTES + "Brief: ".len(), "{line}");
+            input.task.brief = Some("  ".to_owned());
+            assert!(!build_briefing(&input, DEFAULT_BUDGET_BYTES).contains("Brief:"));
+        }
         Ok(())
     }
 
