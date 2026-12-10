@@ -731,7 +731,7 @@ fn the_ui_describes_default_as_the_model_and_effort_a_launch_uses() -> TestResul
         models.contains(&format!("{name} at {DEFAULT_CLAUDE_EFFORT} effort")),
         "the module comment names another default"
     );
-    let composer = std::fs::read_to_string(web_dir().join("assets/taskview.js"))?;
+    let composer = std::fs::read_to_string(web_dir().join("assets/composer.js"))?;
     assert!(
         composer.contains(&format!("'Agent: drawn for each task, {random}'")),
         "the composer's model chip names another default"
