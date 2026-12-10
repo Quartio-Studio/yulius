@@ -661,6 +661,55 @@ test('the light of the Working words runs through the words themselves, left to 
   expect(sweep!.rising, 'it moves left to right').toBe(true);
 });
 
+// #1937: the words are transparent glyphs over a clipped gradient, and the selection set only a
+// background, so Chrome painted the selected words in their transparent colour: they vanished under
+// the highlight. The computed `::selection` colour does not show it (it reports an inherited one),
+// so text painted that way must have an author `::selection` rule that gives it a colour.
+test('selected Working words stay readable on the selection, AA in both themes', async ({ app, browser }) => {
+  await watchWorking(app, browser);
+  for (const theme of ['dark', 'light']) {
+    const m = await browser.evaluate((name) => {
+      document.documentElement.setAttribute('data-theme', name);
+      const coloured: string[] = [];
+      const visit = (rules: CSSRuleList) => {
+        for (const rule of rules) {
+          if (rule instanceof CSSMediaRule) { if (matchMedia(rule.conditionText).matches) visit(rule.cssRules); }
+          else if (rule instanceof CSSStyleRule && rule.style.color) {
+            for (const part of rule.selectorText.split(',').map((s) => s.trim())) {
+              if (!part.endsWith('::selection')) continue;
+              const base = part.slice(0, -'::selection'.length);
+              coloured.push(base === '' || /\s$/.test(base) ? `${base}*` : base);
+            }
+          }
+        }
+      };
+      for (const sheet of document.styleSheets) visit(sheet.cssRules);
+      const rgba = (value: string) => {
+        const [r = 0, g = 0, b = 0, a = 1] = value.match(/\d+(\.\d+)?/g)!.map(Number);
+        return { rgb: [r, g, b], a: value.startsWith('rgba') ? a : 1 };
+      };
+      const lum = (c: number[]) => {
+        const [r, g, b] = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const words = document.querySelector('.watch .watch-working-text')!;
+      const own = getComputedStyle(words);
+      const selected = getComputedStyle(words, '::selection');
+      const [fg, bg] = [rgba(selected.color), rgba(selected.backgroundColor)];
+      const [x, y] = [lum(fg.rgb), lum(bg.rgb)].sort((p, q) => q - p);
+      return {
+        transparentGlyphs: rgba(own.color).a === 0 && own.backgroundClip === 'text',
+        selectionColoured: coloured.some((sel) => words.matches(sel)),
+        fgAlpha: fg.a, bgAlpha: bg.a, contrast: (x + 0.05) / (y + 0.05),
+      };
+    }, theme);
+    expect(m.transparentGlyphs, `${theme}: the words shimmer as clipped glyphs`).toBe(true);
+    expect(m.selectionColoured, `${theme}: a ::selection rule gives the selected words a colour`).toBe(true);
+    expect([m.fgAlpha, m.bgAlpha], `${theme}: opaque text on an opaque selection`).toEqual([1, 1]);
+    expect(m.contrast, theme).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 // Claude Code's spinner says how long the turn has taken; a watcher sees how long the agent has
 // worked, the same measure as the sidebar's "working 4m" (`working_since`), to the second.
 test('the Working line counts how long the agent has worked, and the count goes on by itself', async ({ app, browser }) => {
