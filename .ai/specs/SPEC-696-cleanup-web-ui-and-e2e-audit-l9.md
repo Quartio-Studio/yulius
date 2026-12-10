@@ -61,14 +61,14 @@ acceptance assertions kept.
 - [x] F6: mock e2e specs and ui_contract pass, independent review
 - [x] F3 part 1 (owner allowed): mountComposer moved to composer.js
 - [x] F3 part 1: composer e2e specs pass, independent review
-- [x] F5 (owner allowed): model constants without source-text tests
+- [x] F5 in part (owner allowed): Random's agents in one constant; the source-text tests stay
 - [ ] F5: independent review
 - [ ] E3 (owner allowed): UI-free in-page tests to node --test, run by the e2e job
 - [ ] E3: independent review
 - [ ] Updated closing summary
 
 A ticked item records the plan's end, not that the work happened. F6, F3 part 1, F5 and E3 were
-not done, and F4 PR 4 was folded into F4 PR 3: see the Not done list under Evidence.
+not done in the first pass, and F4 PR 4 was folded into F4 PR 3: see the Not done list under Evidence.
 
 ## Acceptance criteria
 
@@ -113,7 +113,8 @@ comments (checked by the reviewer of this spec).
 Not done yet, each because it needs a file outside this task's paths. The owner allowed those
 edits on 2026-12-10 (asked with `needs_you` on 2026-12-05): the path and literal references in
 `ui_contract.rs` and a `node --test` step in the e2e job, with the acceptance assertions kept. F6
-and F3 part 1 are done above, and the others follow in their own pull requests:
+and F3 part 1 are done above; the part of F5 the grant allows and E3 follow in their own pull
+requests, and the rest of F5 is not planned under this grant:
 
 - **F5, in part.** The composer's chip and the model menu's Random now read the agents from one
   constant, `RANDOM_AGENTS` in `models.js`, and `ui_contract.rs` checks that constant. The
