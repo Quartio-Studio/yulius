@@ -1467,7 +1467,8 @@ mod tests {
     /// SPEC-706 SAW-001: a task-change check is due only with a change, and says each task's
     /// change in one line: new, moved, gone; a long list is cut and counted.
     #[test]
-    fn a_task_change_check_is_due_only_with_a_change_it_lists() {
+    fn a_task_change_check_is_due_only_with_a_change_it_lists()
+    -> Result<(), Box<dyn std::error::Error>> {
         let states = |pairs: &[(u32, &str)]| -> BTreeMap<u32, String> {
             pairs.iter().map(|(n, s)| (*n, (*s).to_owned())).collect()
         };
@@ -1475,15 +1476,14 @@ mod tests {
             "user": "u", "sandbox": "s", "name": "tasks", "every_minutes": 30,
             "prompt": "Tell me.", "created_at": 0, "next_at": 0, "on": "task_changes",
             "seen": {"1": "queued (queued)"},
-        }))
-        .expect("a kept task-change check");
+        }))?;
         assert!(!due(&check, 10), "nothing found yet");
         assert!(
             !overdue(&check, i64::MAX / 2),
             "never overdue without a change"
         );
         let titles = states(&[(1, "Fix login"), (2, "Docs")]);
-        let seen = check.seen.clone().expect("seen");
+        let seen = check.seen.clone().ok_or("seen")?;
         let lines = change_lines(
             &seen,
             &states(&[(1, "working (running)"), (2, "queued (queued)")]),
@@ -1512,7 +1512,7 @@ mod tests {
             lines: vec!["#1: a → b".into()],
         });
         assert!(due(&check, 10));
-        let paste = String::from_utf8(check_paste(&check)).expect("utf-8");
+        let paste = String::from_utf8(check_paste(&check))?;
         assert!(
             paste.contains("on a change of this project's tasks, looked at every 30 minutes")
                 && paste
@@ -1521,11 +1521,8 @@ mod tests {
         );
         let mut timed = check.clone();
         timed.on = None;
-        assert!(
-            String::from_utf8(check_paste(&timed))
-                .expect("utf-8")
-                .contains("(every 30 minutes,")
-        );
+        assert!(String::from_utf8(check_paste(&timed))?.contains("(every 30 minutes,"));
+        Ok(())
     }
 
     #[test]

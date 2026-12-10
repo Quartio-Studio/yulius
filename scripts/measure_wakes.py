@@ -187,7 +187,9 @@ def claude(path: str) -> list[tuple[float | None, str, str]]:
         elif CHECK_IN.search(text[:300]):
             events.append((stamp(r), "check-in", ""))
         elif text.strip() and not text.lstrip().startswith("<") and not r.get("isMeta"):
-            # A person's prompt (tags mark the CLI's own: notifications, commands).
+            # Any other typed message ends a streak: a person's prompt, a message Yulius typed
+            # that matched none of the kinds above, "[Request interrupted by user]" (tags mark
+            # the CLI's own records: notifications, commands).
             events.append((stamp(r), "prompt", ""))
     return events
 
