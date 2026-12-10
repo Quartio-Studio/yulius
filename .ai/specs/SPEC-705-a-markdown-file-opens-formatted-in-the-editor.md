@@ -1,6 +1,6 @@
 ---
 yulius-task: fcd4f614-de6d-4c27-b243-955d3dcc1fb1
-status: in-progress
+status: done
 ---
 
 # SPEC-705 A Markdown file opens formatted in the Editor
@@ -58,7 +58,7 @@ and back. Issue #1931.
 - [x] Existing editor e2e tests that type into Markdown files switch to source first
 - [x] Docs: product summary and changes
 - [x] Review round 1 findings: empty file, line link and close tests, links, axe, scroll, presence
-- [ ] Independent review
+- [x] Independent review
 
 ## Acceptance criteria
 
@@ -115,6 +115,13 @@ and back. Issue #1931.
   close tests pass, and fail with the reviewer's two mutations (line link left in preview; close
   leaving the region shown). With the fix: `editor`, `terminal`, `places`, `filedrop`,
   `live-editor`, `new-task`, `menus`, `loading`, `original-prompt` 177/177 passed.
+- Review round 2 approved head 1113bfd3a (all round 1 findings fixed; 251 e2e tests and both
+  mutations rechecked by the reviewer). Its minor fixed after it, test first: `[bad](./50%.md)` and
+  `[frag](#100%)` threw `URIError: URI malformed` (2 page errors) and now look for the file as
+  written; `[out](../../x.md)` toasts "is outside this folder"; a heading link scrolls only the
+  preview. `editor.e2e.ts` and `terminal.e2e.ts` 76/76 passed. Left as nits, answered in the
+  review: a double-click on a link to an open file shows its source, a link to a folder toasts
+  "not found", repeated headings (`#again-1`) are not matched, a middle-click opens the raw link.
 - Whole suites touched, 2026-12-10: `editor.e2e.ts` 36/36 passed; `places.e2e.ts` 22/22;
   `terminal.e2e.ts`, `filedrop.e2e.ts`, `live-editor.e2e.ts`, `menus.e2e.ts`, `playground.e2e.ts`,
   `attention.e2e.ts`, `loading.e2e.ts`, `terminals.e2e.ts`, `new-task.e2e.ts` passed (158 of 160
