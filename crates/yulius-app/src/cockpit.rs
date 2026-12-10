@@ -730,26 +730,25 @@ impl App {
                 "the sandbox repository is not cloned yet".into(),
             ));
         }
-        self.start_on_account(user, record, None).await
+        self.start_on_account(user, record).await
     }
 
-    /// Starts `user`'s Cockpit hosted by `record` (its sandbox, or a chat's host) on a
-    /// subscription with capacity; one a usage limit ended, whose move failed, continues the
-    /// cut turn now. The caller holds the start lock.
+    /// Starts `user`'s Cockpit of sandbox `record` on a subscription with capacity, as
+    /// [`Self::start_placed`]. The caller holds the start lock.
     pub(crate) async fn start_on_account(
         self: &Arc<Self>,
         user: &UserRecord,
         record: &SandboxRecord,
-        chat: Option<&ChatRecord>,
     ) -> AppResult<ShellInfo> {
         // The Cockpit runs the default model, Opus 5.5 (SPEC-023, SPEC-493); a default model
         // with a fallback would run that while no subscription can run it (SPEC-482).
         let account = self.place_default_run(None).await?;
-        self.start_placed(user, record, chat, &account).await
+        self.start_placed(user, record, None, &account).await
     }
 
-    /// [`Self::start_on_account`] on `account`, placed already; it redoes a turn a usage limit
-    /// cut when the move could not start it.
+    /// Starts `user`'s Cockpit hosted by `record` (its sandbox, or a chat's host) on `account`,
+    /// placed already; one a usage limit ended, whose move failed, continues the cut turn now.
+    /// The caller holds the start lock.
     pub(crate) async fn start_placed(
         self: &Arc<Self>,
         user: &UserRecord,

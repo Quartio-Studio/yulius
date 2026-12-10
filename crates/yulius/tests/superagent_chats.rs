@@ -787,6 +787,154 @@ async fn a_chat_restarting_after_an_update_keeps_three_running_for_an_open_meanw
     Ok(())
 }
 
+/// Review round 3 (CHT-004): with no subscription to start a fourth chat on, none of the three
+/// running ends to make room for it.
+#[tokio::test]
+async fn a_fourth_chat_that_cannot_start_ends_no_other() -> TestResult {
+    use yulius_app::model::AccountStatus;
+    use yulius_app::ports::store::AccountStore as _;
+    let f = fixture().await?;
+    let alice = UserId::parse("u-alice")?;
+    let mut chats_ = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        chats_.push(new_chat(&f, &f.alice, title).await?);
+    }
+    let mut shells = Vec::new();
+    for chat in &chats_[..3] {
+        tick(&f);
+        shells.push(opened(&f, &f.alice, chat).await?);
+    }
+    let turn = |shell: &str| f.h.app.cockpit_turn_open(shell);
+    eventually("the three read as idle", support::cockpit::WAIT, || {
+        ready(shells.iter().all(|s| turn(s) == Some(false)))
+    })
+    .await?;
+    // Every subscription used up.
+    let resets = f.h.app.now().plus_millis(6 * 24 * 3_600_000).0;
+    let usage = json!({
+        "primary": {"used_percent": 100.0, "window_minutes": 300, "resets_at": resets},
+        "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": resets},
+    })
+    .to_string();
+    for account in f.h.store.accounts().await? {
+        f.h.store
+            .set_account_state(
+                &account.id,
+                AccountStatus::Limited,
+                Some(&usage),
+                None,
+                Timestamp(2),
+            )
+            .await?;
+    }
+    tick(&f);
+    let refused = open(&f, &f.alice, &chats_[3]).await?;
+    assert!(refused.status.is_client_error(), "{:?}", refused.body);
+    for chat in &chats_[..3] {
+        assert!(
+            f.h.app.chat_mcp_token(&alice, chat).is_some(),
+            "{chat} still runs"
+        );
+    }
+    f.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// Review round 3 (CHT-004): a chat whose turn a usage limit cut, waiting for the room another
+/// start holds to move, is in that turn: an open queued before it makes room with another
+/// chat, and the cut one moves.
+#[tokio::test]
+async fn a_chat_cut_by_a_limit_while_it_waits_for_the_room_is_moved_not_ended() -> TestResult {
+    let f = fixture_with(false, None).await?;
+    insert_account(&f.h, "acc-a", "token-a", 5.0).await?;
+    let mut chats_ = Vec::new();
+    for title in ["One", "Two", "Three", "Four"] {
+        chats_.push(new_chat(&f, &f.alice, title).await?);
+    }
+    let mut shells = Vec::new();
+    for chat in &chats_[..3] {
+        tick(&f);
+        shells.push(opened(&f, &f.alice, chat).await?);
+    }
+    // Two, idle with a conversation, was started by a Yulius that served something else.
+    let dir = project(&f, &chats_[1])?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("conv-1.jsonl"),
+        [
+            prompt_record("u0", None, -60),
+            answer_record("a0", "u0", -59),
+        ]
+        .concat(),
+    )?;
+    support::cockpit::predate_launch_digest(&f, &shells[1])?;
+    f.h.app.stop_workspace_services().await;
+
+    let g = fixture_with(false, Some(f.data.clone())).await?;
+    insert_account(&g.h, "acc-a", "token-a", 5.0).await?;
+    insert_account(&g.h, "acc-b", "token-b", 60.0).await?;
+    carry_chats(&f, &g).await?;
+    let alice = UserId::parse("u-alice")?;
+    let one = g.h.app.chat_mcp_token(&alice, &chats_[0]);
+    // Two's restart holds the room, held at its new process's spawn.
+    g.gate.arm_spawn();
+    assert_eq!(g.h.app.adopt_shells().await, (3, 0));
+    tokio::time::timeout(support::cockpit::WAIT, g.gate.spawn_reached()).await?;
+    let turn = |shell: &str| g.h.app.cockpit_turn_open(shell);
+    eventually("One and Three read as idle", support::cockpit::WAIT, || {
+        ready(
+            [&shells[0], &shells[2]]
+                .iter()
+                .all(|s| turn(s) == Some(false)),
+        )
+    })
+    .await?;
+    let (four, waited) = tokio::join!(opened(&g, &g.alice, &chats_[3]), async {
+        eventually("Four waits for the room", support::cockpit::WAIT, || {
+            ready(g.h.app.chat_room_holders(&alice) >= 2)
+        })
+        .await?;
+        // One's turn is cut by a limit; its move queues for the room after Four.
+        let dir = project(&g, &chats_[0])?;
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("conv-1.jsonl"),
+            limited_conversation(1_791_400_000),
+        )?;
+        eventually(
+            "One's move waits for the room",
+            support::cockpit::WAIT,
+            || ready(g.h.app.chat_room_holders(&alice) >= 3),
+        )
+        .await?;
+        let open_turn = turn(&shells[0]);
+        g.gate.release_spawn();
+        Ok::<_, Box<dyn std::error::Error>>(open_turn)
+    });
+    four?;
+    assert_eq!(waited?, Some(true), "One is in its cut turn");
+    eventually("One moved", support::cockpit::WAIT, || {
+        ready(
+            g.h.app
+                .chat_mcp_token(&alice, &chats_[0])
+                .is_some_and(|t| Some(&t) != one.as_ref()),
+        )
+    })
+    .await?;
+    let running: Vec<String> = chats_
+        .iter()
+        .filter(|chat| g.h.app.chat_mcp_token(&alice, chat).is_some())
+        .cloned()
+        .collect();
+    assert_eq!(
+        running,
+        vec![chats_[0].clone(), chats_[2].clone(), chats_[3].clone()],
+        "Two, idle again after its restart and opened before Three, made room"
+    );
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
 /// Review round 1: a running chat archived meanwhile is not adopted after a restart.
 #[tokio::test]
 async fn an_archived_chat_is_not_adopted_after_a_restart() -> TestResult {
