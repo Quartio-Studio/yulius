@@ -215,7 +215,7 @@ fn status_mark(status: &str) -> &'static str {
 const DECIDED: &str = "blocked, left undone by a person's decision";
 
 /// The status a step line shows: a decided blocked step says so.
-fn shown_status<'a>(status: &'a str, decided: bool) -> &'a str {
+fn shown_status(status: &str, decided: bool) -> &str {
     if decided && status == "blocked" {
         DECIDED
     } else {
