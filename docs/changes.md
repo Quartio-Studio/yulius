@@ -4,6 +4,10 @@ What changed for the people and agents using Yulius in the last four weeks, newe
 each. A change nobody using Yulius would notice (a refactor, a test fix, this repository's own process)
 gets no line; the merged pull request is its record. Older entries: [archive](archive/changes-until-2026-11-26.md).
 
+## 2026-12-10
+
+- A sandbox's tab can leave the top row: Hide from tab row in its menu. The row then ends with Hidden (N), whose list brings each one back (or Show all). The choice is per person and per browser and survives a reload; the sandbox in view keeps its tab, and Home and the phone's dropdown still list every sandbox. In the tools rail, Editor, Shell and Notes moved under More at its foot, below the Superagent and Browser; More stays open or closed as it was left.
+
 ## 2026-12-06
 
 - A new top-level table of `yulius.toml`, `[cd_optional_secrets]`, names per environment the agent secrets its CD runs get only when they exist and are allowed for that stage (`prod = "A B"`). A secret that is not allowed is left out without refusing the run, and the run's output says which ("[yulius] optional secrets left out of this run: …; it runs without them"); a secret in `[cd.<name>]`'s `secrets` still refuses the run as before. Yulius's own production names the two release-signing secrets there, so signing starts once a person allows them for production deploys, and nothing waits until then.
