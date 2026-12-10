@@ -1824,6 +1824,16 @@ resolves to nothing, the run gets the server without that variable or token.
     numbered; SPEC-170, ADR-0138). Relayed as `note.presence`, stored nowhere.
     422 for unknown fields, a negative `seq` or an offset over 1 Mi, 404 without read access, 429 past 20 updates a
     second per person and notepad. There is no presence for the personal notepad.
+- Backlog ([SPEC-703](../.ai/specs/SPEC-703-a-simpler-workspace-hidden-sandbox-tabs-a-sandbox.md)):
+  a sandbox's things to do, written down without starting a task.
+  - `GET /api/sandboxes/{sid}/backlog` (read) → `[BacklogItem {"id","text","created_by","created_at"}]`,
+    oldest first; `id` is `bl_` and 16 hex digits, `created_by` the GitHub login, else the
+    display name.
+  - `POST /api/sandboxes/{sid}/backlog` (write) `{"text"}` → 201 `BacklogItem`: the text trimmed;
+    422 when it is empty, over 2,000 characters or the body has other fields; 409 `conflict` when
+    the sandbox holds 200 items. Nothing starts.
+  - `DELETE /api/sandboxes/{sid}/backlog/{id}` (write) → 204; 404 for an id this sandbox does not
+    have. Each stored change publishes `backlog.changed`.
 
 ## Administration, analytics, status
 
@@ -2293,6 +2303,7 @@ whose command line the notice cut (over 380 characters) is approved on the Secre
 `{"type":"account.updated","account":Account}` (instance administrators only),
 `{"type":"update.updated","phase":"building|pausing|restarting|resuming|null"}` (an update was
 found or moved; clients refetch `GET /api/update`),
+`{"type":"backlog.changed","sandbox_id"}` (a sandbox's Backlog changed, to its viewers; SPEC-703),
 `{"type":"note.updated","scope":"team|sandbox|me","sandbox_id","revision","updated_by"}` (a
 notepad was saved; a sandbox note's event reaches only that sandbox's viewers, a personal note's
 only its owner), `{"type":"note.presence","scope":"team|sandbox","sandbox_id","user_id","client","name",

@@ -323,8 +323,11 @@ agent secret's placeholder; Test does not run such a server's command until a pe
   with `browser_*` tools and sign in with agent secrets they never see, only on their hosts.
 - **A simpler workspace** (SPEC-703): a person hides sandboxes they do not use now from the top
   tab row (the tab's menu, Hide from tab row) and brings them back from the row's Hidden (N) list;
-  the choice is theirs, in their browser. The tools rail shows the Superagent and the Browser at
-  the top, and Editor, Shell and Notes under More at its foot.
+  the choice is theirs, in their browser. The tools rail shows the Superagent, the Browser and the
+  Backlog at the top, and Editor, Shell and Notes under More at its foot.
+- **Backlog**: each sandbox's list of things to do later, shared by its people. A writer adds an
+  item without starting anything and removes it when done; Start task opens the composer in a new
+  draft holding its text.
 - The web UI also holds terminals, the Git view, the Sessions, Workflows and Skills pages, and the
   Dashboard (Overview, Pipeline and Harnesses tabs). Yulius's own skills are packaged primitives
   deployed to every harness; onboarding codifies a project's conventions the same way.
