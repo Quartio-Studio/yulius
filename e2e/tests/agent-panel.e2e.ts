@@ -4,12 +4,12 @@ import { axeViolations, failOnPageErrors, firstShown, mock, openSuperagent, open
 
 failOnPageErrors();
 
-// The Superagent (SPEC-074 SUP-007; the Agent of SPEC-035, formerly the Cockpit of SPEC-021): every
-// user's own plain Claude Code session per sandbox, in the right tool panel beside the page, for
-// quick work that should not become a task.
+// The Superagent (SPEC-074 SUP-007; the Agent of SPEC-035, formerly the Cockpit of SPEC-021): the
+// person's chats (SPEC-708), each a plain Claude Code session that works in every sandbox they can
+// access, in the right tool panel beside the page.
 
-// The shown Superagent: another sandbox's stays alive, hidden, after a switch (SPEC-113).
-const agentTerminal = '.panel-view:not([hidden]) .superagent-pane:not([hidden]) > .agent .xterm-rows';
+// The shown Superagent chat's terminal (SPEC-708): one chats view serves the page.
+const agentTerminal = '.panel-view:not([hidden]) .chat-body .agent .xterm-rows';
 
 // SPEC-132 NSB-001: the Superagent sits first in the tools rail, right under the tools toggle, so
 // the top bar has no button of its own for it, on a desktop or a phone.
@@ -42,10 +42,10 @@ test('the Superagent opens on the right beside the page, says what it is for and
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText('#12 Checkout API');
   await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'true');
 
-  // The notice: quick work here, anything bigger (writing code) in a task.
-  const note = screen.getByRole('note', 'About the Superagent');
-  await expect(note).toHaveText(/quick work.*automations.*quick question/i);
-  await expect(note).toHaveText(/writing code.*task/i);
+  // The note: it works in every sandbox, code work belongs in a task.
+  const note = screen.getByRole('note', 'About Superagent chats');
+  await expect(note).toHaveText(/Works in every sandbox you can access/);
+  await expect(note).toHaveText(/Code work belongs in a task in its sandbox/);
 
   const terminal = browser.locator(agentTerminal);
   await expect(terminal).toHaveText(/Welcome to Claude Code/);
@@ -68,14 +68,6 @@ test('the Superagent opens on the right beside the page, says what it is for and
   await screen.getByRole('navigation', 'Sandbox').getByRole('link', 'Tasks').click();
   await railAgent.click();
   await expect(terminal).toHaveText(/Good question/);
-});
-
-test('the Superagent notice opens a new task for bigger work', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/studio/tasks'));
-  await openSuperagent(browser, screen);
-  await screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task').click();
-  await expect(browser).toHaveURL(/#\/s\/studio$/);
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
 });
 
 test('the Superagent is not in the left navigation', async ({ app, browser, screen }) => {
@@ -121,35 +113,6 @@ test('a Superagent that cannot start says why and offers to try again', async ({
   await expect(screen.getByRole('button', 'Try again')).toBeVisible();
 });
 
-test('read access explains why the Superagent is not available', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/sandbox-3/agent'));
-  await expect(screen.getByText('The Superagent needs write access to this sandbox.')).toBeVisible();
-  await expect(browser.locator(agentTerminal)).toBeHidden();
-});
-
-// Review round 1: New task from a task page hands the keyboard to the composer, not the Superagent.
-test('New task from the Superagent beside a task focuses the composer', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/studio/t/12'));
-  // Task #12's page first: a tool opened before the page has its sandbox waits for it (SPEC-450).
-  await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
-  await openSuperagent(browser, screen);
-  await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-  await screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task').click();
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
-  // Typed text must become a task, never a message to the Superagent.
-  await expect.poll(() => browser.evaluate(() => Boolean(document.activeElement?.closest('.agent-term')))).toBe(false);
-  await expect(screen.getByRole('textbox', 'Task prompt')).toBeFocused();
-});
-
-test('on a phone, New task closes the Superagent so the composer shows', async ({ app, browser, screen }) => {
-  await browser.setViewport({ width: 390, height: 844 });
-  await app.open(mock('/s/studio/agent'));
-  await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-  await screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task').click();
-  await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
-});
-
 test('the Superagent opens from the rail and keeps its session across tools', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/tasks'));
   await screen.getByRole('button', /^Show tools/).click();
@@ -180,30 +143,9 @@ test('a Superagent link does not leave the tools rail on for good', async ({ app
   await expect(screen.getByRole('navigation', 'Tools')).toBeHidden();
 });
 
-test('switching sandbox with the Superagent open shows that sandbox’s Superagent', async ({ app, screen }) => {
-  await app.open(mock('/s/studio/agent'));
-  await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'true');
-  await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^sandbox-3\b/).click();
-  await expect(screen.getByText('The Superagent needs write access to this sandbox.')).toBeVisible();
-  // Read users get no New task link they cannot use.
-  await expect(screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task')).toBeHidden();
-});
-
-// Review round 2: the new sandbox's Superagent starts beside the page without taking the keyboard.
-test('switching to a sandbox whose Superagent starts keeps the keyboard on the page', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/studio/t/12'));
-  await openSuperagent(browser, screen);
-  await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-  await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^product\b/).click();
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
-  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*product/);
-  await expect(screen.getByRole('textbox', 'Task prompt')).toBeFocused();
-});
-
 // SPEC-450 (the e2e job of #1113's pull request): chosen while the sandbox's page still loads, the
-// Superagent was the Global one, which then stayed in front in the sandbox and the next one
-// (SPEC-428 SAT-005). It waits for its sandbox and is that sandbox's own.
-test('the Superagent chosen while its sandbox’s page loads is that sandbox’s own', async ({ app, browser, screen }) => {
+// Superagent waits for its sandbox, then shows the person's chat there and in the next sandbox.
+test('the Superagent chosen while its sandbox’s page loads shows once the page is there', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12', '&hold=/api/sandboxes/sb_studio/tasks'));
   await expect(screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^studio\b/)).toHaveAttribute('aria-current', 'page');
   // Not `openSuperagent`: it waits for the page, and this one is chosen before the page is there.
@@ -213,10 +155,11 @@ test('the Superagent chosen while its sandbox’s page loads is that sandbox’s
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
 
   await browser.evaluate(() => (window as unknown as { __yuliusMock: { release: () => void } }).__yuliusMock.release());
-  await expect(screen.getByRole('tab', 'This sandbox')).toHaveAttribute('aria-selected', 'true');
-  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*studio/);
+  await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
+  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*superagent\/chats\//);
   await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^product\b/).click();
-  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*product/);
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
+  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*superagent\/chats\//);
 });
 
 // Review of SPEC-450 SSC-007: the page ended outside a sandbox, so the Superagent that waited for
@@ -300,9 +243,9 @@ test('a Superagent recovered long after it was opened leaves the keyboard on the
   await browser.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
   await browser.evaluate(() => (window as unknown as Holding).__yuliusMock.rebootCockpits());
-  // A new session (the old conversation's output is gone from the screen), shown.
-  await expect(terminal).not.toHaveText(/Good question/);
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
+  // A new session, resuming the chat's conversation, shown.
+  await expect.poll(() => browser.evaluate(() => (window as unknown as { __yuliusMock: { chatStarts?: number } }).__yuliusMock.chatStarts ?? 0)).toBe(2);
+  await expect(terminal).toHaveText(/resumed your last/);
   await expect(terminal).toBeVisible();
   await expect.poll(() => browser.evaluate(() => Boolean(document.activeElement?.closest('.agent-term')))).toBe(false);
 });
@@ -462,8 +405,8 @@ test('a page reloads, retrying nothing, when another person signed in in another
     // The reload starts the mock afresh: what the old page sent is kept for the test as it goes.
     window.addEventListener('pagehide', () => {
       // Counted as sent, before the mock's latency: a retry on its way when the page goes counts too.
-      const cockpit = (db as unknown as { sent?: Record<string, number> }).sent?.['POST /api/sandboxes/sb_studio/cockpit'] ?? 0;
-      sessionStorage.setItem('csrf-test', JSON.stringify({ refusals: db.csrfRefusals ?? 0, cockpit }));
+      const chats = (db as unknown as { sent?: Record<string, number> }).sent?.['POST /api/superagent/chats'] ?? 0;
+      sessionStorage.setItem('csrf-test', JSON.stringify({ refusals: db.csrfRefusals ?? 0, chats }));
     });
     return null;
   });
@@ -473,7 +416,7 @@ test('a page reloads, retrying nothing, when another person signed in in another
   await expect.poll(() => browser.evaluate(() => sessionStorage.getItem('csrf-test')), { timeout: 15_000 }).not.toBeNull();
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText('#12 Checkout API');
   // The write was sent once, refused, and not sent again as them.
-  expect(await browser.evaluate(() => JSON.parse(sessionStorage.getItem('csrf-test') ?? 'null'))).toEqual({ refusals: 1, cockpit: 1 });
+  expect(await browser.evaluate(() => JSON.parse(sessionStorage.getItem('csrf-test') ?? 'null'))).toEqual({ refusals: 1, chats: 1 });
 });
 
 test('a write refused again after its retry says so, once per attempt', async ({ app, browser, screen }) => {
@@ -482,8 +425,9 @@ test('a write refused again after its retry says so, once per attempt', async ({
   await browser.evaluate(() => { (window as unknown as CsrfMock).__yuliusMock.refuseCsrf = true; return null; });
 
   await openSuperagent(browser, screen);
-  const error = browser.locator('.agent .load-error');
-  await expect(error).toHaveText(/Couldn’t start the Superagent: missing or invalid CSRF token/);
+  // The first write starts the person's first chat.
+  const error = browser.locator('.chats .load-error');
+  await expect(error).toHaveText(/Couldn’t start a chat: missing or invalid CSRF token/);
   // The first try and its one retry; no loop.
   expect(await browser.evaluate(() => (window as unknown as CsrfMock).__yuliusMock.csrfRefusals ?? 0)).toBe(2);
 
@@ -491,53 +435,6 @@ test('a write refused again after its retry says so, once per attempt', async ({
   await browser.evaluate(() => { (window as unknown as CsrfMock).__yuliusMock.refuseCsrf = false; return null; });
   await screen.getByRole('button', 'Try again').click();
   await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-});
-
-type Linking = Window & { __yuliusMock: { setCockpitLink(sid: string, state: string, lostAt?: number | null): void; cockpitRestartFails?: boolean } };
-
-// SPEC-355 SLR-006 (2026-10-31: the Superagent's sandbox could not reach Yulius, its Yulius tools
-// stayed disconnected, and the person could only close it, losing their place): the panel says so
-// and Restart Superagent starts it again in place, resuming its conversation.
-test('a Superagent that lost Yulius says so and restarts in place, keeping its conversation', async ({ app, browser, screen }) => {
-  await browser.setViewport({ width: 1920, height: 1000 });
-  await app.open(mock('/s/studio'));
-  await openSuperagent(browser, screen);
-  const terminal = browser.locator(agentTerminal);
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
-  await expect(browser.locator('.agent-link')).toBeHidden();
-
-  await browser.evaluate(() => (window as unknown as Linking).__yuliusMock.setCockpitLink('sb_studio', 'lost', Date.now()));
-  const status = browser.locator('.agent-link [role="status"]');
-  await expect(status).toHaveText(/can’t reach Yulius from this sandbox/);
-  await browser.evaluate(() => (window as unknown as Linking).__yuliusMock.setCockpitLink('sb_studio', 'recovered', Date.now()));
-  await expect(status).toHaveText(/lost its connection to Yulius at .*Restarting keeps its conversation/);
-  expect(await axeViolations(browser)).toEqual([]);
-
-  await screen.getByRole('button', 'Restart Superagent').click();
-  await expect(terminal).toHaveText(/resumed your last conversation/);
-  await expect(browser.locator('.agent-link')).toBeHidden();
-  await expect(screen.getByRole('button', 'Start again')).toBeHidden();
-  await browser.keyboard.type('why?');
-  await browser.keyboard.press('Enter');
-  await expect(terminal).toHaveText(/Good question/);
-});
-
-// SPEC-355 SLR-006: a restart that cannot end the old process says why, and the Superagent goes on.
-test('a Superagent restart that fails says why and keeps the session', async ({ app, browser, screen }) => {
-  await browser.setViewport({ width: 1920, height: 1000 });
-  await app.open(mock('/s/studio'));
-  await openSuperagent(browser, screen);
-  const terminal = browser.locator(agentTerminal);
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
-  await browser.evaluate(() => {
-    const mock = (window as unknown as Linking).__yuliusMock;
-    mock.cockpitRestartFails = true;
-    mock.setCockpitLink('sb_studio', 'lost', Date.now());
-  });
-  await screen.getByRole('button', 'Restart Superagent').click();
-  await expect(screen.getByText(/Couldn’t restart the Superagent/)).toBeVisible();
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
-  await expect(screen.getByRole('button', 'Restart Superagent')).toBeEnabled();
 });
 
 // SPEC-487 SES-001 (wall 8: "one real person message was swallowed by a restart"): what the

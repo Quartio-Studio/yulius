@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted. Specified in [SPEC-428](../../.ai/specs/SPEC-428-this-2-superagents-thingy-should-be-some.md);
+Superseded by [0490](0490-superagent-chats-are-global-superagent-sessions-with-own-folders.md)
+(SPEC-708 CHT-009): the Superagent panel holds the person's chats, with no tabs; a sandbox's own
+Superagent keeps running on the server and its requests show above the chat. Was accepted. Specified in [SPEC-428](../../.ai/specs/SPEC-428-this-2-superagents-thingy-should-be-some.md);
 task #410 ("this 2-superagents-thingy should be somewhere here as a section like here", the
 Superagent panel and the Notes tabs). Changes the web UI of
 [0271](0271-a-global-superagent-acts-in-every-sandbox-of-its-person-through-yulius-tools-only.md)

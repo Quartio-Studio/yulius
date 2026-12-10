@@ -57,4 +57,6 @@ transcripts by working folder.
 - `POST /api/superagent` (the `/superagent` link) opens the chat opened last, so earlier clients
   keep working.
 - The sandbox Superagent is unchanged on the server (its checks and approval requests); only the
-  panel stops offering it (SPEC-708 CHT-009).
+  panel stops offering it (SPEC-708 CHT-009). With its tab go the panel's view of its terminal,
+  the banner for its lost link to Yulius and its Restart button; its requests show above the chat
+  in its sandbox. The panel is the same in every sandbox and page and stays open across them.
