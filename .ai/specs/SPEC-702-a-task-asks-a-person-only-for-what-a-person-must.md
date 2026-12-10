@@ -136,7 +136,8 @@ with `needs_you` null, task #677's and task #696's):
 - [x] The web UI shows the shared access request as one card
 - [x] Thirty task and thirty Superagent synthetic card cases keep the boundaries
 - [x] Docs, tool descriptions and the changes log describe the card rules
-- [ ] Independent review in a fresh session, findings fixed test-first
+- [x] Independent review of the card rules, rounds 1-2 findings fixed test-first
+- [ ] Review round 3 of the card rules, its findings fixed test-first
 - [ ] A blocked step left undone by a person's decision stays visible and raises no card
 - [ ] A task delivered through another merged pull request raises no card for its goal
 - [ ] Docs, tool descriptions and the changes log describe the fallback rules
