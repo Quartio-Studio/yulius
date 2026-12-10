@@ -1,6 +1,6 @@
 ---
 yulius-task: d03ae833-5354-4a97-baed-75466f643005
-status: done
+status: in-progress
 ---
 
 # SPEC-696: Cleanup: web UI and e2e (audit L9)
@@ -21,8 +21,10 @@ The audit report and the charter are the owner's attachments (`audit-2026-11-25/
 `CHARTER.md`). F1, F2 and F8 are excluded (the owner decides). `crates/yulius/tests/ui_contract.rs`
 is outside this task's paths: four of its tests read `assets/mock.js` by name and require every
 imported file to be served, and one reads the composer's chip text from `assets/taskview.js`, so
-F6, the composer move of F3 and F5 need edits there that this task lists instead of making. E3
-needs a `node --test` step in the gate (`yulius.toml` or `scripts/`), also outside these paths.
+F6, the composer move of F3 and F5 need edits there. E3 needs a `node --test` step in the gate
+(`yulius.toml`), also outside these paths. On 2026-12-10 the owner allowed both: the path and
+literal references in `ui_contract.rs` and the `node --test` step in the e2e job, with the
+acceptance assertions kept.
 
 ## Requirements
 
@@ -55,6 +57,15 @@ needs a `node --test` step in the gate (`yulius.toml` or `scripts/`), also outsi
 - [x] E4: shared helpers in support.ts
 - [x] E4: review approved, merged
 - [x] Closing summary with Not done list
+- [ ] F6 (owner allowed): mock.js split into assets/mock/, build.rs and ui_contract.rs follow
+- [ ] F6: mock e2e specs and ui_contract pass, independent review
+- [ ] F3 part 1 (owner allowed): mountComposer moved to composer.js
+- [ ] F3 part 1: composer e2e specs pass, independent review
+- [ ] F5 (owner allowed): model constants without source-text tests
+- [ ] F5: independent review
+- [ ] E3 (owner allowed): UI-free in-page tests to node --test, run by the e2e job
+- [ ] E3: independent review
+- [ ] Updated closing summary
 
 A ticked item records the plan's end, not that the work happened. F6, F3 part 1, F5 and E3 were
 not done, and F4 PR 4 was folded into F4 PR 3: see the Not done list under Evidence.
