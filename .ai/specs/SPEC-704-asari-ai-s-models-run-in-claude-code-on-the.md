@@ -90,10 +90,10 @@ providers.
 
 ## Plan
 
-- [ ] Read the product context and related work, then write and validate the spec
-- [ ] The domain knows Asari AI and its DeepSeek V4.1 Flash, which implies Claude Code
-- [ ] A Claude Code launch on Asari: base URL, key placeholder, model aliases, no subscription token
-- [ ] The agent's Claude config approves Asari's key placeholder, checked on the real Claude Code
+- [x] Read the product context and related work, then write and validate the spec
+- [x] The domain knows Asari AI and its DeepSeek V4.1 Flash, which implies Claude Code
+- [x] A Claude Code launch on Asari: base URL, key placeholder, model aliases, no subscription token
+- [x] The agent's Claude config approves Asari's key placeholder, checked on the real Claude Code
 - [ ] Slice 1 reviewed, findings fixed test-first, and merged
 - [ ] An Asari task is created and started without a Claude subscription when ASARI_API_KEY is bound
 - [ ] An Asari run's refusals and limits stay off the Claude pool
@@ -165,3 +165,17 @@ providers.
 - 2026-12-10 `curl -H "Authorization: Bearer yulius-secret-ASARI_API_KEY"
   https://api.asari.ai/api/v1/serving/models` (placeholder substituted by the egress proxy):
   HTTP 200 in 0.64 s, one model `deepseek-v4.1-flash-1017`.
+- 2026-12-10 real Claude Code 2.1.337 in a PTY (probe kept in `target/spec-704/probe/drive.py`),
+  configured as an Asari run (`ANTHROPIC_BASE_URL=http://127.0.0.1:<stub>/api/v1/serving/anthropic`,
+  `ANTHROPIC_API_KEY=yulius-secret-ASARI_API_KEY`, the model for all four model variables) against a
+  local stub of the Messages API, no Asari call:
+  - without an approval the session opens on "Detected a custom API key in your environment …
+    Do you want to use this API key? Yes / ❯ No (recommended)"; typing a prompt answers No, the key
+    lands in `rejected` and no request is sent;
+  - with `customApiKeyResponses.approved = ["secret-ASARI_API_KEY"]` no question shows; the first
+    request is `POST /api/v1/serving/anthropic/v1/messages model=deepseek-v4.1-flash-1017
+    stream=True tools=13 x-api-key='yulius-secret-ASARI_API_KEY' authorization=None`, and the
+    stub's streamed answer shows in the session.
+- `scripts/cargo nextest run -p yulius-domain -p yulius-harness -p yulius-app -p yulius --lib`:
+  2393 passed. `yulius-harness` tests: 282 passed. Mutation by hand: the wiring's approval
+  disabled fails `an_asari_run_is_planned_without_an_account_and_its_key_is_approved`.
