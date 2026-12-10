@@ -91,9 +91,9 @@ export function createBacklogView(ctx, sandbox) {
 
   function giveFocus(place) {
     if (!place || !items) return;
-    // Moved on meanwhile (somewhere outside the panel): left there.
+    // Moved on meanwhile (the field, or outside the panel): left there.
     const active = document.activeElement;
-    if (active && active !== document.body && !el.contains(active)) return;
+    if (active && active !== document.body && !list.contains(active)) return;
     const rows = [...list.querySelectorAll('[data-item]')];
     const row = rows.find((node) => node.dataset.item === place.id) || rows[Math.min(place.at, rows.length - 1)];
     const target = row && row.querySelector(`[data-kind="${place.kind}"]`);
@@ -104,7 +104,11 @@ export function createBacklogView(ctx, sandbox) {
   function render(place = focusPlace()) {
     if (failure) setChildren(body, loadError(`Couldn’t load the backlog: ${failure}`, () => { failure = null; items = null; render(); load(); }));
     else if (items === null) setChildren(body, skeleton('Loading the backlog…', 3, { block: true }));
-    else if (!items.length) setChildren(body, emptyState({ title: 'Nothing in this sandbox’s backlog yet.' }));
+    else if (!items.length) {
+      // Emptied too, so the keyboard of a removed last item goes to the field.
+      setChildren(list);
+      setChildren(body, emptyState({ title: 'Nothing in this sandbox’s backlog yet.' }));
+    }
     else {
       setChildren(list, items.map((item) => {
         const name = shortName(item.text);

@@ -41,8 +41,9 @@ route('DELETE', `/api/sandboxes/${ID}/backlog/${ID}`, ({ db, p }) => {
   need(sandbox, 'write');
   const items = backlogOf(db)[sandbox.id] || [];
   if (!items.some((item) => item.id === p[1])) fail(404, 'not_found', 'no such backlog item');
-  putBacklog(db, sandbox.id, items.filter((item) => item.id !== p[1]));
-  return json(204);
+  const done = () => { putBacklog(db, sandbox.id, (backlogOf(db)[sandbox.id] || []).filter((item) => item.id !== p[1])); return json(204); };
+  // A test can hold the answer (`holdBacklogRemove = promise`).
+  return db.holdBacklogRemove ? db.holdBacklogRemove.then(done) : done();
 });
 
 export { addBacklog };

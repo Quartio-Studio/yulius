@@ -8,7 +8,7 @@ failOnPageErrors();
 // bez uruchamiania zadania. […] Test w przeglądarce ma sprawdzić zapis po odświeżeniu i dostęp do
 // schowanych narzędzi."
 
-type Mock = { __yuliusMock: { tasks: unknown[]; failBacklog?: boolean; backlogTeammate: (sandboxId: string, text: string) => void } };
+type Mock = { __yuliusMock: { tasks: unknown[]; failBacklog?: boolean; holdBacklogRemove?: Promise<void>; backlogTeammate: (sandboxId: string, text: string) => void } };
 const itemTexts = (browser: Browser) => browser.evaluate(() => [...document.querySelectorAll('.backlog-item .backlog-text')].map((n) => n.textContent));
 const taskCount = (browser: Browser) => browser.evaluate(() => (window as unknown as Mock).__yuliusMock.tasks.length);
 
@@ -185,6 +185,24 @@ test('the keyboard stays in the Backlog list when an item goes or a teammate add
   await browser.evaluate(() => (window as unknown as Mock).__yuliusMock.backlogTeammate('sb_studio', 'From bob'));
   await expect.poll(() => itemTexts(browser)).toEqual(['First', 'From bob']);
   expect(await focused(browser)).toBe('Start a task from “First”');
+  // Moved to the field while a removal is under way: the answer leaves it there.
+  await addItem(screen, 'Second');
+  await browser.evaluate(() => { const w = window as unknown as Mock & { __release?: () => void }; w.__yuliusMock.holdBacklogRemove = new Promise<void>((resolve) => { w.__release = resolve; }); });
+  await screen.getByRole('button', 'Remove “First”').focus();
+  await browser.keyboard.press('Enter');
+  await screen.getByRole('textbox', 'New backlog item').focus();
+  await browser.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect.poll(() => itemTexts(browser)).toEqual(['From bob', 'Second']);
+  expect(await focused(browser)).toBe('New backlog item');
+  await browser.evaluate(() => { delete (window as unknown as Mock).__yuliusMock.holdBacklogRemove; });
+  // The only item gone: the keyboard goes to the field.
+  for (const text of ['From bob', 'Second']) {
+    await screen.getByRole('button', `Remove “${text}”`).focus();
+    await browser.keyboard.press('Enter');
+    await expect(screen.getByRole('button', `Remove “${text}”`)).toHaveCount(0);
+  }
+  await expect(screen.getByText('Nothing in this sandbox’s backlog yet.')).toBeVisible();
+  await expect.poll(() => focused(browser)).toBe('New backlog item');
   // A long item is named by its first 59 characters and an ellipsis.
   const field = screen.getByRole('textbox', 'New backlog item');
   await field.fill('y'.repeat(70));
