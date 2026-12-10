@@ -715,6 +715,35 @@ impl App {
         .await
     }
 
+    /// A turn that ended to wait for one change Yulius types once (SPEC-706 AWK-003): it settles
+    /// idle at once, with no goal verdict to wait for, so the merge queue may take the task; a
+    /// "not met" verdict of this turn changes nothing.
+    pub(crate) async fn park_stop(
+        self: &Arc<Self>,
+        task: &TaskRecord,
+        attempt: &AttemptId,
+    ) -> AppResult<()> {
+        let runtime = self.runtime(&task.id);
+        self.publish_after_updates(
+            task,
+            Box::pin(async {
+                let _order = runtime.turn_order.lock().await;
+                if !self.attempt_live(&task.id, attempt).await {
+                    return Ok(());
+                }
+                let stop_ms = self.now().0;
+                runtime.last_stop_ms.store(stop_ms, Ordering::SeqCst);
+                runtime.parked_stop_ms.store(stop_ms, Ordering::SeqCst);
+                runtime.resumed_turn.store(false, Ordering::SeqCst);
+                runtime.verdict_stop_ms.clear();
+                let current = self.deps.store.task(&task.id).await.ok().flatten();
+                self.settle_clean_turn(current.as_ref().unwrap_or(task))
+                    .await
+            }),
+        )
+        .await
+    }
+
     /// A clean turn's end: Done when the goal is achieved, waiting otherwise (TSK-014). Its
     /// background work is probed, a finished task's pull request opens (#35), and once it is Done
     /// its chains start (TSK-012) and the queue may use its slot (SES-101).
@@ -1099,7 +1128,13 @@ impl App {
                         .turn_end_ms
                         .fetch_max(at.map_or(now, |at| at.0.min(now)), Ordering::SeqCst);
                     let waited = runtime.verdict_stop_ms.take(attempt, None);
-                    if outcome == GoalOutcome::NotMet {
+                    // The verdict of a turn that ended to wait: no turn began since its Stop.
+                    let parked = runtime.parked_stop_ms.load(Ordering::SeqCst)
+                        >= runtime.turn_began_ms.load(Ordering::SeqCst)
+                        && runtime.parked_stop_ms.load(Ordering::SeqCst) > 0;
+                    if outcome == GoalOutcome::NotMet && parked && !waited {
+                        tracing::debug!(task = %task_id, "the turn waits for its event: the verdict changes nothing");
+                    } else if outcome == GoalOutcome::NotMet {
                         if waited {
                             runtime.resumed_turn.store(true, Ordering::SeqCst);
                         } else if let Ok(Some(current)) = self.deps.store.task(task_id).await

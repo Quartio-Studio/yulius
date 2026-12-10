@@ -1462,8 +1462,8 @@ mod tests {
         for (rel, uses) in [
             ("crates/yulius-app/src/pr_watch.rs", 4),
             ("crates/yulius-app/src/merge_train.rs", 2),
-            ("crates/yulius-app/src/agent_wait.rs", 2),
-            ("crates/yulius/src/wait_cli.rs", 2),
+            // The wait's own lines (`settled`) live with its state, shared by `yulius wait`.
+            ("crates/yulius-app/src/agent_wait.rs", 4),
         ] {
             let text = fs::read_to_string(root.join(rel))?;
             let source = match text.find("#[cfg(test)]\nmod tests") {

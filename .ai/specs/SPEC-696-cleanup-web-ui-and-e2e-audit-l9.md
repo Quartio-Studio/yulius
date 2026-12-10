@@ -1,6 +1,6 @@
 ---
 yulius-task: d03ae833-5354-4a97-baed-75466f643005
-status: in-progress
+status: done
 ---
 
 # SPEC-696: Cleanup: web UI and e2e (audit L9)
@@ -62,15 +62,16 @@ acceptance assertions kept.
 - [x] F3 part 1 (owner allowed): mountComposer moved to composer.js
 - [x] F3 part 1: composer e2e specs pass, independent review
 - [x] F5 in part (owner allowed): Random's agents in one constant; the source-text tests stay
-- [ ] F5: independent review
-- [ ] E3 (owner allowed): UI-free in-page tests to node --test, run by the e2e job
-- [ ] E3: independent review
-- [ ] E3 part 2: the store.js tests of parked.e2e.ts to node --test
-- [ ] E3 part 2: independent review
-- [ ] Updated closing summary
+- [x] F5: independent review
+- [x] E3 (owner allowed): UI-free in-page tests to node --test, run by the e2e job
+- [x] E3: independent review
+- [x] E3 part 2: the store.js tests of parked.e2e.ts to node --test
+- [x] E3 part 2: independent review
+- [x] Nits left by the review of #1955: blank last lines of six specs, one README sentence
+- [x] Updated closing summary
 
-A ticked item records the plan's end, not that the work happened. F6, F3 part 1, F5 and E3 were
-not done in the first pass, and F4 PR 4 was folded into F4 PR 3: see the Not done list under Evidence.
+A ticked item records the plan's end, not that the work happened. F4 PR 4 was folded into F4 PR 3,
+and part of F5 is not done: see the Not done list under Evidence.
 
 ## Acceptance criteria
 
@@ -105,6 +106,10 @@ independent review of the exact head, or listed as not done with its reason.
 | E4 (shared helpers in `support.ts`) | #1923 | 027524825 | e2e on the 10 changed specs, 160 passed |
 | F6 (`mock.js` split into `assets/mock/`, after the owner allowed the outside edits) | #1933 | 108c7a1e9 | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed; same 275 routes, no two same-method routes overlap |
 | F3 part 1 (`mountComposer` to `composer.js`) | #1938 | ca3f41ac5 | the whole e2e suite, 1,394 passed; `ui_contract` 12 passed |
+| F5 in part (`RANDOM_AGENTS` in `models.js`) | #1941 | 2ccda5832 | `ui_contract` 12 passed; Yulius CI green on the head |
+| E3 part 1 (29 tests of 16 specs to `e2e/unit`, `npm run unit` first in the e2e job) | #1946 | 88fbed621 | unit 29 passed on Node 22.22.3, 24.8.0 and 24.21.0; e2e on the 16 specs, 345 passed; CI's e2e job ran the new command (unit 29, browser 1,382 passed) |
+| E3 part 2 (64 `store.js` tests of `parked.e2e.ts` and one of `task-done.e2e.ts` to `e2e/unit`; a unit test fails on an unhandled rejection or `console.error`, as a browser test did) | #1955 | a1dc48cc4 | unit 94 passed, the `store.js` files in random orders; `store.js` mutations fail 10 (polls paused while visible) and 8 (a typo the browser test caught) |
+| Nits of #1955 (blank last lines of six moved-from specs, one README sentence) | this file's pull request | its squash | `git diff --check` clean; `npm run unit` |
 
 Every PR except #1918 also ran `scripts/dev quick`. The web PRs also ran `scripts/cargo test -p yulius --test
 main ui_contract::` (12 passed) and `scripts/check_repository.py --ui`. AC-2: `git show
@@ -112,19 +117,17 @@ main ui_contract::` (12 passed) and `scripts/check_repository.py --ui`. AC-2: `g
 are imports, `export` on four names, the two wrappers' headers, destructuring, returns and two module
 comments (checked by the reviewer of this spec).
 
-Not done yet, each because it needs a file outside this task's paths. The owner allowed those
-edits on 2026-12-10 (asked with `needs_you` on 2026-12-05): the path and literal references in
-`ui_contract.rs` and a `node --test` step in the e2e job, with the acceptance assertions kept. F6
-and F3 part 1 are done above; the part of F5 the grant allows and E3 follow in their own pull
-requests, and the rest of F5 is not planned under this grant:
+Not done. F6, F3 part 1, part of F5 and E3 needed files outside this task's paths; the owner
+allowed those edits on 2026-12-10 (asked with `needs_you` on 2026-12-05): the path and literal
+references in `ui_contract.rs` and a `node --test` step in the e2e job, with the acceptance
+assertions kept. They are done above. E3 moved 94 of the 101 UI-free in-page tests; the other
+seven draw into the page or read a spec's file-level constant and stay browser tests. What is left:
 
 - **F5, in part.** The composer's chip and the model menu's Random now read the agents from one
   constant, `RANDOM_AGENTS` in `models.js`, and `ui_contract.rs` checks that constant. The
   source-text tests themselves stay. Removing them needs either the server to send the defaults
   (server code, outside the grant) or deleting their comment and prose assertions, which the
   owner asked to keep.
-- **E3** (UI-free in-page tests to `node --test`). It needs a gate step in `yulius.toml`/`scripts/`.
-  Moving the tests without one would stop them running.
 - **Left by the reviewed PRs and named in their descriptions**:
   - F4: the try/toast blocks each F4 PR lists (#1898, #1905, #1910). They are blocks with no ok
     toast, controls a reload redraws, and catches that do more than show the error, including
