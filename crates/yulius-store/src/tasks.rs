@@ -9,7 +9,7 @@ use yulius_app::model::{
     ProviderSessionRecord, QueuedStart, QueuedStartKind, RecountOutcome, RunFacts,
     SwitchDecisionRecord, TaskMode, TaskOrigin, TaskRecord, TaskTimes,
 };
-use yulius_app::ports::store::{AttemptUpdate, TaskFieldUpdate, TaskStore};
+use yulius_app::ports::store::{AttemptUpdate, TaskFieldUpdate, TaskNaming, TaskStore};
 use yulius_domain::harness::Harness;
 use yulius_domain::ids::{AccountId, AttemptId, SandboxId, TaskId, UserId};
 use yulius_domain::task::{Activity, AttemptState, TaskStatus};
@@ -726,6 +726,7 @@ impl TaskStore for SqliteStore {
                 "DELETE FROM prompt_holds WHERE task_id = ?1",
                 "UPDATE prompt_holds SET new_task_id = NULL WHERE new_task_id = ?1",
                 "DELETE FROM task_auto_choices WHERE task_id = ?1",
+                "DELETE FROM task_briefs WHERE task_id = ?1",
                 "UPDATE automation_runs SET task_id = NULL WHERE task_id = ?1",
                 "UPDATE sandboxes SET onboarding_task_id = NULL WHERE onboarding_task_id = ?1",
             ];
@@ -1257,6 +1258,63 @@ impl TaskStore for SqliteStore {
                 params![id, ceiling, at.0])?;
             Ok(())
         }).await
+    }
+
+    async fn apply_task_naming(
+        &self,
+        id: &TaskId,
+        naming: &TaskNaming,
+        at: Timestamp,
+    ) -> AppResult<bool> {
+        let (id, naming) = (id.as_str().to_owned(), naming.clone());
+        self.call(move |c| {
+            let tx = c.transaction()?;
+            let exists = tx
+                .query_row("SELECT 1 FROM tasks WHERE id = ?1", [id.as_str()], |_| {
+                    Ok(())
+                })
+                .optional()?
+                .is_some();
+            if !exists {
+                return Ok(false);
+            }
+            tx.execute(
+                "INSERT INTO task_briefs (task_id, brief, updated_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (task_id) DO UPDATE SET brief = excluded.brief, \
+                 updated_at = excluded.updated_at",
+                params![id, naming.brief, at.0],
+            )?;
+            let retitled =
+                match &naming.derived_title {
+                    Some(derived) => tx.execute(
+                        "UPDATE tasks SET title = ?1, updated_at = ?2 WHERE id = ?3 AND title = ?4",
+                        params![naming.title, at.0, id, derived],
+                    )? > 0,
+                    None => false,
+                };
+            if let (true, Some(branch)) = (retitled, &naming.branch) {
+                tx.execute(
+                    "UPDATE tasks SET branch = ?1 WHERE id = ?2 AND worktree_path IS NULL",
+                    params![branch, id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(retitled)
+        })
+        .await
+    }
+
+    async fn task_brief(&self, id: &TaskId) -> AppResult<Option<String>> {
+        let id = id.as_str().to_owned();
+        self.call(move |c| {
+            Ok(c.query_row(
+                "SELECT brief FROM task_briefs WHERE task_id = ?1",
+                [id.as_str()],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .await
     }
 
     async fn update_task(&self, id: &TaskId, u: &TaskFieldUpdate, at: Timestamp) -> AppResult<()> {

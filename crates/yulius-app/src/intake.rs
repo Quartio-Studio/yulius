@@ -173,6 +173,10 @@ pub struct IntakeServices {
     pub(crate) config_key: Result<Option<crate::model::Secret>, String>,
     /// Headless Claude for split proposals.
     pub proposer: Option<Arc<dyn SplitProposer>>,
+    /// Headless Claude naming new tasks in English (SPEC-709; none: titles come from requests).
+    pub namer: Option<Arc<dyn crate::ports::intake::TaskNamer>>,
+    /// The namings running now, which launches wait for.
+    pub(crate) namings: crate::naming::Namings,
     /// Probability of "several" needed to propose a split.
     pub split_threshold: f64,
     /// Probability needed to hold a typed prompt.
@@ -192,6 +196,8 @@ impl IntakeServices {
             connector: None,
             config_key: Ok(None),
             proposer,
+            namer: None,
+            namings: crate::naming::Namings::default(),
             split_threshold: policy::DEFAULT_SPLIT_THRESHOLD,
             scope_threshold: policy::DEFAULT_SCOPE_THRESHOLD,
             permits: Arc::new(tokio::sync::Semaphore::new(MAX_PROPOSALS)),
@@ -209,6 +215,13 @@ impl IntakeServices {
     ) -> Self {
         self.connector = Some(connector);
         self.config_key = config_key;
+        self
+    }
+
+    /// The same services with a task namer (SPEC-709).
+    #[must_use]
+    pub fn with_namer(mut self, namer: Arc<dyn crate::ports::intake::TaskNamer>) -> Self {
+        self.namer = Some(namer);
         self
     }
 

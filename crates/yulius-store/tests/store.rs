@@ -6,8 +6,8 @@ use yulius_app::model::{
     LaunchKind, MessageRecord, SandboxRecord, StepRecord, TaskOrigin, TaskRecord, UserRecord,
 };
 use yulius_app::ports::store::{
-    AttemptUpdate, CoordinationStore, InstanceStore, SandboxStore, SessionStore, TaskStore,
-    UserStore,
+    AttemptUpdate, CoordinationStore, InstanceStore, SandboxStore, SessionStore, TaskFieldUpdate,
+    TaskNaming, TaskStore, UserStore,
 };
 use yulius_domain::harness::Harness;
 use yulius_domain::ids::{AttemptId, MessageId, SandboxId, StepId, TaskId, UserId};
@@ -3744,5 +3744,102 @@ async fn a_subscriptions_billing_cycle_lasts_until_it_or_the_subscription_is_rem
     // A removed subscription takes its cycle with it.
     store.delete_account(&two.id).await?;
     assert!(store.account_billing().await?.is_empty());
+    Ok(())
+}
+
+/// SPEC-709 ENG-002, ENG-003: the namer's brief is stored (and replaced) whatever the title; the
+/// English title replaces only the title derived from the request, and its branch only while the
+/// task has no worktree; a deleted task gets nothing and its brief goes with it.
+#[tokio::test]
+async fn a_task_naming_keeps_a_given_title_and_a_used_branch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let store = SqliteStore::open_in_memory()?;
+    let (sid, uid) = seed(&store).await?;
+    let t = store.insert_task(&task("t1", &sid, &uid)?).await?;
+    assert_eq!(store.task_brief(&t.id).await?, None);
+    let naming =
+        |derived: Option<&str>, title: &str, branch: Option<&str>, brief: &str| TaskNaming {
+            derived_title: derived.map(str::to_owned),
+            title: title.to_owned(),
+            branch: branch.map(str::to_owned),
+            brief: brief.to_owned(),
+        };
+    // The derived title is still there: title, branch and brief.
+    let english = naming(
+        Some("t"),
+        "Fix the footer typo",
+        Some("feat/1-fix-the-footer-typo"),
+        "Fix a typo.",
+    );
+    assert!(
+        store
+            .apply_task_naming(&t.id, &english, Timestamp(30))
+            .await?
+    );
+    let named = store.task(&t.id).await?.ok_or("task")?;
+    assert_eq!(named.title, "Fix the footer typo");
+    assert_eq!(named.branch.as_deref(), Some("feat/1-fix-the-footer-typo"));
+    assert_eq!(named.prompt, "p", "the request is never rewritten");
+    assert_eq!(
+        store.task_brief(&t.id).await?.as_deref(),
+        Some("Fix a typo.")
+    );
+    // A title changed meanwhile (by a person) stays; the brief is replaced.
+    let late = naming(Some("t"), "Other", Some("feat/1-other"), "Second brief.");
+    assert!(!store.apply_task_naming(&t.id, &late, Timestamp(31)).await?);
+    let kept = store.task(&t.id).await?.ok_or("task")?;
+    assert_eq!(
+        (kept.title.as_str(), kept.branch.as_deref()),
+        ("Fix the footer typo", Some("feat/1-fix-the-footer-typo"))
+    );
+    assert_eq!(
+        store.task_brief(&t.id).await?.as_deref(),
+        Some("Second brief.")
+    );
+    // A given title (no derived one) is kept.
+    let given = naming(None, "Fix the footer typo", None, "Third.");
+    assert!(
+        !store
+            .apply_task_naming(&t.id, &given, Timestamp(32))
+            .await?
+    );
+    // A task with a worktree keeps its branch, though its title follows.
+    let started = store.insert_task(&task("t2", &sid, &uid)?).await?;
+    store
+        .update_task(
+            &started.id,
+            &TaskFieldUpdate {
+                branch: Some("feat/2-t".into()),
+                worktree_path: Some("/w/t2".into()),
+                ..TaskFieldUpdate::default()
+            },
+            Timestamp(33),
+        )
+        .await?;
+    let renamed = naming(
+        Some("t"),
+        "Add dark mode",
+        Some("feat/2-add-dark-mode"),
+        "Dark.",
+    );
+    assert!(
+        store
+            .apply_task_naming(&started.id, &renamed, Timestamp(34))
+            .await?
+    );
+    let started = store.task(&started.id).await?.ok_or("task")?;
+    assert_eq!(
+        (started.title.as_str(), started.branch.as_deref()),
+        ("Add dark mode", Some("feat/2-t"))
+    );
+    // Deleting the task removes its brief; a deleted task is not named.
+    assert!(store.delete_task(&t.id).await?);
+    assert_eq!(store.task_brief(&t.id).await?, None);
+    assert!(
+        !store
+            .apply_task_naming(&t.id, &english, Timestamp(35))
+            .await?
+    );
+    assert_eq!(store.task_brief(&t.id).await?, None);
     Ok(())
 }

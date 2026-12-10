@@ -1,6 +1,6 @@
-//! Task intake ports (SPEC-001 TSK-011, TSK-013; SPEC-002 ADR-16): the Jev Choice evaluator and
-//! the Claude split proposer. Both are optional: without them intake checks nothing and blocks
-//! nothing.
+//! Task intake ports (SPEC-001 TSK-011, TSK-013; SPEC-002 ADR-16; SPEC-709): the Jev Choice
+//! evaluator, the Claude split proposer and the Claude task namer. All are optional: without them
+//! intake checks nothing and blocks nothing, and a task keeps the title its request gives.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -100,4 +100,19 @@ pub trait SplitProposer: Send + Sync {
         credential: &Secret,
         request: &str,
     ) -> Result<Vec<ProposedTask>, ProposerFailure>;
+}
+
+/// Names a task in English (SPEC-709 ENG-001): a headless Claude Code run on a connected account
+/// turns a request in any language into a concise English title and brief.
+#[async_trait]
+pub trait TaskNamer: Send + Sync {
+    /// The title and brief for `request`, unchecked (the domain's `check_name` checks them).
+    ///
+    /// # Errors
+    /// [`ProposerFailure`] when the run fails, times out or returns no usable JSON.
+    async fn name(
+        &self,
+        credential: &Secret,
+        request: &str,
+    ) -> Result<(String, String), ProposerFailure>;
 }

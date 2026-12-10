@@ -497,6 +497,7 @@ TaskDetail = TaskSummary + {
   "steps_list": [Step], "metrics": Metrics, "feedback": [{"login","verdict","comment","at"}],
   "delivery": Delivery, "switches": [{"at","reason","from","to"}],
   "request": "the whole request, queued messages included", "started": false,
+  "brief?": "the request's concise English brief by the task namer (SPEC-709; absent until named)",
   "model": "claude-fable-5-2", "model_default": false, "fallback_model?": "claude-opus-5-5", "effort?": "high", "effort_default": false,
   "cli_version?": "2.1.311", "cli_moves_to?": "2.1.322", "cli_moves_stopped": false
 }
@@ -584,7 +585,9 @@ for over 5 min. …" or "A session is free, but the queue has been starting #12 
 has not come to this task. The queue goes on when that start returns or Yulius is restarted;
 Yulius's log may say what it waits for." (a task of another project is not named by number;
 SPEC-689 QWT-006). `queue_reason` is null for a task that is not queued. `tasks_list` and `task_get` carry the same `queue_reason`, `held_by` for a hold, and
-`supertask: true` for a supertask; `task_get`'s `waits_for` has the sentence. A parked task is
+`supertask: true` for a supertask; `task_get`'s `waits_for` has the sentence. `task_get` also has
+`brief`, the request's concise English brief (SPEC-709 ENG-004), beside `prompt`, the request as
+written, once the task namer has named the task. A parked task is
 never listed Working (its pull request's running
 checks, a conflict or a CI run that could not run make it Needs you).
 
