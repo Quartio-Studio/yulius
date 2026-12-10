@@ -43,28 +43,35 @@ const spot = (browser: Browser, text: string, scope = '.taskview') => browser.ev
 /** Whether the pointer rests on a link (xterm shows the hand cursor over links). */
 const onLink = (browser: Browser) => browser.evaluate(() => Boolean(document.querySelector('.xterm-cursor-pointer')));
 
+/** Moves the pointer onto `point` from just beside it, so xterm sees it arrive. */
+async function moveTo(browser: Browser, point: { x: number; y: number }): Promise<void> {
+  await browser.mouse.move(point.x - 4, point.y);
+  await browser.mouse.move(point.x, point.y);
+}
+
 /**
  * Puts the pointer on `text` once it is drawn: a resize (a panel opened or closed) repaints the
  * screen when the program's new frame arrives, which a busy runner delays.
  */
 async function pointAt(browser: Browser, text: string, scope: string): Promise<void> {
-  await expect.poll(() => spot(browser, text, scope), { message: `${text} is on the screen` }).not.toBeNull();
-  const { x, y } = (await spot(browser, text, scope))!;
-  await browser.mouse.move(x - 4, y);
-  await browser.mouse.move(x, y);
+  let point: { x: number; y: number } | null = null;
+  await expect.poll(async () => (point = await spot(browser, text, scope)), { message: `${text} is on the screen` }).not.toBeNull();
+  await moveTo(browser, point!);
 }
 
 /**
  * Rests the pointer on `text` and waits until xterm shows it as a link: a file link is known once
- * its folder's listing arrived, which a busy runner delays (#320). The pointer goes back to the
- * text on each look, as a repaint after a resize can blank or move it. A press there (without
- * moving) then activates the link.
+ * its folder's listing arrived, which a busy runner delays (#320). Each look finds the text again,
+ * as a repaint after a resize can blank or move it, and says what it found, so a failure names
+ * its cause. A press there (without moving) then activates the link.
  */
 async function hoverLink(browser: Browser, text: string, scope = '.taskview'): Promise<void> {
   await expect.poll(async () => {
-    await pointAt(browser, text, scope);
-    return onLink(browser);
-  }, { message: `${text} is a link` }).toBe(true);
+    const point = await spot(browser, text, scope);
+    if (!point) return 'not on the screen';
+    await moveTo(browser, point);
+    return (await onLink(browser)) ? 'a link' : 'plain text';
+  }, { message: `${text} is a link` }).toBe('a link');
 }
 
 /**
