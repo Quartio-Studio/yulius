@@ -40,6 +40,16 @@ and back. Issue #1931.
 - R5 Read-only rendering gives each heading `role="heading"` and `aria-level` (the number of `#`),
   so the hierarchy is also there for assistive technology.
 - R6 Other files are unchanged: Monaco as before, no Preview switch.
+- R7 (review round 1) A Markdown file with no text yet (a new one) opens in its source, where it
+  takes typing. Closing the last previewed tab or switching folder from one leaves the empty Editor
+  with no preview and no switch.
+- R8 (review round 1) A link in the preview to a file of the folder (`../AGENTS.md`) opens it in the
+  Editor; one to a heading (`#install-it`, GitHub's anchors) scrolls the preview there; web and
+  mail links open a new tab as rendered; one leaving the folder says so.
+- R9 (review round 1) Each tab keeps where its preview was scrolled; a person reading the preview
+  shows teammates no caret (their presence carries no selection until they show the source); the
+  read-only preview passes axe (a divider is a `separator`), and an empty heading shows no
+  placeholder.
 
 ## Plan
 
@@ -47,6 +57,7 @@ and back. Issue #1931.
 - [x] Markdown tabs open in a formatted preview with a Preview switch, e2e-tested
 - [x] Existing editor e2e tests that type into Markdown files switch to source first
 - [x] Docs: product summary and changes
+- [x] Review round 1 findings: empty file, line link and close tests, links, axe, scroll, presence
 - [ ] Independent review
 
 ## Acceptance criteria
@@ -78,8 +89,17 @@ and back. Issue #1931.
   sanitiser along. Tables and HTML stay as raw blocks, as in the composer.
 - Choice per tab, not remembered across sessions: the request asks for the preview by default; a
   remembered "source" would hide it again for every later file.
-- The Monaco model stays set while previewing, so live sharing, presence and disk looks are
-  unchanged.
+- The Monaco model stays set while previewing, so live sharing and disk looks are unchanged; the
+  person's presence sends no selection while they read the preview (a caret at the file's first
+  character told teammates something false).
+- A double-click on the preview shows the source, as VS Code's Markdown preview does
+  (`markdown.preview.doubleClickToSwitchToEditor`, on by default) and as the composer's preview
+  here does; it costs selecting a word by double-click there (a drag still selects). The source
+  opens at Monaco's own cursor, not at the clicked block: blocks keep no source line.
+- Each step redraws the whole preview, at most once per frame: 24 ms for `docs/api.md` (318 KB),
+  about 0.7 s for a 1.4 MB file (review probe), and a selection in the preview is lost when a
+  teammate types. An incremental render would be a renderer of its own; not worth it for the
+  documents the Editor opens.
 
 ## Evidence
 
@@ -89,6 +109,12 @@ and back. Issue #1931.
 - With the fix: the same test passes (headings `[[1,'Guide'],[2,'Steps'],[3,'Notes']]` with font
   sizes decreasing, `ol` items numbered by `counter(md-ol) "."`, `ul` items `•`, `strong` bold, no
   `**`, `# `, `1. `, `- ` in the text; switch, double-click, disk change, `.rs` without switch).
+- Review round 1 (head a084995b4, request changes): tests added first (commit after it), the
+  empty-file, links, axe and presence tests failing before the fix (`aria-pressed "true"`,
+  `serious aria-prohibited-attr: div[data-type="hr"]`, bob still seeing `mkarp` at 0); the R4 and
+  close tests pass, and fail with the reviewer's two mutations (line link left in preview; close
+  leaving the region shown). With the fix: `editor`, `terminal`, `places`, `filedrop`,
+  `live-editor`, `new-task`, `menus`, `loading`, `original-prompt` 177/177 passed.
 - Whole suites touched, 2026-12-10: `editor.e2e.ts` 36/36 passed; `places.e2e.ts` 22/22;
   `terminal.e2e.ts`, `filedrop.e2e.ts`, `live-editor.e2e.ts`, `menus.e2e.ts`, `playground.e2e.ts`,
   `attention.e2e.ts`, `loading.e2e.ts`, `terminals.e2e.ts`, `new-task.e2e.ts` passed (158 of 160

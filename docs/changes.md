@@ -6,7 +6,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 
 ## 2026-12-10
 
-- A Markdown file opened from the Editor's Files explorer shows formatted: headings by level, bulleted and numbered lists, bold text, following edits as they arrive. The eye button in the Editor's toolbar (or a double-click on the preview) shows the source to edit it, and back; a terminal link to a line opens the source at that line. Other files open in the code editor as before.
+- A Markdown file opened from the Editor's Files explorer shows formatted: headings by level, bulleted and numbered lists, bold text, following edits as they arrive. The eye button in the Editor's toolbar (or a double-click on the preview) shows the source to edit it, and back; a terminal link to a line opens the source at that line, and a new, empty Markdown file opens in its source. Links in the preview to other files open them in the Editor, and links to a heading scroll to it. While you read the preview, teammates see no cursor of yours. Other files open in the code editor as before.
 
 ## 2026-12-06
 
