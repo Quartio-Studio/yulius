@@ -133,7 +133,8 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
 - [x] An event a yulius wait returned is recorded as told, so the PR watch does not type it again
 - [x] Claude Code runs start without goal check-ins, and the PR watch's quiet check-in waits for the awaited event
 - [x] The measurement script in the repository, ADR-0492, architecture, API and changes docs
-- [ ] Independent review of the wait-and-wake pull request, findings fixed test-first
+- [x] Independent review of the wait-and-wake pull request, findings fixed test-first
+- [ ] Review notes on the merged wake: a merge counts as heard only when the wait printed it, every awaited verdict is typed once, docs, tests for a live armed merge and a pause
 - [ ] A Superagent check on task changes types only when a task's state changed, kept across restarts
 - [ ] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
 - [ ] Independent review of the Superagent pull request, findings fixed test-first

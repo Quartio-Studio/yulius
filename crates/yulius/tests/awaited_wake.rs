@@ -613,19 +613,56 @@ enum WaitSaw {
     Merge,
     /// A wait that knew it already got the same answer again at its deadline.
     Unchanged,
+    /// A wait's answer brought it with a CD run of the task that ended: the wait printed the run.
+    OtherLine,
 }
 
 /// AWK-004: a merge its agent heard from its own `yulius wait` is not typed again by the pull
 /// request watch; with no wait that brought it, the watch types it once.
 #[tokio::test]
 async fn a_merge_a_wait_reported_is_not_typed_again() -> TestResult {
-    for saw in [WaitSaw::Nothing, WaitSaw::Merge, WaitSaw::Unchanged] {
+    for saw in [
+        WaitSaw::Nothing,
+        WaitSaw::Merge,
+        WaitSaw::Unchanged,
+        WaitSaw::OtherLine,
+    ] {
         let heard = saw == WaitSaw::Merge;
         let f = fixture(Agent::ClaudeCode).await?;
         attach(&f, &f.h.app, &f.h.internal).await?;
         // The watch sees the pull request open.
         let said = f.h.app.watch_prs(&WatchBounds::default()).await;
         assert!(said.is_empty(), "{said:?}");
+        // What a wait knew while the pull request was open.
+        let open = serde_json::to_value(f.h.app.agent_wait_state(TOKEN, None).await?)?;
+        if saw == WaitSaw::OtherLine {
+            f.h.app
+                .deps
+                .store
+                .insert_cd_run(&yulius_app::ci::cd::CdRunRecord {
+                    id: "cd-task".into(),
+                    sandbox_id: f.sandbox.clone(),
+                    environment: "dev".into(),
+                    stage: yulius_domain::cd::CdStage::Dev,
+                    branch: "dev".into(),
+                    sha: head(&f)?,
+                    state: RunState::Passed,
+                    reason: None,
+                    requested_by: "task:1".into(),
+                    task_id: Some(f.task.clone()),
+                    deploy: None,
+                    verify: None,
+                    note: None,
+                    output: String::new(),
+                    exit_code: Some(0),
+                    started_at: Timestamp(1),
+                    ended_at: Some(Timestamp(2)),
+                    kind: yulius_domain::rollback::CdRunKind::Deploy,
+                    source: None,
+                    steps: Vec::new(),
+                })
+                .await?;
+        }
         f.h.app
             .deps
             .store
@@ -639,10 +676,10 @@ async fn a_merge_a_wait_reported_is_not_typed_again() -> TestResult {
                 },
             )
             .await?;
-        if saw == WaitSaw::Merge {
+        if matches!(saw, WaitSaw::Merge | WaitSaw::OtherLine) {
             let state =
                 f.h.app
-                    .agent_wait(TOKEN, None, None, std::time::Duration::ZERO)
+                    .agent_wait(TOKEN, None, Some(&open), std::time::Duration::ZERO)
                     .await?;
             assert_eq!(state.stage, "merged_integration");
         }
@@ -674,6 +711,8 @@ async fn a_merge_a_wait_reported_parks_no_stop() -> TestResult {
         attach(&f, &f.h.app, &f.h.internal).await?;
         let said = f.h.app.watch_prs(&WatchBounds::default()).await;
         assert!(said.is_empty(), "{said:?}");
+        // What its wait knew while the pull request was open.
+        let open = serde_json::to_value(f.h.app.agent_wait_state(TOKEN, None).await?)?;
         f.h.app
             .deps
             .store
@@ -688,7 +727,7 @@ async fn a_merge_a_wait_reported_parks_no_stop() -> TestResult {
             )
             .await?;
         f.h.app
-            .agent_wait(TOKEN, None, None, std::time::Duration::ZERO)
+            .agent_wait(TOKEN, None, Some(&open), std::time::Duration::ZERO)
             .await?;
         let reply = stop(&f, &f.h.internal).await?;
         assert!(reply["continue"].is_null(), "{agent:?}: {reply}");
