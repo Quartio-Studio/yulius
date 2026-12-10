@@ -1155,6 +1155,8 @@ impl App {
         runtime.background_agents.store(0, Ordering::SeqCst);
         // The retry's prompt (or a person's) starts the turn an armed retry waited for.
         runtime.goal_retry_armed.store(false, Ordering::SeqCst);
+        // A prompt moves the session: a wait for the provider ends (SPEC-712 PWT-004).
+        self.provider_wait_ended(&ctx.task.id);
         runtime.turn_began_ms.store(self.now().0, Ordering::SeqCst);
         // Claude Code's own wake-up goes on with the stretch; a typed prompt starts a new one.
         let stretch = if typed {

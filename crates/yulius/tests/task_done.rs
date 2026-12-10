@@ -5855,12 +5855,10 @@ fn a_message_during_a_provider_wait_ends_it_without_a_wake() -> TestResult {
             shown_wait(&app, &id).await.is_none()
         })
         .await?;
-        let transcript = session_transcript(&app, &data, &id).await?;
-        let (_, after) = transcript
-            .rsplit_once("keep going")
-            .ok_or("the person's prompt is not in the transcript")?;
         assert!(
-            !after.contains("\"type\":\"assistant\""),
+            !session_transcript(&app, &data, &id)
+                .await?
+                .contains("ECHO: keep going"),
             "the prompt alone ended the wait: its turn is held"
         );
         let asked = provider.asked();
@@ -5877,6 +5875,22 @@ fn a_message_during_a_provider_wait_ends_it_without_a_wake() -> TestResult {
         );
         assert_eq!(provider_wakes_typed(&app, &data, &id).await?, 0, "no wake");
         std::fs::write(&hold, b"")?;
+        eventually(
+            "the person's turn answered",
+            Duration::from_secs(30),
+            || async {
+                session_transcript(&app, &data, &id)
+                    .await
+                    .is_ok_and(|t| t.contains("ECHO: keep going"))
+            },
+        )
+        .await?;
+        assert_eq!(
+            provider_wakes_typed(&app, &data, &id).await?,
+            0,
+            "no wake after it"
+        );
+        assert_eq!(provider.asked(), asked);
         stop(&app, &id).await
     })?;
     rt.shutdown_timeout(Duration::from_secs(5));
