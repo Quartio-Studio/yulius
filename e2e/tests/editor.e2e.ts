@@ -1400,3 +1400,111 @@ test('a Markdown file opens formatted, its source one switch away; other files h
   await screen.getByRole('tab', /^guide\.md/).click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 });
+
+// Review of SPEC-705: a Markdown file with no text yet (a new one) opens in its source, where it
+// can be typed into: its preview would be blank and take no keys.
+test('an empty Markdown file opens in its source and takes typing', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12'));
+  await browser.evaluate(() => (window as unknown as PreviewMock).__yuliusMock.repoFile('sb_studio', 'notes.md', ''));
+  await openEditor(screen);
+  await screen.getByRole('tree', 'Files').getByRole('treeitem', 'notes.md').click();
+  await editorShown(browser);
+  await expect(screen.getByRole('tab', /^notes\.md/)).toHaveAttribute('aria-selected', 'true');
+  await expect(screen.getByRole('button', 'Markdown preview')).toHaveAttribute('aria-pressed', 'false');
+  await expect(screen.getByRole('region', 'Markdown preview')).toBeHidden();
+  await screen.getByRole('textbox', 'Editor content').focus();
+  await browser.keyboard.type('# Hello');
+  await expect.poll(() => editorText(browser)).toBe('# Hello');
+  await expect(screen.getByRole('tab', /^notes\.md\s*, modified/)).toBeVisible();
+});
+
+// Review of SPEC-705: the last previewed file closed, or the folder switched from one, leaves the
+// empty Editor: no preview and no switch.
+test('closing a previewed file or switching folder from one leaves no preview behind', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12'));
+  await openEditor(screen);
+  const tree = screen.getByRole('tree', 'Files');
+  const region = screen.getByRole('region', 'Markdown preview');
+  const toggle = screen.getByRole('button', 'Markdown preview');
+  const emptyText = browser.locator('.ed-empty:has-text("Open a file from the explorer.")');
+  await tree.getByRole('treeitem', 'README.md').click();
+  await editorShown(browser);
+  await expect(region).toBeVisible();
+  await browser.locator('.ed-tab[data-path="README.md"] .ed-tab-close').click();
+  await expect(screen.getByRole('tab', /^README\.md/)).toHaveCount(0);
+  await expect(region).toBeHidden();
+  await expect(toggle).toBeHidden();
+  await expect(emptyText).toBeVisible();
+
+  await tree.getByRole('treeitem', 'AGENTS.md').click();
+  await expect(region).toBeVisible();
+  await expect.poll(async () => (await folderOptions(browser)).includes('#12 feat/checkout-api')).toBe(true);
+  await chooseFolder(browser, '#12 feat/checkout-api');
+  await expect.poll(() => statusText(browser)).toContain('Task #12 worktree');
+  await expect(region).toBeHidden();
+  await expect(toggle).toBeHidden();
+  await expect(emptyText).toBeVisible();
+});
+
+// Review of SPEC-705: a link in the preview to another file of the folder opens it in the Editor, one
+// to a heading scrolls there; web links open a new tab as before. The preview passes WCAG A/AA with
+// a divider, code, a to-do and frontmatter; each tab keeps where its preview was scrolled; a
+// person reading the preview shows teammates no caret.
+const LINKED = `---\ntitle: Linked\n---\n\n# Linked\n\n[the agents](../AGENTS.md) · [install](#install-it) · [web](https://example.com/)\n\n---\n\n- [x] Done thing\n\n\`\`\`sh\nnpm ci\n\`\`\`\n\n${Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`).join('\n\n')}\n\n## Install it\n\nRun it.\n`;
+test('links in the preview open files and headings; it is accessible and keeps its scroll per tab', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12'));
+  await browser.evaluate((text) => (window as unknown as PreviewMock).__yuliusMock.repoFile('sb_studio', 'docs/linked.md', text), LINKED);
+  await openEditor(screen);
+  const tree = screen.getByRole('tree', 'Files');
+  await tree.getByRole('treeitem', /\bdocs$/).click();
+  await tree.getByRole('treeitem', 'linked.md').click();
+  await editorShown(browser);
+  const region = screen.getByRole('region', 'Markdown preview');
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Linked');
+  expect(await axeViolations(browser)).toEqual([]);
+
+  // A heading link scrolls the preview to it and opens nothing.
+  const scrollTop = () => browser.evaluate(() => document.querySelector('.ed-preview')!.scrollTop);
+  expect(await scrollTop()).toBe(0);
+  await region.getByRole('link', 'install').click();
+  await expect.poll(() => browser.evaluate(() => {
+    const preview = document.querySelector('.ed-preview')!.getBoundingClientRect();
+    const heading = [...document.querySelectorAll('.ed-preview [role="heading"]')].find((el) => el.textContent === 'Install it')!.getBoundingClientRect();
+    return heading.top >= preview.top - 1 && heading.bottom <= preview.bottom;
+  })).toBe(true);
+  const scrolled = await scrollTop();
+  expect(scrolled).toBeGreaterThan(0);
+  expect(await browser.evaluate(() => document.querySelectorAll('.ed-tab').length)).toBe(1);
+
+  // A relative link opens that file in the Editor; back on this tab, the preview is where it was.
+  await region.getByRole('link', 'the agents').click();
+  await expect(screen.getByRole('tab', /^AGENTS\.md/)).toHaveAttribute('aria-selected', 'true');
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Agents');
+  expect(await scrollTop()).toBe(0);
+  await screen.getByRole('tab', /^linked\.md/).click();
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Linked');
+  expect(await scrollTop()).toBe(scrolled);
+
+  // A web link keeps its new tab (noopener).
+  await expect(region.getByRole('link', 'web')).toHaveAttribute('target', '_blank');
+});
+
+test('a person reading a preview shows teammates no caret; in the source they see it again', async ({ app, browser, screen }) => {
+  await app.open(mock('/s/studio/t/12'));
+  await openEditor(screen);
+  await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
+  await editorShown(browser);
+  await expect(screen.getByRole('region', 'Markdown preview')).toBeVisible();
+  await openBobWindow(browser);
+  await bobClick(browser, '.rail button', 'Editor');
+  await bobOpens(browser, 'README.md', { cold: true });
+  // Bob selects: this page, in its preview, draws no one but still tells nothing of itself.
+  await inEditor(browser, 'bob', 'ed.focus(); ed.setSelection({ startLineNumber: 1, startColumn: 3, endLineNumber: 1, endColumn: 5 })');
+  await showSource(screen);
+  await expect.poll(() => peersIn(browser, 'me')).toEqual([expect.objectContaining({ name: 'bob' })]);
+  await expect.poll(() => peersIn(browser, 'bob')).toEqual([expect.objectContaining({ name: 'mkarp' })]);
+  // Back to the preview: bob no longer sees a caret of this page's.
+  await screen.getByRole('button', 'Markdown preview').click();
+  await expect.poll(() => peersIn(browser, 'bob')).toEqual([]);
+});
+
