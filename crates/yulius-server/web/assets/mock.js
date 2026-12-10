@@ -2,7 +2,8 @@
 // WebSockets (events, task/shell/login terminals, sandbox browser). It lets the UI be
 // exercised without `yulius serve` and documents the real response shapes (the routes
 // here are checked against the server router by crates/yulius/tests/ui_contract.rs).
-// Everything here is synthetic data.
+// Everything here is synthetic data. This entry holds the fetch dispatch and the transport; the
+// seed, the routes by area and the fake terminals are in mock/.
 //
 // Like the real server it sends `resync` (not `sandbox.updated`) after sandbox changes,
 // answers 404 for the GitHub App admin endpoints that the server does not route yet, and
