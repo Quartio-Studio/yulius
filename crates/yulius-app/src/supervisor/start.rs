@@ -278,6 +278,10 @@ impl App {
             if let Ok(Some(task)) = self.deps.store.task(task_id).await {
                 let _ = self.deps.harness.provide_cli(task.harness, true).await;
             }
+            // A new task's English name comes before its branch, and outside the launch lock, so
+            // other starts go on while it is written (SPEC-709 ENG-003).
+            let naming_wait = Duration::from_millis(self.config.naming_wait_ms);
+            self.wait_for_naming(task_id, naming_wait).await;
             crate::race::reached(
                 crate::race::Point::StartPreflightFinished,
                 Path::new(task_id.as_str()),

@@ -1,4 +1,5 @@
-//! Split proposals by one headless Claude Code run (SPEC-002 ADR-16): `claude -p` with a
+//! Split proposals by one headless Claude Code run (SPEC-002 ADR-16), and the run itself
+//! ([`HeadlessClaude`]), which the task namer (`naming.rs`, SPEC-709) shares: `claude -p` with a
 //! connected account's OAuth token, the small fast model, no tools, no MCP servers, no slash
 //! commands, no saved session, JSON output checked against a schema. The request goes on stdin
 //! (never argv), the run gets an empty private config directory and a minimal environment, and
@@ -32,9 +33,10 @@ pub const SYSTEM_PROMPT: &str = "You split a software change request into coding
     2, never more than 4. Group items by area into coherent workstreams that could be built \
     and reviewed independently (for example user-interface work and backend work); never make \
     one task per item or bullet, and keep items of the same area or thread together. Each \
-    task has a title of the form \"Area: what\" (for example \"UX: layout, terminal and messages \
-    fixes\"), at most 80 characters; a prompt that copies its items of the request word for \
-    word (keep their exact text and any shared context from the request); and \
+    task has a title in concise English whatever language the request is in, of the form \"Area: \
+    what\" (for example \"UX: layout, terminal and messages fixes\"), at most 80 characters; a \
+    prompt that copies its items of the request word for word, in the request's own language \
+    (keep their exact text and any shared context from the request, never translate them); and \
     after_previous = true only when it cannot start before the previous task is finished. \
     Every item of the request must appear in exactly one task. Answer with the JSON object \
     only.";
@@ -42,38 +44,45 @@ pub const SYSTEM_PROMPT: &str = "You split a software change request into coding
 /// The output schema (`--json-schema`).
 pub const SCHEMA: &str = r#"{"type":"object","properties":{"tasks":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"after_previous":{"type":"boolean"}},"required":["title","prompt","after_previous"],"additionalProperties":false}}},"required":["tasks"],"additionalProperties":false}"#;
 
-/// The proposer.
+/// One kind of headless Claude Code run: its system prompt, output schema and time bound.
 #[derive(Debug, Clone)]
-pub struct ClaudeSplitProposer {
+pub struct HeadlessClaude {
     program: PathBuf,
     runtime_dir: PathBuf,
     timeout: Duration,
+    system_prompt: &'static str,
+    schema: &'static str,
+    /// Names the run's directories (`split`, `name`).
+    label: &'static str,
 }
 
 static RUNS: AtomicU64 = AtomicU64::new(0);
 
-impl ClaudeSplitProposer {
+impl HeadlessClaude {
     /// Runs `program` (`claude`, resolved through `PATH`) in private directories under
-    /// `runtime_dir`.
+    /// `runtime_dir`, asked `system_prompt` and answering by `schema` within `timeout`.
     #[must_use]
-    pub fn new(program: impl Into<PathBuf>, runtime_dir: impl Into<PathBuf>) -> Self {
+    pub fn new(
+        program: impl Into<PathBuf>,
+        runtime_dir: impl Into<PathBuf>,
+        label: &'static str,
+        system_prompt: &'static str,
+        schema: &'static str,
+        timeout: Duration,
+    ) -> Self {
         Self {
             program: program.into(),
             runtime_dir: runtime_dir.into(),
-            timeout: SPLIT_TIMEOUT,
+            timeout,
+            system_prompt,
+            schema,
+            label,
         }
-    }
-
-    /// The same proposer with another time bound (tests).
-    #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
     }
 
     /// The arguments after the program (no request text, no secret).
     #[must_use]
-    pub fn args() -> Vec<String> {
+    pub fn args(system_prompt: &str, schema: &str) -> Vec<String> {
         [
             "-p",
             "--model",
@@ -81,18 +90,32 @@ impl ClaudeSplitProposer {
             "--output-format",
             "json",
             "--json-schema",
-            SCHEMA,
+            schema,
             "--tools",
             "",
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--no-session-persistence",
             "--system-prompt",
-            SYSTEM_PROMPT,
+            system_prompt,
         ]
         .iter()
         .map(|s| (*s).to_owned())
         .collect()
+    }
+
+    /// The answer's JSON object for `request` (see [`parse_json`]); the run's directory is
+    /// removed afterwards.
+    ///
+    /// # Errors
+    /// [`ProposerFailure`] when the run fails, times out or returns no usable JSON.
+    pub async fn ask(&self, credential: &Secret, request: &str) -> Result<Value, ProposerFailure> {
+        let dir = self.run_dir()?;
+        let result = self.run(&dir, credential, request).await;
+        if let Err(err) = std::fs::remove_dir_all(&dir) {
+            tracing::debug!(error = %err, run = self.label, "cannot remove a headless Claude directory");
+        }
+        parse_json(&result?)
     }
 
     fn run_dir(&self) -> Result<PathBuf, ProposerFailure> {
@@ -101,7 +124,8 @@ impl ClaudeSplitProposer {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let dir = self.runtime_dir.join(format!(
-            "split-{}-{nanos}-{}",
+            "{}-{}-{nanos}-{}",
+            self.label,
             std::process::id(),
             RUNS.fetch_add(1, Ordering::SeqCst)
         ));
@@ -109,7 +133,7 @@ impl ClaudeSplitProposer {
             .recursive(true)
             .mode(0o700)
             .create(dir.join(".claude"))
-            .map_err(|_| ProposerFailure("cannot prepare the proposal directory".into()))?;
+            .map_err(|_| ProposerFailure("cannot prepare the run's directory".into()))?;
         Ok(dir)
     }
 
@@ -121,7 +145,7 @@ impl ClaudeSplitProposer {
     ) -> Result<Vec<u8>, ProposerFailure> {
         let mut command = tokio::process::Command::new(&self.program);
         command
-            .args(Self::args())
+            .args(Self::args(self.system_prompt, self.schema))
             .current_dir(dir)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -134,6 +158,8 @@ impl ClaudeSplitProposer {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
+            // Its own process group, so a timeout ends what it started too (RUN-002).
+            .process_group(0)
             .kill_on_drop(true);
         let mut child = command
             .spawn()
@@ -185,7 +211,7 @@ impl ClaudeSplitProposer {
             Err(_) => {
                 reap(&mut child).await;
                 Err(ProposerFailure(format!(
-                    "no proposal within {} s",
+                    "no answer within {} s",
                     self.timeout.as_secs()
                 )))
             }
@@ -193,22 +219,27 @@ impl ClaudeSplitProposer {
     }
 }
 
-/// Kills the run and waits (bounded) until it is reaped.
+/// Kills the run's process group and waits (bounded) until the run is reaped.
 async fn reap(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
+        let _ = nix::sys::signal::killpg(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
     let _ = child.start_kill();
     if tokio::time::timeout(REAP_WAIT, child.wait()).await.is_err() {
-        tracing::warn!("a timed-out split proposal run was not reaped in time");
+        tracing::warn!("a timed-out headless Claude run was not reaped in time");
     }
 }
 
 /// Reads Claude Code's `--output-format json` result: `structured_output` when present, else
-/// the `result` text as JSON (code fences removed). At most a few more tasks than shown are
-/// read; the domain checks the rest.
+/// the `result` text as JSON (code fences removed).
 ///
 /// # Errors
 /// [`ProposerFailure`] for errors and unusable output.
-pub fn parse_output(stdout: &[u8]) -> Result<Vec<ProposedTask>, ProposerFailure> {
-    let bad = || ProposerFailure("Claude's answer is not a usable proposal".into());
+pub fn parse_json(stdout: &[u8]) -> Result<Value, ProposerFailure> {
+    let bad = || ProposerFailure("Claude's answer is not usable JSON".into());
     let result: Value = serde_json::from_slice(stdout).map_err(|_| bad())?;
     if result.get("is_error").and_then(Value::as_bool) == Some(true) {
         return Err(ProposerFailure("Claude reported an error".into()));
@@ -228,6 +259,57 @@ pub fn parse_output(stdout: &[u8]) -> Result<Vec<ProposedTask>, ProposerFailure>
             serde_json::from_str(text.trim()).map_err(|_| bad())?
         }
     };
+    Ok(proposal)
+}
+
+/// The proposer.
+#[derive(Debug, Clone)]
+pub struct ClaudeSplitProposer {
+    claude: HeadlessClaude,
+}
+
+impl ClaudeSplitProposer {
+    /// Runs `program` (`claude`, resolved through `PATH`) in private directories under
+    /// `runtime_dir`.
+    #[must_use]
+    pub fn new(program: impl Into<PathBuf>, runtime_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            claude: HeadlessClaude::new(
+                program,
+                runtime_dir,
+                "split",
+                SYSTEM_PROMPT,
+                SCHEMA,
+                SPLIT_TIMEOUT,
+            ),
+        }
+    }
+
+    /// The same proposer with another time bound (tests).
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.claude.timeout = timeout;
+        self
+    }
+
+    /// The arguments after the program (no request text, no secret).
+    #[must_use]
+    pub fn args() -> Vec<String> {
+        HeadlessClaude::args(SYSTEM_PROMPT, SCHEMA)
+    }
+}
+
+/// Reads a proposal from Claude Code's `--output-format json` result ([`parse_json`]). At most a
+/// few more tasks than shown are read; the domain checks the rest.
+///
+/// # Errors
+/// [`ProposerFailure`] for errors and unusable output.
+pub fn parse_output(stdout: &[u8]) -> Result<Vec<ProposedTask>, ProposerFailure> {
+    proposal_tasks(&parse_json(stdout)?)
+}
+
+fn proposal_tasks(proposal: &Value) -> Result<Vec<ProposedTask>, ProposerFailure> {
+    let bad = || ProposerFailure("Claude's answer is not a usable proposal".into());
     let tasks = proposal
         .get("tasks")
         .and_then(Value::as_array)
@@ -263,12 +345,7 @@ impl SplitProposer for ClaudeSplitProposer {
         credential: &Secret,
         request: &str,
     ) -> Result<Vec<ProposedTask>, ProposerFailure> {
-        let dir = self.run_dir()?;
-        let result = self.run(&dir, credential, request).await;
-        if let Err(err) = std::fs::remove_dir_all(&dir) {
-            tracing::debug!(error = %err, "cannot remove a split proposal directory");
-        }
-        parse_output(&result?)
+        proposal_tasks(&self.claude.ask(credential, request).await?)
     }
 }
 
@@ -369,6 +446,56 @@ mod tests {
             .unwrap_or_default();
         assert!(err.contains("exited"), "{err}");
         assert!(!err.contains("other"));
+        Ok(())
+    }
+
+    /// A timed-out run is killed with the processes it started (RUN-002, SPEC-709 review): its
+    /// whole process group, not only the direct child.
+    #[tokio::test]
+    async fn a_timed_out_run_takes_its_own_processes_with_it() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let script = dir.path().join("claude");
+        let pid_file = dir.path().join("child.pid");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nsleep 300 </dev/null >/dev/null 2>&1 &\necho $! > \"{}\"\nsleep 30\n",
+                pid_file.display()
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+        let proposer = ClaudeSplitProposer::new(&script, dir.path().join("runtime"))
+            .with_timeout(Duration::from_millis(500));
+        assert!(proposer.propose(&secret(), "request").await.is_err());
+        // The script writes the pid before it sleeps; a loaded lane may be slow to get there.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let pid: i32 = loop {
+            match std::fs::read_to_string(&pid_file).map(|text| text.trim().parse()) {
+                Ok(Ok(pid)) => break pid,
+                _ if std::time::Instant::now() < deadline => tokio::task::yield_now().await,
+                _ => return Err("the run never started its child".into()),
+            }
+        };
+        // Gone, or a zombie its new parent has not reaped yet.
+        let alive = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| stat.rsplit_once(") ").map(|(_, rest)| rest.to_owned()))
+                .is_some_and(|rest| !rest.starts_with('Z'))
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive() && std::time::Instant::now() < deadline {
+            tokio::task::yield_now().await;
+        }
+        let survived = alive();
+        if survived {
+            let _ = nix::sys::signal::kill(
+                nix::unistd::Pid::from_raw(pid),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+        assert!(!survived, "the run's own child {pid} outlived it");
         Ok(())
     }
 

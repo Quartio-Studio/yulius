@@ -251,8 +251,8 @@ fn vidoc_services(args: &ServeArgs) -> yulius_app::vidoc_key::VidocServices {
 
 /// The task-intake services (SPEC-002 ADR-16): Jev with the key a superadmin saved or the one in
 /// `YULIUS_JEV_API_KEY_FILE` (picked by `App::load_jev_key`, changeable without a restart,
-/// SPEC-001 ADM-002), and split proposals by headless Claude Code runs in
-/// `<data>/runtime/intake`.
+/// SPEC-001 ADM-002), and split proposals and English task names (SPEC-709) by headless Claude
+/// Code runs in `<data>/runtime/intake`.
 fn intake_services(args: &ServeArgs) -> yulius_app::intake::IntakeServices {
     use yulius_app::ports::intake::SplitProposer;
     let config_key = crate::wiring::jev::config_key(args.jev_api_key_file.as_deref());
@@ -264,7 +264,13 @@ fn intake_services(args: &ServeArgs) -> yulius_app::intake::IntakeServices {
             yulius_harness::launch::CLAUDE_PROGRAM,
             args.data_dir.join("runtime").join("intake"),
         ));
+    let namer = Arc::new(crate::wiring::naming::ClaudeTaskNamer::new(
+        yulius_harness::launch::CLAUDE_PROGRAM,
+        args.data_dir.join("runtime").join("intake"),
+        crate::wiring::naming::NAMING_TIMEOUT,
+    ));
     yulius_app::intake::IntakeServices::new(None, Some(proposer))
+        .with_namer(namer)
         .with_thresholds(args.jev_split_threshold, args.jev_scope_threshold)
         .with_key_management(Arc::new(crate::wiring::jev::JevKeys::default()), config_key)
 }

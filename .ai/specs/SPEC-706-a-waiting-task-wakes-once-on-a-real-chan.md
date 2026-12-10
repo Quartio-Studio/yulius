@@ -133,7 +133,8 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
 - [x] An event a yulius wait returned is recorded as told, so the PR watch does not type it again
 - [x] Claude Code runs start without goal check-ins, and the PR watch's quiet check-in waits for the awaited event
 - [x] The measurement script in the repository, ADR-0492, architecture, API and changes docs
-- [ ] Independent review of the wait-and-wake pull request, findings fixed test-first
+- [x] Independent review of the wait-and-wake pull request, findings fixed test-first
+- [ ] Review notes on the merged wake: a merge counts as heard only when the wait printed it, every awaited verdict is typed once, docs, tests for a live armed merge and a pause
 - [ ] A Superagent check on task changes types only when a task's state changed, kept across restarts
 - [ ] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
 - [ ] Independent review of the Superagent pull request, findings fixed test-first
@@ -186,3 +187,35 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
   persistence, start-up and overdue paths. A second tool would copy them. A script watch (ADR-0465)
   cannot read Yulius's task list.
 - Reversible choices, recorded in ADR-0492.
+
+## Evidence
+
+### Measurement method (baseline, 2026-12-10)
+
+`python3 -I scripts/measure_wakes.py --days 14` over this sandbox's home (counts only). Claude
+Code: 35 sessions, 207 Stop blocks (167 with nothing running in the background), streaks up to 18
+(nine-block streaks ended by the CLI's goal pause 19 times), 32 check-ins, 136 PR notices (35 of
+them merge-train holds), 33 pairs of a wait's end and a notice within 5 min (26 holds, 2 merges).
+Codex and Antigravity: no transcripts in this sandbox (`~/.codex` holds only `tmp`, the
+Antigravity brain is empty). The numbers grew from the spec's first sample because this task's own
+session added to it.
+
+### Wake and wait slice: PR #1948, merged into `dev` at f9fcb3724 on green Yulius CI
+
+- Review: `yulius-reviewer` round 1 requested changes (2 blockers, 3 majors), round 2 approved
+  e9f08b6f6 (0 blockers, 0 majors, 5 minors, 2 nits; the minors are the next slice).
+- `crates/yulius/tests/awaited_wake.rs`: per harness, zero typed messages and zero continuations
+  while the run is pending, one notice after the verdict, still one after two restarts; the
+  ignored "not met" of a parked turn and a later turn's verdict resuming work; each awaited event
+  (saved and live arm, staging, untyped news) and the gates' order (invalid spec, running wait,
+  pause); a merge heard from a wait.
+- A test whose ping this change removed: `parking::candidate::a_later_train_holding_the_rearmed_owner_does_not_revive_a_bisected_candidate`
+  expected the "number 1 of 1 in merge train … Hands off" notice typed; it now expects nothing
+  typed and the key under `keys.held` (AWK-004).
+- Mutation checks (each made the named test fail, then was reverted): the parked-verdict guard
+  off; `turn_began_ms` dropped from the parked comparison; the heard-merge `since` rule off.
+- `scripts/cargo nextest run -p yulius-app -p yulius-contracts -p yulius-harness`: 1134 passed;
+  the whole `yulius::main` binary passed but for `cross_sandbox_live::a_prepared_task_of_another_sandbox_is_started_and_messaged_from_a_superagent`,
+  a dev test fixed by #1951, which passed after merging it. Yulius CI run e5b9ed30 at e9f08b6f6
+  passed; the merge train's run passed before the merge.
+- Security scan: Vidoc is turned off for this project (disabled, not passed).

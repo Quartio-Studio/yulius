@@ -766,18 +766,21 @@ async fn a_decision_waits_on_the_panel_and_its_answer_is_kept() -> TestResult {
     let ask_person = |question: &str| {
         let app: Arc<App> = w.h.app.clone();
         let caller = caller.clone();
-        let args = json!({"question": question});
+        let args = json!({"question": question, "kind": "production"});
         tokio::spawn(async move {
             app.tool_sandbox_task_request(&caller, CrossAction::Ask, &args)
                 .await
         })
     };
-    let first = ask_person("May I merge #12 tonight?").await??;
+    let first = ask_person("May I deploy #12 to production tonight?").await??;
     assert_eq!(first["outcome"], "waiting", "{first}");
     let id = first["request"].as_str().ok_or("request")?.to_owned();
     let listed = waiting(&w, 1).await?;
     assert_eq!(listed[0]["action"], "ask", "{listed:?}");
-    assert_eq!(listed[0]["prompt"], "May I merge #12 tonight?");
+    assert_eq!(
+        listed[0]["prompt"],
+        "May I deploy #12 to production tonight?"
+    );
     assert_eq!(listed[0]["sandbox"]["slug"], "studio", "its own panel");
     let yes = answer(&w, &w.alice, "s1", &id, true).await?;
     assert_eq!(yes.status, StatusCode::OK, "{:?}", yes.body);
@@ -796,14 +799,75 @@ async fn a_decision_waits_on_the_panel_and_its_answer_is_kept() -> TestResult {
     // Its own sandbox is both sides: one row per answer.
     assert_eq!(audited(&w, "s1").await?.len(), 2);
     for question in ["", &"x".repeat(5000)] {
-        let refused = w
-            .h
-            .app
-            .tool_sandbox_task_request(&caller, CrossAction::Ask, &json!({"question": question}))
-            .await
-            .err();
+        let refused =
+            w.h.app
+                .tool_sandbox_task_request(
+                    &caller,
+                    CrossAction::Ask,
+                    &json!({"question": question, "kind": "production"}),
+                )
+                .await
+                .err();
         assert!(matches!(refused, Some(AppError::Invalid(_))), "{refused:?}");
     }
+    Ok(())
+}
+
+/// SPEC-702 ZC-002: a Superagent's question names the action only its person can take; a
+/// reversible choice is the Superagent's own, so it is refused and nothing waits on the panel.
+#[tokio::test]
+async fn a_reversible_question_is_refused_without_asking() -> TestResult {
+    let w = world(300).await?;
+    let caller = superagent("s1", &w.alice_id, "alice")?;
+    for args in [
+        json!({"question": "Should the parser live in crate A or crate B?"}),
+        json!({"question": "Where should the parser's test file go?", "kind": "tests"}),
+    ] {
+        let refused =
+            w.h.app
+                .tool_sandbox_task_request(&caller, CrossAction::Ask, &args)
+                .await
+                .err()
+                .map(|err| err.public_message())
+                .ok_or_else(|| format!("{args} was asked"))?;
+        assert!(
+            refused.contains("kind") && refused.contains("decide it"),
+            "{args}: {refused}"
+        );
+    }
+    let mine = w.h.app.tool_sandbox_requests(&caller).await?;
+    assert_eq!(mine["waiting"].as_array().map(Vec::len), Some(0), "{mine}");
+    // An amendment replaces the question whole: it names the kind again.
+    let asked =
+        w.h.app
+            .tool_sandbox_task_request(
+                &caller,
+                CrossAction::Ask,
+                &json!({"question": "OK to spend on the paid plan?", "kind": "payment"}),
+            )
+            .await?;
+    let id = asked["request"].as_str().ok_or("request")?.to_owned();
+    let refused =
+        w.h.app
+            .tool_sandbox_request_amend(
+                &caller,
+                &json!({"request": id, "question": "Should the parser live in crate A?"}),
+            )
+            .await
+            .err()
+            .map(|err| err.public_message())
+            .unwrap_or_default();
+    assert!(refused.contains("decide it"), "{refused}");
+    w.h.app
+        .tool_sandbox_request_amend(
+            &caller,
+            &json!({"request": id, "question": "OK to spend $20 a month?", "kind": "payment"}),
+        )
+        .await?;
+    assert_eq!(
+        waiting(&w, 1).await?[0]["prompt"],
+        "OK to spend $20 a month?"
+    );
     Ok(())
 }
 

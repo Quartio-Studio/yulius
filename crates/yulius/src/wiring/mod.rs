@@ -12,6 +12,7 @@ pub mod harness;
 pub(crate) mod http;
 pub mod jev;
 pub mod migrate_files;
+pub mod naming;
 pub mod pinned_cli;
 pub mod proxy;
 pub mod release;

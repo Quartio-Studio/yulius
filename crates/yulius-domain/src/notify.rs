@@ -169,6 +169,8 @@ pub struct AskedOf<'a> {
 pub fn shared_cause(cause: &str) -> Option<&'static str> {
     match cause {
         "docker" => Some("its Docker needs you"),
+        // The same access change asked by several tasks (SPEC-702 ZC-003).
+        _ if cause.starts_with("access:") => Some("an access change needs you"),
         _ => None,
     }
 }
@@ -767,6 +769,11 @@ mod tests {
     fn a_sandbox_wide_problem_speaks_of_the_sandbox() {
         assert_eq!(shared_cause("docker"), Some("its Docker needs you"));
         assert_eq!(shared_cause("disk"), None);
+        assert_eq!(
+            shared_cause("access:0123456789abcdef"),
+            Some("an access change needs you")
+        );
+        assert_eq!(shared_cause("command-run:r1"), None);
         let notice = TaskNotice {
             kind: NoticeKind::NeedsYou,
             status: TaskStatus::Running,

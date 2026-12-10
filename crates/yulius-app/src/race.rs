@@ -225,6 +225,9 @@ pub enum Point {
     /// The leftovers view (SPEC-329's CI, #923): the kept sandboxes' store rows were read; the
     /// scan's state is not read yet. The path is the data directory.
     LeftoversView,
+    /// A task's naming ended (SPEC-709): written, superseded or failed, and its slot let go. The
+    /// path is the task id.
+    NamingEnded,
     /// A brokered run's row is stored (SPEC-626), before its command is read again and run. The
     /// path is the data directory.
     CommandRunStored,

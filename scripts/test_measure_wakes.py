@@ -69,6 +69,7 @@ class MeasureWakesTests(unittest.TestCase):
                         },
                     },
                     block(10),
+                    user(15, "Please look at the run SECRET"),
                     block(20),
                     block(30),
                     user(100, "<task-notification><task-id>b1</task-id><status>completed</status>"),
@@ -116,6 +117,7 @@ class MeasureWakesTests(unittest.TestCase):
         self.assertIn("     4  stop blocks\n", claude)
         self.assertIn("     3  stop blocks, background running: wait\n", claude)
         self.assertIn("     1  streak ended by: wait ended\n", claude)
+        self.assertIn("     1  streak ended by: prompt\n", claude)
         self.assertIn("     1  wait end + notice within 5 min\n", claude)
         self.assertIn("     2  PR notices: merged\n", claude)
         self.assertIn("     1  notices typed 2 times in one session\n", claude)

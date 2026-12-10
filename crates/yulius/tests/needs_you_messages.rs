@@ -554,7 +554,7 @@ async fn secrets_in_needs_you_are_redacted_across_projections_and_history() -> T
         &h,
         TOKEN,
         "needs_you",
-        json!({
+        json!({"kind": "credential",
             "happened": format!("Auth failed with {fake_token}"),
             "action": format!("Rotate token {fake_token} in Settings")
         }),

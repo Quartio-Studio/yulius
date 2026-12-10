@@ -120,6 +120,10 @@ pub struct AppConfig {
     /// A minute of a brokered command's `approval_minutes` (SPEC-626 BRK-014): 60 000; tests
     /// shorten it.
     pub command_minute_ms: u64,
+    /// How long a start waits for its new task's English name (SPEC-709 ENG-003).
+    pub naming_wait_ms: u64,
+    /// How long a naming waits for a namer run before it is "no name" (SPEC-709).
+    pub naming_queue_ms: u64,
     /// Extra host paths visible read-only inside containment (for example agent CLI install
     /// directories outside `/usr` and `/opt`).
     pub contained_readonly: Vec<PathBuf>,
@@ -202,6 +206,8 @@ impl AppConfig {
             command_wait_ms: u64::try_from(crate::commands_run::RUN_WAIT.as_millis())
                 .unwrap_or(240_000),
             command_minute_ms: 60_000,
+            naming_wait_ms: u64::try_from(crate::naming::NAMING_WAIT.as_millis()).unwrap_or(45_000),
+            naming_queue_ms: 15_000,
             agent_cpus: None,
             contained_readonly: Vec::new(),
             allowed_origins: Vec::new(),

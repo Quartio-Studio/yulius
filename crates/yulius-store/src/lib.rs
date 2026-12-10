@@ -250,6 +250,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0098_sandbox_backlog.sql"),
     // Schema version 97 (SPEC-708); 0096 is the reserved file number.
     include_str!("migrations/0096_superagent_chats.sql"),
+    // Schema version 98 (SPEC-709); 0099 is the reserved file number.
+    include_str!("migrations/0099_task_briefs.sql"),
 ];
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
@@ -657,6 +659,7 @@ mod tests {
             (95, include_str!("migrations/0095_account_billing.sql")),
             (96, include_str!("migrations/0098_sandbox_backlog.sql")),
             (97, include_str!("migrations/0096_superagent_chats.sql")),
+            (98, include_str!("migrations/0099_task_briefs.sql")),
         ];
         for (version, sql) in pinned {
             assert_eq!(
@@ -665,7 +668,7 @@ mod tests {
                 "schema version {version}"
             );
         }
-        assert_eq!(MIGRATIONS.len(), 97, "a new migration is pinned here too");
+        assert_eq!(MIGRATIONS.len(), 98, "a new migration is pinned here too");
     }
 
     #[test]

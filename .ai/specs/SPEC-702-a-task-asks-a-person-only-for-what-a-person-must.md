@@ -98,12 +98,30 @@ Pull request 2, zero unnecessary cards:
   no notification, no audit entry; the answer says to decide the reversible choice and record why.
   A request with a sandbox-level `cause` and `resolved: true` keep their contract.
 - **ZC-002** The Superagent's `person_ask` takes the same `kind`, with the same refusal.
-- **ZC-003** Requests with `kind: access` and the same action (case and spacing aside) from tasks
-  of one sandbox are one shared request: one card listing the tasks, one notification per
-  episode, and a person's answer to one answers all, as a sandbox-level cause does.
+- **ZC-003** Requests with `kind: access`, the same action (case and spacing aside) and the same
+  named people, from tasks of one owner, are one shared request: one card listing the tasks, one
+  notification per episode, and a person's answer to one answers all, as a sandbox-level cause
+  does; the others hear it (a parked one is resumed with it).
+- **ZC-004** A research task unsure whether a fix is wanted answers and starts a Fix task for
+  the defect instead of asking (refines SPEC-517's rule and ADR-0371).
 - **REG-001** Synthetic cases, 30 for tasks and 30 for the Superagent per pull request, show the
   rules and the unchanged boundaries: write access is still needed, a remote MCP caller keeps its
   contract, Yulius's own requests (a usage limit, a goal pause, Docker) are unchanged.
+
+Pull request 3, Yulius's own fallback cards (the owner's report of 2026-12-10: two real cards
+with `needs_you` null, task #677's and task #696's):
+
+- **FB-001** A blocked step whose note records a person's decision to leave it undone
+  (`step_update {status: "blocked", note, decided: true}`) is no work left for a person: the
+  task raises no Needs you for it, also when it is parked. It stays visible: the plan still counts
+  it open (`steps.decided` in the summary, "1 left by a decision" on the page), and `task_get`
+  shows the step and its note.
+- **FB-002** A task whose result reached the integration branch through another pull request
+  says so (`delivery_merge {delivered_by: N}`); Yulius checks that N is merged into the
+  integration branch and records it. Its unmet goal then raises no Needs you, and
+  `delivery_status` names N. A pull request that is not merged there is refused.
+- **FB-003** Synthetic regression cases of both shapes; a blocked step without `decided`, and an
+  unmet goal without a verified delivery, still raise their card.
 
 ## Plan
 
@@ -113,12 +131,17 @@ Pull request 2, zero unnecessary cards:
 - [x] Thirty task and thirty Superagent synthetic brief cases keep the boundaries
 - [x] Docs, tool descriptions and the changes log describe the brief rules
 - [x] Independent review of the brief rules, findings fixed test-first
-- [ ] needs_you and person_ask name the human-only action, so a reversible choice raises no card
-- [ ] The same owner-only access change from several tasks is one shared request
-- [ ] The web UI shows the shared access request as one card
-- [ ] Thirty task and thirty Superagent synthetic card cases keep the boundaries
-- [ ] Docs, tool descriptions and the changes log describe the card rules
-- [ ] Independent review in a fresh session, findings fixed test-first
+- [x] needs_you and person_ask name the human-only action, so a reversible choice raises no card
+- [x] The same owner-only access change from several tasks is one shared request
+- [x] The web UI shows the shared access request as one card
+- [x] Thirty task and thirty Superagent synthetic card cases keep the boundaries
+- [x] Docs, tool descriptions and the changes log describe the card rules
+- [x] Independent review of the card rules, rounds 1-2 findings fixed test-first
+- [ ] Review round 3 of the card rules, its findings fixed test-first
+- [ ] A blocked step left undone by a person's decision stays visible and raises no card
+- [ ] A task delivered through another merged pull request raises no card for its goal
+- [ ] Docs, tool descriptions and the changes log describe the fallback rules
+- [ ] Independent review of the fallback rules, findings fixed test-first
 - [ ] Every gate green, docs and the changes log updated
 
 ## Acceptance criteria
@@ -142,6 +165,16 @@ Pull request 2, zero unnecessary cards:
   human-only `kind` raise one.
 - AC-6 Synthetic: three tasks asking the same owner-only access change show one card and send one
   notification; the owner's answer to one ends all three.
+- AC-9 The Research workflow, the delivery-pipeline skill and `issue_create` tell an agent to
+  answer and start a Fix task when a fix is beyond the request, and none tells it to ask the
+  person (ZC-004).
+
+- AC-7 Synthetic (#677's shape): a running idle task and a parked one whose only open step is
+  blocked with `decided: true` are not in Needs you and their summary counts the step as
+  decided; the same step blocked without `decided` keeps "Resolve the recorded dependency".
+- AC-8 Synthetic (#696's shape): an idle task with an unmet goal and no pull request of its own
+  that reports `delivered_by` a pull request merged into the integration branch is not in Needs
+  you; `delivered_by` an open or unknown pull request is refused and the card stays.
 
 ## Test plan
 
@@ -186,10 +219,12 @@ touched test file runs in full; `scripts/dev quick`, clippy on the touched crate
   list has no entry for an engineering choice. Rejected: keyword rules over the text (brittle,
   language-dependent), and refusing every `decision: true` (paid plans and production are a
   person's decisions).
-- **D8 An access request is shared by its action within a sandbox.** Its cause is stored as
-  `access:` and the cleaned action, so the shared-card machinery of SPEC-494 applies unchanged.
-  Rejected: one card for every access request of a sandbox (different grants would answer each
-  other), and a new table of shared requests (a second version of what exists).
+- **D8 An access request is shared by its owner, action and named people.** Its cause is stored
+  as `access:` and a digest of the task's owner, the sorted named people and the cleaned action,
+  so the shared-card machinery of SPEC-494 applies unchanged and the same people may answer
+  each request it joins (review round 2 of pull request 2). Rejected: one card for every access
+  request of a sandbox (different grants would answer each other, another owner's tasks too),
+  and a new table of shared requests (a second version of what exists).
 
 - **D9 Automations already enabled keep their text.** An enabled catalog automation is a copy
   of its template's prompt with no link back, so the open-issues automation's new step 6 (a
@@ -198,6 +233,13 @@ touched test file runs in full; `scripts/dev quick`, clippy on the touched crate
   short brief. Rejected: rewriting stored automation prompts in a migration (a person may have
   edited theirs), and exempting automations' tasks from the rule (the long briefs it asked for
   are the ones the owner measured).
+
+- **D10 Answer or fix is the agent's choice.** Whether a defect met while answering a question
+  is fixed is reversible: the research task answers and starts a short Fix task (`task_create`
+  with `done_when`), which the person may stop. ADR-0371 is refined in place, and the Research
+  workflow, the delivery-pipeline skill and `issue_create` say the same. Rejected: keeping the
+  question as `needs_you` (the card ZC-001 forbids, and the tool now refuses it), and fixing it
+  in the research task always (a large fix would widen a question).
 
 ## Evidence
 
@@ -228,3 +270,38 @@ Pull request 1 (#1943), briefs and once:
   (the cycled refusals in `manage_tools` accept either reason) is left: `cross_sandbox` pins each.
 - Measurements for task #690: D5.
 - Vidoc: turned off for this project; not run, not passed.
+
+Pull request 2, zero unnecessary cards:
+
+- `agent_hooks::needs_you_for_a_reversible_choice_raises_no_card` and
+  `cross_sandbox::a_reversible_question_is_refused_without_asking` fail when either `human_kind`
+  check (needs_you, person_ask, person_ask's amend) is removed (three mutations, each caught).
+- `owner_intent::thirty_task_and_thirty_superagent_card_cases`: 60 reversible choices (30 by a
+  task's agent, 30 by a Superagent) are refused with zero cards, zero waiting requests and zero
+  `task.needs_you` audit entries; the 60 human-only actions with their kind raise one each; a
+  card sending the owner to a disabled Deploy button is still refused (SPEC-650), and
+  `cause: docker` keeps its contract.
+- `telegram::three_tasks_asking_one_access_change_send_one_message`: three tasks asking one
+  access change (case and spacing aside) store one key holding no words, send one message and
+  show one episode; another change is its own message; a refused request sends nothing. It
+  fails without the derived cause.
+- `shared_access::a_persons_answer_to_one_access_request_answers_all` (live, fake agent): the
+  owner's answer to one ends the others' requests, audited with the key only; the running
+  ones hear it once, the parked one is resumed; another change stays open. It fails when the
+  others are not told.
+- e2e `shared-needs-you.e2e.ts`: the access card names the change and both tasks, one entry
+  per change, the answered one's entry expires a day later while the other keeps waiting; the
+  test fails against the web code before this change.
+- Review round 1 requested changes: an ADR contradicted (ADR-0344, refined in place; the key
+  is now scoped to the task's owner), the others not told (fixed above), and the research
+  workflow and `issue_create` telling agents to ask about a reversible choice (they now start
+  a Fix task); its minors and nits are fixed.
+- Review round 2 requested changes: ADR-0371 and the delivery-pipeline skill still said to ask
+  (refined in place; ZC-004, D10), the end of a Docker trouble dropped a pending access answer
+  (`docker_trouble_notices::a_sandboxs_tasks_hear_of_its_docker_trouble_once_and_of_its_end`
+  now expects Docker's notice, then the access one, and fails with the old arm: "no notice was
+  typed"), and requests naming different people were joined (the key now holds the named
+  people; `shared_access` asserts it). Round 3 approved aa46c3cde; its two nits (this Evidence,
+  AC-9 pinned by `skills::tests::answer_or_fix_is_decided_not_asked`,
+  `mcp::tests::issue_create_is_only_for_what_lies_outside_the_change` and the catalog test,
+  each failing on the old texts) are answered after it, in tests and this spec only.

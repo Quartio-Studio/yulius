@@ -72,6 +72,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 - **Intake** (Jev, with the optional instance key) splits mixed requests, holds scope changes and
   chains dependent tasks; broad work started another way is stopped and offered as a supertask.
   Agents claim the paths they work on (`scope_claim`), and an overlap names the holding task.
+- **English names.** Whatever language a request is in, a new task gets a concise English title
+  and brief from a small Claude model on a subscription of the pool, so its branch and spec are
+  named in English too; a title the person or an agent gave stays. The request stays as written:
+  the agent gets it, and the task overview shows it under the brief.
 - **Waiting and parking.** A queued task says what it waits for, on its page and in `tasks_list`
   and `task_get`: a free session ("8 of 8 in use"), an update, or the supertask it is queued
   after, with what that task is doing and what clears the wait; when nothing holds it and the
@@ -92,7 +96,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   a person can ask to be asked first, and then control is requested and handed over.
 - **Needs your action** says why on the task: what is wrong, what to do and where. An agent's
   `needs_you` can name the people who should answer; asking the same thing again while it is open
-  notifies nobody a second time.
+  notifies nobody a second time. It is only for what a person must do (a credential, an access
+  change, a payment, production, something outside Yulius); a reversible choice is the agent's.
+  One owner's tasks asking the same access change show one card, and one answer answers them
+  all; the others hear it.
 - **Handoffs** (off by default; an administrator picks Ask or Automatic): a task hands the part of
   its work that belongs elsewhere to another sandbox its owner can work in. Sandboxes can opt out.
 - Deleting a task keeps attachments other tasks still use and holds the rest in a 7-day trash.
