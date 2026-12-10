@@ -220,7 +220,9 @@ export function createTabRow(ctx) {
       return a;
     });
     const hiddenButton = hiddenSandboxes.length
-      ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm tab-hidden', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Hidden sandboxes: ${hiddenSandboxes.length}`, title: 'Sandboxes hidden from the tab row: show them again' }, `Hidden (${hiddenSandboxes.length})`)
+      // The name starts with the visible text (WCAG 2.5.3); the focus key keeps the keyboard on it
+      // when its count changes.
+      ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm tab-hidden', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Hidden (${hiddenSandboxes.length}): sandboxes hidden from the tab row`, title: 'Sandboxes hidden from the tab row: show them again', dataset: { focusKey: 'hidden-sandboxes' } }, `Hidden (${hiddenSandboxes.length})`)
       : null;
     if (hiddenButton) hiddenButton.addEventListener('click', () => openHiddenMenu(hiddenButton, hiddenSandboxes));
     keepFocus(tabs, () => setChildren(tabs, homeTab, anchors, hiddenButton)); // counts refresh often; focus stays

@@ -87,13 +87,29 @@ test('the rail stays in the window when the window narrows with a panel open', a
   await expect.poll(() => browser.evaluate(() => document.querySelector('.center')!.getBoundingClientRect().width)).toBeGreaterThanOrEqual(300);
 });
 
-test('on a 390 px phone the rail sits in the top bar without covering it', async ({ app, browser, screen }) => {
-  await browser.setViewport({ width: 390, height: 844 });
-  await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await expect(screen.getByRole('navigation', 'Tools')).toBeVisible();
+for (const [width, moreOpen] of [[390, false], [390, true], [360, true]] as const) {
+  // Review of #689 round 1: More open put 6 buttons in the bar, over the tools toggle at 360 px.
+  test(`on a ${width} px phone the rail sits in the top bar without covering it, More ${moreOpen ? 'open' : 'closed'}`, async ({ app, browser, screen }) => {
+    await browser.setViewport({ width, height: 844 });
+    await app.open(mock('/s/studio/t/12'));
+    await screen.getByRole('button', /^Show tools/).click();
+    await expect(screen.getByRole('navigation', 'Tools')).toBeVisible();
+    if (moreOpen) {
+      await screen.getByRole('navigation', 'Tools').getByRole('button', 'More tools').click();
+      await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes')).toBeVisible();
+    }
+    expect(await phoneLayout(browser)).toEqual({ topBarClearOfRail: true, railInWindow: true, itemsCentred: true, pageScrollsSideways: false });
+    // Every tool is still reachable: the top ones come back when More closes.
+    if (moreOpen) {
+      await screen.getByRole('navigation', 'Tools').getByRole('button', 'More tools').click();
+      await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Browser')).toBeVisible();
+      expect(await phoneLayout(browser)).toEqual({ topBarClearOfRail: true, railInWindow: true, itemsCentred: true, pageScrollsSideways: false });
+    }
+  });
+}
 
-  const layout = await browser.evaluate(() => {
+function phoneLayout(browser: Browser) {
+  return browser.evaluate(() => {
     const rail = document.querySelector('nav.rail')!.getBoundingClientRect();
     const bar = document.querySelector('.tabrow')!;
     const reach = Math.max(...[...bar.querySelectorAll('button, select')].filter((e) => (e as HTMLElement).offsetParent).map((e) => e.getBoundingClientRect().right));
@@ -105,8 +121,7 @@ test('on a 390 px phone the rail sits in the top bar without covering it', async
       pageScrollsSideways: document.documentElement.scrollWidth > window.innerWidth,
     };
   });
-  expect(layout).toEqual({ topBarClearOfRail: true, railInWindow: true, itemsCentred: true, pageScrollsSideways: false });
-});
+}
 
 // Task #689 (SPEC-703): "Editor, Shell i Notes przenieś pod More na dole".
 test('Editor, Shell and Notes sit under More at the rail’s foot, which stays as it was left', async ({ app, browser, screen }) => {
