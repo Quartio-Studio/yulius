@@ -889,3 +889,125 @@ fn a_held_run_set_to_asari_moves_at_its_persons_switch() -> TestResult {
         Ok(())
     })
 }
+
+/// SPEC-704 ASR-004, review round 2: on an instance with no Claude subscription, a parked Asari
+/// task resumes on Asari when its person continues it and when they type into its terminal.
+#[test]
+fn a_parked_asari_task_resumes_with_no_claude_subscription() -> TestResult {
+    use crate::support::parking::{app as parking_app, parked, status_of};
+    use yulius_contracts::api::tasks::ContinueTask;
+    use yulius_domain::task::Activity;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let app = parking_app(&data, 8, 1).await?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let created = app
+            .create_task(
+                &ctx,
+                sandbox.as_str(),
+                &asari_task("Park: answer with an echo"),
+            )
+            .await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        let runs = |n: usize| {
+            let (app, id) = (app.clone(), id.clone());
+            async move {
+                let attempts = app.deps.store.attempts(&id).await?;
+                assert_eq!(attempts.len(), n, "{attempts:?}");
+                assert!(
+                    attempts
+                        .iter()
+                        .all(|a| a.account_id.is_none() && a.model.as_deref() == Some(ASARI_MODEL)),
+                    "{attempts:?}"
+                );
+                Ok::<_, Box<dyn std::error::Error>>(())
+            }
+        };
+        let answered = |shown: &'static str| {
+            let (app, id) = (app.clone(), id.clone());
+            async move {
+                eventually("the answer", Duration::from_secs(30), || async {
+                    screen(&app, &id).contains(shown)
+                })
+                .await?;
+                eventually("the turn's end", Duration::from_secs(30), || async {
+                    status_of(&app, &id).await.1 == Some(Activity::Waiting)
+                })
+                .await
+            }
+        };
+        answered("ECHO: Park: answer with an echo").await?;
+        parked(&app, &id).await?;
+        app.continue_task(
+            &ctx,
+            id.as_str(),
+            &ContinueTask {
+                account_id: None,
+                prompt: Some("Again: answer with an echo".into()),
+            },
+        )
+        .await?;
+        answered("ECHO: Again: answer with an echo").await?;
+        runs(2).await?;
+        parked(&app, &id).await?;
+        let terminal = app.terminal_open(&ctx, id.as_str(), None).await?;
+        Box::pin(app.terminal_input(&ctx, &terminal, b"Typed: answer with an echo\r", false))
+            .await?;
+        answered("ECHO: Typed: answer with an echo").await?;
+        runs(3).await?;
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
+
+/// SPEC-704 ASR-004, review round 2: on an instance with no Claude subscription, an Asari task
+/// waiting in a chain starts on Asari when its person starts it now.
+#[test]
+fn a_chained_asari_task_starts_now_with_no_claude_subscription() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let agent = FakeAgentOptions {
+            transcript: true,
+            answers_first_message: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, Arc::new(ScriptedUsage::default()), agent)?;
+        let (sandbox, user) = seed(&app, &data, &[]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        let first = app
+            .create_task(&ctx, sandbox.as_str(), &asari_task("First"))
+            .await?;
+        let chained = app
+            .create_task(
+                &ctx,
+                sandbox.as_str(),
+                &CreateTask {
+                    after_task_id: Some(first.id.clone()),
+                    ..asari_task("Say hello")
+                },
+            )
+            .await?;
+        assert_eq!(chained.status, "chained");
+        let id = yulius_domain::ids::TaskId::parse(&chained.id)?;
+        app.start_chained_now(&ctx, id.as_str()).await?;
+        eventually("the answer on Asari", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("ECHO: Say hello") }
+        })
+        .await
+        .map_err(|err| format!("{err}\n{}", screen(&app, &id)))?;
+        let run = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
+        assert_eq!(run.account_id, None);
+        assert_eq!(run.model.as_deref(), Some(ASARI_MODEL));
+        app.stop_task_now(&id).await?;
+        app.stop_task_now(&yulius_domain::ids::TaskId::parse(&first.id)?)
+            .await?;
+        Ok(())
+    })
+}
