@@ -274,6 +274,17 @@ export async function openSuperagent(browser: Browser, screen: Screen): Promise<
   await screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent').click();
 }
 
+/**
+ * A Markdown file opens formatted (SPEC-705): switches the Editor's file in front, a Markdown one
+ * in its preview, to its source in Monaco, for a test that types into it or reads Monaco's view.
+ */
+export async function showSource(screen: Screen): Promise<void> {
+  const toggle = screen.getByRole('button', 'Markdown preview');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+}
+
 /** Shows the tools rail and opens the Editor in it. */
 export async function openEditor(screen: Screen): Promise<void> {
   await screen.getByRole('button', /^Show tools/).click();
