@@ -240,6 +240,7 @@ export function createMarkdownEditor({ markdown = '', readOnly = false, frontmat
     if (type === 'hr') {
       block.append(h('hr'));
       if (!readOnly) block.tabIndex = 0;
+      else block.setAttribute('role', 'separator'); // read, a label needs a role (axe: aria-prohibited-attr)
       block.setAttribute('aria-label', 'Divider');
       return block;
     }

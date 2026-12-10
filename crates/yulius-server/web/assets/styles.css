@@ -1119,6 +1119,7 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .md-text:focus-visible { box-shadow: none; }
 .md-block[data-type="p"] .md-text:empty:focus::before,
 .md-block:not([data-type="p"]) .md-text:empty::before { content: attr(data-placeholder); color: var(--text-faint); pointer-events: none; }
+.md-readonly .md-block .md-text:empty::before { content: none; }
 .md-block[data-type="h1"] { margin-top: 16px; }
 .md-block[data-type="h2"] { margin-top: 12px; }
 .md-block[data-type="h3"] { margin-top: 8px; }

@@ -613,6 +613,8 @@ test('a file closed, a folder switched or a page gone says the person left, even
   const tree = screen.getByRole('tree', 'Files');
   await tree.getByRole('treeitem', 'README.md').click();
   await editorShown(browser);
+  // In its source: a person reading the preview shows no caret (SPEC-705).
+  await showSource(screen);
   await expect.poll(async () => (await fileSent(browser)).some((u) => u.path === 'README.md' && u.selection !== null)).toBe(true);
   const last = async (path: string) => (await fileSent(browser)).filter((u) => u.path === path).at(-1);
 
@@ -628,6 +630,7 @@ test('a file closed, a folder switched or a page gone says the person left, even
 
   // Another folder: the open file is left.
   await tree.getByRole('treeitem', 'AGENTS.md').click();
+  await showSource(screen);
   await expect.poll(async () => (await last('AGENTS.md'))?.selection).toEqual({ anchor: 0, head: 0 });
   const folder = (index: number) => browser.evaluate((i) => {
     const select = document.querySelector('select[aria-label="Folder"]') as HTMLSelectElement;
@@ -640,6 +643,7 @@ test('a file closed, a folder switched or a page gone says the person left, even
 
   // The page goes: `null` with a request that outlives it.
   await screen.getByRole('tree', 'Files').getByRole('treeitem', 'README.md').click();
+  await showSource(screen);
   await expect.poll(async () => (await last('README.md'))?.selection).toEqual({ anchor: 0, head: 0 });
   await browser.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
   await expect.poll(async () => (await last('README.md'))?.selection).toBe(null);
@@ -1463,8 +1467,15 @@ test('links in the preview open files and headings; it is accessible and keeps i
   await expect(region.getByRole('heading', { level: 1 })).toHaveText('Linked');
   expect(await axeViolations(browser)).toEqual([]);
 
-  // A heading link scrolls the preview to it and opens nothing.
+  // A relative link opens that file in the Editor.
   const scrollTop = () => browser.evaluate(() => document.querySelector('.ed-preview')!.scrollTop);
+  await region.getByRole('link', 'the agents').click();
+  await expect(screen.getByRole('tab', /^AGENTS\.md/)).toHaveAttribute('aria-selected', 'true');
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Agents');
+  await screen.getByRole('tab', /^linked\.md/).click();
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Linked');
+
+  // A heading link scrolls the preview to it and opens nothing.
   expect(await scrollTop()).toBe(0);
   await region.getByRole('link', 'install').click();
   await expect.poll(() => browser.evaluate(() => {
@@ -1474,11 +1485,10 @@ test('links in the preview open files and headings; it is accessible and keeps i
   })).toBe(true);
   const scrolled = await scrollTop();
   expect(scrolled).toBeGreaterThan(0);
-  expect(await browser.evaluate(() => document.querySelectorAll('.ed-tab').length)).toBe(1);
+  expect(await browser.evaluate(() => document.querySelectorAll('.ed-tab').length)).toBe(2);
 
-  // A relative link opens that file in the Editor; back on this tab, the preview is where it was.
-  await region.getByRole('link', 'the agents').click();
-  await expect(screen.getByRole('tab', /^AGENTS\.md/)).toHaveAttribute('aria-selected', 'true');
+  // Each tab keeps where its preview was: the other file shows from its top, this one where it was.
+  await screen.getByRole('tab', /^AGENTS\.md/).click();
   await expect(region.getByRole('heading', { level: 1 })).toHaveText('Agents');
   expect(await scrollTop()).toBe(0);
   await screen.getByRole('tab', /^linked\.md/).click();

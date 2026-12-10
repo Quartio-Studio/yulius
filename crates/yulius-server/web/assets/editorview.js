@@ -18,7 +18,9 @@
 //
 // A Markdown file opens formatted (mdeditor.js, read-only): headings, lists, bold text. The
 // toolbar's eye switches that tab to its source in Monaco and back, as does a double-click on the
-// preview; the preview follows the shared text, and a link to a line opens the source there.
+// preview; the preview follows the shared text, and a link to a line opens the source there. A
+// file with no text yet opens in its source. Its links to files of the folder open them here, and
+// to a heading (`#install-it`) scroll to it.
 
 import { enc } from './api.js';
 import { DRAG_TAB_HINT, h, icon, iconButton, setChildren, toast, errorToast, confirmDialog, openMenu, openModal, field, closableTabKeys, skeleton, act } from './dom.js';
@@ -538,7 +540,8 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   /** Where this person is in `tab`'s shared text, or `null` while it is not the file in front. */
   function ownSelection(tab) {
-    if (!editor || tab !== active || !tab.model || editor.getModel() !== tab.model) return null;
+    // Reading the preview: no caret to show the others.
+    if (!editor || tab.preview || tab !== active || !tab.model || editor.getModel() !== tab.model) return null;
     const selection = editor.getSelection();
     if (!selection) return null;
     const anchor = tab.model.getOffsetAt({ lineNumber: selection.selectionStartLineNumber, column: selection.selectionStartColumn });
@@ -761,7 +764,8 @@ export function createEditorView(ctx, sandbox, getTask) {
       return;
     }
     const markdown = languageFor(monaco, path) === 'markdown';
-    const tab = withLive({ path, root, model: null, text: file.content, viewState: null, markdown, preview: markdown });
+    // A file with no text yet (a new one) opens in its source: its preview would be blank.
+    const tab = withLive({ path, root, model: null, text: file.content, viewState: null, markdown, preview: markdown && file.content.trim() !== '' });
     if (!(await act(null, () => tab.live.join(), { fail: `Couldn’t open ${path}` }))) {
       tab.live.destroy();
       return;
@@ -835,14 +839,47 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   /** Switches `tab` between its preview and its source; the source takes the keyboard. */
   function setPreview(tab, on, { focus = true } = {}) {
+    if (tab === active && tab.preview && !on) tab.previewScroll = previewEl.scrollTop;
     tab.preview = on;
     if (tab !== active || suspended) return;
-    if (on) previewEl.scrollTop = 0;
     showFront();
+    if (on) previewEl.scrollTop = tab.previewScroll || 0;
+    else editor.layout(); // laid out while hidden: its size is the stage's again
     renderStatus();
+    presenceMoved(tab);
     if (focus) (on ? previewEl : editor).focus();
   }
   previewEl.addEventListener('dblclick', () => { if (active && active.preview) setPreview(active, false); });
+
+  /** `href` of a link in `path`'s preview as a path of the folder, or null when it leaves it. */
+  function linkedPath(path, href) {
+    const parts = href.startsWith('/') ? [] : path.split('/').slice(0, -1);
+    for (const part of decodeURIComponent(href.replace(/[?#].*$/, '')).split('/')) {
+      if (part === '..') { if (!parts.length) return null; parts.pop(); } else if (part && part !== '.') parts.push(part);
+    }
+    return parts.length ? parts.join('/') : null;
+  }
+
+  /** A heading's anchor as GitHub makes it: lower case, spaces as dashes, no punctuation. */
+  const anchorOf = (text) => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+
+  // A web or mail link opens a new tab as rendered; one to a heading scrolls there, one to a file of
+  // the folder opens it in the Editor.
+  previewEl.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    const href = link ? link.getAttribute('href') : '';
+    if (!link || !active || /^(https?:|mailto:|\/\/)/i.test(href)) return;
+    event.preventDefault();
+    if (href.startsWith('#')) {
+      const wanted = decodeURIComponent(href.slice(1)).toLowerCase();
+      const heading = [...previewEl.querySelectorAll('[role="heading"]')].find((el) => anchorOf(el.textContent || '') === wanted);
+      if (heading) heading.scrollIntoView({ block: 'start' });
+      return;
+    }
+    const target = linkedPath(active.path, href);
+    if (target) openFile(target);
+    else toast(`${href} is outside this folder.`, { kind: 'info' });
+  });
 
   /** A teammate's (or the disk's) step, transformed past this tab's typing, into `tab`'s text. */
   function applyRemote(tab, op) {
@@ -900,14 +937,14 @@ export function createEditorView(ctx, sandbox, getTask) {
     if (suspended) { active = tab; renderTabs(); return; }
     if (active && active !== tab && active.live) active.live.flush();
     if (active && active.model && editor) active.viewState = editor.saveViewState();
-    const switched = active !== tab;
+    if (active && active.preview && !previewEl.hidden) active.previewScroll = previewEl.scrollTop;
     active = tab;
     editor.setModel(tab.model);
     if (tab.viewState) editor.restoreViewState(tab.viewState);
     syncPresence();
     empty.hidden = true;
-    if (switched) previewEl.scrollTop = 0;
     showFront();
+    if (tab.preview) previewEl.scrollTop = tab.previewScroll || 0;
     if (focus) (tab.preview ? previewEl : editor).focus();
     renderTabs();
     renderTree();
@@ -1207,6 +1244,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       syncPresence();
       flushAll();
       if (active && active.model && editor) active.viewState = editor.saveViewState();
+      if (active && active.preview && !previewEl.hidden) active.previewScroll = previewEl.scrollTop;
       if (editor) editor.setModel(null);
       for (const tab of tabs) {
         if (!tab.model) continue;
