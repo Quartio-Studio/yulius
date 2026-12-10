@@ -754,7 +754,11 @@ section holds the details.
   `superagent_checks` says for a due check since when and what it waits
   for, and counts missed runs; a check overdue by more than its interval posts one
   `check-overdue:` notice; the minute's tick starts a Superagent that is not running and gives
-  a running one whose watch ended a new one (SPEC-688).
+  a running one whose watch ended a new one (SPEC-688). A check set `on: "task_changes"` is
+  due only when the tick, at its interval, finds a task of the project whose state (list
+  group, status, pull request stage) differs from what it last typed; the change is kept with
+  it in `superagent-checks.json` and typed once with its lines, so no idle turn runs while
+  nothing changed (ADR-0492).
 - **The Global Superagent.** Its `gs_` bearer is served the remote MCP's tools on the internal
   listener, as its person, without `WITHHELD_TOOLS` (secret and variable changes, `cd_deploy` and
   `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).

@@ -114,8 +114,9 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
   task's number, its status, where the task list shows it, and its pull request's stage. If
   nothing changed, nothing is typed and the next interval counts from then; that is not a missed
   run. If a state changed, its prompt is typed once with the changes listed ("#12 working →
-  done"). The snapshot is taken at its first run and kept with the check in
-  `superagent-checks.json`, so a restart neither repeats nor loses a change.
+  done"). The snapshot is taken when the check is set and kept with the check in
+  `superagent-checks.json`, with a change found and not typed yet, so a restart neither repeats
+  nor loses a change.
 - **SAW-002 Time-based checks unchanged.** A check without `on` is typed every interval as
   before. The tool descriptions steer task-status monitoring to `on: "task_changes"`.
 - **MEA-001 Measurement.** `scripts/measure_wakes.py` counts the repeated wakes in Claude Code,
@@ -135,8 +136,9 @@ continues declared work), 0464 (Codex red CI), 0466 (staging outcome to a finish
 - [x] The measurement script in the repository, ADR-0492, architecture, API and changes docs
 - [x] Independent review of the wait-and-wake pull request, findings fixed test-first
 - [ ] Review notes on the merged wake: a merge counts as heard only when the wait printed it, every awaited verdict is typed once, docs, tests for a live armed merge and a pause
-- [ ] A Superagent check on task changes types only when a task's state changed, kept across restarts
-- [ ] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
+- [x] A Superagent check on task changes types only when a task's state changed, kept across restarts
+- [x] Tool descriptions, docs and tests for the task-change check; time-based checks unchanged
+- [ ] Follow-up review notes: an armed merge's outcome heard once, an older pass receipt upgraded to its run, the session's parked mark reset tested
 - [ ] Independent review of the Superagent pull request, findings fixed test-first
 - [ ] Staging deploy of the merged changes and the measurement on a fresh sample in the Evidence
 
