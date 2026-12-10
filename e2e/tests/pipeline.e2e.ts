@@ -5,7 +5,7 @@ import { axeViolations, failOnPageErrors, firstShown, mock } from './support.ts'
 failOnPageErrors();
 
 // Task #116 (SPEC-137): every stage of tasks, CI and CD measured and shown. The mock's stages are
-// in assets/mock.js ("Stages"): a stage table, a daily trend, dev and production delivery figures,
+// in assets/mock/routes/stages.js ("Stages"): a stage table, a daily trend, dev and production delivery figures,
 // and the waterfalls of a CI run (ci_s2 failed in its test job), a dev deploy and a task.
 // Task #152 (SPEC-161): the Pipeline (stages) is a tab of the Dashboard, at ?section=pipeline.
 

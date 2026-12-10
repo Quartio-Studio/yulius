@@ -6,7 +6,7 @@ failOnPageErrors();
 
 // Task #113 (SPEC-134): CD (deployment) next to CI. The mock's studio defines dev (a script with
 // two secrets, one not allowed yet) and production (promotion, then a script); product has dev
-// empty and production not defined; sandbox-3 is read-only (assets/mock.js, seedCd).
+// empty and production not defined; sandbox-3 is read-only (assets/mock/routes/cd.js, seedCd).
 
 test('the CD page shows dev and production as their branches define them', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/ci?section=cd'));
