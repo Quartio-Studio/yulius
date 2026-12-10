@@ -258,4 +258,13 @@ session added to it.
 - `scripts/cargo nextest run -p yulius -p yulius-app -p yulius-contracts -p yulius-harness`:
   4879 passed, 26 skipped; `scripts/cargo clippy -p yulius-app -p yulius --all-targets -- -D
   warnings` clean; `python3 -m unittest test_measure_wakes`: OK; `scripts/dev quick` passed.
+- Review round 1 of this pull request (`yulius-reviewer`, 15e7a8c34): request changes, 1 major
+  (a restarted Yulius read list groups before its runs were reattached), 6 minors, 5 nits.
+  Answered: `a_task_change_check_waits_until_a_restarted_yulius_knows_its_tasks` (a running task
+  with unknown background work is not looked at within the grace; the pull request stage in the
+  state; set again keeps a change; a disabled person is not looked for; a removed project drops
+  the check). Mutations each failed it: the grace off; the access rule always true; the gone
+  cleanup off. A first-tick skip was tried and dropped: it changed no test, the grace covers it.
+  Titles are quoted and filtered as data; `docs/api.md` documents `on` and `changes`. Not tested:
+  a failed write restoring `seen` and `change` (the same `before` restore as a timed check's).
 - Security scan: Vidoc is turned off for this project (disabled, not passed).

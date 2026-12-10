@@ -91,7 +91,14 @@ re-prompt after an API error that ADR-0225 relies on.
   counts as told for that head, so an update retypes nothing.
 - A task-change check lists at most 40 changed tasks and counts the rest. A task that is archived
   or deleted is a change too ("archived or deleted"). It looks once per interval, so a task that
-  changes and changes back between two looks is no change.
+  changes and changes back between two looks is no change, and a change found is kept as found
+  until it is typed: later changes come with the next look after it. A look reads every task's
+  list group and delivery, once per project and interval.
+- A list group depends on what Yulius knows of a running task's background work, unknown until
+  its run is reattached after a start: for five minutes after its first look, a Yulius does not
+  look at a project with such a task. It does not look for a person who may no longer work in
+  the project, as their Superagent's tools refuse them, and task titles are typed quoted, as
+  data. A kept check of a kind a later Yulius wrote is dropped on reading, not the whole file.
 - A Stop with a run pending parks also an agent that stopped early with work left (a dirty
   worktree, an open step besides the delivery): it gets ADR-0428's continuation or the judge's
   block once the verdict is typed, or with the stall notice, not at that Stop.
