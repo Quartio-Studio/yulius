@@ -274,10 +274,40 @@ export async function openSuperagent(browser: Browser, screen: Screen): Promise<
   await screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent').click();
 }
 
+/**
+ * A Markdown file opens formatted (SPEC-705): switches the Editor's file in front, a Markdown one
+ * in its preview, to its source in Monaco, for a test that types into it or reads Monaco's view.
+ */
+export async function showSource(screen: Screen): Promise<void> {
+  const toggle = screen.getByRole('button', 'Markdown preview');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+}
+
+/**
+ * Presses tool `name` in the tools rail: shows the rail when it is hidden and, for Editor, Shell
+ * and Notes, opens the rail's More group first when it is closed (SPEC-703 MOR-001).
+ */
+export async function openTool(screen: Screen, name: 'Editor' | 'Shell' | 'Notes' | 'Browser' | 'Backlog' | 'Superagent'): Promise<void> {
+  // The tools toggle is there once the page is: "Show tools…" while the rail is hidden.
+  const toggle = screen.getByRole('button', /^(Show|Hide) tools/);
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute('aria-label') ?? '').startsWith('Show tools')) await toggle.click();
+  const rail = screen.getByRole('navigation', 'Tools');
+  const more = rail.getByRole('button', 'More tools');
+  if (['Editor', 'Shell', 'Notes'].includes(name)) {
+    // More shows with the sandbox's tools (outside a sandbox only the Superagent is there).
+    await expect(more).toBeVisible();
+    if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+  }
+  // A prefix: the Browser's name also says when an agent needs the person's action.
+  await rail.getByRole('button', new RegExp(`^${name}`)).click();
+}
+
 /** Shows the tools rail and opens the Editor in it. */
 export async function openEditor(screen: Screen): Promise<void> {
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openTool(screen, 'Editor');
 }
 
 /**

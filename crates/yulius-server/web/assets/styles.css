@@ -570,6 +570,25 @@ button.task-group-head:hover { color: var(--text); }
 .rail-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .rail-btn.active, .rail-btn.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--text); }
 .rail-btn.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: var(--radius-full); background: var(--accent); }
+/* A sandbox's Backlog in the tools rail (SPEC-703). */
+.backlog { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; }
+.backlog-intro, .backlog-note { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.backlog-note { display: flex; align-items: center; gap: 6px; }
+.backlog-form { display: flex; gap: 8px; }
+.backlog-input { flex: 1; min-width: 0; }
+.backlog-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.backlog-item { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
+.backlog-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.backlog-meta { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.backlog-meta > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backlog-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.backlog .empty-state { padding: 24px 16px; }
+/* The sandboxes hidden from the tab row, shown again from this list (SPEC-703). */
+.tab-hidden { align-self: center; flex: none; margin-left: 4px; }
+/* Editor, Shell and Notes under More at the rail's foot (SPEC-703). */
+.rail-foot { display: flex; flex-direction: column; gap: 4px; margin-top: auto; }
+.rail-more { display: flex; flex-direction: column; gap: 4px; }
+.rail-more[hidden] { display: none; }
 .rail-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 500; white-space: nowrap; }
 .rail-btn.active .rail-label { font-weight: 600; }
 /* The attention dot sits on its icon (tools toggle); in the named rail it ends the row. */
@@ -851,7 +870,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .gt-toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .gt-summary { color: var(--text-2); }
 .gt-uncommitted { color: var(--warn-fg); }
-.gt-wrap[aria-pressed="true"], .ed-wrap[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
+.gt-wrap[aria-pressed="true"], .ed-wrap[aria-pressed="true"], .ed-preview-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
 .gt-changes { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 16px; align-items: start; padding-top: 12px; }
 .gt-tree { position: sticky; top: 8px; max-height: calc(100dvh - 160px); overflow: auto; }
 .gt-tree-list { margin: 0; padding: 0; list-style: none; }
@@ -1122,6 +1141,7 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .md-text:focus-visible { box-shadow: none; }
 .md-block[data-type="p"] .md-text:empty:focus::before,
 .md-block:not([data-type="p"]) .md-text:empty::before { content: attr(data-placeholder); color: var(--text-faint); pointer-events: none; }
+.md-readonly .md-block .md-text:empty::before { content: none; }
 .md-block[data-type="h1"] { margin-top: 16px; }
 .md-block[data-type="h2"] { margin-top: 12px; }
 .md-block[data-type="h3"] { margin-top: 8px; }
@@ -2383,6 +2403,10 @@ a.dl-task:hover { text-decoration: underline; }
   .rail-btn { width: var(--control-lg); height: var(--control-lg); justify-content: center; padding: 0; }
   .rail-btn.active::before { top: auto; bottom: 2px; left: 8px; right: 8px; width: auto; height: 3px; }
   .rail-label { display: none; }
+  .rail-foot, .rail-more { flex-direction: row; gap: 0; margin-top: 0; }
+  /* The top bar has no room for every tool: in a sandbox the open More group takes the place of
+     the tools above it, except the one open and one with a request for the person (SPEC-703). */
+  .app:not(.no-sandbox) .rail:has(.rail-more:not([hidden])) > .rail-btn:not(.active):not(:has(> .rail-dot:not([hidden]))) { display: none; }
   .rail .rail-dot { position: absolute; top: 4px; right: 4px; margin: 0; box-shadow: 0 0 0 2px var(--bg); }
 
   .sidebar {
@@ -2539,6 +2563,10 @@ a.dl-task:hover { text-decoration: underline; }
 .ed-host[hidden] { display: none; }
 .ed-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 16px; }
 .ed-empty[hidden] { display: none; }
+.ed-preview { position: absolute; inset: 0; overflow: auto; padding: 16px 24px 32px; background: var(--surface); }
+.ed-preview[hidden] { display: none; }
+.ed-preview:focus-visible { box-shadow: var(--focus-inset); outline: none; }
+.ed-preview .md-blocks { min-height: 0; padding-bottom: 0; }
 .ed-status { display: flex; gap: 12px; align-items: center; height: 22px; padding: 0 12px; font-size: var(--fs-sm); line-height: var(--lh-sm); border-top: 1px solid var(--border); background: var(--surface); flex: none; overflow: hidden; white-space: nowrap; }
 .ed-status > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .ed-status > .ed-disk-changed { color: var(--warn-fg); }

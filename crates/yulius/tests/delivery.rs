@@ -11264,7 +11264,7 @@ async fn after_all_tasks_includes_a_new_failing_followup_before_discovery() -> T
             .tool_task_create(
                 &caller,
                 &json!({
-                    "prompt":"Wait for the follow-up", "harness":"claude", "after_all_tasks":true
+                    "done_when": "the change is merged", "prompt":"Wait for the follow-up", "harness":"claude", "after_all_tasks":true
                 }),
             )
             .await?;

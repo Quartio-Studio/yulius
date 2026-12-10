@@ -39,7 +39,7 @@ of `tasks.rs`.
 - **The request is never rewritten.** The agent gets it as its first message, the briefing
   quotes it as the goal after a `Brief:` line, `task_get` shows `brief` beside `prompt`, and the
   task overview has a Request card with the brief and the original request folded under it.
-- **The brief is its own table** (`task_briefs`, migration 0097, removed with the task).
+- **The brief is its own table** (`task_briefs`, migration 0099, removed with the task).
 - Split proposals ask for English titles while each task's prompt keeps its items word for word
   in the request's language; `task_create` asks agents for an English title and prompt.
 
