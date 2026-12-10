@@ -8900,7 +8900,7 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
     assert_typed(
         &mut socket,
         &mut screen,
-        "#1 Fix the login page: queued (queued) → working (running)",
+        "#1 \"Fix the login page\": queued (queued) → working (running)",
     )
     .await?;
     assert_eq!(screen.matches("Yulius check").count(), 1, "{screen}");
@@ -8961,7 +8961,7 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
     assert_typed(
         &mut socket,
         &mut screen,
-        "#1 Fix the login page: working (running) → ended (stopped_cancelled)",
+        "#1 \"Fix the login page\": working (running) → ended (stopped_cancelled)",
     )
     .await?;
     assert!(!screen.contains("queued (queued)"), "told once: {screen}");
@@ -8978,6 +8978,129 @@ async fn a_task_change_check_types_only_a_change_once_also_across_a_restart() ->
     let check = shown_check(&g, &token).await?;
     assert!(check.get("due_since").is_none(), "{check}");
     assert_eq!(check["missed_runs"], 0, "{check}");
+    g.h.app.end_all_shells().await;
+    Ok(())
+}
+
+/// SPEC-706 SAW-001 (review of the Superagent slice, major): a restarted Yulius does not look at
+/// the tasks before it knows them. Its first tick does not look, and while a running task's
+/// background work is unknown (its run not reattached yet) it waits up to the settling grace,
+/// so a list group read too early is not told as a change. What it then finds includes the pull
+/// request's stage, and setting the check again keeps a change found and not typed yet.
+#[tokio::test]
+async fn a_task_change_check_waits_until_a_restarted_yulius_knows_its_tasks() -> TestResult {
+    use yulius_app::delivery::DeliveryRecord;
+    use yulius_app::ports::store::{SandboxStore as _, UserStore as _};
+    use yulius_app::ports::store_ext::DeliveryStore as _;
+    use yulius_domain::delivery::DeliveryStage;
+    use yulius_domain::task::TaskStatus;
+    let f = fixture().await?;
+    let id = cockpit_id(&f, &f.alice).await?;
+    let alice = yulius_domain::ids::UserId::parse("u-alice")?;
+    let token = f.h.app.cockpit_mcp_token(&alice, &sid()).ok_or("token")?;
+    let args = json!({"name": "tasks", "every_minutes": 30, "prompt": "Tell me what changed.",
+                      "on": "task_changes"});
+    let (set, is_error) = cockpit_tool(&f, &token, "superagent_check_set", args.clone()).await?;
+    assert!(!is_error, "{set}");
+    assert!(!id.is_empty());
+    f.h.app.end_all_shells().await;
+    f.h.clock.0.fetch_add(30 * 60_000, Ordering::SeqCst);
+    f.h.app.stop_workspace_services().await;
+
+    let g = fixture_with(true, Some(f.data.clone())).await?;
+    g.h.clock
+        .0
+        .store(f.h.clock.0.load(Ordering::SeqCst), Ordering::SeqCst);
+    g.h.app.restore_superagent_checks();
+    let task = alice_task(&g).await?;
+    task_to(&g, &task, TaskStatus::Running).await?;
+    g.h.store
+        .transition_delivery(
+            &DeliveryStage::None,
+            &DeliveryRecord {
+                task_id: task.clone(),
+                stage: DeliveryStage::PrOpen,
+                pr_number: Some(7),
+                updated_at: g.h.app.now(),
+            },
+        )
+        .await?;
+    let caller = yulius_app::coordination::ProjectCaller {
+        sandbox: sid(),
+        user: alice.clone(),
+        task: None,
+        channel: yulius_app::coordination::Channel::Superagent,
+        actor: "cockpit:alice".into(),
+        detail: json!({"via": "cockpit"}),
+    };
+    let shown = |app: &Arc<yulius_app::context::App>| -> Result<Value, AppError> {
+        Ok(app.tool_superagent_checks(&caller)?["checks"][0].clone())
+    };
+    // The first tick, before the runs are reattached, does not look.
+    assert_eq!(g.h.app.tend_superagent_checks().await, 0);
+    assert!(
+        shown(&g.h.app)?.get("changes").is_none(),
+        "{}",
+        shown(&g.h.app)?
+    );
+    // A minute on, the running task's background work is still unknown: it waits.
+    g.h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    assert_eq!(g.h.app.settle_task_change_checks().await, 0);
+    assert!(
+        shown(&g.h.app)?.get("due_since").is_none(),
+        "{}",
+        shown(&g.h.app)?
+    );
+    // Past the grace it looks, as it would once the run is known.
+    g.h.clock.0.fetch_add(5 * 60_000, Ordering::SeqCst);
+    assert_eq!(g.h.app.settle_task_change_checks().await, 1);
+    let found = shown(&g.h.app)?;
+    let line = found["changes"][0].as_str().ok_or("a change")?.to_owned();
+    assert!(
+        line.starts_with("#1 \"Fix the login page\": new, ")
+            && line.ends_with(", pull request pr_open"),
+        "{found}"
+    );
+    assert!(found["due_since"].is_string(), "{found}");
+    // Set again, it keeps that change: nothing found is lost.
+    g.h.app.tool_superagent_check_set(&caller, &args).await?;
+    let again = shown(&g.h.app)?;
+    assert_eq!(again["changes"][0], line.as_str(), "{again}");
+
+    // A person who may no longer work in the project is not looked for; once they may, it looks.
+    let fresh = |g: &Fixture| {
+        let (caller, args) = (caller.clone(), args.clone());
+        let app = Arc::clone(&g.h.app);
+        async move {
+            app.tool_superagent_check_delete(&caller, &json!({"name": "tasks"}))
+                .await?;
+            app.tool_superagent_check_set(&caller, &args).await
+        }
+    };
+    fresh(&g).await?;
+    g.h.store
+        .update_user_flags(&alice, Some(Some(g.h.app.now())), None)
+        .await?;
+    g.h.clock.0.fetch_add(31 * 60_000, Ordering::SeqCst);
+    task_to(&g, &task, TaskStatus::Closed).await?;
+    assert_eq!(g.h.app.settle_task_change_checks().await, 0, "disabled");
+    assert!(shown(&g.h.app)?.get("changes").is_none());
+    g.h.store
+        .update_user_flags(&alice, Some(None), None)
+        .await?;
+    assert_eq!(
+        g.h.app.settle_task_change_checks().await,
+        1,
+        "enabled again"
+    );
+
+    // A project that is gone takes its task-change check with it.
+    fresh(&g).await?;
+    g.h.clock.0.fetch_add(31 * 60_000, Ordering::SeqCst);
+    g.h.store.remove_sandbox(&sid(), g.h.app.now()).await?;
+    assert_eq!(g.h.app.settle_task_change_checks().await, 0);
+    let kept = g.h.app.tool_superagent_checks(&caller)?;
+    assert_eq!(kept["checks"], json!([]), "{kept}");
     g.h.app.end_all_shells().await;
     Ok(())
 }
