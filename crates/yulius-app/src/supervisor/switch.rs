@@ -257,12 +257,18 @@ impl App {
             self.end_limit_requests(task_id, crate::goal_retry::TakenOn::Moved)
                 .await;
         }
+        // A run on Asari AI is named by its provider: it is on no subscription (SPEC-704).
         let from_desc = match &attempt {
+            Some(a) if super::on_asari(a) => yulius_domain::asari::NAME.to_owned(),
             Some(a) => self.account_desc(a.harness, a.account_id.as_ref()).await,
             None => task.harness.as_str().to_owned(),
         };
         let decision_id = self.deps.crypto.new_id();
-        let mut to_desc = self.account_desc(task.harness, account.as_ref()).await;
+        let mut to_desc = if crate::account_gate::task_on_asari(&task) {
+            yulius_domain::asari::NAME.to_owned()
+        } else {
+            self.account_desc(task.harness, account.as_ref()).await
+        };
         // A move onto the fallback names the model.
         if let Some(fallback) = fallback {
             to_desc = format!("{to_desc}, {}", claude_model_name(fallback));

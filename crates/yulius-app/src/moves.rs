@@ -449,11 +449,13 @@ impl App {
                 let why = message.map_or_else(String::new, |m| format!(": {}", said(m)));
                 (
                     format!(
-                        "⏸ Asari AI stopped this session at its usage limit{why}. No Claude \
-                         subscription takes a task on Asari AI, so it waits for you: send it a \
-                         message once Asari AI takes requests again."
+                        "⏸ Asari AI stopped this session at a usage limit or an unpaid \
+                         balance{why}. No Claude subscription takes a task on Asari AI, so it \
+                         waits for you: send it a message once Asari AI takes requests again."
                     ),
-                    format!("Asari AI stopped the task at its usage limit{why}."),
+                    format!(
+                        "Asari AI stopped the task at a usage limit or an unpaid balance{why}."
+                    ),
                     ASARI_LIMIT_ACTION,
                 )
             }

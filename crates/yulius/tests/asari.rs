@@ -313,8 +313,12 @@ fn asari_stop_stays_off_the_claude_pool(status: u16) -> TestResult {
         assert!(happened.contains("Asari AI"), "{request:?}");
         let (wanted, words) = match status {
             401 => ("ASARI_API_KEY", "The API key is not valid"),
-            402 => ("usage limit", "Insufficient balance"),
-            _ => ("usage limit", "Rate limit exceeded for this key"),
+            // One wording fits both: Asari's own words say which it is.
+            402 => ("a usage limit or an unpaid balance", "Insufficient balance"),
+            _ => (
+                "a usage limit or an unpaid balance",
+                "Rate limit exceeded for this key",
+            ),
         };
         for part in [wanted, words] {
             assert!(
@@ -668,6 +672,11 @@ fn a_claude_task_set_to_asari_is_switched_onto_it() -> TestResult {
         })
         .await?;
         assert_eq!(app.deps.store.attempts(&id).await?.len(), 2);
+        // Task details names where the session went.
+        let switches = app.deps.store.switches(&id).await?;
+        let moved = switches.last().ok_or("switch")?;
+        assert_eq!(moved.to_desc, "Asari AI", "{switches:?}");
+        assert_ne!(moved.from_desc, "Asari AI", "{switches:?}");
         app.stop_task_now(&id).await?;
         Ok(())
     })
