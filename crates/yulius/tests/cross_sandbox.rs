@@ -837,6 +837,37 @@ async fn a_reversible_question_is_refused_without_asking() -> TestResult {
     }
     let mine = w.h.app.tool_sandbox_requests(&caller).await?;
     assert_eq!(mine["waiting"].as_array().map(Vec::len), Some(0), "{mine}");
+    // An amendment replaces the question whole: it names the kind again.
+    let asked =
+        w.h.app
+            .tool_sandbox_task_request(
+                &caller,
+                CrossAction::Ask,
+                &json!({"question": "OK to spend on the paid plan?", "kind": "payment"}),
+            )
+            .await?;
+    let id = asked["request"].as_str().ok_or("request")?.to_owned();
+    let refused =
+        w.h.app
+            .tool_sandbox_request_amend(
+                &caller,
+                &json!({"request": id, "question": "Should the parser live in crate A?"}),
+            )
+            .await
+            .err()
+            .map(|err| err.public_message())
+            .unwrap_or_default();
+    assert!(refused.contains("decide it"), "{refused}");
+    w.h.app
+        .tool_sandbox_request_amend(
+            &caller,
+            &json!({"request": id, "question": "OK to spend $20 a month?", "kind": "payment"}),
+        )
+        .await?;
+    assert_eq!(
+        waiting(&w, 1).await?[0]["prompt"],
+        "OK to spend $20 a month?"
+    );
     Ok(())
 }
 
