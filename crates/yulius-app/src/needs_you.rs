@@ -93,6 +93,35 @@ pub const MAX_NAMED: usize = 10;
 /// The audit action of a request naming the sandbox's Docker (SPEC-494 DFJ-013).
 pub const DOCKER_NEEDS_YOU: &str = "task.needs_you.docker";
 
+/// The actions only a person can take, one of which a new request names (SPEC-702 ZC-001):
+/// a credential, an access change, a payment, production, or something outside Yulius.
+pub const HUMAN_KINDS: &[&str] = &["credential", "access", "payment", "production", "external"];
+
+/// `kind` checked against [`HUMAN_KINDS`] (SPEC-702 ZC-001, ZC-002).
+///
+/// # Errors
+/// `Invalid` when it is missing or another word: a reversible choice is the agent's to make.
+pub(crate) fn human_kind(kind: Option<&str>) -> AppResult<&'static str> {
+    let kind = kind.map(str::trim).unwrap_or_default();
+    HUMAN_KINDS
+        .iter()
+        .find(|k| **k == kind)
+        .copied()
+        .ok_or_else(|| {
+            AppError::Invalid(format!(
+                "nothing was asked: give kind, the action only a person can take ({}){}. A \
+             reversible choice (an architecture, a library, a name, where a test file goes) is \
+             yours: decide it, record why (the spec's Decisions) and go on",
+                HUMAN_KINDS.join(", "),
+                if kind.is_empty() {
+                    String::new()
+                } else {
+                    format!(", not {kind:?}")
+                }
+            ))
+        })
+}
+
 /// The sandbox-level causes a request may name: `docker`, the sandbox's Docker does not answer.
 pub const CAUSES: &[&str] = &["docker"];
 
@@ -167,6 +196,9 @@ struct Args {
     who: Option<Vec<String>>,
     #[serde(default)]
     cause: Option<String>,
+    /// The action only a person can take (SPEC-702 ZC-001, [`HUMAN_KINDS`]).
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// One line of at most `max` characters: control characters become spaces, characters that
@@ -228,6 +260,11 @@ impl App {
         .ok_or_else(|| {
             AppError::Invalid("say what the person should do in action (one line)".into())
         })?;
+        // A sandbox-level cause is Yulius's own contract (SPEC-494); any other request names
+        // what only a person can do, before anything is written (SPEC-702 ZC-001).
+        if args.cause.as_deref().is_none_or(|c| c.trim().is_empty()) {
+            human_kind(args.kind.as_deref())?;
+        }
         let happened = line(
             args.happened.as_deref().unwrap_or_default(),
             MAX_HAPPENED_CHARS,

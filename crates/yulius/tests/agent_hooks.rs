@@ -3435,11 +3435,64 @@ async fn goal_stop_answers_within_the_hook_deadline_while_browser_startup_is_hel
 async fn goal_stop_preserves_a_request_for_an_external_permission() -> TestResult {
     let f = task_with_open_step(Agent::Codex, TaskMode::Goal, "Check the build").await?;
     let action = "Grant the build account access to staging";
-    support::mcp_tool(&f.h, TOKEN, "needs_you", json!({"action": action})).await?;
+    support::mcp_tool(
+        &f.h,
+        TOKEN,
+        "needs_you",
+        json!({"kind": "external", "action": action}),
+    )
+    .await?;
     assert!(stop_of(&f, Agent::Codex).await?["decision"].is_null());
     let brief = task_brief(&f).await?;
     assert_eq!(brief["shows"], "needs_you");
     assert_eq!(brief["needs_you"]["action"], action);
+    Ok(())
+}
+
+/// SPEC-702 ZC-001: a request names the action only a person can take; a reversible engineering
+/// choice is the agent's, so it raises no card, no notification and no audit entry.
+#[tokio::test]
+async fn needs_you_for_a_reversible_choice_raises_no_card() -> TestResult {
+    let f = task_with_open_step(Agent::ClaudeCode, TaskMode::Goal, "Ship the parser").await?;
+    let store = &f.h.app.deps.store;
+    for (args, says) in [
+        (
+            json!({"action": "Choose: the parser in crate A or crate B", "decision": true}),
+            "kind",
+        ),
+        (
+            json!({"action": "Decide where the parser test file goes", "decision": true, "kind": "architecture"}),
+            "kind",
+        ),
+    ] {
+        let refused = support::mcp_tool(&f.h, TOKEN, "needs_you", args.clone()).await?;
+        assert_eq!(refused["isError"], true, "{args}: {refused}");
+        let text = refused.to_string();
+        assert!(
+            text.contains(says) && text.contains("decide it"),
+            "{args}: {text}"
+        );
+        assert!(store.task_needs_you(&f.task).await?.is_none(), "{args}");
+    }
+    assert!(
+        store
+            .audit_details(f.task.as_str(), "task.needs_you", 10)
+            .await?
+            .is_empty()
+    );
+    assert_ne!(task_brief(&f).await?["shows"], "needs_you");
+
+    // An action only a person can take is asked.
+    let asked = support::mcp_tool(
+        &f.h,
+        TOKEN,
+        "needs_you",
+        json!({"action": "Choose the paid plan for the search API", "decision": true, "kind": "payment"}),
+    )
+    .await?;
+    assert_eq!(asked["isError"], false, "{asked}");
+    assert!(store.task_needs_you(&f.task).await?.is_some());
+    assert_eq!(task_brief(&f).await?["shows"], "needs_you");
     Ok(())
 }
 
@@ -3452,6 +3505,7 @@ async fn needs_you_asked_again_unchanged_keeps_the_open_request() -> TestResult 
     let store = &f.h.app.deps.store;
     let ask = json!({
         "action": "Add STRIPE_KEY on the Secrets page",
+        "kind": "credential",
         "problem": "Checkout tests need it",
         "decision": false,
     });
@@ -3463,6 +3517,7 @@ async fn needs_you_asked_again_unchanged_keeps_the_open_request() -> TestResult 
     // The same request with different spacing: the cleaned fields are equal.
     let again = json!({
         "action": "  Add STRIPE_KEY on the Secrets page ",
+        "kind": "credential",
         "problem": "Checkout tests need it",
     });
     let second = support::mcp_tool(&f.h, TOKEN, "needs_you", again).await?;
@@ -3490,7 +3545,7 @@ async fn needs_you_asked_again_unchanged_keeps_the_open_request() -> TestResult 
         &f.h,
         TOKEN,
         "needs_you",
-        json!({"action": "Add PAYPAL_KEY on the Secrets page"}),
+        json!({"kind": "credential", "action": "Add PAYPAL_KEY on the Secrets page"}),
     )
     .await?;
     assert_eq!(support::tool_text(&other)["already_open"], json!(null));
@@ -3505,7 +3560,7 @@ async fn needs_you_asked_again_unchanged_keeps_the_open_request() -> TestResult 
         &f.h,
         TOKEN,
         "needs_you",
-        json!({"action": "Add PAYPAL_KEY on the Secrets page"}),
+        json!({"kind": "credential", "action": "Add PAYPAL_KEY on the Secrets page"}),
     )
     .await?;
     let renewed = store.task_needs_you(&f.task).await?.ok_or("renewed")?;
@@ -3612,7 +3667,13 @@ async fn antigravity_background_stop_and_autonomous_invocation() -> TestResult {
     agy_event(&f, "PreInvocation", json!({})).await?;
     assert_eq!(task_brief(&f).await?["activity"], "working");
     let action = "Approve access to the staging account";
-    support::mcp_tool(&f.h, TOKEN, "needs_you", json!({"action": action})).await?;
+    support::mcp_tool(
+        &f.h,
+        TOKEN,
+        "needs_you",
+        json!({"kind": "external", "action": action}),
+    )
+    .await?;
     agy_event(&f, "Stop", json!({"fully_idle": false})).await?;
     agy_event(&f, "PreInvocation", json!({})).await?;
     let requested = task_brief(&f).await?;

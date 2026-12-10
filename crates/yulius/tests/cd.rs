@@ -819,7 +819,7 @@ async fn agents_deploy_dev_ask_a_person_and_never_deploy_production() -> TestRes
     let link = format!("{}/s/app/secrets?section=agents", f.h.app.config.public_url);
     let outside = tool(
         "needs_you",
-        json!({"action": "Allow DEV_TOKEN", "link": "https://evil.test/x"}),
+        json!({"kind": "credential", "action": "Allow DEV_TOKEN", "link": "https://evil.test/x"}),
     )
     .await?;
     assert_eq!(
@@ -828,7 +828,7 @@ async fn agents_deploy_dev_ask_a_person_and_never_deploy_production() -> TestRes
     );
     let needs = tool(
         "needs_you",
-        json!({"action": "Allow DEV_TOKEN for CD on the Secrets page", "why": "dev deploys need it", "link": link}),
+        json!({"kind": "credential", "action": "Allow DEV_TOKEN for CD on the Secrets page", "why": "dev deploys need it", "link": link}),
     )
     .await?;
     assert_eq!(needs["isError"], false, "{needs}");
@@ -988,7 +988,7 @@ async fn a_needs_you_request_reads_what_happened_problem_and_to_do() -> TestResu
 
     let asked = tool(
         "needs_you",
-        json!({
+        json!({"kind": "external",
             "happened": "Task #309 raises the upload limit to 1 GiB",
             "problem": "Caddy still caps request bodies at 32 MB",
             "action": "Set `max_size 1100MB` in /etc/caddy/Caddyfile",
@@ -1017,7 +1017,7 @@ async fn a_needs_you_request_reads_what_happened_problem_and_to_do() -> TestResu
     // A decision, asked by an agent that still knows the older `why`.
     let decide = tool(
         "needs_you",
-        json!({"action": "Choose the paid plan or the free one", "why": "the free plan has 2 runners", "decision": true}),
+        json!({"kind": "payment", "action": "Choose the paid plan or the free one", "why": "the free plan has 2 runners", "decision": true}),
     )
     .await?;
     assert_eq!(decide["isError"], false, "{decide}");
@@ -1033,20 +1033,20 @@ async fn a_needs_you_request_reads_what_happened_problem_and_to_do() -> TestResu
     // Both names of the problem, or a too long account of what happened, are refused.
     let both = tool(
         "needs_you",
-        json!({"action": "x", "why": "a", "problem": "b"}),
+        json!({"kind": "external", "action": "x", "why": "a", "problem": "b"}),
     )
     .await?;
     assert_eq!(both["isError"], true, "{both}");
     let long = tool(
         "needs_you",
-        json!({"action": "x", "happened": "a".repeat(301)}),
+        json!({"kind": "external", "action": "x", "happened": "a".repeat(301)}),
     )
     .await?;
     assert_eq!(long["isError"], true, "{long}");
     // A link elsewhere is described in a field the agent's schema has (review).
     let outside = tool(
         "needs_you",
-        json!({"action": "x", "link": "https://evil.test/x"}),
+        json!({"kind": "external", "action": "x", "link": "https://evil.test/x"}),
     )
     .await?;
     assert!(
@@ -1058,7 +1058,7 @@ async fn a_needs_you_request_reads_what_happened_problem_and_to_do() -> TestResu
     // A script link is refused too, so the UI's Open button never carries one.
     let script = tool(
         "needs_you",
-        json!({"action": "x", "link": "javascript:alert(document.cookie)"}),
+        json!({"kind": "external", "action": "x", "link": "javascript:alert(document.cookie)"}),
     )
     .await?;
     assert_eq!(script["isError"], true, "{script}");
@@ -1123,7 +1123,7 @@ async fn a_typed_prompt_ends_a_needs_you_request() -> TestResult {
         &f.h,
         TOKEN,
         "needs_you",
-        json!({"action": "Add DEV_SSH_KEY on the Secrets page"}),
+        json!({"kind": "credential", "action": "Add DEV_SSH_KEY on the Secrets page"}),
     )
     .await?;
     assert_eq!(needs["isError"], false, "{needs}");

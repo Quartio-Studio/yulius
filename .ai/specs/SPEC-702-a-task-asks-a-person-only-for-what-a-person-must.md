@@ -113,7 +113,7 @@ Pull request 2, zero unnecessary cards:
 - [x] Thirty task and thirty Superagent synthetic brief cases keep the boundaries
 - [x] Docs, tool descriptions and the changes log describe the brief rules
 - [x] Independent review of the brief rules, findings fixed test-first
-- [ ] needs_you and person_ask name the human-only action, so a reversible choice raises no card
+- [x] needs_you and person_ask name the human-only action, so a reversible choice raises no card
 - [ ] The same owner-only access change from several tasks is one shared request
 - [ ] The web UI shows the shared access request as one card
 - [ ] Thirty task and thirty Superagent synthetic card cases keep the boundaries

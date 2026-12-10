@@ -148,7 +148,7 @@ async fn busy(w: &World, id: &str, token: &str, mark: &str) -> TestResult {
         w,
         token,
         "needs_you",
-        json!({"action": format!("{mark} ask"), "happened": format!("{mark} happened")}),
+        json!({"kind": "external", "action": format!("{mark} ask"), "happened": format!("{mark} happened")}),
     )
     .await?;
     assert!(!error, "{asked}");
