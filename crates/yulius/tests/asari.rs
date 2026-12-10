@@ -1148,3 +1148,70 @@ fn a_pool_move_of_a_held_run_set_to_asari_says_asari() -> TestResult {
         Ok(())
     })
 }
+
+/// SPEC-704 ASR-005: the pool's idle move of a run on a subscription whose task its person set
+/// to Asari AI lands on Asari, which has no subscription: the pass counts it a move, not a
+/// failed move to the subscription it aimed at, and says "Asari AI".
+#[test]
+fn an_idle_move_of_a_task_set_to_asari_lands_on_asari() -> TestResult {
+    use crate::support::live::pool::{HOUR, refresh, usage};
+    use yulius_domain::task::Activity;
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = temp()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let probe = Arc::new(ScriptedUsage::default());
+        let agent = FakeAgentOptions {
+            transcript: true,
+            ..FakeAgentOptions::default()
+        };
+        let app = build_with(&data, &fake, probe.clone(), agent)?;
+        let (sandbox, user) = seed(&app, &data, &["a-first", "b-second"]).await?;
+        let ctx = ctx(&app, &user).await?;
+        add_key(&app, &ctx, &sandbox, "ASARI_API_KEY", &["api.asari.ai"]).await?;
+        probe.set("b-second", usage(99.0, 4 * HOUR, 30.0, 100));
+        refresh(&app, &user, "b-second").await?;
+        let claude = CreateTask {
+            model: None,
+            ..asari_task("Idle")
+        };
+        let created = app.create_task(&ctx, sandbox.as_str(), &claude).await?;
+        let id = yulius_domain::ids::TaskId::parse(&created.id)?;
+        eventually("the run", Duration::from_secs(30), || {
+            let (app, id) = (app.clone(), id.clone());
+            async move { screen(&app, &id).contains("FAKE-AGENT READY") }
+        })
+        .await?;
+        let first = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
+        assert_eq!(
+            first.account_id.as_ref().map(|a| a.as_str()),
+            Some("a-first")
+        );
+        probe.set("b-second", usage(30.0, 5 * HOUR, 30.0, 100));
+        refresh(&app, &user, "b-second").await?;
+        probe.set("a-first", usage(96.0, 4 * HOUR, 30.0, 100));
+        refresh(&app, &user, "a-first").await?;
+        app.deps
+            .store
+            .set_activity(&id, Some(Activity::Waiting), app.now())
+            .await?;
+        app.set_task_model(&ctx, id.as_str(), Some(ASARI_MODEL), None)
+            .await?;
+        let mut watch = app.runtime(&id).hub.watch();
+        let pass = app.rebalance_now().await;
+        assert_eq!((pass.moved, pass.kept), (1, 0), "{pass:?}");
+        let run = app.deps.store.live_attempt(&id).await?.ok_or("run")?;
+        assert_eq!(
+            (run.account_id, run.model.as_deref()),
+            (None, Some(ASARI_MODEL))
+        );
+        let said = notices(&mut watch);
+        assert!(
+            said.iter()
+                .any(|n| n.contains("this idle session continues on Asari AI.")),
+            "{said:?}"
+        );
+        app.stop_task_now(&id).await?;
+        Ok(())
+    })
+}
