@@ -41,8 +41,8 @@ Selected text must stay readable wherever Yulius paints text that way. Fixes #19
 ## Plan
 
 - [x] Reproduce the defect and find its root cause
-- [ ] Write the fix spec and the regression test that fails
-- [ ] Fix the cause until the regression test and every gate pass
+- [x] Write the fix spec and the regression test that fails
+- [x] Fix the cause until the regression test and every gate pass
 - [ ] Independent review in a fresh session, findings fixed test-first
 
 ## Acceptance criteria
@@ -54,8 +54,12 @@ Selected text must stay readable wherever Yulius paints text that way. Fixes #19
 ## Test plan
 
 - New e2e test in `watching.e2e.ts`: open a watched working task, read the computed
-  `::selection` colour of `.watch-working-text` and of the transcript in both themes; assert
-  the alpha is 1 and the contrast is at least 4.5:1.
+  `::selection` colours of `.watch-working-text` in both themes; assert the words are clipped
+  transparent glyphs, that an author `::selection` rule matching them sets `color`, that text and
+  highlight are opaque and that their contrast is at least 4.5:1. Chrome's computed
+  `::selection` colour alone does not show the defect: it reports an inherited opaque colour
+  while it paints the element's transparent one (measured: `rgb(229, 225, 217)` dark,
+  `rgb(31, 28, 26)` light, on `dev`).
 - Run `watching.e2e.ts` in full.
 - Re-run the headless Chrome reproduction and look at the screenshot.
 
@@ -68,3 +72,18 @@ Selected text must stay readable wherever Yulius paints text that way. Fixes #19
   can say "while selected" for the element's own background); a page-wide `::selection` colour
   (changes every selection's text colour to fix one element, and fights the drawn selections of
   SPEC-112).
+
+## Evidence
+
+- Reproduction, headless Google Chrome (`google-chrome --headless --screenshot`), the real
+  `tokens.css` and `styles.css` served on 127.0.0.1:20113, a range from "Working…" into the next
+  line: on `dev` the words are not painted (highlight and "12s" only); with the fix they show
+  in both themes.
+- Regression test first (commit 2399c1f58): `npx e2e run tests/watching.e2e.ts --grep "selected
+  Working"` failed at "a ::selection rule gives the selected words a colour" (the words are
+  clipped transparent glyphs; no rule colours their selection).
+- With the fix (commit 6d1f9d82e): `E2E_TELEMETRY_DISABLED=1 npx e2e run tests/watching.e2e.ts`:
+  29 passed (29), including SPEC-190's Working-line tests.
+- `scripts/dev quick`: exit 0 (repository contracts, UI design tokens, `cargo fmt --check`).
+- Not tested: Firefox and Safari (the e2e runner has Chromium only); both honour a `::selection`
+  `color`, so the rule applies there too.
