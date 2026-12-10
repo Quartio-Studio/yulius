@@ -64,7 +64,9 @@ after a simulated recovery, also across a restart.
   (achieved, failed or cleared) or the task leaving Running end the wait with nothing typed. While
   it waits, nothing of Yulius's own but the wake is typed into the session (the PR watch, a gate
   repair, a staging or handoff outcome, a reviewer note): each is held untold, never recorded as
-  told, and comes after the wake; the outage wake after a restart of Yulius skips it.
+  told, and comes after the wake, except the reviewer note and the scope-overlap notice, which
+  give up after their usual twelve tries as they do behind a draft. The task is no available
+  worker for a red gate's repair meanwhile, and the outage wake after a restart of Yulius skips it.
 - **PWT-005 Bounds.** One wake per pause: a spent-retries pause that follows Yulius's wake with no
   agent work since opens ADR-0225's request (the provider answers Yulius, the session still
   fails). A sign-in the provider refuses opens it at once, and so does a wait older than 24 hours.

@@ -34,8 +34,10 @@ tells whether a model answers on a subscription: one request of one output token
    goal." once and audits `task.provider_wait.woken`. A wake the session cannot take yet is
    typed at the next try without asking again.
 4. **Ends without a wake** at a submitted prompt (its hook or its record), the agent's work, an
-   interrupt, the run's end or the task leaving Running. While it waits, the task takes no machine
-   notice and the outage wake after a restart of Yulius skips it.
+   interrupt, a new run, the goal's end (achieved, failed or cleared) or the task leaving Running.
+   While it waits, Yulius types nothing of its own into the session but the wake: its other
+   messages are held untold and come after the wake, the task is no available worker for a red
+   gate's repair, and the outage wake after a restart of Yulius skips it.
 5. **Bounds.** One wake per pause: a spent-retries pause right after the wake, with no work of the
    agent since, asks a person. So do a sign-in the provider refuses and a wait older than 24
    hours.
@@ -58,7 +60,8 @@ tells whether a model answers on a subscription: one request of one output token
   most four an hour after the first half hour.
 - To reverse: route spent retries back to `goal_retries_spent` in `goal_retry_observed` and
   `apply_transcript_facts`, and drop `provider_wait` from the summary and the web's status.
-- The mark "woken, no work since" lives in memory: a restart between the wake and a pause right
-  after it lets one more wait and wake happen before the request.
+- The mark "woken, no work since" lives in memory and is cleared at every new run: a restart
+  between the wake and a pause right after it lets one more wait and wake happen before the
+  request.
 - A task waiting for the provider hears no pull request news until it is woken; the news is
   typed after that, as for a task a person must answer.

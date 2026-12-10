@@ -362,6 +362,18 @@ mod tests {
             ["Yulius's news of its pull request: checks, delivery or merge"]
         );
         assert!(waits_for(TaskStatus::Running, &json!({}), false, false).is_empty());
+        // SPEC-712: a task waiting for its provider waits for it, not for its pull request news.
+        let waits = waits_for(
+            TaskStatus::Running,
+            &json!({"provider_wait": {"since": "2026-12-10T21:00:00Z"}}),
+            false,
+            true,
+        );
+        assert_eq!(waits.len(), 1, "{waits:?}");
+        assert!(
+            waits[0].starts_with("its provider to answer again") && !waits[0].contains("news"),
+            "{waits:?}"
+        );
         // SPEC-688 GHW-004: an armed merge the red gate holds waits for the repair, not for its
         // checks.
         assert_eq!(

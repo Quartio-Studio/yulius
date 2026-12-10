@@ -5953,6 +5953,30 @@ fn a_staging_outcome_during_a_provider_wait_stays_untold() -> TestResult {
     Ok(())
 }
 
+/// SPEC-712 PWT-004 (review round 2): a task waiting for its provider is no worker that can take
+/// a red gate's repair now: the red branch is the people's, not held for a worker that hears of
+/// it only after its wake.
+#[test]
+fn a_task_waiting_for_its_provider_takes_no_gate_repair() -> TestResult {
+    let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
+    let (_dir, data) = data_dir()?;
+    let rt = runtime()?;
+    rt.block_on(async {
+        let provider = Arc::new(SwitchedProvider::default());
+        let (app, _) = start_with_provider(&data, &fake, pausing_agent(), &provider, 0).await?;
+        let (sandbox, user) = seed(&app, &data).await?;
+        let id = goal_task(&app, &sandbox, &user, "Merge on green").await?;
+        waits_for_the_provider(&app, &data, &id, &provider).await?;
+        assert!(
+            crate::support::staging::red_gate_needs_people(&app, &sandbox, &user).await?,
+            "the waiting task is not an available repair worker"
+        );
+        stop(&app, &id).await
+    })?;
+    rt.shutdown_timeout(Duration::from_secs(5));
+    Ok(())
+}
+
 /// SPEC-712 AC-5 (PWT-004): a person's message during the wait moves the session: the prompt
 /// alone ends the wait (its turn is held with no work of the agent yet), and no wake follows the
 /// provider's recovery.
