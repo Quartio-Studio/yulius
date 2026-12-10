@@ -57,14 +57,17 @@ async fn an_agent_creates_tasks_for_its_creator() -> TestResult {
     let (created, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "Align docs/ with the latest changes", "title": "Align docs"}),
+        json!({"done_when": "the change is merged", "prompt": "Align docs/ with the latest changes", "title": "Align docs"}),
     )
     .await?;
     assert!(!is_error, "{created}");
     let id = TaskId::parse(created["task"]["task_id"].as_str().ok_or("task_id")?)?;
     let task = h.store.task(&id).await?.ok_or("task")?;
     assert_eq!(task.title, "Align docs");
-    assert_eq!(task.prompt, "Align docs/ with the latest changes");
+    assert_eq!(
+        task.prompt,
+        "Align docs/ with the latest changes\n\nDone when: the change is merged"
+    );
     assert_eq!(task.created_by, UserId::parse("u-alice")?);
     assert_eq!(task.origin, TaskOrigin::Agent);
     assert_eq!(task.status, TaskStatus::Queued);
@@ -84,7 +87,7 @@ async fn an_agent_creates_tasks_for_its_creator() -> TestResult {
     let (chained, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "Then release notes", "after_task": agent.number}),
+        json!({"done_when": "the change is merged", "prompt": "Then release notes", "after_task": agent.number}),
     )
     .await?;
     assert!(!is_error, "{chained}");
@@ -94,7 +97,7 @@ async fn an_agent_creates_tasks_for_its_creator() -> TestResult {
     let (ruled, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "When both are done", "start_rule": format!("#{} done and #{} done", agent.number, task.number)}),
+        json!({"done_when": "the change is merged", "prompt": "When both are done", "start_rule": format!("#{} done and #{} done", agent.number, task.number)}),
     )
     .await?;
     assert!(!is_error, "{ruled}");
@@ -109,10 +112,10 @@ async fn task_create_refuses_invalid_requests() -> TestResult {
     let before = h.store.tasks(&SandboxId::parse("s1")?, false).await?.len();
     for args in [
         json!({}),
-        json!({"prompt": "   "}),
-        json!({"prompt": "x", "after_task": 999}),
-        json!({"prompt": "x", "mode": "sideways"}),
-        json!({"prompt": "x", "after_task": 1, "start_rule": "#1 done"}),
+        json!({"done_when": "the change is merged", "prompt": "   "}),
+        json!({"done_when": "the change is merged", "prompt": "x", "after_task": 999}),
+        json!({"done_when": "the change is merged", "prompt": "x", "mode": "sideways"}),
+        json!({"done_when": "the change is merged", "prompt": "x", "after_task": 1, "start_rule": "#1 done"}),
     ] {
         let (text, is_error) = task_create(&h, "tok-agent", args.clone()).await?;
         assert!(is_error, "{args} was accepted: {text}");
@@ -128,11 +131,168 @@ async fn task_create_refuses_invalid_requests() -> TestResult {
     Ok(())
 }
 
+/// SPEC-702 DEL-001, DEL-002: a task's agent hands work off with its acceptance criterion. Without
+/// `done_when` nothing is created and no hourly slot is used; with it the new task's request ends
+/// with the criterion.
+#[tokio::test]
+async fn an_agents_task_states_when_it_is_done() -> TestResult {
+    let h = world().await?;
+    let sid = SandboxId::parse("s1")?;
+    let before = h.store.tasks(&sid, false).await?.len();
+    // More refusals than the hourly bound: none of them takes a slot.
+    for args in [
+        json!({"prompt": "Fix the flaky login test"}),
+        json!({"prompt": "Fix the flaky login test", "done_when": "  "}),
+        json!({"prompt": "Fix the flaky login test", "done_when": "x".repeat(201)}),
+    ]
+    .into_iter()
+    .cycle()
+    .take(yulius_app::manage::MAX_TOOL_TASKS_PER_HOUR + 1)
+    {
+        let (text, is_error) = task_create(&h, "tok-agent", args.clone()).await?;
+        assert!(is_error, "{args} was accepted: {text}");
+        assert!(
+            text.to_string().contains("give done_when")
+                || text.to_string().contains("done_when is longer than 200"),
+            "{args}: {text}"
+        );
+    }
+    assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
+    // The bound itself: 200 characters are one line.
+    let (edge, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"prompt": "Fix the flaky login test", "done_when": "x".repeat(200)}),
+    )
+    .await?;
+    assert!(!is_error, "{edge}");
+
+    let (created, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({
+            "prompt": "Fix the flaky login test",
+            "done_when": "  cargo nextest run -p web -E 'test(login)' passes 50 times in a row\n",
+        }),
+    )
+    .await?;
+    assert!(!is_error, "{created}");
+    let id = TaskId::parse(created["task"]["task_id"].as_str().ok_or("task_id")?)?;
+    let task = h.store.task(&id).await?.ok_or("task")?;
+    assert_eq!(
+        task.prompt,
+        "Fix the flaky login test\n\nDone when: cargo nextest run -p web -E 'test(login)' passes 50 times in a row"
+    );
+    Ok(())
+}
+
+/// SPEC-702 DEL-001, DEL-003, DEL-004: a Superagent briefs a task as a task's agent does; a
+/// person's own agent through the remote MCP keeps its contract (no `done_when`, no bound).
+#[tokio::test]
+async fn a_superagent_briefs_and_a_persons_own_agent_need_not() -> TestResult {
+    use yulius_app::coordination::{Channel, ProjectCaller};
+    let h = world().await?;
+    let sid = SandboxId::parse("s1")?;
+    let alice = UserId::parse("u-alice")?;
+    let caller = |channel| ProjectCaller {
+        sandbox: sid.clone(),
+        user: alice.clone(),
+        task: None,
+        channel,
+        actor: "alice".into(),
+        detail: json!({}),
+    };
+    let before = h.store.tasks(&sid, false).await?.len();
+    let long = "Copy of the whole investigation. ".repeat(13);
+    assert!(long.trim().chars().count() > yulius_app::manage::MAX_BRIEF_CHARS);
+    for (args, says) in [
+        (json!({"prompt": "Tidy the README"}), "give done_when"),
+        (
+            json!({"prompt": long, "done_when": "the README has no broken links"}),
+            "link the details",
+        ),
+    ] {
+        let refused = h
+            .app
+            .tool_task_create(&caller(Channel::Superagent), &args)
+            .await
+            .err()
+            .map(|err| err.public_message())
+            .unwrap_or_default();
+        assert!(refused.contains(says), "{args}: {refused}");
+    }
+    assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
+    let stated = h
+        .app
+        .tool_task_create(
+            &caller(Channel::Superagent),
+            &json!({"prompt": "Tidy the README ", "done_when": "the README has no broken links"}),
+        )
+        .await?;
+    let id = TaskId::parse(stated["task"]["task_id"].as_str().ok_or("task_id")?)?;
+    assert_eq!(
+        h.store.task(&id).await?.ok_or("task")?.prompt,
+        "Tidy the README\n\nDone when: the README has no broken links"
+    );
+    // The person's own words: as given, however long.
+    let own = h
+        .app
+        .tool_task_create(&caller(Channel::Remote), &json!({"prompt": long}))
+        .await?;
+    let id = TaskId::parse(own["task"]["task_id"].as_str().ok_or("task_id")?)?;
+    assert_eq!(h.store.task(&id).await?.ok_or("task")?.prompt, long.trim());
+    Ok(())
+}
+
+/// SPEC-702 DEL-004: a task's agent links the details instead of copying them.
+#[tokio::test]
+async fn an_agents_brief_is_a_few_sentences() -> TestResult {
+    let h = world().await?;
+    let sid = SandboxId::parse("s1")?;
+    let before = h.store.tasks(&sid, false).await?.len();
+    let copied = format!(
+        "Fix the login race. {}",
+        "Log line copied here. ".repeat(20)
+    );
+    let (text, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"prompt": copied, "done_when": "login.e2e.ts passes 20 times"}),
+    )
+    .await?;
+    assert!(is_error, "{text}");
+    assert!(text.to_string().contains("link the details"), "{text}");
+    assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
+    // The bound itself: 400 characters are a brief, 401 are not.
+    let at = |n: usize| json!({"prompt": "y".repeat(n), "done_when": "it passes"});
+    let (over, is_error) = task_create(&h, "tok-agent", at(401)).await?;
+    assert!(
+        is_error && over.to_string().contains("401 characters"),
+        "{over}"
+    );
+    let (edge, is_error) = task_create(&h, "tok-agent", at(400)).await?;
+    assert!(!is_error, "{edge}");
+    let (created, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"prompt": "Fix the login race; the failing trace is in .ai/specs/SPEC-702-x.md.",
+               "done_when": "login.e2e.ts passes 20 times"}),
+    )
+    .await?;
+    assert!(!is_error, "{created}");
+    Ok(())
+}
+
 /// An agent whose creator can no longer work in the project creates nothing.
 #[tokio::test]
 async fn an_agent_whose_creator_lost_access_creates_nothing() -> TestResult {
     let h = world().await?;
-    let (text, is_error) = task_create(&h, "tok-agent", json!({"prompt": "Do it"})).await?;
+    let (text, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"done_when": "the change is merged", "prompt": "Do it"}),
+    )
+    .await?;
     assert!(!is_error, "{text}");
     let sid = SandboxId::parse("s1")?;
     let before = h.store.tasks(&sid, false).await?.len();
@@ -142,7 +302,12 @@ async fn an_agent_whose_creator_lost_access_creates_nothing() -> TestResult {
     h.clock
         .0
         .fetch_add(h.app.config.permission_ttl_ms + 1, Ordering::SeqCst);
-    let (text, is_error) = task_create(&h, "tok-agent", json!({"prompt": "Do it again"})).await?;
+    let (text, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"done_when": "the change is merged", "prompt": "Do it again"}),
+    )
+    .await?;
     assert!(is_error, "{text}");
     assert_eq!(h.store.tasks(&sid, false).await?.len(), before);
     Ok(())
@@ -153,11 +318,20 @@ async fn an_agent_whose_creator_lost_access_creates_nothing() -> TestResult {
 async fn tool_created_tasks_are_bounded_per_hour() -> TestResult {
     let h = world().await?;
     for i in 0..yulius_app::manage::MAX_TOOL_TASKS_PER_HOUR {
-        let (text, is_error) =
-            task_create(&h, "tok-agent", json!({"prompt": format!("Task {i}")})).await?;
+        let (text, is_error) = task_create(
+            &h,
+            "tok-agent",
+            json!({"done_when": "the change is merged", "prompt": format!("Task {i}")}),
+        )
+        .await?;
         assert!(!is_error, "task {i}: {text}");
     }
-    let (text, is_error) = task_create(&h, "tok-agent", json!({"prompt": "One more"})).await?;
+    let (text, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"done_when": "the change is merged", "prompt": "One more"}),
+    )
+    .await?;
     assert!(is_error, "{text}");
     assert!(
         text.as_str().is_some_and(|t| t.contains("tasks an hour")),
@@ -165,7 +339,12 @@ async fn tool_created_tasks_are_bounded_per_hour() -> TestResult {
     );
     // Allowed again once the hour has passed.
     h.clock.0.fetch_add(HOUR + 1, Ordering::SeqCst);
-    let (text, is_error) = task_create(&h, "tok-agent", json!({"prompt": "Later"})).await?;
+    let (text, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"done_when": "the change is merged", "prompt": "Later"}),
+    )
+    .await?;
     assert!(!is_error, "{text}");
     Ok(())
 }
@@ -222,7 +401,12 @@ async fn an_agent_whose_creator_is_disabled_creates_nothing() -> TestResult {
     h.store
         .update_user_flags(&UserId::parse("u-alice")?, Some(Some(h.app.now())), None)
         .await?;
-    let (text, is_error) = task_create(&h, "tok-agent", json!({"prompt": "Do it"})).await?;
+    let (text, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"done_when": "the change is merged", "prompt": "Do it"}),
+    )
+    .await?;
     assert!(is_error, "{text}");
     assert!(text.to_string().contains("disabled"), "{text}");
     Ok(())
@@ -243,7 +427,12 @@ async fn audits(h: &support::Harness, target: &str) -> Result<Vec<(String, Strin
 #[tokio::test]
 async fn an_agent_stops_archives_and_deletes_another_task() -> TestResult {
     let h = world().await?;
-    let (created, is_error) = task_create(&h, "tok-agent", json!({"prompt": "Side work"})).await?;
+    let (created, is_error) = task_create(
+        &h,
+        "tok-agent",
+        json!({"done_when": "the change is merged", "prompt": "Side work"}),
+    )
+    .await?;
     assert!(!is_error, "{created}");
     let number = created["task"]["number"].as_u64().ok_or("number")?;
     let id = TaskId::parse(created["task"]["task_id"].as_str().ok_or("task_id")?)?;
@@ -697,7 +886,7 @@ async fn a_start_rule_reads_back_whole() -> TestResult {
     let (ruled, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "When all three are in", "start_rule": format!("#{} finished && #{} && #{} merged", a.number, b.number, c.number)}),
+        json!({"done_when": "the change is merged", "prompt": "When all three are in", "start_rule": format!("#{} finished && #{} && #{} merged", a.number, b.number, c.number)}),
     )
     .await?;
     assert!(!is_error, "{ruled}");
@@ -720,7 +909,7 @@ async fn a_start_rule_reads_back_whole() -> TestResult {
     let (chained, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "After b", "after_task": b.number}),
+        json!({"done_when": "the change is merged", "prompt": "After b", "after_task": b.number}),
     )
     .await?;
     assert!(!is_error, "{chained}");
@@ -794,7 +983,7 @@ async fn after_all_tasks_names_every_task_that_has_not_ended() -> TestResult {
     let (last, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "Once the board is clear", "after_all_tasks": true}),
+        json!({"done_when": "the change is merged", "prompt": "Once the board is clear", "after_all_tasks": true}),
     )
     .await?;
     assert!(!is_error, "{last}");
@@ -809,7 +998,7 @@ async fn after_all_tasks_names_every_task_that_has_not_ended() -> TestResult {
     let (first, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "Prepared for later", "prepared": true}),
+        json!({"done_when": "the change is merged", "prompt": "Prepared for later", "prepared": true}),
     )
     .await?;
     assert!(!is_error, "{first}");
@@ -817,7 +1006,7 @@ async fn after_all_tasks_names_every_task_that_has_not_ended() -> TestResult {
     let (follower, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "After the prepared one", "after_task": first_number}),
+        json!({"done_when": "the change is merged", "prompt": "After the prepared one", "after_task": first_number}),
     )
     .await?;
     assert!(!is_error, "{follower}");
@@ -825,7 +1014,7 @@ async fn after_all_tasks_names_every_task_that_has_not_ended() -> TestResult {
     let (second, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "After the follower", "start_rule": format!("#{} done or #{} merged", follower["task"]["number"], b.number)}),
+        json!({"done_when": "the change is merged", "prompt": "After the follower", "start_rule": format!("#{} done or #{} merged", follower["task"]["number"], b.number)}),
     )
     .await?;
     assert!(!is_error, "{second}");
@@ -856,7 +1045,8 @@ async fn after_all_tasks_names_every_task_that_has_not_ended() -> TestResult {
         json!({"prepared": true}),
         json!({"start_at": "2099-01-01T00:00:00Z"}),
     ] {
-        let mut args = json!({"prompt": "x", "after_all_tasks": true});
+        let mut args =
+            json!({"done_when": "the change is merged", "prompt": "x", "after_all_tasks": true});
         for (key, value) in other.as_object().ok_or("object")? {
             args[key] = value.clone();
         }
@@ -867,7 +1057,7 @@ async fn after_all_tasks_names_every_task_that_has_not_ended() -> TestResult {
     let (text, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "x", "after_all_tasks": "yes"}),
+        json!({"done_when": "the change is merged", "prompt": "x", "after_all_tasks": "yes"}),
     )
     .await?;
     assert!(is_error, "{text}");
@@ -875,7 +1065,7 @@ async fn after_all_tasks_names_every_task_that_has_not_ended() -> TestResult {
     let (blank, is_error) = task_create(
         &h,
         "tok-agent",
-        json!({"prompt": "Blank texts are no choice", "after_all_tasks": true, "start_rule": " ", "start_at": ""}),
+        json!({"done_when": "the change is merged", "prompt": "Blank texts are no choice", "after_all_tasks": true, "start_rule": " ", "start_at": ""}),
     )
     .await?;
     assert!(!is_error, "{blank}");
@@ -908,8 +1098,7 @@ async fn after_all_tasks_with_nothing_left_starts_now() -> TestResult {
         actor: "cockpit:alice".into(),
         detail: json!({}),
     };
-    let args =
-        json!({"prompt": "Nothing to wait for", "harness": "claude", "after_all_tasks": true});
+    let args = json!({"done_when": "the change is merged", "prompt": "Nothing to wait for", "harness": "claude", "after_all_tasks": true});
     let created = h.app.tool_task_create(&caller, &args).await?;
     assert_eq!(created["task"]["status"], "queued", "{created}");
     assert!(created["task"]["start_rule"].is_null(), "{created}");
@@ -969,7 +1158,7 @@ async fn task_update_after_all_tasks_with_nothing_left_starts_now() -> TestResul
         .app
         .tool_task_create(
             &caller,
-            &json!({"prompt": "After the agent's task", "harness": "claude", "after_task": 1}),
+            &json!({"done_when": "the change is merged", "prompt": "After the agent's task", "harness": "claude", "after_task": 1}),
         )
         .await?;
     assert_eq!(waiting["task"]["runs_after"], 1, "{waiting}");
@@ -1033,7 +1222,10 @@ async fn after_all_tasks_counts_nothing_for_a_person_without_access() -> TestRes
     };
     let refused = h
         .app
-        .tool_task_create(&reader, &json!({"prompt": "x", "after_all_tasks": true}))
+        .tool_task_create(
+            &reader,
+            &json!({"done_when": "the change is merged", "prompt": "x", "after_all_tasks": true}),
+        )
         .await
         .err()
         .map(|err| err.public_message())
