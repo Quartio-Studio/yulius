@@ -289,6 +289,20 @@ pub struct TaskFieldUpdate {
     pub wake_enabled: Option<bool>,
 }
 
+/// A task's English name from the namer (SPEC-709 ENG-002, ENG-003), applied in one transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskNaming {
+    /// Replace the title only while it is still this one (the title derived from the request):
+    /// a title a person or the task's creator gave stays. `None` keeps the title.
+    pub derived_title: Option<String>,
+    /// The English title.
+    pub title: String,
+    /// The new title's branch: set with the title, only while the task has no worktree.
+    pub branch: Option<String>,
+    /// The English brief, stored whatever happens to the title.
+    pub brief: String,
+}
+
 /// Field updates for an attempt's terminal transition or pids.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AttemptUpdate {
@@ -546,6 +560,16 @@ pub trait TaskStore: Send + Sync {
         max_bytes: usize,
         at: Timestamp,
     ) -> AppResult<bool>;
+    /// Stores `naming`'s brief and, while the task's title is still `derived_title`, its title
+    /// (and branch, while it has no worktree). `true` when the title was replaced.
+    async fn apply_task_naming(
+        &self,
+        id: &TaskId,
+        naming: &TaskNaming,
+        at: Timestamp,
+    ) -> AppResult<bool>;
+    /// The task's English brief (SPEC-709), when the namer gave one.
+    async fn task_brief(&self, id: &TaskId) -> AppResult<Option<String>>;
     /// Updates fields.
     async fn update_task(
         &self,
