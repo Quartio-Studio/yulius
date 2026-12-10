@@ -1023,7 +1023,8 @@ fn a_chained_asari_task_starts_now_with_no_claude_subscription() -> TestResult {
 
 /// SPEC-704 ASR-006: a sandbox says whether Asari AI's models can run there (the composer lists
 /// them only then): once the project's `ASARI_API_KEY` is bound to `api.asari.ai`, in the list
-/// and in the one sandbox's view, and not for another secret bound to that host.
+/// and in the one sandbox's view, and not for another secret bound to that host nor for a
+/// person's own key.
 #[test]
 fn a_sandbox_says_when_asari_models_can_run_there() -> TestResult {
     let fake = locate_fake_agent().ok_or("fake-agent is not built (cargo build -p fake-agent)")?;
@@ -1049,6 +1050,21 @@ fn a_sandbox_says_when_asari_models_can_run_there() -> TestResult {
             assert_eq!(listed, one);
             Ok::<_, Box<dyn std::error::Error>>(one)
         };
+        assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
+        // A person's own key, switched on here as it starts, is not read: every member sees the
+        // same list.
+        app.create_agent_secret(
+            &ctx,
+            sandbox.as_str(),
+            &AgentSecretInput {
+                scope: Some("personal".into()),
+                name: "ASARI_API_KEY".into(),
+                hosts: vec!["api.asari.ai".into()],
+                value: KEY.into(),
+                ..AgentSecretInput::default()
+            },
+        )
+        .await?;
         assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
         add_key(&app, &ctx, &sandbox, "OTHER_KEY", &["api.asari.ai"]).await?;
         assert!(!shown(app.clone(), ctx.clone(), sandbox.clone()).await?);
