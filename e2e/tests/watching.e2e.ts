@@ -684,10 +684,13 @@ test('selected Working words stay readable on the selection, AA in both themes',
         }
       };
       for (const sheet of document.styleSheets) visit(sheet.cssRules);
+      // Only rgb()/rgba() is read; another form (a color-mix token serialises as color(srgb …)) fails as not opaque.
       const rgba = (value: string) => {
+        if (!/^rgba?\(/.test(value)) return { rgb: [0, 0, 0], a: Number.NaN };
         const [r = 0, g = 0, b = 0, a = 1] = value.match(/\d+(\.\d+)?/g)!.map(Number);
         return { rgb: [r, g, b], a: value.startsWith('rgba') ? a : 1 };
       };
+      const matches = (sel: string) => { try { return words.matches(sel); } catch { return false; } };
       const lum = (c: number[]) => {
         const [r, g, b] = c.map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -699,7 +702,7 @@ test('selected Working words stay readable on the selection, AA in both themes',
       const [x, y] = [lum(fg.rgb), lum(bg.rgb)].sort((p, q) => q - p);
       return {
         transparentGlyphs: rgba(own.color).a === 0 && own.backgroundClip === 'text',
-        selectionColoured: coloured.some((sel) => words.matches(sel)),
+        selectionColoured: coloured.some(matches),
         fgAlpha: fg.a, bgAlpha: bg.a, contrast: (x + 0.05) / (y + 0.05),
       };
     }, theme);

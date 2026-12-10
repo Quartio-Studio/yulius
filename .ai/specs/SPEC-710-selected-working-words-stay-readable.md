@@ -1,6 +1,6 @@
 ---
 yulius-task: 2ee6a62e-0885-4478-b7a7-8a70a02bcacb
-status: in-progress
+status: done
 ---
 
 # SPEC-710: Selected "Working…" words stay readable
@@ -26,8 +26,9 @@ Selected text must stay readable wherever Yulius paints text that way. Fixes #19
 - Reproduced in headless Google Chrome with the real `tokens.css` and `styles.css` and the
   view's markup, light theme, a range from "Working…" into the next line: the words vanished,
   "12s" and the next line stayed (screenshot in the task's `target/t695/before.png`).
-- The only other `color: transparent` text is `.btn.busy`, whose label is hidden on purpose
-  while its spinner shows; it stays hidden when selected, as intended.
+- The other `color: transparent` text is `.btn.busy`, whose label is hidden on purpose while
+  its spinner shows (it stays hidden when selected, as intended), and the loading notes'
+  placeholder, which cannot be selected.
 - Why the tests missed it: the e2e tests of the Working line (SPEC-190) check its frames, sweep
   and reduced motion, never a selection.
 
@@ -43,7 +44,7 @@ Selected text must stay readable wherever Yulius paints text that way. Fixes #19
 - [x] Reproduce the defect and find its root cause
 - [x] Write the fix spec and the regression test that fails
 - [x] Fix the cause until the regression test and every gate pass
-- [ ] Independent review in a fresh session, findings fixed test-first
+- [x] Independent review in a fresh session, findings fixed test-first
 
 ## Acceptance criteria
 
@@ -87,3 +88,9 @@ Selected text must stay readable wherever Yulius paints text that way. Fixes #19
 - `scripts/dev quick`: exit 0 (repository contracts, UI design tokens, `cargo fmt --check`).
 - Not tested: Firefox and Safari (the e2e runner has Chromium only); both honour a `::selection`
   `color`, so the rule applies there too.
+- Review round 1 (Fable 5.2, fresh session): approved 949db3089. It re-ran the test without the
+  fix (fails at the rule check) and with it (29/29) and the Chrome screenshots. Answered: the
+  test's colour reader now fails on a non-`rgb()` value instead of reading it as opaque, and a
+  selector it cannot match counts as no match; it still checks the one clipped-glyph text Yulius
+  has. Dim transcript text ("12s") on the selection is below AA in the live palette
+  (pre-existing, readable, outside this change).
