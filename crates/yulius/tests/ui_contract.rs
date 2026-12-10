@@ -716,7 +716,15 @@ fn the_ui_describes_default_as_the_model_and_effort_a_launch_uses() -> TestResul
     let gemini = named(DEFAULT_ANTIGRAVITY_MODEL)?;
     assert_eq!(DEFAULT_CODEX_MODEL, "gpt-6.2-astra");
     let random = format!("Claude Code ({name}), Codex (GPT-6.2 Astra) or Antigravity ({gemini})");
-    // The menu's Random and the composer's chip read the agents from one constant.
+    // The menu's Random and the composer's chip read the agents from one constant: each file
+    // names it exactly twice (its declaration or import, and its one use), so no second binding of
+    // that name can stand in for it.
+    let uses = |source: &str| source.matches("RANDOM_AGENTS").count();
+    assert_eq!(
+        uses(&models),
+        2,
+        "models.js names RANDOM_AGENTS other than declared and used once"
+    );
     assert!(
         models.contains(&format!("export const RANDOM_AGENTS = '{random}';")),
         "RANDOM_AGENTS does not name {random}"
@@ -735,16 +743,24 @@ fn the_ui_describes_default_as_the_model_and_effort_a_launch_uses() -> TestResul
         "the module comment names another default"
     );
     let composer = std::fs::read_to_string(web_dir().join("assets/composer.js"))?;
-    let imports_random = composer.lines().any(|line| {
-        line.starts_with("import {")
-            && line.ends_with("} from './models.js';")
-            && line.contains(" RANDOM_AGENTS")
-    });
+    // The names the composer imports from models.js, read from the whole statement.
+    let from_models = composer
+        .split_once("} from './models.js';")
+        .and_then(|(before, _)| before.rsplit_once("import {"))
+        .map(|(_, names)| names.split(',').map(str::trim).collect::<Vec<_>>())
+        .ok_or("composer.js imports nothing from models.js")?;
     assert!(
-        imports_random
-            && composer.contains("`Agent: drawn for each task, ${RANDOM_AGENTS}`")
-            && !composer.contains("const RANDOM_AGENTS"),
-        "the composer's model chip does not name RANDOM_AGENTS from models.js"
+        from_models.contains(&"RANDOM_AGENTS"),
+        "the composer does not import RANDOM_AGENTS from models.js: {from_models:?}"
+    );
+    assert_eq!(
+        uses(&composer),
+        2,
+        "composer.js names RANDOM_AGENTS other than imported and used once"
+    );
+    assert!(
+        composer.contains("`Agent: drawn for each task, ${RANDOM_AGENTS}`"),
+        "the composer's model chip does not name RANDOM_AGENTS"
     );
     Ok(())
 }
