@@ -107,7 +107,7 @@ them from each crate's `[package.metadata.yulius] layer`.
 | platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)); `yulius-signing`: release signatures, Ed25519 and ML-DSA-65 over each `main` commit, the pinned keys and the `yulius-release-signature` tool ([decision 0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)) |
 | application | `yulius-app` |
 | adapter | `yulius-store`, `yulius-ptyhost`, `yulius-sandbox`, `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`, `yulius-import` |
-| interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` is left out, ADR-0206) |
+| interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` and `assets/mock/` are left out, ADR-0206) |
 | composition | `yulius` (configuration, wiring, subcommands) |
 | tooling | `tools/` (fake agent, xtask) and `scripts/` (the gates, among them the macOS compile check with `zig_macos.py`, and `vidoc_scan.py`, the security scan that `yulius` embeds as `yulius security-scan`, switched on or off in `.config/vidoc.toml`) |
 

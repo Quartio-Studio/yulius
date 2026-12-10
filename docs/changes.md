@@ -7,6 +7,7 @@ gets no line; the merged pull request is its record. Older entries: [archive](ar
 ## 2026-12-10
 
 - A sandbox's tab can leave the top row: Hide from tab row in its menu. The row then ends with Hidden (N), whose list brings each one back (or Show all). The choice is per person and per browser and survives a reload; the sandbox in view keeps its tab, and Home and the phone's dropdown still list every sandbox. In the tools rail, Editor, Shell and Notes moved under More at its foot, below the Superagent and Browser; More stays open or closed as it was left.
+- Selecting the "Working…" line of a task you watch no longer makes its words disappear: they show in the transcript's text colour on the selection highlight, in both themes.
 
 ## 2026-12-06
 

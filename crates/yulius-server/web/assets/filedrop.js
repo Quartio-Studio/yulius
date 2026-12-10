@@ -441,7 +441,7 @@ export function shellAttachments(ctx, sandboxId, shellId) {
   return (file, options) => ctx.api.post(`/api/sandboxes/${enc(sandboxId)}/shells/${enc(shellId)}/attachments?name=${encodeURIComponent(file.name)}`, file, options);
 }
 
-/** Keep the Global Superagent image list in sync with IMAGE_EXTENSIONS in uploads.rs and mock.js's POST /api/superagent/attachments. */
+/** Keep the Global Superagent image list in sync with IMAGE_EXTENSIONS in uploads.rs and the mock's POST /api/superagent/attachments (mock/routes/editor.js). */
 const GLOBAL_IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 
 /**
