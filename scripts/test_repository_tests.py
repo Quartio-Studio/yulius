@@ -74,6 +74,9 @@ class RepositoryTests(unittest.TestCase):
             return {reader.name for reader in select(readers, paths)}
         web = names("crates/yulius-server/web/assets/mock.js")
         self.assertIn("the_composer_offers_antigravity_on_its_default_model", web)
+        part = names("crates/yulius-server/web/assets/mock/routes/tasks.js")
+        self.assertIn("the_composer_offers_antigravity_on_its_default_model", part)
+        self.assertIn("mock_backend_only_fakes_real_routes", part)
         self.assertIn("every_end_has_the_web_uis_words", names("crates/yulius-server/web/assets/status.js"))
         self.assertIn("the_composer_offers_the_models_the_server_checks", names("crates/yulius-server/web/assets/models.js"))
         self.assertNotIn("every_end_has_the_web_uis_words", web)
