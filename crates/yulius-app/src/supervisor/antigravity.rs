@@ -9,8 +9,8 @@ use yulius_domain::ids::{AttemptId, SandboxId};
 use crate::context::App;
 use crate::error::{AppError, AppResult};
 
-/// What an Antigravity run says of the MCP servers it is given without: the HTTP servers that
-/// need a token (SPEC-505), `None` when there is none.
+/// What an Antigravity run says of the MCP servers it is given without: the HTTP servers that need
+/// a token, `None` when there is none.
 pub(super) fn tokened_servers_left_out(
     mcp: &[crate::ports::harness::McpAttachment],
 ) -> Option<String> {
@@ -34,7 +34,7 @@ pub(super) fn tokened_servers_left_out(
     })
 }
 
-/// The sandbox's Antigravity folder (SPEC-505 AGY-003).
+/// The sandbox's Antigravity folder.
 const ANTIGRAVITY_DIR: &str = "antigravity";
 
 /// The folder below it shared by the homes.
@@ -44,13 +44,13 @@ const ANTIGRAVITY_SHARED_DIR: &str = "shared";
 /// ones.
 const ANTIGRAVITY_SHARED: [&str; 2] = ["brain", "conversations"];
 
-/// The Antigravity home of the run whose folder is `run_dir` (SPEC-505 AGY-003).
+/// The Antigravity home of the run whose folder is `run_dir`.
 pub(super) fn antigravity_run_home(run_dir: &Path) -> PathBuf {
     run_dir.join(ANTIGRAVITY_RUN_HOME)
 }
 
 /// The bind of a contained Antigravity run: its home's `.gemini`, in the server's run directory,
-/// over the sandbox home's `.gemini` (SPEC-505 AGY-003).
+/// over the sandbox home's `.gemini`.
 pub(super) fn antigravity_bind(
     run_home: &Path,
     sandbox_home: &Path,
@@ -71,8 +71,8 @@ pub(super) fn antigravity_token_path(run_dir: &Path) -> PathBuf {
 }
 
 /// The token file a launch wrote into its run's home, removed when the launch ends before its run
-/// is live (a failed spawn, a subscription removed just after it was chosen); emptied once the
-/// run is live, whose end takes it back (SPEC-505 AGY-008).
+/// is live (a failed spawn, a subscription removed just after it was chosen); emptied once the run
+/// is live, whose end takes it back.
 pub(super) struct AntigravityToken(pub(super) Option<PathBuf>);
 
 impl Drop for AntigravityToken {
@@ -83,8 +83,8 @@ impl Drop for AntigravityToken {
     }
 }
 
-/// The sealed credential an Antigravity launch gave its run, in the run directory (out of the
-/// bound `.gemini`, SPEC-505 AGY-008).
+/// The sealed credential an Antigravity launch gave its run, in the run directory (out of the bound
+/// `.gemini`).
 pub(super) const ANTIGRAVITY_GIVEN: &str = "antigravity-given";
 
 /// The run's home below its run directory, as [`antigravity_run_home`] names it.
@@ -108,9 +108,8 @@ fn antigravity_token_dir(root: &Path, home: &str) -> AppResult<Option<std::os::f
     }
 }
 
-/// The token file an Antigravity run left in its home, read without following a link or waiting
-/// on a FIFO, bounded; `None` when there is none or it is no plain file within the bound
-/// (SPEC-505 AGY-008).
+/// The token file an Antigravity run left in its home, read without following a link or waiting on
+/// a FIFO, bounded; `None` when there is none or it is no plain file within the bound.
 fn read_antigravity_token(run_dir: &Path) -> AppResult<Option<Vec<u8>>> {
     read_antigravity_token_in(run_dir, ANTIGRAVITY_RUN_HOME)
 }
@@ -147,8 +146,7 @@ fn remove_antigravity_token(run_dir: &Path) -> AppResult<()> {
 }
 
 impl App {
-    /// The sandbox's Antigravity conversations, shared by its Antigravity homes (SPEC-505
-    /// AGY-003).
+    /// The sandbox's Antigravity conversations, shared by its Antigravity homes.
     pub(crate) fn antigravity_brain(&self, sandbox: &SandboxId) -> PathBuf {
         self.sandbox_dir(sandbox)
             .join(ANTIGRAVITY_DIR)
@@ -156,19 +154,19 @@ impl App {
             .join("brain")
     }
 
-    /// The transcript of the Antigravity conversation `session_id` in `sandbox` (AGY-004).
+    /// The transcript of the Antigravity conversation `session_id` in `sandbox`.
     pub(crate) fn antigravity_transcript(&self, sandbox: &SandboxId, session_id: &str) -> PathBuf {
         self.deps
             .harness
             .antigravity_transcript(&self.antigravity_brain(sandbox), session_id)
     }
 
-    /// The Antigravity home of a run, `<run_dir>/antigravity-home` (SPEC-505 AGY-003): the folder
-    /// holding the `.gemini` the CLI reads, in the run's own folder, which only the server writes
-    /// before the run (so a contained run binds a path no agent of the sandbox could have swapped
-    /// for a link). Its `antigravity-cli/brain` and `conversations` link to the sandbox's shared
-    /// ones, made through handles from the sandbox directory, so a conversation resumes on any
-    /// Antigravity account; the links are absolute, made anew for each run.
+    /// The Antigravity home of a run, `<run_dir>/antigravity-home`: the folder holding the
+    /// `.gemini` the CLI reads, in the run's own folder, which only the server writes before the
+    /// run (so a contained run binds a path no agent of the sandbox could have swapped for a link).
+    /// Its `antigravity-cli/brain` and `conversations` link to the sandbox's shared ones, made
+    /// through handles from the sandbox directory, so a conversation resumes on any Antigravity
+    /// account; the links are absolute, made anew for each run.
     pub(super) fn antigravity_home(
         &self,
         sandbox: &SandboxId,
@@ -211,12 +209,12 @@ impl App {
         Ok(home)
     }
 
-    /// After an Antigravity run ended or was lost (SPEC-505 AGY-008): the token file its CLI left
-    /// in the run's home replaces the account's sign-in when it is a refresh of the one the launch
-    /// gave the run and the account still holds that one (a sign-in a person made meanwhile, or
-    /// another run's refresh, stays). The file is removed once that is settled; a refresh that
-    /// could not be stored stays in the run directory, which no agent reaches after the run. The
-    /// run's own agent could have written the file (ADR-0361).
+    /// After an Antigravity run ended or was lost: the token file its CLI left in the run's home
+    /// replaces the account's sign-in when it is a refresh of the one the launch gave the run and
+    /// the account still holds that one (a sign-in a person made meanwhile, or another run's
+    /// refresh, stays). The file is removed once that is settled; a refresh that could not be
+    /// stored stays in the run directory, which no agent reaches after the run. The run's own agent
+    /// could have written the file (ADR-0361).
     pub(super) async fn antigravity_run_ended(&self, attempt_id: &AttemptId) {
         let Ok(Some(attempt)) = self.deps.store.attempt(attempt_id).await else {
             return;
@@ -248,7 +246,7 @@ impl App {
             let plain = self.deps.crypto.open(sealed).ok()?;
             self.deps
                 .harness
-                .antigravity_refreshed_credential(&fresh, &plain)
+                .refreshed_credential(Harness::Antigravity, &fresh, &plain, self.now())
         });
         let kept = match (given, refreshed) {
             (Some(given), Some(refreshed)) => match self.deps.crypto.seal(&refreshed) {
@@ -281,8 +279,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    /// SPEC-505 AGY-003: a contained Antigravity run binds the `.gemini` of its run's own home,
-    /// in the server's run directory, over the sandbox home's.
+    /// A contained Antigravity run binds the `.gemini` of its run's own home, in the server's run
+    /// directory, over the sandbox home's.
     #[test]
     fn an_antigravity_run_binds_its_own_home() {
         let run_dir = std::path::Path::new("/data/runs/a1");
@@ -301,9 +299,9 @@ mod tests {
         assert!(bind.writable);
     }
 
-    /// SPEC-505 AGY-008: a run's token file is read only when it is a plain file within its
-    /// bound, never through a link (its agent could change what lies below its `.gemini`) or a
-    /// FIFO, and removed without following one either.
+    /// A run's token file is read only when it is a plain file within its bound, never through a
+    /// link (its agent could change what lies below its `.gemini`) or a FIFO, and removed without
+    /// following one either.
     #[test]
     fn an_antigravity_token_is_read_without_following_links()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -344,8 +342,8 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-505: an Antigravity run names the MCP servers it is given without (those needing a
-    /// token), and says nothing when it is given them all.
+    /// An Antigravity run names the MCP servers it is given without (those needing a token), and
+    /// says nothing when it is given them all.
     #[test]
     fn an_antigravity_run_names_the_servers_it_leaves_out() {
         use crate::ports::harness::McpAttachment;

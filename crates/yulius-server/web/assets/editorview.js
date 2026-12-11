@@ -1,23 +1,29 @@
-// Built-in code editor (SPEC-001 EDT-001..004): a small VS Code-styled editor for quick changes
+// Built-in code editor: a small VS Code-styled editor for quick changes
 // and reviews — explorer, tabs and Monaco (VS Code's editor component) with syntax colors and
 // suggestions (language services for JavaScript/TypeScript, JSON, CSS and HTML; keywords and
 // words of the open files for other popular languages). Each user's view (the open files, the
 // folder, the tab order, the cursor) lives in this browser tab; the text of an open file is shared
-// live with everyone who has it open (SPEC-411, livedoc.js: teammates see each other's keystrokes
+// live with everyone who has it open (livedoc.js: teammates see each other's keystrokes
 // before anything is saved) and saves itself about a second after typing stops and whenever the
 // person leaves it. The file in front follows the disk: looked at every 2 s while shown, a newer
-// version replaces saved text for everyone (SPEC-181); under unsaved text it is never overwritten
-// silently: every Editor offers Keep mine or Take disk version. Word wrap (EDT-005) is one switch
+// version replaces saved text for everyone; under unsaved text it is never overwritten
+// silently: every Editor offers Keep mine or Take disk version. Word wrap is one switch
 // for every open file — the toolbar button or ⌥Z / Alt+Z as in VS Code — off by default and kept
 // per user in this browser.
 //
-// Like the notepads (SPEC-127): the selection is drawn rounded and gliding (editorlayer.js), the
+// Like the notepads: the selection is drawn rounded and gliding (editorlayer.js), the
 // people who have the same file open see each other's caret, name and selection in their colour
 // (presence.js, relayed to the sandbox's writers and stored nowhere), and the tabs go in any order
 // (drag, Alt+←/→, the tab's menu).
+//
+// A Markdown file opens formatted (mdeditor.js, read-only): headings, lists, bold text. The
+// toolbar's eye switches that tab to its source in Monaco and back, as does a double-click on the
+// preview; the preview follows the shared text, and a link to a line opens the source there. A
+// file with no text yet opens in its source. Its links to files of the folder open them here, and
+// to a heading (`#install-it`) scroll to it.
 
 import { enc } from './api.js';
-import { DRAG_TAB_HINT, h, icon, iconButton, setChildren, toast, errorToast, confirmDialog, openMenu, openModal, field, closableTabKeys, skeleton } from './dom.js';
+import { DRAG_TAB_HINT, h, icon, iconButton, setChildren, toast, errorToast, confirmDialog, openMenu, openModal, field, closableTabKeys, skeleton, act } from './dom.js';
 import { allows } from './status.js';
 import { token, activeTheme, onThemeChange, px, hexToken } from './theme.js';
 import { readJson, writeJson } from './store.js';
@@ -31,15 +37,16 @@ import { createLiveDoc } from './livedoc.js';
 import { apply as applyOp, baseLength, fromChanges, targetLength, toEdits } from './livetext.js';
 import { limitSize } from './format.js';
 import { createTabDrag, movedBy } from './tabdrag.js';
+import { createMarkdownEditor } from './mdeditor.js';
 
 const MONACO_BASE = '/assets/vendor/monaco/vs';
 const LANGUAGE_SERVICES = new Set(['javascript', 'typescript', 'json', 'css', 'scss', 'less', 'html']);
 /** Word wrap preference per user in this browser: `true` wraps long lines (default off). */
 const WRAP_KEY = 'yulius.editorWordWrap';
-/** The explorer's narrowest width, and the room it always leaves the open file (UI-044). */
+/** The explorer's narrowest width, and the room it always leaves the open file. */
 const EXPLORER_MIN = 140;
 const EDITOR_MIN = 240;
-/** How often the file in front is looked at on disk while the Editor is shown (SPEC-181 EDT-015). */
+/** How often the file in front is looked at on disk while the Editor is shown. */
 export const LOOK_MS = 2000;
 
 /** ⌥Z / Alt+Z, the VS Code word-wrap toggle (`code` for macOS, where ⌥Z types "Ω"). */
@@ -76,7 +83,7 @@ let monacoPromise = null;
 /**
  * Loads Monaco once (AMD build; workers come from the same origin), resolving when all of
  * `editor.main` has run. `window.monaco` is no sign of that: Monaco's main chunk sets it before the
- * chunk that registers five of its services has run, and an editor made then lacks them (#394).
+ * chunk that registers five of its services has run, and an editor made then lacks them.
  */
 function loadMonaco() {
   if (monacoPromise) return monacoPromise;
@@ -100,7 +107,7 @@ function loadMonaco() {
 /**
  * Monaco ends a worker it no longer needs (its editor worker once the last file is closed), also
  * while the worker still loads its script: the cut load throws in the worker, and an `error` event
- * nobody cancels is reported on the page as uncaught (#509). Each worker of `editor.main`'s
+ * nobody cancels is reported on the page as uncaught. Each worker of `editor.main`'s
  * `getWorker` cancels its errors once it is ended; a worker still in use reports them as before.
  */
 function quietEndedWorkers(environment) {
@@ -223,18 +230,18 @@ export function createEditorView(ctx, sandbox, getTask) {
   let root = 'sandbox';
   let monaco = null;
   let editor = null;
-  let layer = null; // the drawn selections (SPEC-127 EDT-007)
+  let layer = null; // the drawn selections
   let started = false;
   // {path, root, model, sha, saved, dirty, viewState, presence}; text instead of model while suspended
   const tabs = [];
   let active = null;
-  let suspended = false; // another sandbox is in front: no Monaco models (SPEC-113)
+  let suspended = false; // another sandbox is in front: no Monaco models
   let shown = false; // the Editor is the tool in front
   const expanded = new Map(); // dir path → entries | null (loading)
-  let dropTarget = null; // the folder a file drag is over (EDT-006): its row is marked, also when drawn again
+  let dropTarget = null; // the folder a file drag is over: its row is marked, also when drawn again
 
   const folder = h('select', { class: 'select select-sm', 'aria-label': 'Folder' });
-  // The folders the server lists (SPEC-340 EWT-001): the sandbox and every task worktree on disk,
+  // The folders the server lists: the sandbox and every task worktree on disk,
   // each with its branch and whether this person may change it; null until read.
   let roots = null;
   let rootsReading = null;
@@ -310,6 +317,11 @@ export function createEditorView(ctx, sandbox, getTask) {
   const tree = h('div', { class: 'ed-tree', role: 'tree', 'aria-label': 'Files' });
   const tabbar = h('div', { class: 'ed-tabs', role: 'tablist', 'aria-label': 'Open files' });
   const host = h('div', { class: 'ed-host' });
+  // The Markdown file in front, formatted; its Monaco model stays set behind it (live text,
+  // presence and the disk's looks go on as for the source).
+  const previewEl = h('div', { class: 'ed-preview', role: 'region', 'aria-label': 'Markdown preview', tabindex: 0, hidden: true });
+  let preview = null; // the read-only mdeditor, made for the first Markdown file
+  let previewFrame = 0;
   const empty = h('div', { class: 'ed-empty' }, h('p', null, 'Open a file from the explorer.'), h('p', { class: 'muted xs' }, `${SAVE_KEYS} saves, ${WRAP_KEYS} wraps long lines. Teammates who open the same file edit it with you; changes save by themselves.`));
 
   // Word wrap: one editor option, so it applies to every open file at once.
@@ -328,6 +340,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     renderWrap();
   }
   renderWrap();
+  const previewButton = h('button', { type: 'button', class: 'btn-icon ed-preview-toggle', 'aria-label': 'Markdown preview', hidden: true, onClick: () => { if (active && active.markdown) setPreview(active, !active.preview); } }, icon('eye', { size: 16 }));
   // Anywhere in the editor (Monaco, explorer, tabs, its toolbar): captured before Monaco, which would
   // otherwise type the character. Elsewhere ⌥Z / Alt+Z keeps its usual meaning (the terminal, fields).
   const wrapKeys = (event) => {
@@ -346,10 +359,10 @@ export function createEditorView(ctx, sandbox, getTask) {
     newButton,
     iconButton('refresh', 'Refresh', () => refreshTree()));
   const side = h('div', { class: 'ed-side' }, treeHead, tree);
-  const edRoot = h('div', { class: 'ed-root' }, side, h('div', { class: 'ed-main' }, tabbar, h('div', { class: 'ed-stage' }, host, empty), status));
+  const edRoot = h('div', { class: 'ed-root' }, side, h('div', { class: 'ed-main' }, tabbar, h('div', { class: 'ed-stage' }, host, previewEl, empty), status));
   setChildren(el, edRoot);
 
-  // The explorer's width (UI-044): dragged on its right edge and kept per user; the stylesheet keeps
+  // The explorer's width: dragged on its right edge and kept per user; the stylesheet keeps
   // it within the panel when the panel narrows (and ignores it on phones).
   const prefs = layoutPrefs(ctx);
   const explorerRange = () => ({ min: EXPLORER_MIN, max: Math.max(EXPLORER_MIN, edRoot.getBoundingClientRect().width - EDITOR_MIN) });
@@ -373,11 +386,11 @@ export function createEditorView(ctx, sandbox, getTask) {
   if (sizeWatch) sizeWatch.observe(edRoot);
 
   const query = (path) => `root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`;
-  // Files dropped on the explorer or the editor, or picked with its upload button (EDT-006).
+  // Files dropped on the explorer or the editor, or picked with its upload button.
   const drop = attachEditorDrop({ ctx, sandboxId: sandbox.id, tree, host, head: treeHead, getRoot: () => root, canWrite: writable, markTarget: markDropTarget, activePath: () => (active ? active.path : null), reveal: (dir) => loadDir(dir), refresh: () => refreshTree(), open: (path) => openFile(path) });
 
   /**
-   * A folder this person may not change (another person's task worktree, SPEC-340 EWT-003): Monaco
+   * A folder this person may not change (another person's task worktree): Monaco
    * is read-only and the explorer offers nothing that writes.
    */
   function applyAccess() {
@@ -419,7 +432,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     renderTree();
   }
 
-  /** Marks the folder `path` a file drag is over (null: none); `renderTree` keeps the mark (SPEC-414). */
+  /** Marks the folder `path` a file drag is over (null: none); `renderTree` keeps the mark. */
   function markDropTarget(path) {
     dropTarget = path;
     for (const row of tree.querySelectorAll('.ed-row')) row.classList.toggle('ed-drop-target', path !== null && row.dataset.path === path);
@@ -471,7 +484,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     };
     walk('', 0);
     setChildren(tree, rows.length ? rows : h('div', { class: 'ed-row muted' }, 'Empty folder'));
-    // A folder still listed shows a shimmering row; the tree says it is busy until it is read (SPEC-092).
+    // A folder still listed shows a shimmering row; the tree says it is busy until it is read.
     tree.setAttribute('aria-busy', String(busy));
   }
 
@@ -497,12 +510,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     const name = (await modal.result) === 'create' ? input.value.trim() : '';
     if (!name) return;
     const path = dir ? `${dir}/${name}` : name;
-    try {
-      await api.post(`/api/sandboxes/${sid}/files`, { root, path, kind });
-    } catch (error) {
-      errorToast(error, `Couldn’t create ${path}`);
-      return;
-    }
+    if (!(await act(null, () => api.post(`/api/sandboxes/${sid}/files`, { root, path, kind }), { fail: `Couldn’t create ${path}` }))) return;
     await loadDir(dir);
     if (kind === 'file') openFile(path);
   }
@@ -515,29 +523,25 @@ export function createEditorView(ctx, sandbox, getTask) {
       danger: true,
     });
     if (!ok) return;
-    try {
-      await api.del(`/api/sandboxes/${sid}/files?${query(entry.path)}`);
-    } catch (error) {
-      errorToast(error, `Couldn’t delete ${entry.path}`);
-      return;
-    }
+    if (!(await act(null, () => api.del(`/api/sandboxes/${sid}/files?${query(entry.path)}`), { fail: `Couldn’t delete ${entry.path}` }))) return;
     for (const tab of [...tabs]) if (tab.path === entry.path || tab.path.startsWith(`${entry.path}/`)) closeTab(tab, true);
     const parent = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : '';
     expanded.delete(entry.path);
     loadDir(parent);
   }
 
-  // ---------------------------------------------------------------- presence (SPEC-127 EDT-010)
+  // ---------------------------------------------------------------- presence
   // Each open file has its presence; only the one in front is shown, while the Editor is shown,
   // its sandbox is in front and the page is visible. Offsets travel in the shared text at a
-  // revision of its live document (SPEC-411 EDT-021): this tab speaks once its own typing is
+  // revision of its live document: this tab speaks once its own typing is
   // confirmed (its text is then the server's at that revision), and places the others through the
   // steps since and its unconfirmed typing; someone at a revision not reached yet is hidden.
   const myId = me.id || null;
 
   /** Where this person is in `tab`'s shared text, or `null` while it is not the file in front. */
   function ownSelection(tab) {
-    if (!editor || tab !== active || !tab.model || editor.getModel() !== tab.model) return null;
+    // Reading the preview: no caret to show the others.
+    if (!editor || tab.preview || tab !== active || !tab.model || editor.getModel() !== tab.model) return null;
     const selection = editor.getSelection();
     if (!selection) return null;
     const anchor = tab.model.getOffsetAt({ lineNumber: selection.selectionStartLineNumber, column: selection.selectionStartColumn });
@@ -649,7 +653,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   // ---------------------------------------------------------------- files and tabs
   let editorReady = null;
   /**
-   * The one editor of this view: files opened while Monaco loads wait for the same one (#394). A
+   * The one editor of this view: files opened while Monaco loads wait for the same one. A
    * creation that failed (Monaco not loaded, or the editor threw) is tried again by the next file.
    */
   function ensureEditor() {
@@ -672,7 +676,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     defineEditorTheme(monaco); // the host is in place now: take its theme
     editor = monaco.editor.create(host, {
       // No model until a file's is set: Monaco's own empty one took typing that the file's then
-      // replaced, and its inline suggestions threw on the one it had disposed (#1087).
+      // replaced, and its inline suggestions threw on the one it had disposed.
       model: null,
       theme: 'yulius',
       automaticLayout: true,
@@ -695,7 +699,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { if (active) save(active); });
       editor.onDidChangeCursorPosition(() => renderStatus());
       editor.onDidChangeCursorSelection(() => { if (active && active.presence) active.presence.soon(); });
-      // Leaving the text saves it (EDT-019).
+      // Leaving the text saves it.
       editor.onDidBlurEditorText(() => { if (active && active.live) active.live.flush(); });
     } catch (error) {
       // Half set up: gone, so the next file's try makes the one editor of this host again.
@@ -709,7 +713,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   // Files being opened, by folder and path: a second open of one (a double-click on its row) waits
-  // for the first, so a file never gets two tabs (#534). A failed open is gone from here, so the next
+  // for the first, so a file never gets two tabs. A failed open is gone from here, so the next
   // one tries again.
   const opening = new Map();
   function openFile(path) {
@@ -726,7 +730,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   /** Saved, or its typing not confirmed or written yet, or a conflict waiting for a choice. */
   const dirtyOf = (tab) => !tab.live.saved || tab.live.state.diskSha != null;
 
-  /** `tab`'s shared text (SPEC-411): steps of teammates and of the disk come in, typing goes out. */
+  /** `tab`'s shared text: steps of teammates and of the disk come in, typing goes out. */
   function withLive(tab) {
     tab.live = createLiveDoc({
       api,
@@ -753,23 +757,17 @@ export function createEditorView(ctx, sandbox, getTask) {
     const from = root;
     if (!(await ensureEditor()) || root !== from) return;
     let file;
-    try {
-      file = await api.get(`/api/sandboxes/${sid}/files/content?${query(path)}`);
-    } catch (error) {
-      errorToast(error, `Couldn’t open ${path}`);
-      return;
-    }
+    if (!(await act(null, async () => { file = await api.get(`/api/sandboxes/${sid}/files/content?${query(path)}`); }, { fail: `Couldn’t open ${path}` }))) return;
     if (root !== from) return;
     if (file.binary || file.too_large || file.content == null) {
       toast(notEditable(path, file), { kind: 'info' });
       return;
     }
-    const tab = withLive({ path, root, model: null, text: file.content, viewState: null });
-    try {
-      await tab.live.join();
-    } catch (error) {
+    const markdown = languageFor(monaco, path) === 'markdown';
+    // A file with no text yet (a new one) opens in its source: its preview would be blank.
+    const tab = withLive({ path, root, model: null, text: file.content, viewState: null, markdown, preview: markdown && file.content.trim() !== '' });
+    if (!(await act(null, () => tab.live.join(), { fail: `Couldn’t open ${path}` }))) {
       tab.live.destroy();
-      errorToast(error, `Couldn’t open ${path}`);
       return;
     }
     if (root !== from || tabs.some((t) => t.path === path)) { tab.live.destroy(); return; }
@@ -806,8 +804,86 @@ export function createEditorView(ctx, sandbox, getTask) {
       }
       // After the typing joined what is unconfirmed: the others are placed through it.
       presenceMoved(tab);
+      if (tab === active && tab.preview) renderPreviewSoon();
     });
   }
+
+  /** Shows the file in front: its preview (a Markdown file not switched to its source) or Monaco. */
+  function showFront() {
+    const previewing = Boolean(active && active.preview);
+    host.hidden = !active || previewing;
+    previewEl.hidden = !previewing;
+    previewButton.hidden = !(active && active.markdown);
+    previewButton.setAttribute('aria-pressed', String(previewing));
+    previewButton.title = previewing ? 'Markdown preview: on (show the source to edit it)' : 'Markdown preview: off (show the file formatted)';
+    if (previewing) renderPreview();
+  }
+
+  function renderPreview() {
+    cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+    if (!active || !active.preview) return;
+    const text = active.model ? active.model.getValue() : active.text || '';
+    if (!preview) {
+      preview = createMarkdownEditor({ markdown: text, readOnly: true });
+      setChildren(previewEl, preview.el);
+    } else {
+      preview.setMarkdown(text);
+    }
+  }
+
+  /** A burst of steps (typing, a teammate's) draws the preview once, at the next frame. */
+  function renderPreviewSoon() {
+    if (!previewFrame) previewFrame = requestAnimationFrame(renderPreview);
+  }
+
+  /** Switches `tab` between its preview and its source; the source takes the keyboard. */
+  function setPreview(tab, on, { focus = true } = {}) {
+    if (tab === active && tab.preview && !on) tab.previewScroll = previewEl.scrollTop;
+    tab.preview = on;
+    if (tab !== active || suspended) return;
+    showFront();
+    if (on) previewEl.scrollTop = tab.previewScroll || 0;
+    else editor.layout(); // laid out while hidden: its size is the stage's again
+    renderStatus();
+    presenceMoved(tab);
+    if (focus) (on ? previewEl : editor).focus();
+  }
+  previewEl.addEventListener('dblclick', () => { if (active && active.preview) setPreview(active, false); });
+
+  /** `text` with its %-escapes decoded; a `%` that is no escape (`50%.md`) stays as written. */
+  const decoded = (text) => { try { return decodeURIComponent(text); } catch { return text; } };
+
+  /** `href` of a link in `path`'s preview as a path of the folder, or null when it leaves it. */
+  function linkedPath(path, href) {
+    const parts = href.startsWith('/') ? [] : path.split('/').slice(0, -1);
+    for (const part of decoded(href.replace(/[?#].*$/, '')).split('/')) {
+      if (part === '..') { if (!parts.length) return null; parts.pop(); } else if (part && part !== '.') parts.push(part);
+    }
+    return parts.length ? parts.join('/') : null;
+  }
+
+  /** A heading's anchor as GitHub makes it: lower case, spaces as dashes, no punctuation. */
+  const anchorOf = (text) => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+
+  // A web or mail link opens a new tab as rendered; one to a heading scrolls there, one to a file of
+  // the folder opens it in the Editor.
+  previewEl.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    const href = link ? link.getAttribute('href') : '';
+    if (!link || !active || /^(https?:|mailto:|\/\/)/i.test(href)) return;
+    event.preventDefault();
+    if (href.startsWith('#')) {
+      const wanted = decoded(href.slice(1)).toLowerCase();
+      const heading = [...previewEl.querySelectorAll('[role="heading"]')].find((el) => anchorOf(el.textContent || '') === wanted);
+      // The preview alone scrolls (scrollIntoView would move the page too).
+      if (heading) previewEl.scrollTop += heading.getBoundingClientRect().top - previewEl.getBoundingClientRect().top;
+      return;
+    }
+    const target = linkedPath(active.path, href);
+    if (target) openFile(target);
+    else toast(`${href} is outside this folder.`, { kind: 'info' });
+  });
 
   /** A teammate's (or the disk's) step, transformed past this tab's typing, into `tab`'s text. */
   function applyRemote(tab, op) {
@@ -821,7 +897,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     const expected = model.getValueLength() + targetLength(op) - baseLength(op);
     tab.ignoreChange = true;
     try {
-      // Its own undo step, as a reload from disk is (SPEC-181).
+      // Its own undo step, as a reload from disk is.
       model.pushStackElement();
       model.pushEditOperations(null, edits, () => null);
       model.pushStackElement();
@@ -834,8 +910,7 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   /**
-   * Opens `path` of folder `root` with the cursor at `line`/`col` (a terminal's file link, UI-018,
-   * F 2026-10-10). Another folder is opened first; a conflict waiting for a choice is asked about,
+   * Opens `path` of folder `root` with the cursor at `line`/`col` (a terminal's file link). Another folder is opened first; a conflict waiting for a choice is asked about,
    * as when the folder is switched by hand.
    */
   async function openAt({ root: wanted = 'sandbox', path, line = null, col = null }) {
@@ -852,6 +927,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     }
     await openFile(path);
     if (!line || !editor || !active || !active.model || active.path !== path) return;
+    if (active.preview) setPreview(active, false, { focus: false });
     const lineNumber = Math.max(1, Math.min(line, active.model.getLineCount()));
     const column = Math.max(1, Math.min(col || 1, active.model.getLineMaxColumn(lineNumber)));
     editor.setPosition({ lineNumber, column });
@@ -859,19 +935,21 @@ export function createEditorView(ctx, sandbox, getTask) {
     editor.focus();
   }
 
-  /** `focus: false` keeps keyboard focus where it is (closing a tab from the strip, #80). */
+  /** `focus: false` keeps keyboard focus where it is (closing a tab from the strip). */
   function activate(tab, { focus = true } = {}) {
     // Suspended: it shows when the sandbox is back (resume), with the cursor it had.
     if (suspended) { active = tab; renderTabs(); return; }
     if (active && active !== tab && active.live) active.live.flush();
     if (active && active.model && editor) active.viewState = editor.saveViewState();
+    if (active && active.preview && !previewEl.hidden) active.previewScroll = previewEl.scrollTop;
     active = tab;
     editor.setModel(tab.model);
     if (tab.viewState) editor.restoreViewState(tab.viewState);
     syncPresence();
-    if (focus) editor.focus();
     empty.hidden = true;
-    host.hidden = false;
+    showFront();
+    if (tab.preview) previewEl.scrollTop = tab.previewScroll || 0;
+    if (focus) (tab.preview ? previewEl : editor).focus();
     renderTabs();
     renderTree();
     renderStatus();
@@ -879,8 +957,8 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   /**
-   * Looks at `tab`'s file on disk (SPEC-181 EDT-015) and has the server take a newer version
-   * (SPEC-411 EDT-020): saved text becomes the disk's for everyone, unsaved text is kept as a
+   * Looks at `tab`'s file on disk and has the server take a newer version:
+   * saved text becomes the disk's for everyone, unsaved text is kept as a
    * conflict. The newest look wins.
    */
   async function refreshFromDisk(tab) {
@@ -953,7 +1031,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     if (active && active.model && !active.looking) refreshFromDisk(active);
   }, LOOK_MS);
 
-  /** Saves every open file now (EDT-019); `keepalive` as the page goes, closed ones still saving too. */
+  /** Saves every open file now; `keepalive` as the page goes, closed ones still saving too. */
   function flushAll({ keepalive = false } = {}) {
     for (const tab of keepalive ? [...tabs, ...closing] : tabs) tab.live.flush({ keepalive });
   }
@@ -970,7 +1048,7 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   /**
    * `fromKeyboard`: closed with Delete/Backspace on the strip — focus stays on the tabs instead
-   * of moving into the next file, where the next press would delete text (#80).
+   * of moving into the next file, where the next press would delete text.
    */
   async function closeTab(tab, force = false, { fromKeyboard = false } = {}) {
     if (!force) tab.live.flush();
@@ -986,7 +1064,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       const next = tabs[index] || tabs[index - 1];
       if (next && suspended) active = next; // shown by resume()
       else if (next) activate(next, { focus: !fromKeyboard });
-      else { editor.setModel(null); host.hidden = true; empty.hidden = false; }
+      else { editor.setModel(null); showFront(); empty.hidden = false; }
     }
     renderTabs();
     if (fromKeyboard) (tabbar.querySelector('[role="tab"][tabindex="0"]') || tree.querySelector('[role="treeitem"]'))?.focus();
@@ -998,7 +1076,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     for (const tab of tabs) retire(tab);
     tabs.length = 0;
     active = null;
-    host.hidden = true;
+    showFront();
     empty.hidden = false;
     renderTabs();
     renderStatus();
@@ -1006,21 +1084,16 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   /** Ctrl+S / ⌘S: saves now; a file that changed on disk asks which version stays. */
   async function save(tab) {
-    // Another person's worktree (SPEC-340 EWT-003): nothing is sent for the server to refuse.
+    // Another person's worktree: nothing is sent for the server to refuse.
     if (!writable()) {
       if (dirtyOf(tab)) toast(`${readOnlyText()}: the text of ${tab.path} is not saved here.`, { kind: 'info' });
       return;
     }
     if (tab.live.state.diskSha != null) { await resolveConflict(tab); return; }
-    try {
-      await tab.live.flush();
-      if (tab.live.saved) toast(`Saved ${tab.path}`, { kind: 'ok' });
-    } catch (error) {
-      errorToast(error, `Couldn’t save ${tab.path}`);
-    }
+    await act(null, () => tab.live.flush(), { ok: () => tab.live.saved && `Saved ${tab.path}`, fail: `Couldn’t save ${tab.path}` });
   }
 
-  /** The choice for a file that changed on disk under unsaved text (EDT-020). */
+  /** The choice for a file that changed on disk under unsaved text. */
   async function resolveConflict(tab) {
     const deleted = tab.live.state.diskSha === '';
     const choice = await openModal({
@@ -1039,11 +1112,11 @@ export function createEditorView(ctx, sandbox, getTask) {
   }
 
   async function keepMine(tab) {
-    try { await tab.live.save({ force: true }); } catch (error) { errorToast(error, `Couldn’t save ${tab.path}`); }
+    await act(null, () => tab.live.save({ force: true }), { fail: `Couldn’t save ${tab.path}` });
   }
 
   async function takeDisk(tab) {
-    try { await tab.live.disk({ force: true }); } catch (error) { errorToast(error, `Couldn’t take the disk’s version of ${tab.path}`); }
+    await act(null, () => tab.live.disk({ force: true }), { fail: `Couldn’t take the disk’s version of ${tab.path}` });
   }
 
   /** Puts the open files' tabs in `order` (paths); answers the strip's tabs as drawn again. */
@@ -1053,7 +1126,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     return [...tabbar.querySelectorAll('[role="tab"]')];
   }
 
-  /** Moves `tab` one place left (-1) or right (1) (EDT-011); the keyboard goes with it. */
+  /** Moves `tab` one place left (-1) or right (1); the keyboard goes with it. */
   function moveTab(tab, step) {
     const order = movedBy(tabs.map((t) => t.path), tab.path, step);
     if (order) reorderTabs(order);
@@ -1071,7 +1144,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     const items = tabs.map((tab, index) => {
       const name = tab.path.split('/').pop();
       const button = h('div', { class: ['ed-tab', tab === active && 'active'], role: 'tab', tabindex: tab === active ? '0' : '-1', dataset: { path: tab.path }, title: `${tab.path}\n${DRAG_TAB_HINT}`, 'aria-selected': String(tab === active), 'aria-keyshortcuts': 'Delete Backspace Alt+ArrowLeft Alt+ArrowRight' },
-        // The grip says the tab drags, as on every strip that does (SPEC-434 MTB-004).
+        // The grip says the tab drags, as on every strip that does.
         h('span', { class: 'tab-grip', 'aria-hidden': 'true' }, icon('grip', { size: 12 })),
         h('span', { class: 'ed-tab-name' }, name),
         dirtyOf(tab) ? h('span', { class: 'sr-only' }, ', modified') : null,
@@ -1103,16 +1176,16 @@ export function createEditorView(ctx, sandbox, getTask) {
     });
     if (items.length && !tabs.includes(active)) items[0].tabIndex = 0;
     setChildren(tabbar, items);
-    // Focus stays on the strip across re-renders; after a close it moves to the selected tab (#80).
+    // Focus stays on the strip across re-renders; after a close it moves to the selected tab.
     if (focused) (items.find((item) => item.dataset.path === focused) || items.find((item) => item.tabIndex === 0))?.focus();
   }
 
-  /** Why the folder is read-only, or null (SPEC-340 EWT-003). */
+  /** Why the folder is read-only, or null. */
   function readOnlyText() {
     const entry = rootEntry();
     return entry && !entry.writable ? `Read-only: Task #${entry.task_number} is another person’s` : null;
   }
-  /** The folder open now with its branch (SPEC-340 EWT-004). */
+  /** The folder open now with its branch. */
   function folderText() {
     const entry = rootEntry();
     const name = readOnlyText() || (root === 'sandbox' ? 'Sandbox repository' : entry ? `Task #${entry.task_number} worktree` : 'Task worktree');
@@ -1121,9 +1194,9 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   function renderStatus() {
     if (!active || !editor || !active.model) { setChildren(status, h('span', { class: 'muted' }, folderText())); return; }
-    const position = editor.getPosition();
+    const position = active.preview ? null : editor.getPosition();
     const live = active.live;
-    // The server refused this person's edit of the file (SPEC-483 LVE-001): read-only until it
+    // The server refused this person's edit of the file: read-only until it
     // is opened again.
     const refused = live.readOnly ? 'Read-only: you can no longer change this folder' : null;
     const readOnly = readOnlyText() || refused;
@@ -1136,7 +1209,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       conflict ? h('span', { class: 'ed-disk-changed', title: 'Someone (or an agent) changed this file on disk while its text was being edited. Nothing is saved until someone chooses.' }, conflict === 'deleted' ? 'Deleted on disk' : 'Changed on disk') : null,
       conflict && writable() ? h('button', { type: 'button', class: 'link-btn ed-keep-mine', onClick: () => keepMine(active) }, 'Keep mine') : null,
       conflict === 'changed' && writable() ? h('button', { type: 'button', class: 'link-btn ed-take-disk', onClick: () => takeDisk(active) }, 'Take disk version') : null,
-      h('span', { class: 'muted' }, position ? `Ln ${position.lineNumber}, Col ${position.column}` : ''),
+      h('span', { class: 'muted' }, active.preview ? 'Preview' : position ? `Ln ${position.lineNumber}, Col ${position.column}` : ''),
       h('span', { class: 'muted' }, active.model.getLanguageId()),
       LANGUAGE_SERVICES.has(active.model.getLanguageId()) ? h('span', { class: 'muted', title: 'Type-aware suggestions run in the browser' }, 'IntelliSense') : null);
   }
@@ -1145,7 +1218,7 @@ export function createEditorView(ctx, sandbox, getTask) {
 
   return {
     el,
-    headExtra: () => [folder, wrapButton],
+    headExtra: () => [folder, previewButton, wrapButton],
     /** `opts.file`: {root, path, line, col} to open (a terminal's file link). */
     show(opts = {}) {
       shown = true;
@@ -1167,7 +1240,7 @@ export function createEditorView(ctx, sandbox, getTask) {
     taskChanged() { folderOptions(); loadRoots(); },
     /** Open files with unsaved changes: the panel host never drops this view for its bound. */
     get unsaved() { return tabs.some(dirtyOf); },
-    // Another sandbox in front (SPEC-113 KST-006): the Monaco models go, so this sandbox's files feed
+    // Another sandbox in front: the Monaco models go, so this sandbox's files feed
     // no suggestions there; each open file keeps its text, unsaved mark and cursor for resume().
     suspend() {
       if (suspended) return;
@@ -1175,6 +1248,7 @@ export function createEditorView(ctx, sandbox, getTask) {
       syncPresence();
       flushAll();
       if (active && active.model && editor) active.viewState = editor.saveViewState();
+      if (active && active.preview && !previewEl.hidden) active.previewScroll = previewEl.scrollTop;
       if (editor) editor.setModel(null);
       for (const tab of tabs) {
         if (!tab.model) continue;
@@ -1218,6 +1292,9 @@ export function createEditorView(ctx, sandbox, getTask) {
       if (editor) editor.dispose();
       editor = null;
       editorReady = null;
+      cancelAnimationFrame(previewFrame);
+      if (preview) preview.destroy();
+      preview = null;
     },
   };
 }

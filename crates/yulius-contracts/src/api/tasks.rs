@@ -27,6 +27,15 @@ pub struct StepProgress {
     /// that did not grow, one with no finished step, and from older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_total: Option<u32>,
+    /// Blocked steps a person decided to leave undone (SPEC-702 FB-001): still open, but no work
+    /// left for a person. Absent when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub decided: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// The delivery whose checks affect a parked task's group.
@@ -245,6 +254,20 @@ pub struct TaskSummary {
     /// otherwise.
     #[serde(default)]
     pub gate_wait: Option<GateWait>,
+    /// Claude Code stopped retrying its goal after API errors and the task waits for the
+    /// provider: nobody is asked, and Yulius resumes it once the provider answers (SPEC-712).
+    /// Null otherwise.
+    #[serde(default)]
+    pub provider_wait: Option<ProviderWait>,
+}
+
+/// A task waiting for its provider to answer again (SPEC-712).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderWait {
+    /// Since when, RFC 3339.
+    pub since: String,
+    /// Claude Code's notice and what Yulius does, one line.
+    pub text: String,
 }
 
 /// A merge held by the red after-merge gate of the integration branch (SPEC-688 GHW-004).
@@ -670,6 +693,9 @@ pub struct StepView {
     /// Declared effort, 1-3 (STP-006).
     #[serde(default = "one")]
     pub effort: u8,
+    /// Blocked by a person's decision to leave it undone (SPEC-702 FB-001).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decided: bool,
 }
 
 fn one() -> u8 {
@@ -740,6 +766,9 @@ pub struct PlanStep {
     pub started_at: Option<String>,
     /// When it was finished (RFC 3339).
     pub finished_at: Option<String>,
+    /// Blocked by a person's decision to leave it undone (SPEC-702 FB-001).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decided: bool,
 }
 
 /// The step a `step_update` changed.
@@ -827,6 +856,10 @@ pub struct TaskDetail {
     /// The whole request the agent gets when the task starts, queued messages included
     /// (SPEC-052 QMS-005).
     pub request: String,
+    /// The request's concise English brief by the task namer (SPEC-709 ENG-004); none until
+    /// it has named the task, or without a namer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
     /// Whether the task ever had a run or a provider session; until then it takes queued
     /// messages while it waits (SPEC-052 QMS-001).
     pub started: bool,
@@ -975,6 +1008,7 @@ mod tests {
                 note: None,
                 started_at: None,
                 finished_at: None,
+                decided: false,
             }],
             nudges: Vec::new(),
             updated: None,

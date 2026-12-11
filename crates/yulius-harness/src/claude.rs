@@ -61,6 +61,10 @@ const ACCESS_ERRORS: [&str; 3] = [
 /// HTTP statuses of an API error record that refuse the credential: unauthorized, forbidden.
 const ACCESS_STATUSES: [u64; 2] = [401, 403];
 
+/// The statuses of an API refusal that is neither a Claude usage limit nor a refused credential
+/// ([`Observed::ApiRefused`]): a rate limit and an unpaid balance.
+const REFUSED_STATUSES: [u64; 2] = [402, 429];
+
 /// Lower-case phrases of a model refused for its usage credits, for records that carry only text
 /// (Claude Code 2.1.322's own list of its limit messages: "You're out of usage credits", "Fable 5
 /// requires usage credits", "You're out of extra usage").
@@ -760,8 +764,17 @@ fn observe_assistant(record: &Map<String, Value>) -> Vec<Observed> {
                 vec![Observed::ContextFull]
             };
         }
-        return limit_signal(&text)
-            .map(|limit| recorded_at(limit, at))
+        if let Some(limit) = limit_signal(&text) {
+            return vec![recorded_at(limit, at)];
+        }
+        return u64_of(record, "apiErrorStatus")
+            .filter(|status| REFUSED_STATUSES.contains(status))
+            .and_then(|status| u16::try_from(status).ok())
+            .map(|status| Observed::ApiRefused {
+                status,
+                message: shorten(text.trim(), LIMIT_MESSAGE_BYTES),
+                at,
+            })
             .into_iter()
             .collect();
     }
@@ -1822,6 +1835,58 @@ mod tests {
             "message": {"role": "user", "content": [{"type": "text", "text": text}]}
         })
         .to_string()
+    }
+
+    /// SPEC-704 ASR-005: a third-party endpoint's refusal as Claude Code 2.1.337 records it
+    /// (probed against a local stub of Asari's route, `target/spec-704/probe-err`): no Claude
+    /// limit structure, only the status. 429 and 402 are an API refusal the run's provider reads,
+    /// 401 and 403 a refused key, and an overloaded API (529) is neither.
+    #[test]
+    fn a_third_party_429_or_402_is_an_api_refusal() {
+        let at = parse_rfc3339("2026-12-10T17:40:00.000Z");
+        let record = |status: u16, error: &str, text: &str| {
+            format!(
+                r#"{{"isSidechain":false,"type":"assistant","timestamp":"2026-12-10T17:40:00.000Z","error":"{error}","apiError":null,"apiErrorStatus":{status},"apiErrorCode":null,"apiErrorParams":null,"quotaLimits":null,"isApiErrorMessage":true,"version":"2.1.337","message":{{"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+            )
+        };
+        let rate = "API Error: Request rejected (429) · Rate limit exceeded for this key. Try again later.";
+        assert_eq!(
+            observe_line(&record(429, "rate_limit", rate)),
+            vec![Observed::ApiRefused {
+                status: 429,
+                message: rate.into(),
+                at,
+            }]
+        );
+        let balance = "API Error: 402 Insufficient balance.";
+        assert_eq!(
+            observe_line(&record(402, "unknown", balance)),
+            vec![Observed::ApiRefused {
+                status: 402,
+                message: balance.into(),
+                at,
+            }]
+        );
+        for (status, text) in [
+            (
+                401,
+                "Failed to authenticate. API Error: 401 The API key is not valid.",
+            ),
+            (
+                403,
+                "Failed to authenticate. API Error: 403 This key may not use this model.",
+            ),
+        ] {
+            assert_eq!(
+                observe_line(&record(status, "authentication_failed", text)),
+                vec![Observed::AccessLost {
+                    message: text.into(),
+                    at,
+                }]
+            );
+        }
+        let overloaded = record(529, "server_error", "API Error: Overloaded");
+        assert!(observe_line(&overloaded).is_empty());
     }
 
     /// A lapsed subscription, as Claude Code 2.1.311 records it (synthetic ids): the credential

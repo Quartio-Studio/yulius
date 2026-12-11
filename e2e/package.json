@@ -6,12 +6,11 @@
     "node": "^22.22.3 || >=24.8.0"
   },
   "scripts": {
-    "test": "e2e run"
+    "test": "e2e run",
+    "unit": "node --import ./unit/setup.ts --test --test-timeout=120000 --test-force-exit 'unit/*.test.ts'"
   },
   "devDependencies": {
-    "@ai-sdk/anthropic": "4.0.78",
     "@e2e-dev/web": "0.14.0",
-    "ai": "7.0.137",
     "axe-core": "4.14.0",
     "e2e": "0.19.0",
     "playwright-core": "1.63.0"

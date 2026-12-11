@@ -1,25 +1,24 @@
-//! Messages to tasks (SPEC-230, ADR-0178): a person's Superagent, or their own agent through the
-//! remote MCP (SPEC-247), tells a task what the person said, with `task_message`.
+//! Messages to tasks (ADR-0178): a person's Superagent, or their own agent through the remote MCP,
+//! tells a task what the person said, with `task_message`.
 //!
 //! Contract:
 //! - a task that has not started takes the message into its request, as the task view's queued
-//!   message of the Superagent's person (SPEC-052, TMS-002);
-//! - a running task gets it typed into its session as one bracketed paste, labelled with the
-//!   person and the channel it came through (SPEC-322), then a separate Enter; Claude Code
-//!   queues a message submitted while the agent works (TMS-003). From the paste to its
-//!   submit the session is not restarted on a newer Claude Code (SPEC-468 CCF-011), nor
-//!   while the message waits in Claude Code's queue after that (SPEC-471). Control characters
+//!   message of the Superagent's person;
+//! - a running task gets it typed into its session as one bracketed paste, labelled with the person
+//!   and the channel it came through, then a separate Enter; Claude Code queues a message submitted
+//!   while the agent works. From the paste to its submit the session is not restarted on a newer
+//!   Claude Code, nor while the message waits in Claude Code's queue after that. Control characters
 //!   other than line breaks and tabs never reach the TUI;
-//! - nothing is typed before Claude Code's session started (its SessionStart hook, also read
-//!   from the run's marker after a restart, or the goal typist's fallback for a CLI without it),
-//!   while it asks a person whether to trust the folder, while a person's draft may sit in the
-//!   prompt box (they typed since it was last empty, however long ago: their draft is theirs,
-//!   SPEC-480, unless the conversation input is confirmed empty, SPEC-572) or they typed in the last minute, while Yulius types the first message, or while
-//!   another message is typed; other states are refused with their name (TMS-004). A sender is
-//!   told why; for a message of Yulius's own that waits for a draft, its person is told after
-//!   ten minutes (SPEC-480 DRF-006);
-//! - the person needs write access; every message is audited `task.messaged` without its text
-//!   (TMS-005); a typed message ends the task's open `needs_you` (TMS-006).
+//! - nothing is typed before Claude Code's session started (its SessionStart hook, also read from
+//!   the run's marker after a restart, or the goal typist's fallback for a CLI without it), while
+//!   it asks a person whether to trust the folder, while a person's draft may sit in the prompt box
+//!   (they typed since it was last empty, however long ago: their draft is theirs, unless the
+//!   conversation input is confirmed empty) or they typed in the last minute, while Yulius types
+//!   the first message, or while another message is typed; other states are refused with their
+//!   name. A sender is told why; for a message of Yulius's own that waits for a draft, its person
+//!   is told after ten minutes;
+//! - the person needs write access; every message is audited `task.messaged` without its text; a
+//!   typed message ends the task's open `needs_you`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -68,15 +67,22 @@ pub fn clean_message(text: &str) -> String {
         .to_owned()
 }
 
-fn pasted_notice(paste: &[u8]) -> std::borrow::Cow<'_, str> {
-    let text = paste
-        .strip_prefix(b"\x1b[200~")
-        .and_then(|text| text.strip_suffix(b"\x1b[201~"))
-        .unwrap_or_default();
-    String::from_utf8_lossy(text)
+/// `text` as one bracketed paste (xterm `ESC [200~ … ESC [201~`): the agent's prompt box takes
+/// it as typed text, newlines included, without submitting it.
+pub(crate) fn bracketed(text: &str) -> Vec<u8> {
+    format!("\x1b[200~{text}\x1b[201~").into_bytes()
 }
 
-/// `prefix` and the logins `who` as `@a, @b` (SPEC-512 ANS-002); empty for nobody.
+/// What a [`bracketed`] paste carries; `None` for bytes that are not one.
+fn unbracketed(paste: &[u8]) -> Option<&[u8]> {
+    paste.strip_prefix(b"\x1b[200~")?.strip_suffix(b"\x1b[201~")
+}
+
+fn pasted_notice(paste: &[u8]) -> std::borrow::Cow<'_, str> {
+    String::from_utf8_lossy(unbracketed(paste).unwrap_or_default())
+}
+
+/// `prefix` and the logins `who` as `@a, @b`; empty for nobody.
 fn names(who: &[String], prefix: &str) -> String {
     if who.is_empty() {
         String::new()
@@ -86,13 +92,13 @@ fn names(who: &[String], prefix: &str) -> String {
     }
 }
 
-/// How the label names the channel a message came through (SPEC-322).
+/// How the label names the channel a message came through.
 fn through(channel: Channel) -> &'static str {
     match channel {
         Channel::Superagent => "their Superagent",
         Channel::Remote => "their own agent",
         Channel::Telegram => "Telegram",
-        // Never served `task_message` (TMS-001); named for completeness.
+        // Never served `task_message`; named for completeness.
         Channel::Task => "their task's agent",
     }
 }
@@ -101,18 +107,18 @@ fn through(channel: Channel) -> &'static str {
 /// paste of its label and text. Enter is sent separately.
 #[must_use]
 pub fn message_paste(login: &str, channel: Channel, text: &str) -> Vec<u8> {
-    paste(login, channel, text, "")
+    bracketed(&message_prompt(login, channel, text))
 }
 
-/// [`message_paste`] for a message typed behind a person's possible draft (SPEC-487 TCT-006):
-/// a blank line first, so their text and the label are not glued into one line.
+/// [`message_paste`] for a message typed behind a person's possible draft: a blank line first, so
+/// their text and the label are not glued into one line.
 #[must_use]
 pub fn message_paste_behind_draft(login: &str, channel: Channel, text: &str) -> Vec<u8> {
-    paste(login, channel, text, "\n\n")
+    bracketed(&format!("\n\n{}", message_prompt(login, channel, text)))
 }
 
 /// The prompt a parked task resumes with for a (cleaned) message from `login` sent through
-/// `channel` (SPEC-512 PRK-005): the label and text a typed message has, unpasted.
+/// `channel`: the label and text a typed message has, unpasted.
 #[must_use]
 pub fn message_prompt(login: &str, channel: Channel, text: &str) -> String {
     let login = clean_message(login);
@@ -120,27 +126,16 @@ pub fn message_prompt(login: &str, channel: Channel, text: &str) -> String {
     format!("Message from {login} (through {through}):\n\n{text}")
 }
 
-fn paste(login: &str, channel: Channel, text: &str, before: &str) -> Vec<u8> {
-    let login = clean_message(login);
-    let through = through(channel);
-    format!("\x1b[200~{before}Message from {login} (through {through}):\n\n{text}\x1b[201~")
-        .into_bytes()
-}
-
-/// The bytes typed for a (cleaned) answer from `login` to what the agent asked with `needs_you`
-/// (SPEC-516 NYA-002): one bracketed paste. From someone other than the task's `owner` (`mine`
-/// false) it says so, and that the answer moves nothing of the task. Enter is sent separately.
+/// The bytes typed for a (cleaned) answer from `login` to what the agent asked with `needs_you`:
+/// one bracketed paste. From someone other than the task's `owner` (`mine` false) it says so, and
+/// that the answer moves nothing of the task. Enter is sent separately.
 #[must_use]
 pub fn answer_paste(login: &str, owner: &str, mine: bool, text: &str) -> Vec<u8> {
-    format!(
-        "\x1b[200~{}\x1b[201~",
-        answer_prompt(login, owner, mine, text)
-    )
-    .into_bytes()
+    bracketed(&answer_prompt(login, owner, mine, text))
 }
 
-/// The words of [`answer_paste`], unpasted: what a parked task resumes with when the answer
-/// comes while it is parked (SPEC-512 ANS-002, PRK-005).
+/// The words of [`answer_paste`], unpasted: what a parked task resumes with when the answer comes
+/// while it is parked.
 #[must_use]
 pub fn answer_prompt(login: &str, owner: &str, mine: bool, text: &str) -> String {
     let (login, owner) = (clean_message(login), clean_message(owner));
@@ -163,8 +158,7 @@ pub(crate) type Written = AppResult<()>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Typed<'a> {
     /// A message for the agent, which Claude Code submits as a prompt: from the paste to that
-    /// submit it sits in the session's prompt box, and a restart would lose it (SPEC-468
-    /// CCF-011).
+    /// submit it sits in the session's prompt box, and a restart would lose it.
     Prompt,
     /// A machine notification is reconsidered on its next pass when the observed writer is busy.
     Notice(&'a AttemptId),
@@ -173,30 +167,32 @@ pub(crate) enum Typed<'a> {
     Command,
 }
 
-/// Who has a message typed into a session ([`App::type_into_session`]): who is told when a
-/// person's possible draft holds it back (SPEC-480).
+/// Who has a message typed into a session ([`App::type_into_session`]): who is told when a person's
+/// possible draft holds it back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Sender {
-    /// A person, through their Superagent or their own agent: the refusal is their answer
-    /// (DRF-004).
+    /// A person, through their Superagent or their own agent: the refusal is their answer.
     Person,
-    /// The task's owner, who said to send past what they left in the prompt box (SPEC-487
-    /// TCT-006): the message is typed behind their possible draft and both are submitted as
-    /// one prompt. A person typing right now is still not typed over.
+    /// The task's owner, who said to send past what they left in the prompt box: the message is
+    /// typed behind their possible draft and both are submitted as one prompt. A person typing
+    /// right now is still not typed over.
     OwnerPastDraft,
-    /// Yulius itself (a pull request's news, the wake after an outage, the MCP watch): the
-    /// message waits in its watch, and the session's person is told once their last keystroke
-    /// is ten minutes old (DRF-005, DRF-006).
+    /// Yulius itself (a pull request's news, the wake after an outage, the MCP watch): the message
+    /// waits in its watch, and the session's person is told once their last keystroke is ten
+    /// minutes old.
     Yulius,
-    /// Yulius itself, at the last try of a message it gives up after it (the wake after an
-    /// outage): the session's person is told whatever the age of their keystroke (DRF-006).
+    /// Yulius itself, at the last try of a message it gives up after it (the wake after an outage):
+    /// the session's person is told whatever the age of their keystroke.
     YuliusLastTry,
-    /// Yulius itself, with the news a finished task's own work waits for (its staging outcome,
-    /// SPEC-631 SWK-001; its cut-off reviewer's Opus note, SPEC-685 ONR-001): typed although the
-    /// task finished its work, as [`Self::Yulius`] otherwise. Its caller passes the admission
-    /// check that confirms the news is still due (`tell_staging_outcomes`,
-    /// `reviewer_move_target`).
+    /// Yulius itself, with the news a finished task's own work waits for (its staging outcome; its
+    /// cut-off reviewer's Opus note): typed although the task finished its work, as
+    /// [`Self::Yulius`] otherwise. Its caller passes the admission check that confirms the news is
+    /// still due (`tell_staging_outcomes`, `reviewer_move_target`).
     YuliusAwaited,
+    /// Yulius itself, with the one wake of a task that waited for its provider (SPEC-712): the
+    /// only message typed while that wait stands; its caller passes the admission check that
+    /// the wait is still current.
+    YuliusProviderWake,
 }
 
 impl Sender {
@@ -204,7 +200,7 @@ impl Sender {
     fn tells_person(self, held: BoxHeld) -> bool {
         match self {
             Self::Person | Self::OwnerPastDraft => false,
-            Self::Yulius | Self::YuliusAwaited => held.tells_person(),
+            Self::Yulius | Self::YuliusAwaited | Self::YuliusProviderWake => held.tells_person(),
             Self::YuliusLastTry => matches!(held, BoxHeld::Draft { .. }),
         }
     }
@@ -213,17 +209,16 @@ impl Sender {
     fn is_yulius(self) -> bool {
         matches!(
             self,
-            Self::Yulius | Self::YuliusLastTry | Self::YuliusAwaited
+            Self::Yulius | Self::YuliusLastTry | Self::YuliusAwaited | Self::YuliusProviderWake
         )
     }
 }
 
-/// What the task says when a message of Yulius's own waits for a person's possible draft
-/// (SPEC-480 DRF-006).
+/// What the task says when a message of Yulius's own waits for a person's possible draft.
 const DRAFT_HOLDS_PROBLEM: &str = "Yulius has a message for this session and does not type it: \
     someone typed in the terminal and sent no prompt since, so their text may still be in the \
     prompt box.";
-/// The CLI can restore text itself, even after a prompt was submitted (SPEC-537).
+/// The CLI can restore text itself, even after a prompt was submitted.
 const VISIBLE_DRAFT_PROBLEM: &str =
     "Yulius is holding a message because the session's prompt box contains text.";
 const VISIBLE_DRAFT_NOTICE: &str = "Yulius is holding a message because the prompt box contains \
@@ -250,10 +245,9 @@ fn shows_empty(harness: Harness, runtime: &TaskRuntime) -> bool {
 /// How long a line of Yulius's own waits for another typist to finish ([`Typing::wait`]).
 pub(crate) const TYPING_TURN_WAIT: Duration = Duration::from_secs(5);
 
-/// A run's "something is being typed" mark, held from the text to its Enter: one typist at a
-/// time, whatever Yulius types (a message, `/compact`, a goal), so that no other text lands
-/// between a line and its submit (SPEC-483 TYP-002). Cleared when the typing ends, even if the
-/// call is dropped half-way.
+/// A run's "something is being typed" mark, held from the text to its Enter: one typist at a time,
+/// whatever Yulius types (a message, `/compact`, a goal), so that no other text lands between a
+/// line and its submit. Cleared when the typing ends, even if the call is dropped half-way.
 pub(crate) struct Typing<'a>(&'a AtomicBool);
 
 impl<'a> Typing<'a> {
@@ -286,9 +280,9 @@ impl Drop for Typing<'_> {
 }
 
 impl App {
-    /// `task_message {task_id | number, text}` (SPEC-230): the Superagent's message to a task of
-    /// its project, for the person it acts for: queued into the request of a task that has not
-    /// started, typed into the session of a running one.
+    /// `task_message {task_id | number, text}`: the Superagent's message to a task of its project,
+    /// for the person it acts for: queued into the request of a task that has not started, typed
+    /// into the session of a running one.
     ///
     /// # Errors
     /// `Invalid` for an empty or oversized text; `NotFound` outside the project; `Forbidden`
@@ -302,9 +296,8 @@ impl App {
         self.task_message_as(caller, args, None, None).await
     }
 
-    /// [`App::tool_task_message`], an answer naming the request it answers (`asked_at_ms`, as
-    /// the page's does, SPEC-512 ANS-004): a Telegram reply to a notice answers that notice's
-    /// request, never a later one (TGI-002).
+    /// [`App::tool_task_message`], an answer naming the request it answers (`asked_at_ms`, as the
+    /// page's does): a Telegram reply to a notice answers that notice's request, never a later one.
     pub(crate) async fn task_message_as(
         self: &Arc<Self>,
         caller: &ProjectCaller,
@@ -318,7 +311,7 @@ impl App {
             return Err(AppError::Forbidden("a task cannot message itself".into()));
         }
         // From someone else, while the task asks a question they may answer, the message is that
-        // answer (SPEC-512 ANS-003): the page's answer, with its label, guards and audit.
+        // answer: the page's answer, with its label, guards and audit.
         if !crate::tasks::owns(&task, &caller.user)
             && matches!(task.status, TaskStatus::Running | TaskStatus::Parked)
             && self.deps.store.task_needs_you(&task.id).await?.is_some()
@@ -329,25 +322,19 @@ impl App {
                 .ok_or_else(|| AppError::Invalid("missing string argument `text`".into()))?;
             self.answer_observed_question(&ctx, &task, text, asked_at_ms, selected)
                 .await?;
-            // Audited as a message too, with the channel it came through (TMS-005).
+            // Audited as a message too, with the channel it came through.
             let named = json!({
                 "task": format!("#{} {}", task.number, task.title),
                 "delivered": "answered",
             });
-            if let Err(err) = self
-                .deps
-                .store
-                .audit(
-                    self.now(),
-                    &caller.actor,
-                    "task.messaged",
-                    Some(task.id.as_str()),
-                    Some(&tool_detail(caller, &named)),
-                )
-                .await
-            {
-                tracing::warn!(task = %task.id, error = %err, "task message audit failed");
-            }
+            self.audit_sent(
+                &caller.actor,
+                "task.messaged",
+                &task,
+                &tool_detail(caller, &named),
+                "task message audit failed",
+            )
+            .await;
             let task = self
                 .deps
                 .store
@@ -363,10 +350,9 @@ impl App {
                     owner's.",
             }));
         }
-        // A message steers the task, so it is its owner's (SPEC-490 OWN-004): queued into a
-        // request, typed into a session, past a draft or not. That also keeps another person's
-        // words from an agent holding the owner's personal secrets or MCP servers (SPEC-245,
-        // SPEC-332).
+        // A message steers the task, so it is its owner's: queued into a request, typed into a
+        // session, past a draft or not. That also keeps another person's words from an agent
+        // holding the owner's personal secrets or MCP servers.
         self.require_control(&ctx, &task).await?;
         if let Some(selected) = selected {
             task.check_selected_park(selected)?;
@@ -385,8 +371,8 @@ impl App {
                 MAX_MESSAGE_BYTES / 1024
             )));
         }
-        // The owner decides that a message goes out together with what they left in their
-        // task's prompt box (SPEC-487 TCT-006); every message is the owner's (above).
+        // The owner decides that a message goes out together with what they left in their task's
+        // prompt box; every message is the owner's (above).
         let with_draft = match args.get("with_draft") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(with_draft)) => *with_draft,
@@ -396,8 +382,8 @@ impl App {
                 ));
             }
         };
-        // A prompt Yulius held for the person's decision (TSK-013) is back in the prompt box
-        // and reads as a draft: it is decided on its card, never carried on by a message.
+        // A prompt Yulius held for the person's decision is back in the prompt box and reads as a
+        // draft: it is decided on its card, never carried on by a message.
         if with_draft && self.deps.store.pending_hold(&task.id).await?.is_some() {
             return Err(AppError::Conflict(format!(
                 "task #{} has a prompt that Yulius held for its person's decision, and it is \
@@ -405,8 +391,7 @@ impl App {
                 task.number
             )));
         }
-        // A session being parked takes nothing typed: the message would end with it (SPEC-512
-        // PRK-003).
+        // A session being parked takes nothing typed: the message would end with it.
         if self.parking(&task.id) {
             return Err(AppError::Conflict(format!(
                 "task #{} is parking its idle session: send the message again in a few \
@@ -415,21 +400,15 @@ impl App {
             )));
         }
         let delivered = if task.status == TaskStatus::Parked {
-            // Writing to a parked task resumes it in its own session, with the message as its
-            // first prompt; it is the person's answer, so the request it had open ends (SPEC-512
-            // PRK-005, TMS-006).
+            // Writing to a parked task resumes it in its own session, with the message as its first
+            // prompt; it is the person's answer, so the request it had open ends.
             crate::race::reached(
                 crate::race::Point::ParkedMessageSelected,
                 std::path::Path::new(task.id.as_str()),
             );
             let login = self.login_of(&caller.user).await;
             let prompt = message_prompt(&login, caller.channel, &text);
-            if !self.resume_parked(&task, Some(prompt)).await? {
-                return Err(AppError::Conflict(format!(
-                    "task #{} changed while it was resumed: try again",
-                    task.number
-                )));
-            }
+            self.resume_with(&task, prompt).await?;
             self.end_needs_you(&task.id).await;
             "resumed"
         } else if task.status == TaskStatus::Running {
@@ -462,22 +441,14 @@ impl App {
         if past_draft {
             named["with_draft"] = json!(true);
         }
-        // The message went out: a failed audit write is logged, not reported as a failed call
-        // (which would invite sending it twice).
-        if let Err(err) = self
-            .deps
-            .store
-            .audit(
-                self.now(),
-                &caller.actor,
-                "task.messaged",
-                Some(task.id.as_str()),
-                Some(&tool_detail(caller, &named)),
-            )
-            .await
-        {
-            tracing::warn!(task = %task.id, error = %err, "task message audit failed");
-        }
+        self.audit_sent(
+            &caller.actor,
+            "task.messaged",
+            &task,
+            &tool_detail(caller, &named),
+            "task message audit failed",
+        )
+        .await;
         tracing::info!(task = %task.id, actor = %caller.actor, delivered, "task messaged by a tool");
         let note = match delivered {
             "sent" if past_draft => {
@@ -504,9 +475,9 @@ impl App {
         }))
     }
 
-    /// `POST /api/tasks/{tid}/needs-you/answer` (SPEC-516): `ctx`'s person, owner or not, answers
-    /// what the running task's agent asked with `needs_you`: one labelled answer typed into its
-    /// session, which ends the request. Control of the task does not move.
+    /// `POST /api/tasks/{tid}/needs-you/answer`: `ctx`'s person, owner or not, answers what the
+    /// running task's agent asked with `needs_you`: one labelled answer typed into its session,
+    /// which ends the request. Control of the task does not move.
     ///
     /// # Errors
     /// `NotFound`/`Forbidden` without write access (a disabled account has none) or for a guest
@@ -541,8 +512,8 @@ impl App {
             crate::race::Point::AnswerAuthorized,
             std::path::Path::new(observed.id.as_str()),
         );
-        // The access check may have waited on GitHub: what the task does now is read after it
-        // (review round 1), so a question opened in its terminal meanwhile is not answered.
+        // The access check may have waited on GitHub: what the task does now is read after it, so a
+        // question opened in its terminal meanwhile is not answered.
         let task = self
             .deps
             .store
@@ -564,7 +535,7 @@ impl App {
             )));
         }
         let owner = self.login_of(&task.owner).await;
-        // A parked task's question stays open: the answer resumes it (SPEC-512 ANS-002).
+        // A parked task's question stays open: the answer resumes it.
         let parked = task.status == TaskStatus::Parked;
         if task.status != TaskStatus::Running && !parked {
             return Err(AppError::Conflict(format!(
@@ -579,7 +550,7 @@ impl App {
                 task.number
             )));
         };
-        // The answer is to the request its person read (SPEC-512 ANS-004).
+        // The answer is to the request its person read.
         if asked_at_ms.is_some_and(|at| at != asked.at) {
             return Err(AppError::Conflict(format!(
                 "the question you answered on task #{} was replaced by a new one: read it and \
@@ -593,14 +564,9 @@ impl App {
         let login = self.login_of(&ctx.user.id).await;
         if parked {
             // Resumed in its own session with the answer as its first prompt, as a message to a
-            // parked task resumes it (PRK-005); it stays its owner's.
+            // parked task resumes it; it stays its owner's.
             let prompt = answer_prompt(&login, &owner, mine, &text);
-            if !self.resume_parked(&task, Some(prompt)).await? {
-                return Err(AppError::Conflict(format!(
-                    "task #{} changed while it was resumed: try again",
-                    task.number
-                )));
-            }
+            self.resume_with(&task, prompt).await?;
         } else {
             let paste = answer_paste(&login, &owner, mine, &text);
             self.type_into_session(&task, &paste, Typed::Prompt, Sender::Person)
@@ -610,7 +576,7 @@ impl App {
             crate::race::Point::AnswerTyped,
             std::path::Path::new(task.id.as_str()),
         );
-        // The answer ends the request it answers, not one asked while it was typed (ANS-004).
+        // The answer ends the request it answers, not one asked while it was typed.
         self.end_needs_you_asked_at(&task.id, asked.at, asked.cause.clone())
             .await;
         let detail = json!({
@@ -618,22 +584,14 @@ impl App {
             "owner": owner,
             "by_owner": mine,
         });
-        // The answer went out: a failed audit write is logged, not reported as a failed call
-        // (which would invite sending it twice).
-        if let Err(err) = self
-            .deps
-            .store
-            .audit(
-                self.now(),
-                &login,
-                "task.needs_you.answered",
-                Some(task.id.as_str()),
-                Some(&detail.to_string()),
-            )
-            .await
-        {
-            tracing::warn!(task = %task.id, error = %err, "needs_you answer audit failed");
-        }
+        self.audit_sent(
+            &login,
+            "task.needs_you.answered",
+            &task,
+            &detail.to_string(),
+            "needs_you answer audit failed",
+        )
+        .await;
         let task = self
             .deps
             .store
@@ -641,6 +599,46 @@ impl App {
             .await?
             .ok_or(AppError::NotFound)?;
         self.task_summary(&task).await
+    }
+
+    /// Resumes parked `task` in its own session with `prompt` as its first prompt.
+    ///
+    /// # Errors
+    /// As [`App::resume_parked`]; `Conflict` when the task was no longer parked.
+    async fn resume_with(self: &Arc<Self>, task: &TaskRecord, prompt: String) -> AppResult<()> {
+        if self.resume_parked(task, Some(prompt)).await? {
+            return Ok(());
+        }
+        Err(AppError::Conflict(format!(
+            "task #{} changed while it was resumed: try again",
+            task.number
+        )))
+    }
+
+    /// Audits text that went out to `task`: a failed write is logged as `failed`, not reported
+    /// as a failed call (which would invite sending it twice).
+    async fn audit_sent(
+        &self,
+        actor: &str,
+        action: &str,
+        task: &TaskRecord,
+        detail: &str,
+        failed: &'static str,
+    ) {
+        if let Err(err) = self
+            .deps
+            .store
+            .audit(
+                self.now(),
+                actor,
+                action,
+                Some(task.id.as_str()),
+                Some(detail),
+            )
+            .await
+        {
+            tracing::warn!(task = %task.id, error = %err, "{failed}");
+        }
     }
 
     /// Checks whether this person may answer the question the task is asking now.
@@ -652,7 +650,7 @@ impl App {
         owner: &str,
     ) -> AppResult<()> {
         let mine = crate::tasks::owns(task, &ctx.user.id);
-        // A request that names people is theirs and its owner's (ANS-002).
+        // A request that names people is theirs and its owner's.
         if !mine && named.narrows() {
             let login = self.login_of(&ctx.user.id).await.to_lowercase();
             if named.withdrawn.contains(&login) {
@@ -671,8 +669,8 @@ impl App {
             }
         }
         // A permission menu or a question in the terminal is answered with keys the paste would
-        // press unseen (NYA-004). A live browser handoff also sets `activity = NeedsAttention` via
-        // `AttentionKind::Yulius`, and has no terminal prompt blocking an inline answer (SPEC-578).
+        // press unseen. A live browser handoff also sets `activity = NeedsAttention` via
+        // `AttentionKind::Yulius`, and has no terminal prompt blocking an inline answer.
         let is_browser_attention = matches!(
             self.deps.store.stored_task_attention(&task.id).await,
             Ok(Some((attn, _)))
@@ -690,8 +688,8 @@ impl App {
                 task.number
             )));
         }
-        // The owner's personal secrets and MCP servers act as them outside GitHub: another
-        // person's words never drive them (as for `task_message`, SPEC-245, SPEC-332).
+        // The owner's personal secrets and MCP servers act as them outside GitHub: another person's
+        // words never drive them (as for `task_message`).
         if !mine && self.reaches_owners_personal(task).await? {
             return Err(AppError::Conflict(format!(
                 "task #{} holds @{owner}'s personal secrets or MCP servers, so only @{owner} \
@@ -702,9 +700,8 @@ impl App {
         Ok(())
     }
 
-    /// Whether the owner's personal agent secrets (switched on for the task's project) or
-    /// personal MCP servers reach the task's run (SPEC-245, SPEC-332): an automation's task holds
-    /// none.
+    /// Whether the owner's personal agent secrets (switched on for the task's project) or personal
+    /// MCP servers reach the task's run: an automation's task holds none.
     pub(crate) async fn reaches_owners_personal(&self, task: &TaskRecord) -> AppResult<bool> {
         // An automation's task holds nobody's (`Holder::Nobody`): no read below finds any.
         let holder = Holder::of_task(task);
@@ -726,7 +723,7 @@ impl App {
             .any(|secret| secret.owner_id.is_some() && holder.may_hold(secret)))
     }
 
-    /// Types a cleaned message into the running task's session (TMS-003, TMS-004, TMS-006).
+    /// Types a cleaned message into the running task's session.
     async fn type_task_message(
         &self,
         task: &TaskRecord,
@@ -748,12 +745,11 @@ impl App {
         Ok(())
     }
 
-    /// Types `paste` (one bracketed paste) and then Enter into the running task's session, once
-    /// it takes typed text (TMS-004): its session started, no person's draft may sit in its
-    /// prompt box and none typed in the last minute (SPEC-480), and nothing else is being
-    /// typed. Also Yulius's own "Yulius is back; continue" (SPEC-358 MSB-007). `what` says
-    /// whether Claude Code will submit it as a prompt, `from` who is told when a person's
-    /// possible draft holds it back.
+    /// Types `paste` (one bracketed paste) and then Enter into the running task's session, once it
+    /// takes typed text: its session started, no person's draft may sit in its prompt box and none
+    /// typed in the last minute, and nothing else is being typed. Also Yulius's own "Yulius is
+    /// back; continue". `what` says whether Claude Code will submit it as a prompt, `from` who is
+    /// told when a person's possible draft holds it back.
     pub(crate) async fn type_into_session(
         &self,
         task: &TaskRecord,
@@ -778,12 +774,11 @@ impl App {
         task: &TaskRecord,
         runtime: &TaskRuntime,
     ) -> AppResult<()> {
-        // Before Claude Code's session starts, typed input is lost or left unsubmitted, and a
-        // trust dialog only a person answers (SPEC-117 ONE-005) may show or be about to: a paste
-        // and an Enter would answer it with its default. Without a SessionStart (a CLI without
-        // the hook; a reattached run's is read from its marker), the run is taken as started
-        // half the goal-ready timeout after its spawn, as the goal typist does
-        // (`wait_input_ready`).
+        // Before Claude Code's session starts, typed input is lost or left unsubmitted, and a trust
+        // dialog only a person answers may show or be about to: a paste and an Enter would answer
+        // it with its default. Without a SessionStart (a CLI without the hook; a reattached run's
+        // is read from its marker), the run is taken as started half the goal-ready timeout after
+        // its spawn, as the goal typist does (`wait_input_ready`).
         if !runtime.session_started.load(Ordering::SeqCst) {
             if trust_prompt_shown(&runtime.hub.screen_text()) {
                 return Err(AppError::Conflict(format!(
@@ -819,11 +814,10 @@ impl App {
             .and_then(|written| written)
     }
 
-    /// [`Self::type_into_session_if`] telling apart where a refusal came from: the outer
-    /// error holds the message before anything is written (a person's possible draft or key,
-    /// a starting session, a busy writer, SPEC-480), the inner one is the session's writer
-    /// refusing it or failing (a Codex screen or paste record, a lost connection). Only the
-    /// inner kind is a delivery problem (SPEC-623, review round 1).
+    /// [`Self::type_into_session_if`] telling apart where a refusal came from: the outer error
+    /// holds the message before anything is written (a person's possible draft or key, a starting
+    /// session, a busy writer), the inner one is the session's writer refusing it or failing (a
+    /// Codex screen or paste record, a lost connection). Only the inner kind is a delivery problem.
     pub(crate) async fn type_into_session_written(
         &self,
         task: &TaskRecord,
@@ -835,11 +829,21 @@ impl App {
         let runtime = self.existing_runtime(&task.id).ok_or_else(|| {
             AppError::Conflict(format!("task #{} has no live session", task.number))
         })?;
-        // Its session is ending for a park (SPEC-512 PRK-003): what is typed now is lost. That
-        // holds until the run's end settled the task, after it took the park's intent (SPEC-634).
+        // Its session is ending for a park: what is typed now is lost. That holds until the run's
+        // end settled the task, after it took the park's intent.
         if self.parking(&task.id) || runtime.park_end_recording() {
             return Err(AppError::Conflict(format!(
                 "task #{} is parking its idle session: try again in a few seconds",
+                task.number
+            )));
+        }
+        // While it waits for its provider, Yulius's own messages wait for its one wake, untold
+        // (SPEC-712 PWT-004): each caller tries again at its next pass.
+        if from.is_yulius() && from != Sender::YuliusProviderWake && self.provider_waiting(&task.id)
+        {
+            return Err(AppError::Conflict(format!(
+                "task #{} waits for its provider to answer again: Yulius types this after it \
+                 wakes the task",
                 task.number
             )));
         }
@@ -882,9 +886,9 @@ impl App {
         } else {
             None
         };
-        // For a screen-based release, serialize the final decision, paste, Enter and mark
-        // cleanup with viewer keys and submit hooks (SPEC-537). A key arriving during
-        // the lookup above participates in this decision.
+        // For a screen-based release, serialize the final decision, paste, Enter and mark cleanup
+        // with viewer keys and submit hooks. A key arriving during the lookup above participates in
+        // this decision.
         if matches!(from, Sender::Yulius | Sender::YuliusLastTry)
             && !self.accepts_machine_notice(&task.id).await?
         {
@@ -912,7 +916,7 @@ impl App {
         // nobody saw, and a paste and an Enter would answer it.
         if runtime.screen_withheld() {
             // Its person learns it here, once: until the task is stopped and continued, every
-            // message for it is kept out (review of SPEC-483 slice 5, round 4).
+            // message for it is kept out.
             self.screen_withheld(&task.id).await;
             return Err(AppError::Conflict(format!(
                 "{} into task #{}: its person stops and continues the task (and first replaces \
@@ -1006,10 +1010,10 @@ impl App {
                 task.number
             )));
         }
-        // From here a message is in the session's prompt box and not submitted, and a restart
-        // would lose it (SPEC-468 CCF-011). Stamped before it is typed: its submit comes after
-        // (Claude Code runs the prompt hook some 30 ms after the Enter below, also while a
-        // turn runs). A command submits nothing, and a text that could not be typed is nowhere.
+        // From here a message is in the session's prompt box and not submitted, and a restart would
+        // lose it. Stamped before it is typed: its submit comes after (Claude Code runs the prompt
+        // hook some 30 ms after the Enter below, also while a turn runs). A command submits
+        // nothing, and a text that could not be typed is nowhere.
         let before = runtime.message_typed_ms.load(Ordering::SeqCst);
         if matches!(what, Typed::Prompt | Typed::Notice(_)) {
             runtime
@@ -1060,9 +1064,7 @@ impl App {
         tokio::time::sleep(SUBMIT_DELAY).await;
         if task.mode == crate::model::TaskMode::Goal
             && from.is_yulius()
-            && let Some(text) = paste
-                .strip_prefix(b"\x1b[200~")
-                .and_then(|data| data.strip_suffix(b"\x1b[201~"))
+            && let Some(text) = unbracketed(paste)
         {
             self.note_issued_prompt(&task.id, text);
         }
@@ -1291,11 +1293,11 @@ impl App {
     }
 
     /// Ends the flag that says a message of Yulius's own waits for a person's draft
-    /// ([`Self::tell_of_held_message`]) once no draft holds the prompt box (SPEC-480 DRF-007).
-    /// A prompt that starts a turn sets the task Working, which ends every flag; one that starts
-    /// none (`/compact`, a prompt answered after its turn ended) leaves the task as it was, so
-    /// the flag would outlast its reason and keep the pull-request watch quiet (a flagged task
-    /// gets nothing typed). Only this flag, and only while the task still reads it.
+    /// ([`Self::tell_of_held_message`]) once no draft holds the prompt box. A prompt that starts a
+    /// turn sets the task Working, which ends every flag; one that starts none (`/compact`, a
+    /// prompt answered after its turn ended) leaves the task as it was, so the flag would outlast
+    /// its reason and keep the pull-request watch quiet (a flagged task gets nothing typed). Only
+    /// this flag, and only while the task still reads it.
     pub(crate) async fn settle_draft_flag(&self, task_id: &TaskId) {
         let runtime = self.runtime(task_id);
         let held = runtime.attention_lock.lock().await;
@@ -1457,15 +1459,15 @@ mod tests {
             "\x1b[200~Message from alice (through their Superagent):\n\nGo on.\nThanks\x1b[201~"
         );
         assert_eq!(superagent.matches('\x1b').count(), 2);
-        // SPEC-322: the remote MCP is the person's own agent, not their Superagent.
+        // The remote MCP is the person's own agent, not their Superagent.
         assert_eq!(
             paste(Channel::Remote),
             "\x1b[200~Message from alice (through their own agent):\n\nGo on.\nThanks\x1b[201~"
         );
     }
 
-    /// SPEC-516 NYA-002: an answer to `needs_you` is one bracketed paste naming who answers; from
-    /// someone other than the owner it says the task stays the owner's.
+    /// An answer to `needs_you` is one bracketed paste naming who answers; from someone other than
+    /// the owner it says the task stays the owner's.
     #[test]
     fn an_answer_says_who_answers_and_whose_the_task_stays() {
         let teammate = String::from_utf8(answer_paste("b\x1bob", "alice", false, "Frankfurt."))

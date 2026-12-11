@@ -148,7 +148,7 @@ async fn busy(w: &World, id: &str, token: &str, mark: &str) -> TestResult {
         w,
         token,
         "needs_you",
-        json!({"action": format!("{mark} ask"), "happened": format!("{mark} happened")}),
+        json!({"kind": "external", "action": format!("{mark} ask"), "happened": format!("{mark} happened")}),
     )
     .await?;
     assert!(!error, "{asked}");
@@ -407,6 +407,19 @@ async fn a_personal_tasks_free_text_stays_with_tasks_holding_the_same_secrets() 
     .await?;
     assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
     let number = w.number("t1");
+    // The namer's English brief of her request is her request's words too (SPEC-709).
+    w.h.store
+        .apply_task_naming(
+            &yulius_domain::ids::TaskId::parse("t1")?,
+            &yulius_app::ports::store::TaskNaming {
+                derived_title: None,
+                title: String::new(),
+                branch: None,
+                brief: "Send the PRIVATE report.".into(),
+            },
+            yulius_domain::time::Timestamp(5),
+        )
+        .await?;
 
     for reader in [BOB, AUTOMATION] {
         let (peer, error) = tool(&w, reader, "task_get", json!({"number": number})).await?;
@@ -460,7 +473,7 @@ async fn a_personal_tasks_free_text_stays_with_tasks_holding_the_same_secrets() 
         &w,
         AUTOMATION,
         "task_create",
-        json!({"prompt": "Edit the docs", "paths": ["docs/x.md"]}),
+        json!({"done_when": "the change is merged", "prompt": "Edit the docs", "paths": ["docs/x.md"]}),
     )
     .await?;
     assert!(!error, "{planned}");
@@ -520,6 +533,7 @@ async fn a_personal_tasks_free_text_stays_with_tasks_holding_the_same_secrets() 
                 updated_by: None,
                 updated_at: Some(Timestamp(1)),
                 effort: 1,
+                decided: false,
             }],
             "task:test",
             Timestamp(1),
@@ -581,6 +595,7 @@ async fn a_personal_tasks_free_text_stays_with_tasks_holding_the_same_secrets() 
                 updated_by: None,
                 updated_at: Some(Timestamp(1)),
                 effort: 1,
+                decided: false,
             }],
             "task:test",
             Timestamp(1),

@@ -541,6 +541,10 @@ impl UsageProbe for ProviderUsage {
         }
     }
 
+    fn asks_models(&self, provider: Provider) -> bool {
+        provider == Provider::Anthropic
+    }
+
     async fn model_answer(
         &self,
         provider: Provider,

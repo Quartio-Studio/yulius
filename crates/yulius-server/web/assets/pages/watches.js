@@ -1,10 +1,10 @@
-// Watches page (SPEC-630 WCH-013): a project's bash scripts on a schedule, run by Yulius in the
+// Watches page: a project's bash scripts on a schedule, run by Yulius in the
 // sandbox without an agent. What a script prints becomes a notice for its owner, keyed
 // `watch:<name>`. Each watch shows its state, next and last run, last exit, failure and output,
 // with Run now, Pause/Resume, Edit and Remove for those who may.
 
 import { enc } from '../api.js';
-import { h, badge, itemCard, iconButton, openModal, toast, confirmDialog, errorToast, field, emptyState } from '../dom.js';
+import { h, badge, itemCard, iconButton, openModal, toast, confirmDialog, field, emptyState, act } from '../dom.js';
 import { relLong, dateTime } from '../format.js';
 import { allows } from '../status.js';
 import { pageFrame, loader, createButton } from './common.js';
@@ -102,35 +102,17 @@ export function mountWatchesPage(ctx, sandbox) {
   }
 
   async function runNow(w) {
-    try {
-      await ctx.api.post(`/api/watches/${enc(w.id)}/run`);
-      toast(`${w.name}: running now.`, { kind: 'ok' });
-      reload();
-    } catch (error) {
-      errorToast(error, 'Run refused');
-    }
+    if (await act(null, () => ctx.api.post(`/api/watches/${enc(w.id)}/run`), { ok: `${w.name}: running now.`, fail: 'Run refused' })) reload();
   }
 
   async function setPaused(w, paused) {
-    try {
-      if (paused) await ctx.api.post(`/api/watches/${enc(w.id)}/pause`);
-      else await ctx.api.post(`/api/watches/${enc(w.id)}/resume`);
-      toast(`${w.name} ${paused ? 'paused' : 'resumed'}.`, { kind: 'ok' });
-      reload();
-    } catch (error) {
-      errorToast(error, paused ? 'Couldn’t pause the watch' : 'Couldn’t resume the watch');
-    }
+    const send = () => (paused ? ctx.api.post(`/api/watches/${enc(w.id)}/pause`) : ctx.api.post(`/api/watches/${enc(w.id)}/resume`));
+    if (await act(null, send, { ok: `${w.name} ${paused ? 'paused' : 'resumed'}.`, fail: paused ? 'Couldn’t pause the watch' : 'Couldn’t resume the watch' })) reload();
   }
 
   async function remove(w) {
     if (!(await confirmDialog({ title: `Remove watch “${w.name}”?`, message: 'It stops, a run that goes is cancelled, and its notices are removed.', confirmLabel: 'Remove', danger: true }))) return;
-    try {
-      await ctx.api.del(`/api/watches/${enc(w.id)}`);
-      toast('Watch removed.', { kind: 'ok' });
-      reload();
-    } catch (error) {
-      errorToast(error, 'Couldn’t remove the watch');
-    }
+    if (await act(null, () => ctx.api.del(`/api/watches/${enc(w.id)}`), { ok: 'Watch removed.', fail: 'Couldn’t remove the watch' })) reload();
   }
 
   /** New watch (`w` null) or Edit: one dialog. A name is given once and never changes. */

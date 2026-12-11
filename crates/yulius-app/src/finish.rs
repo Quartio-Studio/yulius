@@ -242,7 +242,10 @@ impl TranscriptFacts {
             | Observation::SubagentReported { .. }
             | Observation::BackgroundStarted { .. }
             | Observation::BackgroundEnded { .. }
-            | Observation::BackgroundResumable { .. } => {}
+            | Observation::BackgroundResumable { .. }
+            // Read for its run before the facts see it (`supervisor::of_the_run`).
+            | Observation::ApiRefused { .. }
+            | Observation::SubagentApiRefused { .. } => {}
             // An assistant line that is not a turn's end after a recorded end: a Stop hook
             // continued the turn (STA-005).
             Observation::AgentWork { at } => {
@@ -715,6 +718,35 @@ impl App {
         .await
     }
 
+    /// A turn that ended to wait for one change Yulius types once (SPEC-706 AWK-003): it settles
+    /// idle at once, with no goal verdict to wait for, so the merge queue may take the task; a
+    /// "not met" verdict of this turn changes nothing.
+    pub(crate) async fn park_stop(
+        self: &Arc<Self>,
+        task: &TaskRecord,
+        attempt: &AttemptId,
+    ) -> AppResult<()> {
+        let runtime = self.runtime(&task.id);
+        self.publish_after_updates(
+            task,
+            Box::pin(async {
+                let _order = runtime.turn_order.lock().await;
+                if !self.attempt_live(&task.id, attempt).await {
+                    return Ok(());
+                }
+                let stop_ms = self.now().0;
+                runtime.last_stop_ms.store(stop_ms, Ordering::SeqCst);
+                runtime.parked_stop_ms.store(stop_ms, Ordering::SeqCst);
+                runtime.resumed_turn.store(false, Ordering::SeqCst);
+                runtime.verdict_stop_ms.clear();
+                let current = self.deps.store.task(&task.id).await.ok().flatten();
+                self.settle_clean_turn(current.as_ref().unwrap_or(task))
+                    .await
+            }),
+        )
+        .await
+    }
+
     /// A clean turn's end: Done when the goal is achieved, waiting otherwise (TSK-014). Its
     /// background work is probed, a finished task's pull request opens (#35), and once it is Done
     /// its chains start (TSK-012) and the queue may use its slot (SES-101).
@@ -1077,6 +1109,8 @@ impl App {
                     }
                     if !goal_stays_open(outcome) {
                         self.goal_ended_during_retry(task_id, achieved).await;
+                        // Nothing left to wake for (SPEC-712 PWT-004).
+                        self.provider_wait_ended(task_id);
                     }
                     runtime
                         .goal_open
@@ -1099,7 +1133,13 @@ impl App {
                         .turn_end_ms
                         .fetch_max(at.map_or(now, |at| at.0.min(now)), Ordering::SeqCst);
                     let waited = runtime.verdict_stop_ms.take(attempt, None);
-                    if outcome == GoalOutcome::NotMet {
+                    // The verdict of a turn that ended to wait: no turn began since its Stop.
+                    let parked = runtime.parked_stop_ms.load(Ordering::SeqCst)
+                        >= runtime.turn_began_ms.load(Ordering::SeqCst)
+                        && runtime.parked_stop_ms.load(Ordering::SeqCst) > 0;
+                    if outcome == GoalOutcome::NotMet && parked && !waited {
+                        tracing::debug!(task = %task_id, "the turn waits for its event: the verdict changes nothing");
+                    } else if outcome == GoalOutcome::NotMet {
                         if waited {
                             runtime.resumed_turn.store(true, Ordering::SeqCst);
                         } else if let Ok(Some(current)) = self.deps.store.task(task_id).await
@@ -1198,7 +1238,8 @@ impl App {
             Some(GoalRetryFact::Stopped(notice))
                 if task.activity != Some(Activity::NeedsAttention) =>
             {
-                self.goal_retries_spent(&task, notice).await;
+                // Spent retries wait for the provider when Yulius can ask it (SPEC-712 PWT-006).
+                self.goal_paused_on_api_errors(&task, notice).await;
                 return;
             }
             Some(GoalRetryFact::Stopped(_)) => return,

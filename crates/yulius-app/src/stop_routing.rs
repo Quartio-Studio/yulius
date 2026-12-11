@@ -478,6 +478,10 @@ impl App {
             "\x1b[200~{}\x1b[201~",
             crate::task_message::clean_message(&text)
         );
+        // A task waiting for its provider hears it after its wake (SPEC-712 PWT-004).
+        if self.provider_waiting(&task.id) {
+            return false;
+        }
         let finished = matches!(self.accepts_machine_notice(&task.id).await, Ok(false));
         let sender = if finished {
             Sender::YuliusAwaited

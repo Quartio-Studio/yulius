@@ -57,11 +57,14 @@ fn main() {
             .unwrap_or(file)
             .to_string_lossy()
             .replace('\\', "/");
-        // The mock is the e2e suite's backend, served from the source tree; a real instance does
-        // not ship it (ADR-0206). Nor the brand lab, a design aid of mock mode that styles the
-        // page from its address (SPEC-483 W1).
+        // The mock (`assets/mock.js` and its parts in `assets/mock/`) is the e2e suite's backend,
+        // served from the source tree; a real instance does not ship it. Nor the brand lab, a
+        // design aid of mock mode that styles the page from its address.
         let unshipped = ["assets/mock.js", "assets/lab.js", "assets/lab-proposals.js"];
-        if rel.ends_with(".md") || unshipped.contains(&rel.as_str()) {
+        if rel.ends_with(".md")
+            || unshipped.contains(&rel.as_str())
+            || rel.starts_with("assets/mock/")
+        {
             continue;
         }
         let etag = std::fs::read(file).map_or(0, |bytes| fnv1a(&bytes));

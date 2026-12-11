@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use yulius_domain::harness::{DEFAULT_CLAUDE_MODEL, Harness};
+use yulius_domain::harness::Harness;
 use yulius_domain::ids::{AccountId, AttemptId, SandboxId};
 use yulius_domain::task::{Activity, AttemptState, TaskEvent, TaskStatus};
 use yulius_domain::usage::ModelFamily;
@@ -40,9 +40,9 @@ fn credential_helper(exe: &Path) -> String {
     format!("!'{quoted}' git-credential")
 }
 
-/// Git configuration (environment form) that makes Git ask Yulius for GitHub credentials
-/// through the helper (never stored on disk): agents get installation tokens, user processes
-/// the user's own token (SPEC-002 ADR-12).
+/// Git configuration (environment form) that makes Git ask Yulius for GitHub credentials through
+/// the helper (never stored on disk): agents get installation tokens, user processes the user's own
+/// token.
 pub(crate) fn git_credential_env(exe: &Path) -> Vec<(String, String)> {
     vec![
         ("GIT_CONFIG_COUNT".into(), "3".into()),
@@ -82,7 +82,7 @@ pub fn branch_for(number: u32, title: &str) -> String {
     if slug.is_empty() {
         format!("feat/{number}-task")
     } else if !slug.bytes().any(|b| b.is_ascii_lowercase()) {
-        // The branch policy wants a word after the number (SPEC-069).
+        // The branch policy wants a word after the number.
         format!("feat/{number}-task-{slug}")
     } else {
         format!("feat/{number}-{slug}")
@@ -105,10 +105,10 @@ fn write_private(file: &crate::ports::session::PlannedFile) -> std::io::Result<(
     out.write_all(&file.contents)
 }
 
-/// Makes the sandbox's home, `<sandbox_dir>/home`, when it is missing. The home is the agent's:
-/// it is made with `mkdirat` from the sandbox directory and opened without following a link, so a
+/// Makes the sandbox's home, `<sandbox_dir>/home`, when it is missing. The home is the agent's: it
+/// is made with `mkdirat` from the sandbox directory and opened without following a link, so a
 /// `home` link, dangling or to a host folder, fails the start and is never taken as the home
-/// (#661, ADR-0174).
+/// (ADR-0174).
 fn make_home(sandbox_dir: &Path) -> AppResult<()> {
     std::fs::create_dir_all(sandbox_dir).map_err(AppError::internal)?;
     crate::files::open_dirs_below(sandbox_dir, &[std::ffi::OsStr::new("home")], true)
@@ -133,9 +133,9 @@ impl App {
         self.sandbox_dir(sandbox).join("repo")
     }
 
-    /// The lock every launch holds; a skill refresh takes it too, so it never installs into a
-    /// home while a launch does (SPEC-507 SKR-005). Owned: the install that holds it runs on the
-    /// blocking pool and keeps it until it ends, even when the request that started it is gone.
+    /// The lock every launch holds; a skill refresh takes it too, so it never installs into a home
+    /// while a launch does. Owned: the install that holds it runs on the blocking pool and keeps it
+    /// until it ends, even when the request that started it is gone.
     pub(crate) async fn launch_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
         Arc::clone(&self.supervisor.launch).lock_owned().await
     }
@@ -144,9 +144,9 @@ impl App {
         self.sandbox_dir(sandbox).join("home")
     }
 
-    /// The memory guard of a contained task run (SPEC-652 MEM-001): Claude Code's memory folder,
-    /// `CLAUDE.md` and `rules` in the sandbox home's `.claude`, Codex's instruction files and
-    /// memories in its home, or Antigravity's rules in the run's own home.
+    /// The memory guard of a contained task run: Claude Code's memory folder, `CLAUDE.md` and
+    /// `rules` in the sandbox home's `.claude`, Codex's instruction files and memories in its home,
+    /// or Antigravity's rules in the run's own home.
     fn task_memory_guard(
         &self,
         sandbox: &SandboxId,
@@ -182,7 +182,7 @@ impl App {
             .join("worktrees")
             .join(task.id.as_str());
         if worktree.join(".git").exists() {
-            // A worktree from before (an older identity, F 2026-10-11) commits as the owner now.
+            // A worktree from before (an older identity) commits as the owner now.
             if let Err(err) = self.set_task_identity(&worktree, task).await {
                 tracing::warn!(task = %task.id, error = %err, "refreshing the commit identity failed");
             }
@@ -194,6 +194,9 @@ impl App {
                 "the sandbox repository is not cloned yet".into(),
             ));
         }
+        // The branch follows the task's English title when its naming ended in time; one still
+        // running no longer moves it (SPEC-709 ENG-003; the start waited before the lock).
+        let task = &self.after_naming(&task.id).await?;
         let branch = task
             .branch
             .clone()
@@ -202,11 +205,11 @@ impl App {
             return Err(AppError::Invalid(format!("invalid branch name {branch}")));
         }
         let profile = self.profile_of(sandbox);
-        // A chained task starts where its predecessor ended, until that is merged (TSK-012).
+        // A chained task starts where its predecessor ended, until that is merged.
         let base = if let Some(branch) = self.chain_base(task).await {
             branch
         } else if let Some(commit) = self.fork_base(task).await? {
-            // A fork starts at the source's commit it recorded (SPEC-628 FRK-005).
+            // A fork starts at the source's commit it recorded.
             commit
         } else if self
             .deps
@@ -246,8 +249,8 @@ impl App {
         Ok(worktree)
     }
 
-    /// Commits in `task`'s worktree are its owner's (SPEC-070): their name and the no-reply address GitHub
-    /// links to their account (F 2026-10-11, [`crate::projects::identity`]).
+    /// Commits in `task`'s worktree are its owner's: their name and the no-reply address GitHub
+    /// links to their account ([`crate::projects::identity`]).
     pub(crate) async fn set_task_identity(
         &self,
         worktree: &Path,
@@ -263,8 +266,8 @@ impl App {
     async fn prepare_run_extras(&self, sandbox: &SandboxRecord, home: &Path) {
         match self.skills_for_run(sandbox).await {
             Ok(skills) if !skills.is_empty() => {
-                // Under the launch lock (held by the launch): a refresh never meets this
-                // install in the same home (SPEC-507 SKR-005).
+                // Under the launch lock (held by the launch): a refresh never meets this install in
+                // the same home.
                 let root = self.sandbox_dir(&sandbox.id);
                 let skills_dir = crate::skills::refresh::skills_dir_below(&root, home);
                 if let Err(err) = self
@@ -312,7 +315,7 @@ impl App {
                 TaskStatus::WaitingCapacity => TaskStatus::WaitingCapacity
                     .apply(TaskEvent::CapacityGranted)
                     .unwrap_or(TaskStatus::Starting),
-                // A parked task resumes as a resting one continues (SPEC-512 PRK-005).
+                // A parked task resumes as a resting one continues.
                 s if s.is_resting() || s == TaskStatus::Parked => s
                     .apply(TaskEvent::ContinueRequested)
                     .unwrap_or(TaskStatus::Starting),
@@ -336,7 +339,7 @@ impl App {
             self.prepare_imported_resume(&task.id).await?;
         }
         let worktree = self.ensure_worktree(&sandbox, task).await?;
-        // The logs every task appends to merge by union in this repository (SPEC-083 MRG-001).
+        // The logs every task appends to merge by union in this repository.
         self.keep_union_merges(&sandbox.id, &worktree).await;
         // The spec path is given out once, so parallel tasks never pick the same number.
         if let Ok(Some(fresh)) = store.task(&task.id).await {
@@ -345,10 +348,23 @@ impl App {
         let mut task = store.task(&task.id).await?.ok_or(AppError::NotFound)?;
         let lineage = store.provider_sessions(&task.id).await?;
         let previous = lineage.last().cloned();
-        // A fork's first launch continues a copy of its source's session (SPEC-628 FRK-006).
+        // A fork's first launch continues a copy of its source's session.
         let fork = self.fork_to_launch(&task, &worktree).await?;
         let harness = task.harness;
-        let placement = if let Some(crate::capacity::ContinuationAdmission::Named {
+        // A task on an Asari AI model runs on the project's key and on no subscription (SPEC-704
+        // ASR-004): nothing is placed, so nothing falls back to a Claude model either. The key may
+        // have gone since the start was accepted: refused, never launched to fail at Asari.
+        let on_asari = crate::account_gate::task_on_asari(&task);
+        if on_asari
+            && !self
+                .asari_key_bound(&task.sandbox_id, crate::vault::Holder::of_task(&task))
+                .await?
+        {
+            return Err(crate::account_gate::asari_key_required());
+        }
+        let placement = if on_asari {
+            Some((None, None))
+        } else if let Some(crate::capacity::ContinuationAdmission::Named {
             account,
             model,
             fallback,
@@ -356,22 +372,21 @@ impl App {
         {
             // A later model edit is for the next start. This run uses the accepted placement.
             task.model = model;
-            Some(Placed {
-                account: *account,
-                fallback,
-            })
+            Some((Some(*account), fallback))
         } else {
-            // If a subscription disappeared after a switch's preflight, the pool chooses again (SPEC-447).
+            // If a subscription disappeared after a switch's preflight, the pool chooses again.
             let requested = match requested {
                 Some(id) if store.account(&id).await?.is_none() => None,
                 other => other,
             };
-            self.choose_account(&task, requested.as_ref()).await?
+            self.choose_account(&task, requested.as_ref())
+                .await?
+                .map(|Placed { account, fallback }| (Some(account), fallback))
         };
-        let Some(Placed { account, fallback }) = placement else {
-            // No subscription has capacity: the task waits before starting, without a process
-            // (ROT-010); the resume loop starts it when capacity returns. A turn a limit cut
-            // keeps its `limit` pause, so it still resumes past the limit (SPEC-034).
+        let Some((account, fallback)) = placement else {
+            // No subscription has capacity: the task waits before starting, without a process; the
+            // resume loop starts it when capacity returns. A turn a limit cut keeps its `limit`
+            // pause, so it still resumes past the limit.
             let (kind, continuation) = match &start {
                 RunStart::GoalFresh { prompt } => (PauseKind::GoalFreshStart, Some(prompt.clone())),
                 RunStart::GoalResume { prompt } => {
@@ -387,70 +402,70 @@ impl App {
             self.pause_task(&task.id, kind, None, continuation).await?;
             return Ok(true);
         };
-        // The run has its subscription: a pause the task waited in is over. Only here, so that
-        // a start the full queue refused, and one that finds no capacity after all (the branch
-        // above, where an open pause keeps its kind and its text), leave it as it was
-        // (SPEC-483 QST-002).
+        // The run has its subscription: a pause the task waited in is over. Only here, so that a
+        // start the full queue refused, and one that finds no capacity after all (the branch above,
+        // where an open pause keeps its kind and its text), leave it as it was.
         self.end_pause(&task.id, pause_outcome).await;
-        let credential = self.open_credential(&account)?;
+        let credential = account
+            .as_ref()
+            .map(|account| self.open_credential(account))
+            .transpose()?;
         crate::race::reached(
             crate::race::Point::AccountChosen,
             Path::new(task.id.as_str()),
         );
         let home = self.sandbox_home(&sandbox.id);
         make_home(&self.sandbox_dir(&sandbox.id))?;
-        // A Codex run has the account's own Codex home in the sandbox (SPEC-503 CDX-003). Another
-        // run of the account may have refreshed its tokens there: that copy is kept, never
-        // overwritten with the vault's older one (CDX-006).
-        let codex_home = match harness {
-            Harness::Codex => Some(self.codex_home(&sandbox.id, &account.id)?),
-            Harness::ClaudeCode | Harness::Antigravity => None,
+        // A Codex run has the account's own Codex home in the sandbox. Another run of the account
+        // may have refreshed its tokens there: that copy is kept, never overwritten with the
+        // vault's older one.
+        let codex_home = match (harness, &account) {
+            (Harness::Codex, Some(account)) => Some(self.codex_home(&sandbox.id, &account.id)?),
+            _ => None,
         };
-        // The Antigravity CLI Yulius provides, by its absolute path (SPEC-505 AGY-007); under the
-        // launch lock only what the install before it left.
+        // The Antigravity CLI Yulius provides, by its absolute path; under the launch lock only
+        // what the install before it left.
         let antigravity_cli = match harness {
-            Harness::Antigravity => self.deps.harness.provide_antigravity(false).await?,
+            Harness::Antigravity => self.deps.harness.provide_cli(harness, false).await?,
             Harness::ClaudeCode | Harness::Codex => None,
         };
-        // The Codex CLI Yulius provides, by its absolute path (SPEC-503 CLI-002).
+        // The Codex CLI Yulius provides, by its absolute path.
         let codex_cli = match harness {
             // Under the launch lock: only what the install before it left, never a download.
-            Harness::Codex => self.deps.harness.provide_codex(false).await?,
+            Harness::Codex => self.deps.harness.provide_cli(harness, false).await?,
             Harness::ClaudeCode | Harness::Antigravity => None,
         };
-        let credential = match &codex_home {
-            Some(_) => self
-                .keep_codex_refresh(&self.sandbox_dir(&sandbox.id), &account.id)
-                .await
-                .holds
-                .unwrap_or(credential),
-            None => credential,
+        let credential = match (&codex_home, &account, credential) {
+            (Some(_), Some(account), Some(credential)) => Some(
+                self.keep_codex_refresh(&self.sandbox_dir(&sandbox.id), &account.id)
+                    .await
+                    .holds
+                    .unwrap_or(credential),
+            ),
+            (_, _, credential) => credential,
         };
         self.prepare_run_extras(&sandbox, &home).await;
 
-        // Goal mode (TSK-010): the request is the session goal, set through `/goal`. A fresh
-        // session gets it as its launch prompt (SPEC-117); Claude's goal is per session, so a
-        // resumed session gets it typed again once its TUI is ready.
-        // Codex takes `/goal` only typed, never as its launch prompt, and records goals its own
-        // way: a Codex task gets its whole request, the definition of done included, as its first
-        // message, and its turns end it as a prompt-mode task's do (SPEC-503).
+        // Goal mode: the request is the session goal, set through `/goal`. A fresh session gets it
+        // as its launch prompt; Claude's goal is per session, so a resumed session gets it typed
+        // again once its TUI is ready. Codex takes `/goal` only typed, never as its launch prompt,
+        // and records goals its own way: a Codex task gets its whole request, the definition of
+        // done included, as its first message, and its turns end it as a prompt-mode task's do.
         // Antigravity has its own `/goal`, never given by Yulius: an Antigravity task gets its
-        // request as its first message, as a Codex task does (SPEC-505).
-        let first_message_only = matches!(harness, Harness::Codex | Harness::Antigravity);
+        // request as its first message, as a Codex task does.
+        let first_message_only = !harness.has_goal_mode();
         let goal_mode = task.follows_goal();
-        // A prompt-mode first message with attached images is typed into the TUI, not given on
-        // the command line: Claude Code attaches only a pasted image natively (SPEC-030).
+        // A prompt-mode first message with attached images is typed into the TUI, not given on the
+        // command line: Claude Code attaches only a pasted image natively.
         let mut typed_opening = None;
         // The task's request file could not be written, so a fresh goal session has no goal.
         let mut request_unwritten = false;
-        // Decide new / resume.
-        // Workflows the old process left unfinished end with it: the session is told to resume
-        // them by their run ids, which Claude Code does not do by itself. Past a limit that
-        // prompt is the turn the launch opens with, in place of the silent continuation
-        // (SPEC-486 WFL-004).
-        // They stay known until the new process's transcript is read, so a launch that fails
-        // here, or runs again for another subscription, still tells its session. A fresh
-        // session has none: a run is resumed in its own session only.
+        // Decide new / resume. Workflows the old process left unfinished end with it: the session
+        // is told to resume them by their run ids, which Claude Code does not do by itself. Past a
+        // limit that prompt is the turn the launch opens with, in place of the silent continuation.
+        // They stay known until the new process's transcript is read, so a launch that fails here,
+        // or runs again for another subscription, still tells its session. A fresh session has
+        // none: a run is resumed in its own session only.
         let unfinished = match (&start, &previous) {
             (
                 RunStart::Resume { .. } | RunStart::GoalResume { .. } | RunStart::AfterLimit,
@@ -465,10 +480,8 @@ impl App {
                 Vec::new()
             }
         };
-        // A reviewer a usage limit cut off is resumed in the new process, not started again
-        // (SPEC-493 RLM-002).
-        // Only while its round is still open; a session that starts afresh has none (review
-        // round 1 of fix 7).
+        // A reviewer a usage limit cut off is resumed in the new process, not started again. Only
+        // while its round is still open; a session that starts afresh has none.
         let reviewer = match (&start, &previous) {
             (
                 RunStart::Resume { .. } | RunStart::GoalResume { .. } | RunStart::AfterLimit,
@@ -543,9 +556,9 @@ impl App {
                     let prompt = start.prompt().map(str::to_owned);
                     // In goal mode the task starts with its `/goal` as the launch prompt: the whole
                     // request, each attached file at its place, and the definition of done in one
-                    // first message, with nothing typed (SPEC-011, SPEC-117, SPEC-212). Otherwise the
-                    // request is the first message: images are pasted into it and other files
-                    // mentioned, so Claude Code attaches them natively (SPEC-025, SPEC-030).
+                    // first message, with nothing typed. Otherwise the request is the first
+                    // message: images are pasted into it and other files mentioned, so Claude Code
+                    // attaches them natively.
                     use yulius_domain::request::{Opening, Request};
                     let prompt = match prompt {
                         Some(prompt) => Some(prompt),
@@ -634,9 +647,8 @@ impl App {
                         ..
                     }
                 ));
-        // This session's transcript steps back over a usage limit before the run (SPEC-034),
-        // also when the run opens with the prompt that resumes its workflows (SPEC-486); a Codex
-        // rollout has no step-back (SPEC-503).
+        // This session's transcript steps back over a usage limit before the run, also when the run
+        // opens with the prompt that resumes its workflows; a Codex rollout has no step-back.
         let stepped_back = match (&start, &mode) {
             (
                 RunStart::AfterLimit,
@@ -653,20 +665,20 @@ impl App {
         let run_dir = self.config.data_dir.join("runs").join(attempt_id.as_str());
         std::fs::create_dir_all(&run_dir).map_err(AppError::internal)?;
         if harness == Harness::ClaudeCode
-            && let Some(sealed) = &account.credential
+            && let Some(sealed) = account.as_ref().and_then(|a| a.credential.as_ref())
         {
             let digest = self.deps.crypto.sha256_hex(&sealed.0);
             write_private_file(&run_dir.join(CLAUDE_CREDENTIAL_DIGEST), digest.as_bytes())
                 .map_err(AppError::internal)?;
         }
-        // An Antigravity run has a home of its own in its run directory (SPEC-505 AGY-003).
+        // An Antigravity run has a home of its own in its run directory.
         let antigravity_home = match harness {
             Harness::Antigravity => Some(self.antigravity_home(&sandbox.id, &run_dir)?),
             Harness::ClaudeCode | Harness::Codex => None,
         };
-        // The repository's `.mcp.json` servers join the sandbox's first (SPEC-095 PMC-001).
+        // The repository's `.mcp.json` servers join the sandbox's first.
         self.import_project_mcp(&sandbox).await;
-        // One read of the servers: what the run gets is what it is recorded to hold (MSC-009).
+        // One read of the servers: what the run gets is what it is recorded to hold.
         let (mcp, personal_mcp) = self
             .mcp_launch(&sandbox, crate::vault::Holder::of_task(&task))
             .await?;
@@ -674,15 +686,15 @@ impl App {
             *held = personal_mcp.then(|| task.owner.clone());
         }
         // The Antigravity CLI expands no variable in an MCP server's headers, so a server that
-        // needs a token is left out of its runs rather than written to a file (SPEC-505): said.
+        // needs a token is left out of its runs rather than written to a file: said.
         if harness == Harness::Antigravity
             && let Some(said) = tokened_servers_left_out(&mcp)
         {
             self.runtime(&task.id).hub.notice(said);
         }
-        // The run directory says it too: a restarted server has no other record (RST-001). A
-        // mark that cannot be written fails the launch: the run would hold a person's servers
-        // that a later server knows nothing of.
+        // The run directory says it too: a restarted server has no other record. A mark that cannot
+        // be written fails the launch: the run would hold a person's servers that a later server
+        // knows nothing of.
         if personal_mcp {
             write_private_file(
                 &run_dir.join(PERSONAL_MCP_FILE),
@@ -696,7 +708,7 @@ impl App {
             worktree: worktree.clone(),
             sandbox_home: home.clone(),
             run_dir: run_dir.clone(),
-            // The fallback while no subscription can run the task's own model (SPEC-482).
+            // The fallback while no subscription can run the task's own model.
             model: fallback.map(str::to_owned).or_else(|| task.model.clone()),
             effort: task.effort.clone(),
             contained: self.config.contained,
@@ -713,16 +725,16 @@ impl App {
         }
         let mut launch = plan.plan;
         // The Codex home's files (its `auth.json` among them) are written through the home's
-        // handle, never by a path the agent could have turned into a link (#657).
+        // handle, never by a path the agent could have turned into a link.
         let mut codex_leftover = None;
-        if let Some((path, dir)) = &codex_home {
+        if let (Some((path, dir)), Some(account)) = (&codex_home, &account) {
             // Written now: a launch that ends before its run is live takes them away again.
             codex_leftover = Some(CodexLeftover::new(self, &task.id, &account.id));
             write_codex_files(dir, path, &mut launch.files)?;
         }
         // The Antigravity home's files are the run's own, in the server's run directory: written
         // now and taken out of the plan (a contained run binds the whole `.gemini`). A launch that
-        // ends before its run is live takes the sign-in's token file away again (AGY-008).
+        // ends before its run is live takes the sign-in's token file away again.
         let mut antigravity_token = None;
         if let Some(agy_home) = &antigravity_home {
             let (own, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut launch.files)
@@ -735,7 +747,7 @@ impl App {
             antigravity_token = Some(AntigravityToken(Some(antigravity_token_path(&run_dir))));
             // What this run was given, beside its home (out of the bound `.gemini`): its end
             // takes back a refresh only of this, and only while the account still holds it.
-            if let Some(given) = &account.credential {
+            if let Some(given) = account.as_ref().and_then(|a| a.credential.as_ref()) {
                 write_private(&crate::ports::session::PlannedFile {
                     path: run_dir.join(ANTIGRAVITY_GIVEN),
                     contents: given.0.clone(),
@@ -749,21 +761,20 @@ impl App {
         launch
             .secret_env
             .push(("YULIUS_TASK_TOKEN".into(), task_token.clone()));
-        // Project variables first (SPEC-275 VAR-004): Yulius's own environment and the agent
-        // secret placeholders after them win over a variable of the same name.
+        // Project variables first: Yulius's own environment and the agent secret placeholders after
+        // them win over a variable of the same name.
         launch
             .env
             .extend(self.variables_env(&task.sandbox_id).await?);
         launch.env.extend(self.base_env(&sandbox, &home, &worktree));
-        // An uncontained Antigravity run reads its `.gemini` from its own home (AGY-003).
+        // An uncontained Antigravity run reads its `.gemini` from its own home.
         if let (Some(agy_home), false) = (&antigravity_home, self.config.contained) {
             launch
                 .env
                 .push(("HOME".into(), agy_home.to_string_lossy().into_owned()));
         }
-        // Agent secrets: placeholders, the Bash redaction wrapper and the egress proxy
-        // (SPEC-002 ADR-20). A vault that cannot be read fails the start, never a run without
-        // redaction.
+        // Agent secrets: placeholders, the Bash redaction wrapper and the egress proxy. A vault
+        // that cannot be read fails the start, never a run without redaction.
         self.vault_run_setup(
             &sandbox,
             crate::vault::Holder::of_task(&task),
@@ -774,8 +785,8 @@ impl App {
         .await?;
         let (join, _lease) = self.isolation_join(&sandbox).await?.unzip();
         if join.is_some() {
-            // Root of its sandbox (ADR-22): Claude Code accepts --dangerously-skip-permissions as
-            // root only inside a declared sandbox; package tools live in sbin.
+            // Root of its sandbox: Claude Code accepts --dangerously-skip-permissions as root only
+            // inside a declared sandbox; package tools live in sbin.
             launch.env.retain(|(k, _)| k != "PATH");
             launch.env.extend([
                 ("IS_SANDBOX".into(), "1".into()),
@@ -805,16 +816,16 @@ impl App {
                 readonly: std::iter::once(self.config.yulius_exe.clone())
                     .chain(self.config.contained_readonly.iter().cloned())
                     .chain(run_files)
-                    // The provided Codex CLI, at its own path (SPEC-503 CLI-002).
+                    // The provided Codex CLI, at its own path.
                     .chain(codex_cli.iter().map(|cli| cli.dir.clone()))
-                    // The provided Antigravity CLI, at its own path (SPEC-505 AGY-007).
+                    // The provided Antigravity CLI, at its own path.
                     .chain(antigravity_cli.iter().map(|cli| cli.dir.clone()))
                     .collect(),
                 binds: join
                     .iter()
                     .flat_map(|j| j.extra_binds.iter().cloned())
                     // The run's `.gemini` over the sandbox home's: the agent's shell keeps the
-                    // sandbox's HOME (SPEC-505 AGY-003).
+                    // sandbox's HOME.
                     .chain(
                         antigravity_home
                             .iter()
@@ -834,44 +845,35 @@ impl App {
         } else {
             Containment::None
         };
-        // Its hooks say why a write of its read-only paths fails (SPEC-652 MEM-006).
+        // Its hooks say why a write of its read-only paths fails.
         if let Containment::Bubblewrap { guard, .. } = &launch.containment
             && let Some(var) = crate::memory_guard::readonly_paths_env(guard)
         {
             launch.env.push(var);
         }
-        // `gh` in the agent's shell acts as the task's owner, like its Git (F 2026-10-11).
+        // `gh` in the agent's shell acts as the task's owner, like its Git.
         self.add_agent_gh(&mut launch)?;
         let earlier = store.attempts(&task.id).await?;
         let seq = u32::try_from(earlier.len() + 1).unwrap_or(u32::MAX);
-        let own = task.model.as_deref().unwrap_or(DEFAULT_CLAUDE_MODEL);
-        let model = fallback.unwrap_or(own);
-        // A Codex task runs OpenAI's models and an Antigravity task Gemini: its own model, else
-        // the default (SPEC-511 CXD-002, SPEC-505 AGY-002), which its launch plan passes too.
-        let model = match harness {
-            Harness::Codex => task
-                .model
-                .as_deref()
-                .unwrap_or(yulius_domain::harness::DEFAULT_CODEX_MODEL),
-            Harness::Antigravity => task
-                .model
-                .as_deref()
-                .unwrap_or(yulius_domain::harness::DEFAULT_ANTIGRAVITY_MODEL),
-            Harness::ClaudeCode => model,
+        // Its own model, else its agent's default, which its launch plan passes too.
+        let own = task.model.as_deref().unwrap_or(harness.default_model());
+        let model = if harness.has_model_fallback() {
+            fallback.unwrap_or(own)
+        } else {
+            own
         };
-        // Said once per change of the model (SPEC-482 FBK-008): at the launch that falls back,
-        // and at the first one that runs the task's own model again. Only Claude models fall
-        // back.
+        // Said once per change of the model: at the launch that falls back, and at the first one
+        // that runs the task's own model again.
         let before = earlier.last().and_then(|run| run.model.as_deref());
         if let Some(said) =
-            model_change_notice(own, before, model).filter(|_| harness == Harness::ClaudeCode)
+            model_change_notice(own, before, model).filter(|_| harness.has_model_fallback())
         {
             self.runtime(&task.id).hub.notice(said);
         }
-        // Past the limit of a model the session's person switched it to (SPEC-493 MDL-002): said
-        // with the model this run is launched with, unless that is of the refused family again
-        // (its usage changed since the decision), which the line above says. Every launch takes
-        // it, so a start that is not the one past that limit leaves nothing for a later one.
+        // Past the limit of a model the session's person switched it to: said with the model this
+        // run is launched with, unless that is of the refused family again (its usage changed since
+        // the decision), which the line above says. Every launch takes it, so a start that is not
+        // the one past that limit leaves nothing for a later one.
         let kept = self
             .runtime(&task.id)
             .switched_limit
@@ -894,7 +896,7 @@ impl App {
             task_id: task.id.clone(),
             seq,
             harness,
-            account_id: Some(account.id.clone()),
+            account_id: account.as_ref().map(|a| a.id.clone()),
             provider_session_id: plan.session_id.clone(),
             launch_kind,
             model: Some(model.to_owned()),
@@ -911,14 +913,17 @@ impl App {
         };
         store.insert_attempt(&attempt).await?;
         crate::race::reached(crate::race::Point::RunRecorded, Path::new(task.id.as_str()));
-        // A pin ends once the task runs on another subscription, however it was placed there
-        // (SPEC-629 RBL-005); a person's move pins the new one after this.
-        if matches!(store.task_pin(&task.id).await, Ok(Some(pin)) if pin != account.id) {
+        // A pin ends once the task runs on another subscription, however it was placed there; a
+        // person's move pins the new one after this.
+        if matches!(store.task_pin(&task.id).await, Ok(Some(pin)) if Some(&pin) != account.as_ref().map(|a| &a.id))
+        {
             self.pin_task(&task.id, None).await;
         }
-        // Removed since it was chosen (SPEC-447 MOV-003): the removal looked for runs on it before
-        // this one was recorded, so this launch never starts on it and chooses again.
-        if store.account(&account.id).await?.is_none() {
+        // Removed since it was chosen: the removal looked for runs on it before this one was
+        // recorded, so this launch never starts on it and chooses again.
+        if let Some(account) = &account
+            && store.account(&account.id).await?.is_none()
+        {
             let update = AttemptUpdate {
                 ended_at: Some(self.now()),
                 exit_reason: Some("account_removed".into()),
@@ -930,19 +935,19 @@ impl App {
             return Box::pin(self.launch_attempt(&task, relaunch, None, rest, pause_outcome, None))
                 .await;
         }
-        // Before the spawn, so the first prompt's hook always finds it (SPEC-068).
+        // Before the spawn, so the first prompt's hook always finds it.
         if typed_opening.is_some()
             && let Err(err) = write_private_file(&run_dir.join(OPENING_PENDING_FILE), b"")
         {
             tracing::warn!(task = %task.id, error = %err, "could not record the pending first message");
         }
-        // Before the spawn too: a restart from now on watches the goal again (SPEC-146 GWR-001).
+        // Before the spawn too: a restart from now on watches the goal again.
         if goal_in_prompt && let Err(err) = write_private_file(&run_dir.join(LAUNCH_GOAL_FILE), b"")
         {
             tracing::warn!(task = %task.id, error = %err, "could not record the pending launch goal");
         }
-        // And for a goal Yulius types once the session reads input (SPEC-483 RST-002): the
-        // mark says whether a turn comes first, which a restarted server has to wait out.
+        // And for a goal Yulius types once the session reads input: the mark says whether a turn
+        // comes first, which a restarted server has to wait out.
         if goal_mode && !goal_in_prompt && !request_unwritten {
             let opens = if opens_with_turn {
                 TYPED_GOAL_OPENS
@@ -969,8 +974,8 @@ impl App {
             .typing_opening
             .store(typed_opening.is_some(), Ordering::SeqCst);
         runtime.typing_opening_said.store(false, Ordering::SeqCst);
-        // So is the new session's SessionStart: its hook can be answered before the run is
-        // attached and watched, and must not be forgotten then (#243).
+        // So is the new session's SessionStart: its hook can be answered before the run is attached
+        // and watched, and must not be forgotten then.
         runtime.session_started.store(false, Ordering::SeqCst);
         runtime.spawned_ms.store(self.now().0, Ordering::SeqCst);
         // A Stop that moved or waited for capacity never returned a block to its old
@@ -1024,7 +1029,7 @@ impl App {
                 },
             )
             .await?;
-        // The run is live: its end takes the Codex home's credentials back (CDX-006).
+        // The run is live: its end takes the Codex home's credentials back.
         if let Some(leftover) = &mut codex_leftover {
             leftover.disarm();
         }
@@ -1033,7 +1038,7 @@ impl App {
         }
         let current = store.task(&task.id).await?.ok_or(AppError::NotFound)?;
         // Control passed during the launch, after its fingerprint file was computed: the file a
-        // hand-over found nothing of yet becomes the new holder's (SPEC-248 FUP-002).
+        // hand-over found nothing of yet becomes the new holder's.
         if crate::vault::Holder::of_task(&current) != crate::vault::Holder::of_task(&task)
             && let Err(err) = self.rewrite_run_fingerprints(&task.id).await
         {
@@ -1059,15 +1064,15 @@ impl App {
             self.record_lineage(&task, harness, session_id, "native")
                 .await?;
         }
-        // Typing from now on, once viewers can write to this run, is a person's draft in it
-        // (SPEC-068): its prompt box starts empty (SPEC-468 CCF-010).
+        // Typing from now on, once viewers can write to this run, is a person's draft in it: its
+        // prompt box starts empty.
         let typed_before = runtime.typed_at_ms.load(Ordering::SeqCst);
         self.consume_viewer_submits(&task.id, u64::MAX);
         runtime.run_starts(self.now().0).await;
         self.attach_run(&task.id, &attempt, &host_token).await?;
         runtime.hub.state_changed();
-        // The move starts a working timer. Probe the idle replacement before publishing it
-        // so that timer ends when the new session has no background work (SPEC-611 CQS-001).
+        // The move starts a working timer. Probe the idle replacement before publishing it so that
+        // timer ends when the new session has no background work.
         if harness == Harness::Codex
             && current.status == TaskStatus::Switching
             && activity.is_idle()
@@ -1076,8 +1081,8 @@ impl App {
         }
         self.publish_task(&task.id).await;
         // Control passed during the launch, after this run took its owner's personal MCP servers
-        // and before a hand-over could see it live: it resumes for the new owner (SPEC-332). The
-        // owner is read after the status changed, so no hand-over falls between the two checks.
+        // and before a hand-over could see it live: it resumes for the new owner. The owner is read
+        // after the status changed, so no hand-over falls between the two checks.
         let held = runtime
             .personal_mcp_of
             .lock()
@@ -1088,7 +1093,7 @@ impl App {
             .is_some_and(|owner| crate::vault::Holder::of_task(&owner_now).person() != Some(&owner))
         {
             let app = Arc::clone(self);
-            let (task_id, account) = (task.id.clone(), Some(account.id.clone()));
+            let (task_id, account) = (task.id.clone(), account.as_ref().map(|a| a.id.clone()));
             tokio::spawn(async move { app.restart_for_new_owner(&task_id, account).await });
         }
         if goal_in_prompt {
@@ -1151,7 +1156,7 @@ impl App {
     }
 
     pub(crate) fn open_credential(&self, account: &AccountRecord) -> AppResult<Secret> {
-        // Signed out since it was chosen: the start needs a connected account (SPEC-246 CLA-005).
+        // Signed out since it was chosen: the start needs a connected account.
         let sealed = account.credential.as_ref().ok_or_else(|| {
             AppError::AccountRequired(format!(
                 "Connect {} account first: {} is not signed in. An instance administrator \
@@ -1188,24 +1193,23 @@ impl App {
             ("YULIUS_PORT_COUNT".into(), sandbox.port_count.to_string()),
             ("PORT".into(), sandbox.port_base.to_string()),
             ("YULIUS_SANDBOX".into(), sandbox.slug.clone()),
-            // The base of `yulius security-scan`'s change scan (SPEC-195).
+            // The base of `yulius security-scan`'s change scan.
             (
                 "YULIUS_INTEGRATION_BRANCH".into(),
                 self.profile_of(sandbox).integration_branch,
             ),
         ];
         // A project whose Vidoc scans a person switched off, or every project while Vidoc is off
-        // for the instance: the scan says "disabled" (SPEC-338, SPEC-356).
+        // for the instance: the scan says "disabled".
         if !self.vidoc_scans_on(sandbox) {
             env.push(("YULIUS_VIDOC".into(), "off".into()));
         }
-        // Where its switch is, for a scan whose key fails to point to (SPEC-359 VSB-006).
+        // Where its switch is, for a scan whose key fails to point to.
         env.extend(self.vidoc_switch_env(sandbox));
         // Parallel tasks share the sandbox: each plans for its budget (a third of the sandbox by
-        // default), in YULIUS_CPUS and the repository's own variables (SPEC-082 RES-005). It
-        // replaces the CARGO_BUILD_JOBS Yulius set for every repository (OOM kills of
-        // 2026-10-12): a repository maps it in its yulius.toml, and one without the table gets
-        // the Rust defaults (SPEC-268 PID-007).
+        // default), in YULIUS_CPUS and the repository's own variables. It replaces the
+        // CARGO_BUILD_JOBS Yulius set for every repository (OOM kills of 2026-10-12): a repository
+        // maps it in its yulius.toml, and one without the table gets the Rust defaults.
         env.extend(self.agent_resource_env(worktree));
         env.extend(git_credential_env(&self.config.yulius_exe));
         env
@@ -1234,34 +1238,14 @@ impl App {
             })
             .await
     }
-
-    /// The native transcript of `session_id`, which the harness writes below the sandbox home.
-    pub(super) fn transcript_path(
-        &self,
-        sandbox: &SandboxRecord,
-        worktree: &Path,
-        harness: Harness,
-        session_id: &str,
-    ) -> PathBuf {
-        match harness {
-            Harness::ClaudeCode => self.deps.harness.claude_transcript(
-                &self.sandbox_home(&sandbox.id),
-                worktree,
-                session_id,
-            ),
-            Harness::Codex => self.codex_rollout(&sandbox.id, session_id),
-            Harness::Antigravity => self.antigravity_transcript(&sandbox.id, session_id),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::branch_for;
 
-    /// #661: a `home` link fails the start, dangling (nothing is made where it points) or to a
-    /// host folder (which is not taken as the home); a missing home is made, an existing one
-    /// kept (SPEC-266 STB-004).
+    /// A `home` link fails the start, dangling (nothing is made where it points) or to a host
+    /// folder (which is not taken as the home); a missing home is made, an existing one kept.
     #[test]
     fn the_home_is_made_without_following_a_link() -> Result<(), Box<dyn std::error::Error>> {
         let sandbox = tempfile::tempdir()?;
@@ -1299,7 +1283,7 @@ mod tests {
         assert_eq!(branch_for(4, "  ***  "), "feat/4-task");
         assert!(branch_for(5, &"x".repeat(200)).len() <= 50);
         assert_eq!(branch_for(6, "Ünïcödé ąę"), "feat/6-n-c-d");
-        // SPEC-069 BPL-006: the branch policy wants a letter after the number.
+        // The branch policy wants a letter after the number.
         assert_eq!(branch_for(7, "2026 / 42"), "feat/7-task-2026-42");
         let policy = yulius_domain::branch_policy::BranchPolicy::standard();
         for title in [

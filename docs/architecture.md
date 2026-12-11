@@ -22,7 +22,13 @@ namespace holder its runs join. Three agent harnesses run there: Claude Code (`c
 (`codex`) and Antigravity (`agy`). Their adapters live in `yulius-harness`: each plans a run, reads
 the harness's transcript or rollout and checks its sign-ins. Yulius provides the pinned Codex and
 Antigravity CLIs and keeps Claude Code current in its data directory ([decision
-0355](decisions/0355-codex-returns-as-a-second-harness-with-a-pinned-cli.md)).
+0355](decisions/0355-codex-returns-as-a-second-harness-with-a-pinned-cli.md)). A Claude Code run
+on an Asari AI model (`yulius_domain::asari`) is placed on no subscription: its plan points
+Claude Code at Asari's Anthropic route with the placeholder of the project's `ASARI_API_KEY`,
+which the egress proxy replaces only in requests to the key's bound hosts (`api.asari.ai`), and
+the supervisor reads Asari's refusals (a plain 429, 402, 401 or 403, the session's or a
+subagent's) as Asari's, never a subscription's ([decision
+0489](decisions/0489-asari-ai-models-run-in-claude-code-on-the-projects-vault-key.md)).
 
 ```mermaid
 flowchart LR
@@ -62,10 +68,13 @@ flowchart LR
   AG -->|"MCP (yulius mcp stdio bridge) + hooks"| INT
   AG -->|"HTTP(S) via the egress proxy: secrets for bound hosts"| INT
   APP <--> GH["GitHub App + REST"]
+  APP -->|"update request.json"| UH["yulius update-helper (root oneshot)"]
+  UH -->|"fetch main and its signature tag; Ed25519 + ML-DSA-65 checked with pinned keys"| GH
   GH -->|"signed PR opening"| API
   APP -->|"long poll getUpdates, sendMessage, getFile"| TG["Telegram Bot API"]
   AG <--> AN["Anthropic"]
   AG <--> OA["OpenAI (Codex), Google (Antigravity)"]
+  INT -->|"ASARI_API_KEY put in for its bound hosts (api.asari.ai)"| AS["Asari AI (Anthropic route)"]
   APP <-->|"DevTools pipe (fds 3/4)"| CH["Chrome on Xvfb"]
   CH -->|"its own proxy listener"| INT
 ```
@@ -102,10 +111,10 @@ them from each crate's `[package.metadata.yulius] layer`.
 | --- | --- |
 | domain | `yulius-domain` |
 | contracts | `yulius-contracts` |
-| platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)) |
+| platform | `yulius-tls`: the TLS crypto providers, every client's X25519MLKEM768 first ([decision 0486](decisions/0486-tls-clients-offer-x25519mlkem768-from-aws-lc-rs-beside-ring.md)); `yulius-signing`: release signatures, Ed25519 and ML-DSA-65 over each `main` commit, the pinned keys and the `yulius-release-signature` tool ([decision 0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)) |
 | application | `yulius-app` |
 | adapter | `yulius-store`, `yulius-ptyhost`, `yulius-sandbox`, `yulius-harness`, `yulius-github`, `yulius-git`, `yulius-browser`, `yulius-egress`, `yulius-import` |
-| interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` is left out, ADR-0206) |
+| interface | `yulius-server` (axum routes, embedded web UI in `web/`; its e2e mock backend `assets/mock.js` and `assets/mock/` are left out, ADR-0206) |
 | composition | `yulius` (configuration, wiring, subcommands) |
 | tooling | `tools/` (fake agent, xtask) and `scripts/` (the gates, among them the macOS compile check with `zig_macos.py`, and `vidoc_scan.py`, the security scan that `yulius` embeds as `yulius security-scan`, switched on or off in `.config/vidoc.toml`) |
 
@@ -258,9 +267,12 @@ only into a page of one of its hosts, and a screenshot is refused while a page s
   host in a server-owned PTY with a fixed argv, new empty home folders and input from instance
   administrators only; Claude Code's raw output is one allocation, zeroed once the token is
   extracted, while Codex and Antigravity leave a file in the new home and print no token.
-- **The Global Superagent** runs `claude` with no built-in tools, no MCP server but Yulius, no
-  hooks, no settings file, a refusing `no-shell` script as its shell and editor, no agent secret and
-  no egress proxy, in a bubblewrap namespace whose only writable root is its own folder.
+- **The Global Superagent** (every Superagent chat, shown in the Superagent panel's chat bar, [decision
+  0490](decisions/0490-superagent-chats-are-global-superagent-sessions-with-own-folders.md)) runs
+  `claude` with no built-in tools, no MCP server but Yulius, no hooks, no settings file, a refusing
+  `no-shell` script as its shell and editor, no agent secret and no egress proxy, in a bubblewrap
+  namespace whose only writable root is its person's folder, working in the chat's own folder
+  there.
 - **Brokered commands** run in the production holder with a fresh home and a temporary key file
   (0600), without Docker ([decision
   0459](decisions/0459-brokered-commands-run-in-the-production-holder-with-a-temporary-key-file.md)).
@@ -325,6 +337,7 @@ read-only binds by descriptor ([decision
 ```mermaid
 flowchart TD
   IN["Intake: composer, task_create, Telegram, automation, handoff, fork, onboarding"]
+  N["Task namer: English title and brief (headless Claude, background)"]
   Q["start_run: supertask hold, session limit, account gate"]
   P["Pool: choose_account by model, fallback and limits"]
   L["Launch: worktree, harness plan, ptyhost, containment"]
@@ -336,6 +349,8 @@ flowchart TD
   ST["Merge-first staging: full gate, deploy, verify, drill"]
   PR["Production: verified revision promoted, rollback proven"]
   IN --> Q --> P --> L --> W --> R --> D --> MQ --> M --> ST --> PR
+  IN -.-> N
+  N -.->|"title, branch before the worktree"| L
   MQ -.->|"PR watch types notices; yulius wait wakes the agent"| W
 ```
 
@@ -345,10 +360,23 @@ A task is created by New task in the web UI (files uploaded to the sandbox's dra
 kept in place in the prompt), by `task_create` from a task's agent, a Superagent or the remote MCP,
 by a Telegram message, by an automation run, by a handoff from another sandbox, by a fork, or by
 onboarding and imports. The tools, Telegram, handoffs and automations create through New task's own
-path (`create_task_as`, `create_task_ruled`). A task's owner is its creator until control moves; the
+path (`create_task_as`, `create_task_drawn`). A task's owner is its creator until control moves; the
 owner's GitHub token, commit identity and authority are the task's. Its harness is fixed at
 creation. A task can wait `prepared` (for a person or a time) or `chained` (after a task or a rule)
 before it is queued; each of these moves is a compare-and-set.
+
+Every new task but a fork is then named in English in the background (`naming.rs`,
+[decision 0491](decisions/0491-new-tasks-are-named-in-english-in-the-background.md)): the task
+namer, a headless Claude Code run that shares the split proposer's runner (`wiring/split.rs`,
+`wiring/naming.rs`), turns the request in any language into a concise English title and brief. The
+brief goes to `task_briefs`; the title replaces only the one derived from the request, with its
+branch while the task has no worktree. The request stays as written. At most `MAX_NAMINGS` (2)
+namer runs go at once; at most `MAX_WAITING_NAMINGS` (8) wait for one, each up to 15 s, and a
+naming past either bound is no name. A newer naming of a task supersedes an older one. A start
+waits for a naming that may retitle its task (until `NAMING_WAIT`, 45 s, after its first naming
+began) before it takes the launch lock, so
+the branch and the spec are named in English while other starts go on; under the lock a naming
+still running is abandoned, and the branch stays as the launch read it.
 
 ### Start and launch
 
@@ -392,7 +420,10 @@ The agent keeps a plan of steps; declared work is the plan's open steps and the 
 Yulius stores with the task. Activity is derived from the harness's own records: hooks, the
 transcript's turn records, and the process probe for background shells. A task is Done through an
 achieved goal or a tested pull request with no declared work left, and never while Yulius has pull
-request news for it. An idle task with nothing going on is parked after a grace period: its session
+request news for it. A goal task that waits for one change (its pull request's pending Yulius CI
+run, its armed merge, its staging request) ends its turn at Stop on every harness, Claude Code's
+goal judge included (`continue: false`), and rests idle until Yulius types that change once
+(ADR-0492). An idle task with nothing going on is parked after a grace period: its session
 ends, it holds no session slot, and its worktree, claims and delivery stay until it is resumed.
 
 ### Review
@@ -467,7 +498,10 @@ The agent does not poll: it waits with `yulius wait` in a background shell (a lo
 merge-first merge it also follows the task's staging request to its verdict), and the
 pull request watch types what happens to an open pull request into the session every 20 s, as one
 bracketed paste, never over a person's possible draft or a question on screen. Each event has a key,
-typed once (`<data>/pr-notices.json`).
+typed once (`<data>/pr-notices.json`). It checks in on a quiet session only when neither its run nor
+a merge candidate holding it is queued or running, records a merge-train hold as told without
+typing it, types each run's pass once (a rerun at the same head too), and does not retype a merge
+whose line a `yulius wait` already printed (ADR-0492).
 
 ### CI
 
@@ -497,7 +531,9 @@ of a lost or errored run.
 
 Yulius's own `[cd.dev]` deploys to a staging VM. Its production is a promotion of `dev` to `main`,
 which each instance installs through its update helper; an update freezes every task's cgroup,
-restarts the service and thaws them one by one.
+restarts the service and thaws them one by one. Before compiling, the helper checks the commit's
+hybrid signature tag `yulius-signature/<commit>` with the keys pinned in its own binary and keeps
+the verdict for the update view and `yulius doctor` (decision 0488).
 
 ### Across a restart
 
@@ -669,7 +705,9 @@ section holds the details.
   update before the compare-and-set to `starting`.
   [details](archive/architecture-until-2026-11-26.md#task-start)
 - **Goal retries after an API error.** Claude Code owns the retry and Yulius types nothing; a
-  request Yulius opens for such a pause ends when the agent works again.
+  request Yulius opens for such a pause ends when the agent works again. Spent retries on a run
+  Yulius can ask about open no request: `provider_wait.rs` asks the run's model on its
+  subscription with a backoff and types one wake once the provider answers (ADR-0493).
   [details](archive/architecture-until-2026-11-26.md#goal-retries-after-an-api-error)
 - **Full context.** The supervisor keeps one recovery episode per task (compact, then a fresh
   session with a handoff, then ask a person).
@@ -741,10 +779,20 @@ section holds the details.
   `superagent_checks` says for a due check since when and what it waits
   for, and counts missed runs; a check overdue by more than its interval posts one
   `check-overdue:` notice; the minute's tick starts a Superagent that is not running and gives
-  a running one whose watch ended a new one (SPEC-688).
+  a running one whose watch ended a new one (SPEC-688). A check set `on: "task_changes"` is
+  due only when the tick, at its interval, finds a task of the project whose recorded state
+  (status, an open needs-you request, pull request stage) differs from what it last typed; the change is kept with
+  it in `superagent-checks.json` and typed once with its lines, so no idle turn runs while
+  nothing changed (ADR-0492).
 - **The Global Superagent.** Its `gs_` bearer is served the remote MCP's tools on the internal
   listener, as its person, without `WITHHELD_TOOLS` (secret and variable changes, `cd_deploy` and
   `cd_rollback`, project import, onboarding, and merges: `change_merge`, `task_merge`).
+  A person has several of them, their **chats** (`superagent_chats`, ADR-0490): each a Cockpit
+  seat (person, chat) in its own folder `users/<id>/superagent/chats/<chat>`, at most three
+  running; a bearer also needs its chat not archived. A sandbox Superagent's newest
+  conversation is copied once into a chat of its own (`origin_sandbox`, `superagent_import`,
+  read through folder handles that follow no link), which opens, answers and keeps running only
+  while its person still sees that sandbox.
   [details](archive/architecture-until-2026-11-26.md#the-global-superagent)
 - **MCP server scopes.** One server per name by rank for the run's holder; secret values reach a run
   only as `YULIUS_MCP_<SERVER>_<VAR>`; servers imported from `.mcp.json` are never started by the
@@ -825,8 +873,10 @@ section holds the details.
 - **Notes and the Editor.** Saves are compare-and-sets on the revision; presence is relayed, not
   stored; live documents are kept in memory per path.
   [details](archive/architecture-until-2026-11-26.md#notes)
+- **Backlog.** A sandbox's to-do items without a task (SPEC-703): `backlog_items` rows, at most 200
+  per sandbox checked in the inserting statement, `backlog.changed` to the sandbox's viewers.
 - **Automations.** Each has an immutable creator checked before saves and runs; runs create tasks
-  through `create_task_ruled`.
+  through `create_task_drawn`.
   [catalog](archive/architecture-until-2026-11-26.md#ready-made-automations),
   [starts](archive/architecture-until-2026-11-26.md#how-an-automations-tasks-start)
 

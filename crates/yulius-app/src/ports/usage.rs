@@ -111,6 +111,13 @@ pub trait UsageProbe: Send + Sync {
         ))
     }
 
+    /// Whether [`Self::model_answer`] reaches `provider` in this build: a goal pause after API
+    /// errors waits for that provider only when it can be asked (SPEC-712 PWT-001).
+    fn asks_models(&self, provider: Provider) -> bool {
+        let _ = provider;
+        false
+    }
+
     /// The email of the account behind `credential` (Claude: `account.email` of
     /// `/api/oauth/profile`). `Ok(None)`: the provider answered without a usable address. A
     /// failure is classified as for usage: [`UsageFailureKind::NotShared`] (the sign-in may not

@@ -1,6 +1,6 @@
 import { test, type Browser, type Screen } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, firstShown, mock, touchTask } from './support.ts';
+import { axeViolations, failOnPageErrors, firstShown, mock, openTool, touchTask } from './support.ts';
 
 failOnPageErrors();
 
@@ -120,6 +120,15 @@ test('a guest sees their playground and nothing else', async ({ app, browser, sc
   await browser.evaluate(() => { location.hash = '#/s/lab'; });
   await screen.getByRole('button', /^Show tools/).click();
   await expect(browser.locator('.rail')).toBeVisible();
+  // Every tool of the rail opens, the Backlog with its field: a guest works in the playground.
+  // Notes waits for #1947 (its Team tab asks for `/api/notes`, which the fence refuses).
+  for (const tool of ['Browser', 'Backlog', 'Editor', 'Shell'] as const) {
+    await openTool(screen, tool);
+    await expect(browser.locator('.panel .panel-title')).toHaveText(tool);
+  }
+  await openTool(screen, 'Backlog');
+  await expect(screen.getByRole('textbox', 'New backlog item')).toBeVisible();
+  await expect(screen.getByText('Nothing in this sandbox’s backlog yet.')).toBeVisible();
   // Read once the pages' requests are answered: the mock answers after its latency.
   await expect.poll(() => browser.evaluate(() => (window as unknown as Mocked).__yuliusMock.unanswered ?? 0)).toBe(0);
   expect(await browser.evaluate(() => (window as unknown as Mocked).__yuliusMock.guestRefusals ?? [])).toEqual([]);

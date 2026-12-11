@@ -379,7 +379,15 @@ impl App {
         };
         let why = format!("CD {} rollback", env_label(env));
         let secrets = self
-            .cd_secret_values(sandbox, env, stage, &target.secrets, asker, &why)
+            .cd_secret_values(
+                sandbox,
+                env,
+                stage,
+                &target.secrets,
+                &target.optional_secrets,
+                asker,
+                &why,
+            )
             .await?;
         let note = format!(
             "rolling {what} from {} to {} (deployed {} by {})",
@@ -711,6 +719,7 @@ impl App {
                     &run.environment,
                     CdStage::Dev,
                     &target.secrets,
+                    &target.optional_secrets,
                     None,
                     &why,
                 )

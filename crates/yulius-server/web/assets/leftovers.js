@@ -1,11 +1,11 @@
-// Leftovers (superadmin, Settings → Instance; SPEC-215 LFT-011, ADR-0170): what is on the server's
+// Leftovers (superadmin, Settings → Instance): what is on the server's
 // disk that no record owns or that its owner no longer needs. Each item has its path, kind, size,
 // owner and why it is a leftover, and whether Yulius deletes it by itself. The card shows the
 // disk's usage and the reclaimable total. Refresh rescans. Delete takes the selected items, and
 // Delete all safe takes every item Yulius deletes by itself, each after a confirmation that names
 // the size. Deletions run in the background, and the card follows them until the list updates.
 
-import { h, icon, setChildren, errorToast, confirmDialog, badge, skeleton, toast } from './dom.js';
+import { h, icon, setChildren, errorToast, confirmDialog, badge, skeleton, act } from './dom.js';
 import { relLong, bytes, plural } from './format.js';
 import { BRAND } from './brand.js';
 
@@ -55,7 +55,7 @@ function diskLine(view) {
   return h('div', { class: 'leftovers-disk small' }, parts);
 }
 
-/** What the last automatic round did (SPEC-276 RDA-009), or null before the first one. */
+/** What the last automatic round did, or null before the first one. */
 export function lastAutoText(last) {
   if (!last || !last.ended_at) return null;
   const failed = (last.failed || []).length;
@@ -83,7 +83,7 @@ function jobLine(job) {
 }
 
 /**
- * Kept files of removed sandboxes (SPEC-276 RDA-012): each with its removal and the size of
+ * Kept files of removed sandboxes: each with its removal and the size of
  * everything of it, and Delete files, which asks first and then deletes them once nothing of it runs.
  */
 function keptSection(kept, remove) {
@@ -187,23 +187,16 @@ export function leftoversCard(ctx) {
 
   async function rescan() {
     refreshButton.disabled = true;
-    try {
-      view = await ctx.api.post(`${API}/scan`, {});
-      render();
-    } catch (error) {
-      refreshButton.disabled = false;
-      errorToast(error, 'Couldn’t scan for leftovers');
-    }
+    if (await act(null, async () => { view = await ctx.api.post(`${API}/scan`, {}); }, { fail: 'Couldn’t scan for leftovers' })) render();
+    else refreshButton.disabled = false;
   }
 
   async function start(request) {
-    try {
+    await act(null, async () => {
       view = await ctx.api.post(`${API}/delete`, request);
       selected.clear();
       render();
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete the leftovers');
-    }
+    }, { fail: 'Couldn’t delete the leftovers' });
   }
 
   async function removeSelected(chosen, chosenBytes) {
@@ -227,15 +220,13 @@ export function leftoversCard(ctx) {
       danger: true,
     });
     if (!ok) return;
-    try {
-      const result = await ctx.api.post(`/api/sandboxes/${encodeURIComponent(sandbox.id)}/purge`, {});
-      toast(result.state === 'purged'
+    const purged = await act(null, () => ctx.api.post(`/api/sandboxes/${encodeURIComponent(sandbox.id)}/purge`, {}), {
+      ok: (result) => (result.state === 'purged'
         ? `The files of ${sandbox.slug} are deleted.`
-        : `The files of ${sandbox.slug} are deleted once ${(result.waiting_for || []).join(', ') || 'its processes'} ended.`, { kind: 'ok' });
-      await refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete the files');
-    }
+        : `The files of ${sandbox.slug} are deleted once ${(result.waiting_for || []).join(', ') || 'its processes'} ended.`),
+      fail: 'Couldn’t delete the files',
+    });
+    if (purged) await refresh();
   }
 
   async function removeAllSafe(safe) {

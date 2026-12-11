@@ -8,6 +8,7 @@ use crate::support::cockpit::{
     fixture_with, insert_account, limit_record, limited_conversation, mcp, predate_launch_digest,
     printed, project_of, prompt_record, read_message, read_until, task_rests,
 };
+use crate::support::cockpit::{carry_chats, only_chat_work, second_sandbox};
 use crate::support::eventually;
 use std::future::ready;
 
@@ -41,15 +42,6 @@ async fn global_id(
     let resp = open_global(f, creds).await?;
     assert_eq!(resp.status, StatusCode::OK, "{:?}", resp.body);
     Ok(resp.body["id"].as_str().ok_or("id")?.to_owned())
-}
-
-/// alice and carol also work in `s2` (acme/website).
-async fn second_sandbox(f: &Fixture) -> TestResult {
-    seed_sandbox(&f.h, "s2", "website", "u-alice").await?;
-    f.h.github.set_perm("alice", "acme/website", perms("write"));
-    f.h.github.set_perm("carol", "acme/website", perms("write"));
-    std::fs::create_dir_all(f.data.join("sandboxes/s2/repo"))?;
-    Ok(())
 }
 
 fn sandbox(id: &str) -> SandboxId {
@@ -102,7 +94,8 @@ async fn a_person_gets_one_global_superagent_in_its_own_folder_without_built_in_
     );
     let own = f.data.join("users/u-alice/superagent");
     let cwd = PathBuf::from(printed(&screen, "cwd")?);
-    assert_eq!(cwd, std::fs::canonicalize(own.join("work"))?);
+    // A chat of its own folder (SPEC-708 CHT-003).
+    assert_eq!(cwd, only_chat_work(&f, "u-alice")?);
     let config = PathBuf::from(printed(&screen, "config")?);
     assert_eq!(config, own.join(".claude"), "never the person's home");
     let mcp_config: Value =
@@ -132,8 +125,10 @@ async fn a_person_gets_one_global_superagent_in_its_own_folder_without_built_in_
     );
     let record = std::fs::read_to_string(f.data.join("shells").join(&id).join("shell.json"))?;
     assert!(record.contains("\"global\":true"), "{record}");
+    // A Yulius from before chats drops it rather than adopt it as its Global Superagent
+    // (SPEC-708 CHT-003).
     assert!(
-        record.contains("\"version\":2"),
+        record.contains("\"version\":3") && record.contains("\"chat\":\""),
         "older Yulius drop it: {record}"
     );
     assert!(!record.contains(&bearer));
@@ -299,7 +294,7 @@ async fn the_global_superagent_works_in_every_sandbox_of_its_person() -> TestRes
         &f,
         &token,
         "task_create",
-        json!({"project": "acme/website", "prompt": "Update the API client after the fixture change"}),
+        json!({"done_when": "the change is merged", "project": "acme/website", "prompt": "Update the API client after the fixture change"}),
     )
     .await?;
     assert!(!is_error, "{created}");
@@ -497,6 +492,9 @@ async fn a_contained_global_superagent_has_a_root_of_its_own() -> TestResult {
         &std::fs::canonicalize(&data)?.join("users/u-alice/superagent/work"),
     );
     conversation(&conversations, "earlier", 1_000)?;
+    // The folder its earlier session worked in: its conversation is the Global Superagent chat
+    // (SPEC-708 CHT-006).
+    std::fs::create_dir_all(own.join("work"))?;
 
     let resp = call(&h.router, Method::POST, "/api/superagent", None, &alice).await?;
     assert_eq!(resp.status, StatusCode::BAD_GATEWAY, "{:?}", resp.body);
@@ -639,6 +637,7 @@ async fn a_running_global_superagent_is_adopted_after_a_restart() -> TestResult 
     f.h.app.stop_workspace_services().await;
 
     let g = fixture_with(true, Some(f.data.clone())).await?;
+    carry_chats(&f, &g).await?;
     assert_eq!(g.h.app.adopt_shells().await, (1, 0));
     assert_eq!(global_token(&g, "u-alice")?, token, "its bearer survives");
     assert_eq!(g.h.app.cockpit_refresh_state(&id), "none");
@@ -765,6 +764,7 @@ async fn a_moved_global_superagent_is_in_the_turn_it_redoes() -> TestResult {
     predate_launch_digest(&f, &moved)?;
     f.h.app.stop_workspace_services().await;
     let g = fixture_with(false, Some(f.data.clone())).await?;
+    carry_chats(&f, &g).await?;
     insert_account(&g.h, "acc-b", "token-b", 60.0).await?;
     g.h.clock
         .0
@@ -794,7 +794,7 @@ async fn a_global_superagent_started_before_an_update_restarts_as_global() -> Te
     let id = global_id(&f, &f.alice).await?;
     let old_token = global_token(&f, "u-alice")?;
     let config = f.data.join("users/u-alice/superagent/.claude");
-    let work = std::fs::canonicalize(f.data.join("users/u-alice/superagent/work"))?;
+    let work = only_chat_work(&f, "u-alice")?;
     let project = yulius_harness::paths::claude_project_dir(&config, &work);
     std::fs::create_dir_all(&project)?;
     std::fs::write(
@@ -809,6 +809,7 @@ async fn a_global_superagent_started_before_an_update_restarts_as_global() -> Te
     f.h.app.stop_workspace_services().await;
 
     let g = fixture_with(true, Some(f.data.clone())).await?;
+    carry_chats(&f, &g).await?;
     let served = serve(g.h.router.clone()).await?;
     assert_eq!(g.h.app.adopt_shells().await, (1, 0));
     let mut again = None;

@@ -254,7 +254,20 @@ impl App {
                 }
             }
         }
-        let model = reviewer_model(&agent).unwrap_or_default().to_owned();
+        // A session on Asari AI runs its reviewers on its own Asari model, as their definitions
+        // there say (SPEC-704 ASR-002).
+        let asari = crate::supervisor::on_asari(&ctx.attempt)
+            .then(|| {
+                ctx.attempt
+                    .model
+                    .as_deref()
+                    .and_then(yulius_domain::asari::model)
+            })
+            .flatten();
+        let model = asari.map_or_else(
+            || reviewer_model(&agent).unwrap_or_default().to_owned(),
+            |asari| asari.id.to_owned(),
+        );
         // Nor does a round start where its reviewer's model is about to run out while another
         // subscription has room for it: the session moves first (RLM-003).
         if self.run_is_tight_for(ctx, &model).await {
@@ -289,7 +302,7 @@ impl App {
         let mut said = format!(
             "Yulius: this is review round {number} of this pull request; the reviewer runs on {} \
              ({agent}).",
-            claude_model_name(&model)
+            asari.map_or_else(|| claude_model_name(&model), |asari| asari.name.to_owned())
         );
         said.push_str(&self.deliver_for_review(&ctx.task).await);
         if reason == "no_fable" {
@@ -703,6 +716,10 @@ impl App {
         if current.status != yulius_domain::task::TaskStatus::Running
             || !matches!(store.live_attempt(task).await, Ok(Some(live)) if live.id == *run)
         {
+            return false;
+        }
+        // A task waiting for its provider hears it after its wake (SPEC-712 PWT-004).
+        if self.provider_waiting(task) {
             return false;
         }
         if matches!(self.accepts_machine_notice(task).await, Ok(true)) {

@@ -9,8 +9,10 @@ mod agent_states;
 mod analytics;
 mod audit;
 mod automations;
+mod backlog;
 mod capacity;
 mod cd;
+mod chats;
 mod ci;
 mod commands;
 mod coordination;
@@ -244,6 +246,14 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0094_telegram_sent_command_run.sql"),
     // Schema version 95 (SPEC-651); 0095 is the reserved file number.
     include_str!("migrations/0095_account_billing.sql"),
+    // Schema version 96 (SPEC-703). The file is 0098, the number `record_number` gave this task.
+    include_str!("migrations/0098_sandbox_backlog.sql"),
+    // Schema version 97 (SPEC-708); 0096 is the reserved file number.
+    include_str!("migrations/0096_superagent_chats.sql"),
+    // Schema version 98 (SPEC-709); 0099 is the reserved file number.
+    include_str!("migrations/0099_task_briefs.sql"),
+    // Schema version 99 (SPEC-702); 0100 is the reserved file number.
+    include_str!("migrations/0100_decided_steps_and_delivered_by.sql"),
 ];
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
@@ -649,6 +659,13 @@ mod tests {
                 include_str!("migrations/0094_telegram_sent_command_run.sql"),
             ),
             (95, include_str!("migrations/0095_account_billing.sql")),
+            (96, include_str!("migrations/0098_sandbox_backlog.sql")),
+            (97, include_str!("migrations/0096_superagent_chats.sql")),
+            (98, include_str!("migrations/0099_task_briefs.sql")),
+            (
+                99,
+                include_str!("migrations/0100_decided_steps_and_delivered_by.sql"),
+            ),
         ];
         for (version, sql) in pinned {
             assert_eq!(
@@ -657,7 +674,7 @@ mod tests {
                 "schema version {version}"
             );
         }
-        assert_eq!(MIGRATIONS.len(), 95, "a new migration is pinned here too");
+        assert_eq!(MIGRATIONS.len(), 99, "a new migration is pinned here too");
     }
 
     #[test]
@@ -2348,11 +2365,11 @@ mod tests {
         let path = dir.path().join("y.db");
         {
             let conn = Connection::open(&path)?;
-            conn.pragma_update(None, "user_version", 99)?;
+            conn.pragma_update(None, "user_version", 100)?;
         }
         assert!(matches!(
             SqliteStore::open(&path),
-            Err(OpenError::TooNew { found: 99, .. })
+            Err(OpenError::TooNew { found: 100, .. })
         ));
         Ok(())
     }

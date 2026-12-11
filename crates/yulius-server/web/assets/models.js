@@ -10,6 +10,9 @@
 // high effort unless one is chosen (SPEC-607). An explicit Codex model sends its id. Choosing a
 // Gemini model sends `harness: antigravity` and the model; Antigravity's default is Gemini 4
 // Neon at high effort (SPEC-519; Gemini 4 Carbon before, SPEC-505).
+// Asari AI's model runs in Claude Code on the project's ASARI_API_KEY, never on a subscription
+// (SPEC-704): it is offered only where a sandbox says `asari` (the key is bound to api.asari.ai),
+// sends its id and no harness, and takes no effort level.
 
 import { readJson, writeJson } from './store.js';
 
@@ -76,7 +79,26 @@ export const PROVIDERS = [
       { id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro', description: 'Enterprise', efforts: ['low', 'high'] },
     ],
   },
+  {
+    id: 'asari',
+    name: 'Asari AI',
+    harness: 'claude',
+    efforts: [],
+    // Offered only where the project's key is configured (`offered`).
+    needsAsariKey: true,
+    models: [
+      { id: 'deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash', description: "Claude Code on Asari AI, the project's ASARI_API_KEY", efforts: [] },
+    ],
+  },
 ];
+
+/**
+ * Whether `provider`'s models are offered where `place` says what is configured (`{ asari }`: a
+ * sandbox's flag, or whether any of the person's sandboxes has it, for Settings).
+ */
+function offered(provider, place = {}) {
+  return !provider.needsAsariKey || Boolean(place.asari);
+}
 
 /**
  * The model a task of a Fable model runs while no subscription can run Fable (SPEC-482): the
@@ -95,6 +117,9 @@ export const REVIEW_MODEL = 'claude-fable-5-2';
  * test keeps equal to the server's `DEFAULT_CLAUDE_MODEL`, Opus 5.5 (SPEC-620).
  */
 export const DEFAULT_MODEL = PROVIDERS[0].models[0].id;
+
+/** The agents "Random" draws from, each on its default model: the model menu and the composer's chip name them. */
+export const RANDOM_AGENTS = 'Claude Code (Opus 5.5), Codex (GPT-6.2 Astra) or Antigravity (Gemini 4 Neon)';
 
 /** The model a task of `model` falls back to, or null: a Fable model's is [`FALLBACK_MODEL`]. */
 export function fallbackOf(model) {
@@ -153,12 +178,17 @@ function effortLevels(modelId) {
   return found?.model.efforts ?? found?.provider.efforts ?? EXTRA_HIGH;
 }
 
-/** A browser's new-task picks, shared by Settings and the composer. */
-export function modelPreferences() {
+/**
+ * A browser's new-task picks, shared by Settings and the composer, where `place` says what is
+ * configured (see `offered`).
+ */
+export function modelPreferences(place) {
   // Choosing Random saves JSON null. An absent or unreadable key returns undefined, and it or a
-  // model no longer offered starts on the default, Opus 5.5 (SPEC-620 CDM-003).
+  // model no longer offered starts on the default, Opus 5.5 (SPEC-620 CDM-003). A model not
+  // offered here (Asari's without its key) starts on the default too, and stays saved.
   const savedModel = readJson(MODEL_PREF_KEY, undefined);
-  const model = savedModel === null ? null : findModel(savedModel)?.model.id ?? DEFAULT_MODEL;
+  const found = findModel(savedModel);
+  const model = savedModel === null ? null : found && offered(found.provider, place) ? found.model.id : DEFAULT_MODEL;
   const saved = readJson(EFFORT_PREF_KEY, null);
   return {
     model,
@@ -175,14 +205,13 @@ export function modelPreferences() {
   };
 }
 
-/** Menu items to pick a model (grouped by provider); `onPick(id|null)`. */
-export function modelMenuItems(selected, onPick) {
+/** Menu items to pick a model (grouped by provider, those offered at `place`); `onPick(id|null)`. */
+export function modelMenuItems(selected, onPick, place) {
   return [
-    // No model chosen: the agent is drawn uniformly for each task across Claude Code (Opus 5.5),
-    // Codex (GPT-6.2 Astra) and Antigravity (Gemini 4 Neon), among those with non-exhausted
-    // subscriptions (SPEC-520 RHM-001/006, SPEC-519 NEO-004).
-    { label: 'Random', description: 'Claude Code (Opus 5.5), Codex (GPT-6.2 Astra) or Antigravity (Gemini 4 Neon), drawn for each task', checked: selected === null, onSelect: () => onPick(null) },
-    ...PROVIDERS.map((provider) => ({
+    // No model chosen: the agent is drawn uniformly for each task among those with non-exhausted
+    // subscriptions.
+    { label: 'Random', description: `${RANDOM_AGENTS}, drawn for each task`, checked: selected === null, onSelect: () => onPick(null) },
+    ...PROVIDERS.filter((provider) => offered(provider, place)).map((provider) => ({
       header: provider.name,
       items: provider.models.map((model) => ({ label: model.name, description: model.description, checked: model.id === selected, onSelect: () => onPick(model.id) })),
     })),

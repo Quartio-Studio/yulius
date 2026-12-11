@@ -1,4 +1,4 @@
-// Sessions (SPEC-001 SES-002, SES-003, UI-049): every Claude Code session of a sandbox as a
+// Sessions: every Claude Code session of a sandbox as a
 // read-only document — the sessions of its tasks and those people uploaded with `yulius onboard`
 // — with kind and person filters and full-text search; one session opens as a transcript of
 // messages, tool calls, edits (as diffs) and results. Secrets are redacted by the server.
@@ -7,7 +7,7 @@
 
 import { enc } from '../api.js';
 import { agentOfHarness } from '../agents.js';
-import { h, icon, setChildren, placeholder, bar, emptyState, filterTabs, badge, toast, errorToast, confirmDialog, openModal, loadError, coalesce } from '../dom.js';
+import { h, icon, setChildren, placeholder, bar, emptyState, filterTabs, badge, toast, errorToast, confirmDialog, openModal, loadError, coalesce, act } from '../dom.js';
 import { href, navigate, replaceQuietly, currentLocation, placeFor } from '../router.js';
 import { relLong, dateTime, bytes, plural } from '../format.js';
 import { pageFrame, notFound } from './common.js';
@@ -56,7 +56,7 @@ function openHowTo(ctx) {
   });
 }
 
-/** The list while it loads (SPEC-120): session rows with the kind tile, a title and a meta line. */
+/** The list while it loads: session rows with the kind tile, a title and a meta line. */
 function loadingRows() {
   return h('div', { class: 'ss-rows' }, [55, 70, 40, 62].map((title) => h('div', { class: 'ss-row-link' },
     h('span', { class: 'ss-kind skeleton-tile' }),
@@ -111,7 +111,7 @@ export function mountSessionsPage(ctx, sandbox) {
   function row(session) {
     const path = sessionPath(sandbox, session.id, session.hits && session.hits[0] ? session.hits[0].line : undefined);
     const when = session.ended_at || session.imported_at || session.started_at;
-    // Which time it is, said (SPEC-087 TIM-003): "ended 5 h ago", not a bare "5 h ago".
+    // Which time it is, said: "ended 5 h ago", not a bare "5 h ago".
     const whenWord = session.ended_at ? 'ended' : session.imported_at ? 'imported' : 'started';
     return h('li', { class: 'ss-row' },
       h('a', { class: 'ss-row-link', href: href(path), dataset: { route: path } },
@@ -176,7 +176,7 @@ export function mountSessionsPage(ctx, sandbox) {
 
 // ------------------------------------------------------------------ the read-only transcript
 
-// A session is printed as Claude Code's TUI printed it (SPEC-075): `>` prompts, `⏺` messages and
+// A session is printed as Claude Code's TUI printed it: `>` prompts, `⏺` messages and
 // tool calls, `⎿` results folded to their first lines, in the terminal's typeface.
 const TOOL_LABEL = { Edit: 'Update', MultiEdit: 'Update' }; // as the TUI names them
 const FOLD_LINES = 3;
@@ -197,7 +197,7 @@ const regionAttrs = (label) => ({ tabindex: '0', role: 'region', 'aria-label': l
 
 /**
  * Long code, results and diffs scroll inside their box (480 px, about 20 lines): those are named
- * regions a keyboard reaches, as the Git page's diffs; blocks that fit are no tab stops (#363).
+ * regions a keyboard reaches, as the Git page's diffs; blocks that fit are no tab stops.
  * Once laid out, `markRegion` decides from the block itself; until then (an entry off screen under
  * `content-visibility: auto`, a closed fold) an estimate for the narrowest layout (38 columns)
  * keeps every block that may scroll reachable. `data-region` keeps the name for `markRegion`.
@@ -258,7 +258,7 @@ function diffView(diff) {
   return h('div', { class: 'ss-diff', role: 'group', 'aria-label': `Changes to ${diff.path}` },
     diff.hunks.map((hunk, index) => {
       const { head, removed, added, tail } = hunkLines(hunk);
-      // A cut diff may have had more hunks than it shows (#350).
+      // A cut diff may have had more hunks than it shows.
       const label = `Changed lines of ${diff.path}${count > 1 ? ` (${index + 1} of ${count}${diff.truncated ? ' shown' : ''})` : ''}`;
       return h('pre', { class: 'ss-diff-hunk', ...scroller([...head, ...removed, ...added, ...tail].join('\n'), label) },
         head.map((line) => h('span', { class: 'ss-ctx' }, `  ${line}\n`)),
@@ -271,7 +271,7 @@ function diffView(diff) {
 /**
  * What the TUI prints under a folded call's `⎿`: a summary of an applied edit, write or read, else
  * the first lines of the result. Without a result (the session ended, or it is on the next page)
- * nothing is claimed, nor a count for a diff the server cut (#350).
+ * nothing is claimed, nor a count for a diff the server cut.
  */
 export function callPreview(call, result) {
   if (!result) return [];
@@ -342,7 +342,7 @@ export function metaLines(text) {
 }
 
 // Claude Code wakes an idle session when its background work ends with a user record of
-// `<task-notification>` blocks (SPEC-079); the TUI prints one line naming what ended (SPEC-328).
+// `<task-notification>` blocks; the TUI prints one line naming what ended.
 const NOTICE_OPEN = '<task-notification>';
 const NOTICE_CLOSE = '</task-notification>';
 
@@ -420,8 +420,8 @@ function noticesOf(item) {
   return parsedNotices.get(item);
 }
 
-// A note longer than this is context the TUI does not print (a skill's body, hook context): folded
-// (SPEC-090). Notes people act on, such as the Stop hook's goal and feedback, are at most 4 lines.
+// A note longer than this is context the TUI does not print (a skill's body, hook context): folded.
+// Notes people act on, such as the Stop hook's goal and feedback, are at most 4 lines.
 const NOTE_FOLD_LINES = 8;
 const NOTE_FOLD_CHARS = 2000;
 
@@ -438,7 +438,7 @@ const cutNote = (what) => h('p', { class: 'ss-cut ss-dim xs' }, `Cut here: the $
 
 /**
  * A long meta note as one faint line that opens to the text as recorded. A note the server cut
- * (#380) is at least its size and says so where it ends.
+ * is at least its size and says so where it ends.
  */
 const foldedNote = (text, cut = false) => h('details', { class: 'ss-fold ss-note' },
   h('summary', null, tuiLine('⎿', `Context added (${cut ? 'at least ' : ''}${bytes(utf8.encode(text).length)})`, { kind: 'out', className: 'ss-out' })),
@@ -480,7 +480,7 @@ function toolCall(item, result) {
     result && result.truncated ? cutNote('result') : null);
 }
 
-/** A wake-up as the TUI prints it: `⏺ Agent "…" finished`, its result folded under it (SPEC-328). */
+/** A wake-up as the TUI prints it: `⏺ Agent "…" finished`, its result folded under it. */
 function noticeLines(parsed, item) {
   const line = (notice) => tuiLine('⏺', h('span', { class: 'ss-dim' }, notice.summary), { kind: 'dim' });
   // A cut text ends in its last part: the result folded there, or the text after.
@@ -518,7 +518,7 @@ function block(item, results, role, line) {
     case 'image':
       return tuiLine('⎿', h('span', { class: 'ss-dim' }, '[Image] (not kept)'), { kind: 'out' });
     case 'meta': {
-      // The server cuts a meta text at its end (#380): its last line is where the cut is.
+      // The server cuts a meta text at its end: its last line is where the cut is.
       const parsed = metaOf(item);
       const cutFold = item.truncated && parsed.length > 0 && parsed[parsed.length - 1].kind === 'note' && foldsNote(parsed[parsed.length - 1].text);
       const lines = parsed.map((line, index) => {
@@ -567,9 +567,9 @@ const spriteCells = (rows, x0 = 0, y0 = 0) => {
 const SPIDER_CLIMB = 6;
 
 /**
- * A spider web in pixel art for the well's top-right corner (SPEC-075): threads from the corner,
+ * A spider web in pixel art for the well's top-right corner: threads from the corner,
  * rings between them and a spider hanging from one, as rows of square pixels. The spider and its
- * thread are groups of their own, so the stylesheet can make it climb (SPEC-101): its thread is
+ * thread are groups of their own, so the stylesheet can make it climb: its thread is
  * one rect that shortens by `--ss-silk-top`, and its legs are two frames.
  */
 function spiderWeb() {
@@ -616,7 +616,7 @@ function spiderWeb() {
   return svg;
 }
 
-/** A cockroach in pixel art, facing right: a body with its feelers and two frames of legs (SPEC-101). */
+/** A cockroach in pixel art, facing right: a body with its feelers and two frames of legs. */
 const ROACH = {
   width: 16,
   height: 7,
@@ -629,7 +629,7 @@ const ROACH = {
 
 const reducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-/** How long until the next cockroach (SPEC-101): 20–60 s after a session opens, then 45–150 s apart. */
+/** How long until the next cockroach: 20–60 s after a session opens, then 45–150 s apart. */
 export function cockroachDelay(first, random = Math.random) {
   const [min, max] = first ? [20000, 60000] : [45000, 150000];
   return min + Math.floor(random() * (max - min));
@@ -690,8 +690,8 @@ export function scheduleCockroaches(well, { random = Math.random, timer = { set:
 }
 
 /**
- * A transcript's entries as the TUI prints them (SPEC-075), in an `<ol>`, for a page that adds them
- * as they come: the Sessions view page by page, a watched task as its session writes (SPEC-179).
+ * A transcript's entries as the TUI prints them, in an `<ol>`, for a page that adds them
+ * as they come: the Sessions view page by page, a watched task as its session writes.
  * Each tool result shows inside the call it answers; a result that arrives after its call (a later
  * page or read) prints that call again with it. `target` marks the line a search opened.
  */
@@ -699,7 +699,7 @@ export function transcriptEntries({ target = null } = {}) {
   const el = h('ol', { class: 'ss-entries', 'aria-label': 'Transcript' });
   const results = new Map(); // tool_use_id → result, shown inside its call
   const calls = new Map(); // tool_use id → the entry printed with that call: { item, node }, one per entry
-  // Scrolling blocks are regions as laid out, again when their width changes (#363).
+  // Scrolling blocks are regions as laid out, again when their width changes.
   const regions = typeof ResizeObserver === 'function' ? new ResizeObserver((changes) => changes.forEach((change) => markRegion(change.target))) : null;
   const regionNames = new Set(); // a name used again (a command run twice) names its line, then a count
 
@@ -885,25 +885,19 @@ export function mountSessionView(ctx, sandbox, id, route) {
   }
 
   async function continueSession() {
-    try {
-      const task = await ctx.api.post(`/api/sessions/${enc(id)}/continue`);
+    let task = null;
+    const continued = await act(null, async () => {
+      task = await ctx.api.post(`/api/sessions/${enc(id)}/continue`);
       await ctx.store.loadTasks(sandbox.id).catch(() => null);
-      toast(`Continuing in task #${task.number}.`, { kind: 'ok' });
-      navigate(`/s/${encodeURIComponent(sandbox.slug)}/t/${task.number}`);
-    } catch (error) {
-      errorToast(error, 'Couldn’t continue the session');
-    }
+    }, { ok: () => `Continuing in task #${task.number}.`, fail: 'Couldn’t continue the session' });
+    if (continued) navigate(`/s/${encodeURIComponent(sandbox.slug)}/t/${task.number}`);
   }
 
   async function remove() {
     const ok = await confirmDialog({ title: `Delete “${session.title}”?`, message: `The uploaded transcript is removed from ${BRAND.name} for everyone; agents can no longer search it. The copy on the uploader’s computer stays.`, confirmLabel: 'Delete', danger: true });
     if (!ok) return;
-    try {
-      await ctx.api.del(`/api/sessions/${enc(id)}`);
-      toast('Session deleted.', { kind: 'ok' });
-      navigate(placeFor(back, 'page')); // the list's search stays (SPEC-113)
-    } catch (error) {
-      errorToast(error, 'Couldn’t delete the session');
+    if (await act(null, () => ctx.api.del(`/api/sessions/${enc(id)}`), { ok: 'Session deleted.', fail: 'Couldn’t delete the session' })) {
+      navigate(placeFor(back, 'page')); // the list's search stays
     }
   }
 
@@ -943,7 +937,7 @@ export function mountSessionView(ctx, sandbox, id, route) {
       }
     } catch (error) {
       if (!alive) return;
-      // A session that is not there (deleted, or a wrong link) is a missing page, not a retry (#147).
+      // A session that is not there (deleted, or a wrong link) is a missing page, not a retry.
       if (session === null && error.status === 404) setChildren(el, notFound({ title: 'Session not found', text: `There is no such session in ${sandbox.name}. It may have been deleted.`, back: ['Sessions', sessionsPath(sandbox)] }));
       else if (session === null) setChildren(body, loadError(`Couldn’t load the session: ${error.message}`, () => load(start)));
       else errorToast(error, 'Couldn’t load more');

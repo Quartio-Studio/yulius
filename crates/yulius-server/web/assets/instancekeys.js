@@ -1,11 +1,11 @@
-// The instance's service keys, Jev (SPEC-001 ADM-001, ADM-002) and Vidoc (SPEC-195 VDK-003,
-// VDK-004): optional steps of the setup wizard and cards on the instance page where a superadmin
+// The instance's service keys, Jev and Vidoc:
+// optional steps of the setup wizard and cards on the instance page where a superadmin
 // sets, replaces, tests and removes them. A key goes to the server once and never comes back: the
 // API answers with its state only. The Vidoc card also switches Vidoc off or on for the whole
-// instance (SPEC-356 VIO-005) and each project's scans (SPEC-338 VOF-005).
+// instance and each project's scans.
 
 import { enc } from './api.js';
-import { h, icon, field, setChildren, toast, errorToast, confirmDialog, skeleton, toggle } from './dom.js';
+import { h, icon, field, setChildren, confirmDialog, skeleton, toggle, act } from './dom.js';
 import { relLong } from './format.js';
 import { BRAND } from './brand.js';
 
@@ -56,27 +56,25 @@ function keyInput(service, id) {
 }
 
 /**
- * Turns `sandbox`'s Vidoc scans on or off (SPEC-338 VOF-001). Answers the updated sandbox, or null
+ * Turns `sandbox`'s Vidoc scans on or off. Answers the updated sandbox, or null
  * after saying why it failed; a switch `input` goes back then.
  */
 export async function setVidocScans(ctx, sandbox, on, { input = null } = {}) {
-  if (input) { input.disabled = true; input.dataset.busy = '1'; }
-  try {
-    const updated = await ctx.api.patch(`/api/sandboxes/${enc(sandbox.id)}`, { vidoc: on });
+  if (input) input.dataset.busy = '1';
+  let updated = null;
+  const changed = await act(input, async () => {
+    updated = await ctx.api.patch(`/api/sandboxes/${enc(sandbox.id)}`, { vidoc: on });
     ctx.store.upsertSandbox(updated);
-    toast(on ? `Vidoc scans are on for ${sandbox.name}.` : `Vidoc scans are off for ${sandbox.name}: it scans nothing until you switch them on.`, { kind: 'ok' });
-    return updated;
-  } catch (error) {
-    if (input) input.checked = !on;
-    errorToast(error, 'Couldn’t change the Vidoc scans');
-    return null;
-  } finally {
-    if (input) { input.disabled = false; delete input.dataset.busy; }
+  }, { ok: on ? `Vidoc scans are on for ${sandbox.name}.` : `Vidoc scans are off for ${sandbox.name}: it scans nothing until you switch them on.`, fail: 'Couldn’t change the Vidoc scans' });
+  if (input) {
+    if (!changed) input.checked = !on;
+    delete input.dataset.busy;
   }
+  return changed ? updated : null;
 }
 
 /**
- * The Vidoc card's instance switch (SPEC-356 VIO-005): off, no project scans, whatever its own
+ * The Vidoc card's instance switch: off, no project scans, whatever its own
  * switch; the key is kept. `onChange` gets the updated key state.
  */
 function vidocInstanceSwitch(ctx, state, onChange) {
@@ -86,15 +84,13 @@ function vidocInstanceSwitch(ctx, state, onChange) {
     label: 'Vidoc scans for every project',
     onChange: async (on, input) => {
       input.disabled = true;
-      try {
-        const updated = await ctx.api.put('/api/admin/vidoc/enabled', { enabled: on });
-        toast(on ? 'Vidoc scans are on again: each project scans as its own switch says.' : 'Vidoc is off for every project: nothing is scanned or sent to Vidoc until you switch it on.', { kind: 'ok' });
-        onChange(updated);
-      } catch (error) {
-        input.checked = !on;
-        input.disabled = false;
-        errorToast(error, 'Couldn’t switch Vidoc');
-      }
+      let updated = null;
+      const switched = await act(null, async () => { updated = await ctx.api.put('/api/admin/vidoc/enabled', { enabled: on }); }, {
+        ok: on ? 'Vidoc scans are on again: each project scans as its own switch says.' : 'Vidoc is off for every project: nothing is scanned or sent to Vidoc until you switch it on.',
+        fail: 'Couldn’t switch Vidoc',
+      });
+      if (switched) onChange(updated);
+      else { input.checked = !on; input.disabled = false; }
     },
   });
   const when = state.disabled_at ? ` ${relLong(state.disabled_at)}` : '';
@@ -107,8 +103,8 @@ function vidocInstanceSwitch(ctx, state, onChange) {
 }
 
 /**
- * The Vidoc card's projects, each with its switch (SPEC-338 VOF-005; exported for its in-page
- * test); playgrounds scan nothing. With `locked` (Vidoc off for the instance, SPEC-356) the
+ * The Vidoc card's projects, each with its switch (exported for its in-page
+ * test); playgrounds scan nothing. With `locked` (Vidoc off for the instance) the
  * switches show each project's own choice, disabled. It
  * follows the sandbox list: a project added or removed redraws it, and a switch changed elsewhere
  * (another tab, a live update) moves in place, so focus stays on the switch in hand.
@@ -233,14 +229,14 @@ export function keySettingsCard(ctx, service) {
       setChildren(body, h('div', { class: 'banner banner-danger', role: 'alert' }, icon('warn'), h('span', { class: 'banner-text' }, `Couldn’t load the ${s.name} key: ${error.message}`)));
       return;
     }
-    // Left while it loaded: nothing to draw, and nothing to keep current (SPEC-338, #937).
+    // Left while it loaded: nothing to draw, and nothing to keep current.
     if (!card.isConnected) return;
     render();
   }
 
   function statusText() {
     if (!state.configured) return s.off;
-    // Off for the instance (SPEC-356), the key stays but nothing uses it.
+    // Off for the instance, the key stays but nothing uses it.
     const lead = state.enabled === false ? 'Kept, not used while Vidoc is off' : 'In use';
     if (state.source === 'config') return `${lead}: the key from the server’s configuration (${s.configFile}).`;
     const when = state.set_at ? ` ${relLong(state.set_at)}` : '';
@@ -248,9 +244,9 @@ export function keySettingsCard(ctx, service) {
   }
 
   function render() {
-    // The Add sandbox dialog offers the switch while the instance has a key (SPEC-338 VOF-004).
+    // The Add sandbox dialog offers the switch while the instance has a key.
     const me = ctx.store.state.me;
-    // Not while Vidoc is off for the instance (SPEC-356 VIO-005).
+    // Not while Vidoc is off for the instance.
     if (service === 'vidoc' && me && me.instance) me.instance.vidoc = Boolean(state.configured) && state.enabled !== false;
     const inUse = state.configured && state.enabled !== false;
     const input = keyInput(service, `settings-${service}`);
@@ -263,18 +259,12 @@ export function keySettingsCard(ctx, service) {
       if (!key) return;
       save.disabled = true;
       save.classList.add('busy');
-      try {
+      const saved = await act(null, async () => {
         state = await ctx.api.put(s.api, { key });
         input.value = '';
-        toast(s.savedToast, { kind: 'ok' });
-        render();
-        test();
-      } catch (error) {
-        errorToast(error, 'Couldn’t save the key');
-        save.disabled = false;
-      } finally {
-        save.classList.remove('busy');
-      }
+      }, { ok: s.savedToast, fail: 'Couldn’t save the key' });
+      if (saved) { render(); test(); } else save.disabled = false;
+      save.classList.remove('busy');
     });
     const testButton = h('button', { type: 'button', class: 'btn btn-sm', disabled: !state.configured, onClick: () => test() }, 'Test');
     const remove = state.source === 'settings'
@@ -310,24 +300,16 @@ export function keySettingsCard(ctx, service) {
   async function removeKey() {
     const fallback = state.config_present ? ' The key from the server’s configuration is used again.' : s.offAfterRemove;
     if (!(await confirmDialog({ title: `Remove the ${s.name} key?`, message: `The saved key is deleted.${fallback}`, confirmLabel: 'Remove', danger: true }))) return;
-    try {
+    const removed = await act(null, async () => {
       state = await ctx.api.del(s.api);
       setChildren(result);
-      toast(`${s.name} key removed.`, { kind: 'ok' });
-      render();
-    } catch (error) {
-      errorToast(error, 'Couldn’t remove the key');
-    }
+    }, { ok: `${s.name} key removed.`, fail: 'Couldn’t remove the key' });
+    if (removed) render();
   }
 
   async function adoptKey() {
-    try {
-      state = await ctx.api.post(`${s.api}/adopt`, {});
-      toast('The configured key is now saved here.', { kind: 'ok' });
-      render();
-    } catch (error) {
-      errorToast(error, 'Couldn’t save the key');
-    }
+    const adopted = await act(null, async () => { state = await ctx.api.post(`${s.api}/adopt`, {}); }, { ok: 'The configured key is now saved here.', fail: 'Couldn’t save the key' });
+    if (adopted) render();
   }
 
   setChildren(body, skeleton(`Loading the ${s.name} key…`, 3, { block: true }));

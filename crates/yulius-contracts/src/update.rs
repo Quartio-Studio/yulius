@@ -200,6 +200,63 @@ impl HostCheckReport {
     }
 }
 
+/// Where the helper keeps the verdict on the last build's signature (SPEC-700), readable by the
+/// service: `<helper state>/signature.json`.
+pub const SIGNATURE_FILE: &str = "signature.json";
+/// The verdict on the installed release's signature, kept after a healthy install:
+/// `<helper state>/installed-signature.json` (`yulius doctor` reads it).
+pub const INSTALLED_SIGNATURE_FILE: &str = "installed-signature.json";
+
+/// The verdict on a commit's release signature (SPEC-700, ADR-0488).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureState {
+    /// Ed25519 and ML-DSA-65 both verify under a key pinned in the helper's binary.
+    Verified,
+    /// No signature tag, or one without both halves.
+    Unsigned,
+    /// A wrong signature: a half does not verify, another commit, tree or content, an unknown key.
+    Invalid,
+    /// The check could not run (the signatures could not be fetched or read).
+    Unchecked,
+}
+
+/// One half of a release signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureHalf {
+    /// It verifies.
+    Valid,
+    /// It is not there.
+    Missing,
+    /// It does not verify.
+    Invalid,
+}
+
+/// The helper's check of one commit's release signature, before it compiled it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseSignature {
+    /// The request whose build checked it.
+    pub id: String,
+    /// The commit.
+    pub commit: String,
+    /// The verdict.
+    pub state: SignatureState,
+    /// The Ed25519 half.
+    pub ed25519: SignatureHalf,
+    /// The ML-DSA-65 half.
+    pub ml_dsa_65: SignatureHalf,
+    /// The key the signature names, when readable.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// One sentence: what was found.
+    pub reason: String,
+    /// Whether this instance required a verified signature (the build was refused otherwise).
+    pub required: bool,
+    /// When it was checked (ms since the epoch).
+    pub checked_at: i64,
+}
+
 /// `GET /internal/version` on the internal listener: what the helper's health check reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionInfo {

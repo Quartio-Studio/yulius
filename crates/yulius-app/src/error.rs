@@ -29,6 +29,11 @@ pub enum AppError {
     /// who connects one and where.
     #[error("{0}")]
     AccountRequired(String),
+    /// A task on an Asari AI model cannot start: the project's agent secret `ASARI_API_KEY` is
+    /// missing or not bound to Asari's API host (SPEC-704 ASR-004). The message says what to set
+    /// up and where.
+    #[error("{0}")]
+    AsariKeyRequired(String),
     /// GitHub, a provider or another dependency failed.
     #[error("{0}")]
     Upstream(String),
@@ -50,6 +55,7 @@ impl AppError {
             Self::Invalid(_) => "invalid",
             Self::Capacity(_) => "capacity",
             Self::AccountRequired(_) => "claude_account_required",
+            Self::AsariKeyRequired(_) => "asari_key_required",
             Self::Upstream(_) => "upstream",
             Self::Internal(_) => "internal",
         }

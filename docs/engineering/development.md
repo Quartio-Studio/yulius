@@ -26,7 +26,9 @@ its `::yulius-stage` lines.
 Bootstrap installs tools from locked crates.io
 packages into ignored `.tools/`, skips matching installed versions and can be rerun
 after failure. It does not change `rustup default`. `--install-rustup` installs rustup
-(no default toolchain, no profile edits) on a clean machine; unattended runs (`CI` set or no
+(no default toolchain, no profile edits) on a clean machine from the `rustup-init` pinned in
+`.config/tools.toml` `[rustup]` (version and SHA-256 per target, checked before it runs;
+`scripts/rustup_install.py`); unattended runs (`CI` set or no
 terminal on stdin, as in Yulius CI) do so without the flag. First installation can take
 several minutes and requires network access. Inspect the script before executing it.
 
@@ -72,7 +74,8 @@ The web UI has end-to-end tests in [`e2e/`](../../e2e/README.md): flows, accessi
 and page errors, run in a browser against the UI's mock mode. They need Node
 ([version](../../e2e/README.md#run); test-only; the UI has no Node at runtime) and are not part of
 `scripts/dev ci`: Yulius CI runs them as its `e2e` job. Run them after UI changes:
-`cd e2e && npm ci --ignore-scripts && npx e2e run`.
+`cd e2e && npm ci --ignore-scripts && npm run unit && npx e2e run` (`npm run unit` runs the
+UI-free unit tests under `e2e/unit/` with `node --test`, no browser).
 No provider login, database, Docker daemon or paid model call is part of ordinary CI.
 The gate runs the doctests of every library crate.
 

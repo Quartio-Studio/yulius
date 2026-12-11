@@ -510,7 +510,9 @@ impl App {
         })?;
         let mut available = Vec::new();
         for id in candidates {
-            if held.contains(id.as_str()) || self.parking(&id) {
+            // A task waiting for its provider hears of the repair only after its wake
+            // (SPEC-712 PWT-004): it cannot take it now.
+            if held.contains(id.as_str()) || self.parking(&id) || self.provider_waiting(&id) {
                 continue;
             }
             let Some(runtime) = self.existing_runtime(&id) else {

@@ -76,7 +76,7 @@ export function createTabRow(ctx) {
   const eventText = h('span', { class: 'sr-only' }, ', live updates connected');
   const statusButton = h('button', { type: 'button', class: 'btn btn-status', 'aria-expanded': 'false', 'aria-haspopup': 'dialog', title: 'Status: machine and subscription usage' }, eventDot, h('span', { class: 'status-text' }, 'Status'), eventText, icon('down', { size: 12 }));
   // Shows/hides the right tool rail (Superagent, browser, editor, shell, notes); hidden by default.
-  const toolsLabel = ctx.guest() ? 'Show tools (browser, editor, shell, notes)' : 'Show tools (Superagent, browser, editor, shell, notes)';
+  const toolsLabel = ctx.guest() ? 'Show tools (browser, backlog, editor, shell, notes)' : 'Show tools (Superagent, browser, backlog, editor, shell, notes)';
   const toolsButton = iconButton('tools', toolsLabel, () => ctx.toggleRail && ctx.toggleRail(), { class: 'tools-toggle' });
   const toolsDot = h('span', { class: 'rail-dot', hidden: true });
   toolsButton.append(toolsDot);
@@ -121,7 +121,8 @@ export function createTabRow(ctx) {
   const drag = createTabDrag(tabs, {
     selector: '.tab[data-id]',
     keyOf: (tab) => tab.dataset.id,
-    commit: (order) => {
+    commit: (shownOrder) => {
+      const order = withShownOrder(shownOrder);
       // A drag back to where it started pins no order: sandboxes added later keep the server's.
       if (order.join() === ctx.store.state.sandboxes.map((sb) => sb.id).join()) renderTabs();
       else ctx.store.setSandboxOrder(order);
@@ -130,11 +131,33 @@ export function createTabRow(ctx) {
     cancelled: () => { if (tabsStale) renderTabs(); },
   });
 
+  /**
+   * The whole order of sandboxes for a new order of the tabs shown: hidden sandboxes keep their
+   * places, the shown ones take theirs in turn.
+   */
+  function withShownOrder(shownOrder) {
+    const shown = new Set(shownOrder);
+    const next = [...shownOrder];
+    return ctx.store.state.sandboxes.map((sb) => (shown.has(sb.id) ? next.shift() : sb.id));
+  }
+
+  /** The list of the sandboxes hidden from the row: each comes back, or all of them (HID-002). */
+  function openHiddenMenu(anchor, hiddenSandboxes) {
+    openMenu(anchor, [
+      ...hiddenSandboxes.map((sandbox) => ({ label: `Show ${sandbox.name}`, icon: 'eye', onSelect: () => ctx.store.setSandboxHidden(sandbox.id, false) })),
+      { separator: true },
+      { label: 'Show all', onSelect: () => ctx.store.setSandboxHidden(null, false) },
+    ]);
+  }
+
   function renderTabs() {
     // Counts refresh often: the row is not redrawn under a pressed tab, but once it is let go.
     if (drag.dragging) { tabsStale = true; return; }
     tabsStale = false;
-    const sandboxes = ctx.store.state.sandboxes;
+    // Sandboxes the person hid leave the row (SPEC-703); the one in view keeps its tab (HID-004).
+    const hiddenIds = new Set(ctx.store.hiddenSandboxIds());
+    const hiddenSandboxes = ctx.store.state.sandboxes.filter((sb) => hiddenIds.has(sb.id));
+    const sandboxes = ctx.store.state.sandboxes.filter((sb) => !hiddenIds.has(sb.id) || sb.slug === currentSlug);
     // Home first (UI-045): every sandbox at a glance, also reached with the logo and ⌘⇧H.
     const homeTab = h('a', {
       class: ['tab', 'tab-home', home && 'active'],
@@ -154,7 +177,7 @@ export function createTabRow(ctx) {
         dataset: { route: `/s/${encodeURIComponent(sandbox.slug)}`, restore: 'sandbox', id: sandbox.id },
         // The pointer drag moves it (tabdrag.js), never the browser's own link drag.
         draggable: 'false',
-        title: `${sandbox.repo ? `${sandbox.repo.owner}/${sandbox.repo.name}` : sandbox.name} · ${sandbox.access} access\n${DRAG_TAB_HINT}`,
+        title: `${sandbox.repo ? `${sandbox.repo.owner}/${sandbox.repo.name}` : sandbox.name} · ${sandbox.access} access${hiddenIds.has(sandbox.id) ? ' · hidden from the tab row' : ''}\n${DRAG_TAB_HINT}`,
         'aria-current': sandbox.slug === currentSlug ? 'page' : null,
       },
       // The grip says the tab drags, as on the Notes tabs (SPEC-167); decorative, the name stays the tab's.
@@ -168,7 +191,7 @@ export function createTabRow(ctx) {
         const ids = sandboxes.map((sb) => sb.id);
         const [moved] = ids.splice(index, 1);
         ids.splice(index + step, 0, moved);
-        ctx.store.setSandboxOrder(ids);
+        ctx.store.setSandboxOrder(withShownOrder(ids));
       };
       a.addEventListener('contextmenu', (event) => {
         event.preventDefault();
@@ -183,6 +206,10 @@ export function createTabRow(ctx) {
           // Reordering without dragging (WCAG 2.5.7): the menu moves a tab one place.
           { label: 'Move left', icon: 'left', disabled: index === 0, onSelect: () => move(-1) },
           { label: 'Move right', icon: 'right', disabled: index === sandboxes.length - 1, onSelect: () => move(1) },
+          // Out of the row, not out of Yulius: Home and the Hidden list still have it (SPEC-703).
+          hiddenIds.has(sandbox.id)
+            ? { label: 'Show in tab row', onSelect: () => ctx.store.setSandboxHidden(sandbox.id, false) }
+            : { label: 'Hide from tab row', onSelect: () => ctx.store.setSandboxHidden(sandbox.id, true) },
           { separator: true },
           { label: `Remove from ${BRAND.name}…`, danger: true, disabled: !allows(sandbox.access, 'admin'), title: allows(sandbox.access, 'admin') ? null : 'Requires repository admin', onSelect: () => confirmRemoveSandbox(ctx, sandbox) },
         ]);
@@ -192,14 +219,21 @@ export function createTabRow(ctx) {
       a.addEventListener('click', (event) => { if (drag.clickConsumed()) event.preventDefault(); });
       return a;
     });
-    keepFocus(tabs, () => setChildren(tabs, homeTab, anchors)); // counts refresh often; focus stays
+    const hiddenButton = hiddenSandboxes.length
+      // The name starts with the visible text (WCAG 2.5.3); the focus key keeps the keyboard on it
+      // when its count changes.
+      ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm tab-hidden', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `Hidden (${hiddenSandboxes.length}): sandboxes hidden from the tab row`, title: 'Sandboxes hidden from the tab row: show them again', dataset: { focusKey: 'hidden-sandboxes' } }, `Hidden (${hiddenSandboxes.length})`)
+      : null;
+    if (hiddenButton) hiddenButton.addEventListener('click', () => openHiddenMenu(hiddenButton, hiddenSandboxes));
+    keepFocus(tabs, () => setChildren(tabs, homeTab, anchors, hiddenButton)); // counts refresh often; focus stays
     const active = tabs.querySelector('.tab.active');
     if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
     setChildren(select,
       h('option', { value: '__home' }, 'All sandboxes'),
       currentSlug || home ? null : h('option', { value: '' }, 'Choose sandbox…'),
-      sandboxes.map((s) => h('option', { value: s.slug }, `${s.name}${s.counts && s.counts.needs_attention ? ' (!)' : ''}`)),
+      // Every sandbox, hidden ones too: the dropdown takes no room (HID-005).
+      ctx.store.state.sandboxes.map((s) => h('option', { value: s.slug }, `${s.name}${s.counts && s.counts.needs_attention ? ' (!)' : ''}`)),
       guest ? null : h('option', { value: '__add' }, '+ Add sandbox…'));
     select.value = currentSlug || (home ? '__home' : '');
   }
@@ -1180,8 +1214,12 @@ export function createSidebar(ctx) {
   // One Needs you card per sandbox-level problem (SPEC-494): the tasks whose request names the
   // same cause are grouped under one card that names them all, first asker first; each keeps
   // its own row (its link, menu and place in the counts).
+  // The same access change asked by several tasks shares one too (SPEC-702 ZC-003): its cause is
+  // `access:` and a digest of the change, whose words are each request's action.
   const CAUSES = { docker: 'This project’s Docker' };
-  const causeOf = (task) => (task.needs_you && Object.hasOwn(CAUSES, task.needs_you.cause || '') ? task.needs_you.cause : null);
+  const ACCESS = 'access:';
+  const causeName = (cause) => (Object.hasOwn(CAUSES, cause) ? CAUSES[cause] : cause.startsWith(ACCESS) ? 'An access change' : null);
+  const causeOf = (task) => (task.needs_you && causeName(task.needs_you.cause || '') ? task.needs_you.cause : null);
   const askedAt = (task) => Date.parse(task.needs_you.at) || 0;
   const sharedCards = new Map();
 
@@ -1195,9 +1233,14 @@ export function createSidebar(ctx) {
       return h('a', { href: href(path), dataset: { route: path }, title: `Task #${t.number} ${t.title || ''}`.trim() }, `#${t.number}`);
     });
     const list = links.flatMap((link, at) => (at ? [', ', link] : [link]));
-    const el = h('div', { class: 'task-shared', role: 'listitem', title: `${CAUSES[cause]}: ${tasks.length} tasks asked a person about it. A person’s answer to one of them, the end of the Docker trouble, or a restart asked through the Superagent answers them all.` },
+    const access = cause.startsWith(ACCESS);
+    const name = access ? `${causeName(cause)}: ${tasks[0].needs_you.action}` : causeName(cause);
+    const answers = access
+      ? 'A person’s answer to one of them answers them all.'
+      : 'A person’s answer to one of them, the end of the Docker trouble, or a restart asked through the Superagent answers them all.';
+    const el = h('div', { class: 'task-shared', role: 'listitem', title: `${name}: ${tasks.length} tasks asked a person about it. ${answers}` },
       statusMark({ icon: 'st-attention', tone: 'attention' }, 16),
-      h('span', { class: 'task-shared-text' }, `${CAUSES[cause]} · asked by `, ...list));
+      h('span', { class: 'task-shared-text' }, `${name} · asked by `, ...list));
     card = { key, el };
     sharedCards.set(cause, card);
     return el;

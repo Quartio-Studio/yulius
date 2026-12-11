@@ -1092,6 +1092,7 @@ async fn set_steps(f: &Fixture, task: &str, statuses: &[&str]) -> BoxResult<()> 
                 updated_by: None,
                 updated_at: None,
                 effort: 1,
+                decided: false,
             })
         })
         .collect::<BoxResult<Vec<_>>>()?;
@@ -9959,7 +9960,19 @@ async fn open_pr_ci_repair_preserves_safeguards_and_surfaces_actionable_failures
         "{fail_view}"
     );
 
-    // Clear push fault: publishes cleanly and clears the note.
+    // Clear push fault: publishes cleanly and clears the note. A blocked step a person decided to
+    // leave undone waits for nobody, so it does not hold the repair back (SPEC-702 FB-001).
+    set_steps(&f, "t1", &["done", "blocked"]).await?;
+    f.h.store
+        .update_step_with_decision(
+            &StepId::parse("t1-step-1")?,
+            "blocked",
+            Some("The owner declined this step."),
+            true,
+            "test",
+            Timestamp(12),
+        )
+        .await?;
     f.git.fail_pushes(None);
     f.h.app.auto_open_pr(&t1).await;
     assert_eq!(f.origin_sha("feat/323-guards")?, clean);
@@ -11264,7 +11277,7 @@ async fn after_all_tasks_includes_a_new_failing_followup_before_discovery() -> T
             .tool_task_create(
                 &caller,
                 &json!({
-                    "prompt":"Wait for the follow-up", "harness":"claude", "after_all_tasks":true
+                    "done_when": "the change is merged", "prompt":"Wait for the follow-up", "harness":"claude", "after_all_tasks":true
                 }),
             )
             .await?;

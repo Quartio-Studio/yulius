@@ -3,7 +3,7 @@
 //
 // Module map: api.js (HTTP client), router.js (routes), store.js (state + event stream),
 // termsocket.js (WebSocket protocols), terminal.js (xterm view, loaded on demand), layout.js (tab row,
-// sidebar, status), panels.js + browser.js (right rail), taskview.js (task + composer),
+// sidebar, status), panels.js + browser.js (right rail), taskview.js (task), composer.js (new task),
 // actions.js (task actions, dialogs), pages/*.js (pages), mock.js (?mock=1 backend).
 
 import { createApi, realTransport, enc } from './api.js';
@@ -16,7 +16,8 @@ import { ACCOUNT_REQUIRED, connectAction } from './claude.js';
 import { notFound } from './pages/common.js';
 import { createTabRow, createSidebar, githubWaitText } from './layout.js';
 import { createPanelHost } from './panels.js';
-import { mountTaskView, mountComposer } from './taskview.js';
+import { mountTaskView } from './taskview.js';
+import { mountComposer } from './composer.js';
 import { mountSetup, mountSignIn, mountJoin, signInProblem } from './pages/auth.js';
 import { mountTasksPage, mountArchivedPage, mountDevicePage } from './pages/tasks.js';
 import { mountGitPage } from './pages/git.js';
@@ -307,7 +308,7 @@ function createApp(root, transport) {
     closeMenu();
     document.querySelectorAll('dialog[open]').forEach((d) => { d.close(); d.remove(); });
     if (shell) {
-      // Closed first: an open Global Superagent would otherwise be shown again outside a sandbox.
+      // Closed first: an open Superagent panel would otherwise be shown again outside a sandbox.
       shell.panels.close();
       shell.panels.setContext(null, null);
       for (const part of [shell.tabRow, shell.sidebar, shell.panels]) if (part && part.destroy) part.destroy();
@@ -759,8 +760,8 @@ function createApp(root, transport) {
       navigate(`/s/${encodeURIComponent(sandbox.slug)}`, { replace: true });
     }
     if (route.name === 'composer' && route.panel && sandbox) {
-      // `/s/<slug>/superagent` asks for the sandbox's own Superagent tab (SPEC-428 SAT-005).
-      shell.panels.open(route.panel, { persistRail: false, tab: 'sandbox' });
+      // `/s/<slug>/superagent` opens the Superagent panel, the person's chats, in that sandbox.
+      shell.panels.open(route.panel, { persistRail: false });
       navigate(`/s/${encodeURIComponent(sandbox.slug)}`, { replace: true });
     }
     updateTitle();

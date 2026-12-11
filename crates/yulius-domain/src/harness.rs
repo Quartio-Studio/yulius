@@ -207,10 +207,14 @@ impl Harness {
         }
     }
 
-    /// The harness identified by a provider-specific model prefix. Unqualified aliases can be
-    /// interpreted by the explicitly selected harness.
+    /// The harness identified by a provider-specific model prefix, or by an Asari model's exact id
+    /// (Claude Code's, SPEC-704). Unqualified aliases can be interpreted by the explicitly selected
+    /// harness.
     #[must_use]
     pub fn for_model_prefix(model: &str) -> Option<Self> {
+        if crate::asari::model(model).is_some() {
+            return Some(Self::ClaudeCode);
+        }
         let model = model.trim().to_ascii_lowercase();
         if model.starts_with("gpt-") {
             Some(Self::Codex)
@@ -237,6 +241,49 @@ impl Harness {
             Self::ClaudeCode => Provider::Anthropic,
             Self::Codex => Provider::OpenAi,
             Self::Antigravity => Provider::Google,
+        }
+    }
+
+    /// The model a task of this harness runs when it names none.
+    #[must_use]
+    pub fn default_model(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => DEFAULT_CLAUDE_MODEL,
+            Self::Codex => DEFAULT_CODEX_MODEL,
+            Self::Antigravity => DEFAULT_ANTIGRAVITY_MODEL,
+        }
+    }
+
+    /// Whether a goal task of this harness runs under the CLI's own goal evaluator, which Yulius
+    /// launches and follows (Claude Code's `/goal`). Codex and Antigravity get the request as
+    /// their first message instead.
+    #[must_use]
+    pub fn has_goal_mode(self) -> bool {
+        match self {
+            Self::ClaudeCode => true,
+            Self::Codex | Self::Antigravity => false,
+        }
+    }
+
+    /// Whether a restart of an idle goal session of this harness is taken as opening with a
+    /// turn, so it gets no idle rest. Claude Code's has its goal typed again; Antigravity's is
+    /// treated alike although nothing is typed into it. Codex reopens at its prompt in both task
+    /// modes.
+    #[must_use]
+    pub fn goal_restart_opens_with_turn(self) -> bool {
+        match self {
+            Self::ClaudeCode | Self::Antigravity => true,
+            Self::Codex => false,
+        }
+    }
+
+    /// Whether a run of this harness falls back to another model when its own is unavailable;
+    /// Codex and Antigravity run their own model or the harness default.
+    #[must_use]
+    pub fn has_model_fallback(self) -> bool {
+        match self {
+            Self::ClaudeCode => true,
+            Self::Codex | Self::Antigravity => false,
         }
     }
 
@@ -389,6 +436,53 @@ mod tests {
         assert_eq!(Harness::implied_by(" Gemini-3.1-pro"), Harness::Antigravity);
         assert_eq!(Harness::implied_by("claude-opus-5-5"), Harness::ClaudeCode);
         assert_eq!(Harness::implied_by("opus"), Harness::ClaudeCode);
+    }
+
+    /// SPEC-704 ASR-001: an Asari model is Claude Code's, so a Codex or Antigravity task refuses
+    /// it; an unknown id stays unowned and only implies Claude Code.
+    #[test]
+    fn an_asari_model_belongs_to_claude_code() {
+        assert_eq!(
+            Harness::for_model_prefix("deepseek-v4.1-flash-1017"),
+            Some(Harness::ClaudeCode)
+        );
+        assert_eq!(
+            Harness::for_model_prefix(" deepseek-v4.1-flash-1017 "),
+            Some(Harness::ClaudeCode)
+        );
+        assert_eq!(Harness::for_model_prefix("deepseek-v4.1-flash-fast"), None);
+        assert_eq!(Harness::for_model_prefix("some-model"), None);
+        assert_eq!(
+            Harness::implied_by("deepseek-v4.1-flash-1017"),
+            Harness::ClaudeCode
+        );
+    }
+
+    #[test]
+    fn each_harness_has_its_own_default_model() {
+        assert_eq!(Harness::ClaudeCode.default_model(), DEFAULT_CLAUDE_MODEL);
+        assert_eq!(Harness::Codex.default_model(), DEFAULT_CODEX_MODEL);
+        assert_eq!(
+            Harness::Antigravity.default_model(),
+            DEFAULT_ANTIGRAVITY_MODEL
+        );
+        for harness in Harness::ALL {
+            assert_eq!(Harness::implied_by(harness.default_model()), harness);
+        }
+    }
+
+    #[test]
+    fn only_claude_code_has_goal_mode_and_falls_back_and_only_codex_restarts_goals_idle() {
+        for harness in Harness::ALL {
+            let claude = harness == Harness::ClaudeCode;
+            assert_eq!(harness.has_goal_mode(), claude, "{harness:?}");
+            assert_eq!(harness.has_model_fallback(), claude, "{harness:?}");
+            assert_eq!(
+                harness.goal_restart_opens_with_turn(),
+                harness != Harness::Codex,
+                "{harness:?}"
+            );
+        }
     }
 
     /// SPEC-519 NEO-001: an Antigravity task that names no model runs Gemini 4 Neon at high

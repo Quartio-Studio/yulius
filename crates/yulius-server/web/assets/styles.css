@@ -570,6 +570,25 @@ button.task-group-head:hover { color: var(--text); }
 .rail-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .rail-btn.active, .rail-btn.active:hover:not(:disabled) { background: var(--accent-soft); color: var(--text); }
 .rail-btn.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: var(--radius-full); background: var(--accent); }
+/* A sandbox's Backlog in the tools rail (SPEC-703). */
+.backlog { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; }
+.backlog-intro, .backlog-note { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.backlog-note { display: flex; align-items: center; gap: 6px; }
+.backlog-form { display: flex; gap: 8px; }
+.backlog-input { flex: 1; min-width: 0; }
+.backlog-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.backlog-item { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); }
+.backlog-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.backlog-meta { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-sm); line-height: var(--lh-sm); }
+.backlog-meta > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backlog-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.backlog .empty-state { padding: 24px 16px; }
+/* The sandboxes hidden from the tab row, shown again from this list (SPEC-703). */
+.tab-hidden { align-self: center; flex: none; margin-left: 4px; }
+/* Editor, Shell and Notes under More at the rail's foot (SPEC-703). */
+.rail-foot { display: flex; flex-direction: column; gap: 4px; margin-top: auto; }
+.rail-more { display: flex; flex-direction: column; gap: 4px; }
+.rail-more[hidden] { display: none; }
 .rail-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 500; white-space: nowrap; }
 .rail-btn.active .rail-label { font-weight: 600; }
 /* The attention dot sits on its icon (tools toggle); in the named rail it ends the row. */
@@ -600,29 +619,25 @@ button.task-group-head:hover { color: var(--text); }
 /* The Agent (SPEC-035): its quick-work notice, then the user's plain Claude Code session filling
    the panel like a terminal. */
 .agent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* SPEC-428: This sandbox and All sandboxes as tabs, as the Notes tabs. */
+/* SPEC-708: the Superagent's chats, a chat bar above the chat in front. */
 .superagent { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.superagent-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.superagent-pane[hidden] { display: none; }
-.superagent-tabs .term-tab { padding: 0 12px; border-top: 0; border-bottom: 0; border-left: 0; background: none; font: inherit; }
-.superagent-tabs .term-tab.active { background: var(--term-bg); }
-.superagent-tabs .term-tab[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
-.superagent-tab-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
-.superagent-tab-dot[hidden] { display: none; }
-.agent-note .agent-note-tab { color: inherit; font-weight: 600; text-decoration: underline; }
+.superagent-chats, .chats, .chat-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.chat-switch { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 6px; }
+.chat-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pin { display: inline-flex; color: var(--muted); }
+.chat-pin[hidden] { display: none; }
+.chat-new { flex: none; }
+.chat-archived { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.chat-archived-item { display: flex; align-items: center; gap: 8px; }
+.chat-archived-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-note { flex: none; align-items: flex-start; margin: 8px; overflow-wrap: anywhere; }
 .agent-note .icon { margin-top: 2px; }
-.agent-note a { color: inherit; font-weight: 600; text-decoration: underline; }
 .agent-term { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term-bg); }
 .agent-msg { flex: 1; padding: 24px 16px; background: var(--surface); }
-/* SPEC-355: the Superagent's lost link to Yulius, with its restart, above its session. */
-.agent-link { flex: none; margin: 0 8px 8px; }
-.agent-link-banner { align-items: flex-start; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
-.agent-link-banner .icon { margin-top: 2px; }
-.agent-link-banner .banner-text { flex: 1 1 16em; }
 /* SPEC-335: what the Superagent asks its person to approve, above its session. */
 /* The list scrolls within part of the panel: the session below keeps room to be read. */
-.agent-requests { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0 8px 8px; max-height: 60%; overflow-y: auto; }
+.agent-requests { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 8px 8px 0; max-height: 60%; overflow-y: auto; }
 .agent-request { flex-direction: column; align-items: stretch; gap: 6px; overflow-wrap: anywhere; }
 .agent-request-head { display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap; }
 .agent-request-head .icon { margin-top: 2px; }
@@ -851,7 +866,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .gt-toolbar { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .gt-summary { color: var(--text-2); }
 .gt-uncommitted { color: var(--warn-fg); }
-.gt-wrap[aria-pressed="true"], .ed-wrap[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
+.gt-wrap[aria-pressed="true"], .ed-wrap[aria-pressed="true"], .ed-preview-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); }
 .gt-changes { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: 16px; align-items: start; padding-top: 12px; }
 .gt-tree { position: sticky; top: 8px; max-height: calc(100dvh - 160px); overflow: auto; }
 .gt-tree-list { margin: 0; padding: 0; list-style: none; }
@@ -929,6 +944,9 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .ti-step.st-done .ti-step-text > :first-child { color: var(--text-2); }
 .ti-step.st-in_progress .ti-step-text > :first-child { font-weight: 600; }
 .ti-kv { grid-template-columns: max-content minmax(0, 1fr); row-gap: 8px; }
+.ti-brief { margin: 0; }
+.ti-request summary { cursor: pointer; color: var(--muted); }
+.ti-request-text { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
 .ti-kv dd { min-width: 0; overflow-wrap: anywhere; }
 /* A name stays on one line beside its initials, cut with an ellipsis rather than broken (SPEC-679). */
 .ti-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
@@ -1119,6 +1137,7 @@ summary.gt-tree-row::-webkit-details-marker { display: none; }
 .md-text:focus-visible { box-shadow: none; }
 .md-block[data-type="p"] .md-text:empty:focus::before,
 .md-block:not([data-type="p"]) .md-text:empty::before { content: attr(data-placeholder); color: var(--text-faint); pointer-events: none; }
+.md-readonly .md-block .md-text:empty::before { content: none; }
 .md-block[data-type="h1"] { margin-top: 16px; }
 .md-block[data-type="h2"] { margin-top: 12px; }
 .md-block[data-type="h3"] { margin-top: 8px; }
@@ -2380,6 +2399,10 @@ a.dl-task:hover { text-decoration: underline; }
   .rail-btn { width: var(--control-lg); height: var(--control-lg); justify-content: center; padding: 0; }
   .rail-btn.active::before { top: auto; bottom: 2px; left: 8px; right: 8px; width: auto; height: 3px; }
   .rail-label { display: none; }
+  .rail-foot, .rail-more { flex-direction: row; gap: 0; margin-top: 0; }
+  /* The top bar has no room for every tool: in a sandbox the open More group takes the place of
+     the tools above it, except the one open and one with a request for the person (SPEC-703). */
+  .app:not(.no-sandbox) .rail:has(.rail-more:not([hidden])) > .rail-btn:not(.active):not(:has(> .rail-dot:not([hidden]))) { display: none; }
   .rail .rail-dot { position: absolute; top: 4px; right: 4px; margin: 0; box-shadow: 0 0 0 2px var(--bg); }
 
   .sidebar {
@@ -2536,6 +2559,10 @@ a.dl-task:hover { text-decoration: underline; }
 .ed-host[hidden] { display: none; }
 .ed-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); text-align: center; padding: 16px; }
 .ed-empty[hidden] { display: none; }
+.ed-preview { position: absolute; inset: 0; overflow: auto; padding: 16px 24px 32px; background: var(--surface); }
+.ed-preview[hidden] { display: none; }
+.ed-preview:focus-visible { box-shadow: var(--focus-inset); outline: none; }
+.ed-preview .md-blocks { min-height: 0; padding-bottom: 0; }
 .ed-status { display: flex; gap: 12px; align-items: center; height: 22px; padding: 0 12px; font-size: var(--fs-sm); line-height: var(--lh-sm); border-top: 1px solid var(--border); background: var(--surface); flex: none; overflow: hidden; white-space: nowrap; }
 .ed-status > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .ed-status > .ed-disk-changed { color: var(--warn-fg); }
@@ -2785,6 +2812,9 @@ button.task-group-head:hover { color: var(--text); }
 @keyframes working-turn { to { transform: translateY(-100%); } }
 /* The light runs through the words' own box, from just left of them to just right (WRK-002). */
 .watch-working-text { display: inline-block; color: transparent; background: linear-gradient(90deg, var(--session-dim) 40%, var(--session-fg) 50%, var(--session-dim) 60%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; animation: working-sweep var(--duration-sweep) linear infinite; }
+/* Selected, the glyphs would keep their transparent colour over a highlight that hides the clipped
+   light: they get the transcript's own colour instead (#1937). */
+.watch-working-text::selection { color: var(--session-fg); }
 .watch-working-time { color: var(--session-dim); }
 @keyframes working-sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
 .watch-jump { position: absolute; bottom: 16px; left: 50%; z-index: var(--z-float); transform: translateX(-50%); box-shadow: var(--shadow); }

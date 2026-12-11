@@ -237,8 +237,14 @@ impl App {
                         if app.take_handled_browser_clear(&sandbox_owned, tab_id.as_str()) {
                             continue;
                         }
-                        app.on_browser_action_cleared_with(&sandbox_owned, &tab_id, None, true)
-                            .await;
+                        app.end_browser_handoffs(
+                            &sandbox_owned,
+                            Handoffs::OnTab {
+                                tab: &tab_id,
+                                known_task: None,
+                            },
+                        )
+                        .await;
                     }
                     crate::ports::browser::BrowserNotice::Disconnected => {
                         disconnected = true;
@@ -744,14 +750,10 @@ impl App {
                     self.note_handled_browser_clear(sandbox, tab.id.as_str());
                     if session.clear_action(&tab.id) {
                         cleared += 1;
-                        self.events.publish(
-                            Some(sandbox.clone()),
-                            false,
-                            UiEvent::BrowserActionCleared {
-                                sandbox_id: sandbox.to_string(),
-                                tab_id: tab.id.to_string(),
-                                task_id: Some(task.to_string()),
-                            },
+                        self.publish_action_cleared(
+                            sandbox,
+                            tab.id.to_string(),
+                            Some(task.to_string()),
                         );
                     } else {
                         let _ = self.take_handled_browser_clear(sandbox, tab.id.as_str());
@@ -794,8 +796,8 @@ impl App {
         cleared
     }
 
-    /// Clears a tab's browser user-action request on behalf of a viewer with write access
-    /// (SPEC-578) and reconciles any task pointing at that tab.
+    /// Clears a tab's browser user-action request on behalf of a viewer with write access and
+    /// ends the hand-off of any task pointing at that tab.
     pub async fn clear_browser_action_for_sandbox(&self, sandbox: &SandboxId, tab: &TabId) {
         let mut task_id = None;
         let running = self.deps.browser.running(sandbox).await;
@@ -809,8 +811,14 @@ impl App {
         }
         // Clear persisted task state and emit `BrowserActionCleared` before clearing the session
         // tab so viewers immediately see consistent HTTP/store state after `ActionCleared`.
-        self.on_browser_action_cleared_with(sandbox, tab, task_id.as_deref(), true)
-            .await;
+        self.end_browser_handoffs(
+            sandbox,
+            Handoffs::OnTab {
+                tab,
+                known_task: task_id.as_deref(),
+            },
+        )
+        .await;
         if let Some(session) = running {
             self.note_handled_browser_clear(sandbox, tab.as_str());
             if !session.clear_action(tab) {
@@ -819,116 +827,19 @@ impl App {
         }
     }
 
-    /// Handles a tab's browser user-action request being cleared (tab closed or viewer cleared):
-    /// resolves matching persisted `needs_you` and legacy browser `attention` rows and publishes
-    /// `browser.action_cleared` + `task.updated` (SPEC-578).
-    pub async fn on_browser_action_cleared(&self, sandbox: &SandboxId, tab: &TabId) {
-        self.on_browser_action_cleared_with(sandbox, tab, None, true)
-            .await;
-    }
-
-    async fn on_browser_action_cleared_with(
-        &self,
-        sandbox: &SandboxId,
-        tab: &TabId,
-        known_task: Option<&str>,
-        emit_event: bool,
-    ) {
-        let store = &self.deps.store;
-        let now = self.now();
-        let mut affected_task: Option<String> = known_task.map(str::to_owned);
-        if let Ok(tasks) = store.needs_you_tasks(sandbox).await {
-            for task_id in tasks {
-                if let Ok(Some(req)) = store.task_needs_you(&task_id).await
-                    && req
-                        .link
-                        .as_deref()
-                        .and_then(browser_tab_from_link)
-                        .as_deref()
-                        == Some(tab.as_str())
-                    && store
-                        .end_task_needs_you_at(&task_id, req.at, now)
-                        .await
-                        .unwrap_or(false)
-                {
-                    affected_task = Some(task_id.to_string());
-                    if let Ok(Some((attn, _))) = store.stored_task_attention(&task_id).await
-                        && attn
-                            .link
-                            .as_deref()
-                            .and_then(browser_tab_from_link)
-                            .as_deref()
-                            == Some(tab.as_str())
-                    {
-                        let _ = store.clear_stored_task_attention(&task_id).await;
-                        if let Ok(Some(record)) = store.task(&task_id).await
-                            && record.status == yulius_domain::task::TaskStatus::Running
-                            && record.activity
-                                == Some(yulius_domain::task::Activity::NeedsAttention)
-                        {
-                            let _ = self
-                                .set_task_activity(&record, yulius_domain::task::Activity::Waiting)
-                                .await;
-                        }
-                    }
-                    self.publish_task(&task_id).await;
-                }
-            }
-        }
-        // Legacy rows where `tasks.needs_you` was never written (only `tasks.attention`).
-        if let Ok(tasks) = store.tasks(sandbox, false).await {
-            for record in tasks {
-                if record.status.is_resting() {
-                    continue;
-                }
-                if let Ok(Some((attn, _))) = store.stored_task_attention(&record.id).await
-                    && attn
-                        .link
-                        .as_deref()
-                        .and_then(browser_tab_from_link)
-                        .as_deref()
-                        == Some(tab.as_str())
-                {
-                    affected_task.get_or_insert_with(|| record.id.to_string());
-                    let _ = store.clear_stored_task_attention(&record.id).await;
-                    if record.status == yulius_domain::task::TaskStatus::Running
-                        && record.activity == Some(yulius_domain::task::Activity::NeedsAttention)
-                    {
-                        let _ = self
-                            .set_task_activity(&record, yulius_domain::task::Activity::Waiting)
-                            .await;
-                    } else {
-                        self.publish_task(&record.id).await;
-                    }
-                }
-            }
-        }
-        if emit_event {
-            self.events.publish(
-                Some(sandbox.clone()),
-                false,
-                UiEvent::BrowserActionCleared {
-                    sandbox_id: sandbox.to_string(),
-                    tab_id: tab.to_string(),
-                    task_id: affected_task,
-                },
-            );
-        }
-    }
-
     /// Clears every persisted browser handoff (`tasks.needs_you` and legacy `tasks.attention`) in
-    /// `sandbox` because its browser was restarted, stopped, or disconnected (SPEC-578).
+    /// `sandbox` because its browser was restarted, stopped, or disconnected.
     pub(crate) async fn clear_sandbox_browser_actions(&self, sandbox: &SandboxId) {
         self.handled_browser_clears
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(sid, _), _| sid != sandbox);
-        self.reconcile_sandbox_browser_actions_except(sandbox, &std::collections::HashSet::new())
+        self.end_browser_handoffs(sandbox, Handoffs::NotOn(&std::collections::HashSet::new()))
             .await;
     }
 
     /// Reconciles persisted browser handoffs in `sandbox` against the currently live tabs with
-    /// pending user-action requests (SPEC-578).
+    /// pending user-action requests.
     async fn reconcile_sandbox_browser_actions(&self, sandbox: &SandboxId) {
         let active_tabs: std::collections::HashSet<String> =
             match self.deps.browser.running(sandbox).await {
@@ -940,22 +851,26 @@ impl App {
                     .collect(),
                 None => std::collections::HashSet::new(),
             };
-        self.reconcile_sandbox_browser_actions_except(sandbox, &active_tabs)
+        self.end_browser_handoffs(sandbox, Handoffs::NotOn(&active_tabs))
             .await;
     }
 
-    async fn reconcile_sandbox_browser_actions_except(
-        &self,
-        sandbox: &SandboxId,
-        keep_tabs: &std::collections::HashSet<String>,
-    ) {
+    /// Ends the persisted browser hand-offs in `sandbox` that `which` picks: a task's
+    /// `tasks.needs_you` with its browser attention, then legacy rows where `tasks.needs_you` was
+    /// never written (only `tasks.attention`). Publishes `task.updated` and
+    /// `browser.action_cleared`.
+    async fn end_browser_handoffs(&self, sandbox: &SandboxId, which: Handoffs<'_>) {
         let store = &self.deps.store;
         let now = self.now();
+        let mut affected_task = match which {
+            Handoffs::OnTab { known_task, .. } => known_task.map(str::to_owned),
+            Handoffs::NotOn(_) => None,
+        };
         if let Ok(tasks) = store.needs_you_tasks(sandbox).await {
             for task_id in tasks {
                 if let Ok(Some(req)) = store.task_needs_you(&task_id).await
                     && let Some(tab_id) = req.link.as_deref().and_then(browser_tab_from_link)
-                    && !keep_tabs.contains(&tab_id)
+                    && which.ends(&tab_id)
                     && store
                         .end_task_needs_you_at(&task_id, req.at, now)
                         .await
@@ -966,33 +881,23 @@ impl App {
                             .link
                             .as_deref()
                             .and_then(browser_tab_from_link)
-                            .is_some()
+                            .is_some_and(|attn_tab| which.ends_attention(&attn_tab))
                     {
                         let _ = store.clear_stored_task_attention(&task_id).await;
-                        if let Ok(Some(record)) = store.task(&task_id).await
-                            && record.status == yulius_domain::task::TaskStatus::Running
-                            && record.activity
-                                == Some(yulius_domain::task::Activity::NeedsAttention)
-                        {
-                            let _ = self
-                                .set_task_activity(&record, yulius_domain::task::Activity::Waiting)
-                                .await;
+                        if let Ok(Some(record)) = store.task(&task_id).await {
+                            self.wake_after_handoff(&record).await;
                         }
                     }
                     self.publish_task(&task_id).await;
-                    self.events.publish(
-                        Some(sandbox.clone()),
-                        false,
-                        UiEvent::BrowserActionCleared {
-                            sandbox_id: sandbox.to_string(),
-                            tab_id,
-                            task_id: Some(task_id.to_string()),
-                        },
-                    );
+                    match which {
+                        Handoffs::OnTab { .. } => affected_task = Some(task_id.to_string()),
+                        Handoffs::NotOn(_) => {
+                            self.publish_action_cleared(sandbox, tab_id, Some(task_id.to_string()));
+                        }
+                    }
                 }
             }
         }
-        // Legacy rows where `tasks.needs_you` was never written (only `tasks.attention`).
         if let Ok(tasks) = store.tasks(sandbox, false).await {
             for record in tasks {
                 if record.status.is_resting() {
@@ -1000,29 +905,88 @@ impl App {
                 }
                 if let Ok(Some((attn, _))) = store.stored_task_attention(&record.id).await
                     && let Some(tab_id) = attn.link.as_deref().and_then(browser_tab_from_link)
-                    && !keep_tabs.contains(&tab_id)
+                    && which.ends(&tab_id)
                 {
                     let _ = store.clear_stored_task_attention(&record.id).await;
-                    if record.status == yulius_domain::task::TaskStatus::Running
-                        && record.activity == Some(yulius_domain::task::Activity::NeedsAttention)
-                    {
-                        let _ = self
-                            .set_task_activity(&record, yulius_domain::task::Activity::Waiting)
-                            .await;
-                    } else {
+                    if !self.wake_after_handoff(&record).await {
                         self.publish_task(&record.id).await;
                     }
-                    self.events.publish(
-                        Some(sandbox.clone()),
-                        false,
-                        UiEvent::BrowserActionCleared {
-                            sandbox_id: sandbox.to_string(),
-                            tab_id,
-                            task_id: Some(record.id.to_string()),
-                        },
-                    );
+                    match which {
+                        Handoffs::OnTab { .. } => {
+                            affected_task.get_or_insert_with(|| record.id.to_string());
+                        }
+                        Handoffs::NotOn(_) => {
+                            self.publish_action_cleared(
+                                sandbox,
+                                tab_id,
+                                Some(record.id.to_string()),
+                            );
+                        }
+                    }
                 }
             }
+        }
+        if let Handoffs::OnTab { tab, .. } = which {
+            self.publish_action_cleared(sandbox, tab.to_string(), affected_task);
+        }
+    }
+
+    /// A running task flagged for a browser hand-off that just ended goes back to waiting;
+    /// whether it was (setting the activity publishes the task).
+    async fn wake_after_handoff(&self, record: &crate::model::TaskRecord) -> bool {
+        if record.status == yulius_domain::task::TaskStatus::Running
+            && record.activity == Some(yulius_domain::task::Activity::NeedsAttention)
+        {
+            let _ = self
+                .set_task_activity(record, yulius_domain::task::Activity::Waiting)
+                .await;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn publish_action_cleared(&self, sandbox: &SandboxId, tab_id: String, task_id: Option<String>) {
+        self.events.publish(
+            Some(sandbox.clone()),
+            false,
+            UiEvent::BrowserActionCleared {
+                sandbox_id: sandbox.to_string(),
+                tab_id,
+                task_id,
+            },
+        );
+    }
+}
+
+/// The browser hand-offs [`App::end_browser_handoffs`] ends.
+#[derive(Clone, Copy)]
+enum Handoffs<'a> {
+    /// Those on a tab that was closed or cleared, with one `browser.action_cleared`. Its task is
+    /// the last ended `needs_you`'s, else `known_task`, else the first ended legacy row's, else
+    /// none.
+    OnTab {
+        tab: &'a TabId,
+        known_task: Option<&'a str>,
+    },
+    /// Those on any tab not among these live requests; one `browser.action_cleared` per task.
+    NotOn(&'a std::collections::HashSet<String>),
+}
+
+impl Handoffs<'_> {
+    fn ends(self, tab: &str) -> bool {
+        match self {
+            Self::OnTab { tab: ended, .. } => ended.as_str() == tab,
+            Self::NotOn(live) => !live.contains(tab),
+        }
+    }
+
+    /// Whether a task's browser attention on `tab` goes with its ended `needs_you`: on a closed
+    /// tab only when it names that tab, on a reconcile whatever tab it names.
+    fn ends_attention(self, tab: &str) -> bool {
+        match self {
+            Self::OnTab { tab: ended, .. } => ended.as_str() == tab,
+            Self::NotOn(_) => true,
         }
     }
 }

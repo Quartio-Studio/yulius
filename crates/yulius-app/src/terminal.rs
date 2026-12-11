@@ -314,7 +314,7 @@ impl App {
         let Some(prompt) = parked_input_wake(data, scroll) else {
             return Ok(());
         };
-        self.ensure_agent_account(task.harness.provider()).await?;
+        self.ensure_task_agent(&task).await?;
         let cleaned = prompt
             .map(|text| crate::task_message::clean_message(&text))
             .map(|text| text.trim().to_owned())

@@ -1,9 +1,9 @@
-// The personal Telegram channel (SPEC-498): the instance's bot, set and removed by an instance
-// administrator (Settings → Administration, TGC-001), and each person's own chat, linked with a
-// single-use code and unlinked in Settings → Notifications (TGC-010..TGC-020). The token goes to
+// The personal Telegram channel: the instance's bot, set and removed by an instance
+// administrator (Settings → Administration), and each person's own chat, linked with a
+// single-use code and unlinked in Settings → Notifications. The token goes to
 // the server once and never comes back.
 
-import { h, icon, field, setChildren, toast, errorToast, confirmDialog } from './dom.js';
+import { h, icon, field, setChildren, toast, confirmDialog, act } from './dom.js';
 import { relLong } from './format.js';
 import { allows } from './status.js';
 
@@ -60,17 +60,13 @@ export function telegramBotCard(ctx) {
       if (!token) return;
       save.disabled = true;
       save.classList.add('busy');
-      try {
+      const saved = await act(null, async () => {
         state = await ctx.api.put('/api/admin/telegram', { token });
         input.value = '';
-        toast(`Telegram bot @${state.bot_username} saved. People can link their chats now.`, { kind: 'ok' });
-        render();
-      } catch (error) {
-        errorToast(error, 'Couldn’t save the bot token');
-        save.disabled = false;
-      } finally {
-        save.classList.remove('busy');
-      }
+      }, { ok: () => `Telegram bot @${state.bot_username} saved. People can link their chats now.`, fail: 'Couldn’t save the bot token' });
+      if (saved) render();
+      else save.disabled = false;
+      save.classList.remove('busy');
     });
     const remove = state.configured
       ? h('button', { type: 'button', class: 'btn btn-sm btn-danger', onClick: () => removeBot() }, 'Remove')
@@ -109,13 +105,7 @@ export function telegramBotCard(ctx) {
 
   async function removeBot() {
     if (!(await confirmDialog({ title: 'Remove the Telegram bot?', message: 'Notifications stop at once and every linked chat is unlinked.', confirmLabel: 'Remove', danger: true }))) return;
-    try {
-      state = await ctx.api.del('/api/admin/telegram');
-      toast('Telegram bot removed.', { kind: 'ok' });
-      render();
-    } catch (error) {
-      errorToast(error, 'Couldn’t remove the bot');
-    }
+    if (await act(null, async () => { state = await ctx.api.del('/api/admin/telegram'); }, { ok: 'Telegram bot removed.', fail: 'Couldn’t remove the bot' })) render();
   }
 
   (async () => {
@@ -160,39 +150,29 @@ export function telegramLink(ctx) {
 
   async function startLink(button) {
     button.disabled = true;
-    try {
+    const started = await act(null, async () => {
       pending = await ctx.api.post('/api/me/telegram/link', {});
       render();
       stopChecking();
       timer = setTimeout(check, LINK_CHECK_MS);
-    } catch (error) {
-      errorToast(error, 'Couldn’t start linking');
-      button.disabled = false;
-    }
+    }, { fail: 'Couldn’t start linking' });
+    if (!started) button.disabled = false;
   }
 
   async function unlink() {
     if (!(await confirmDialog({ title: 'Unlink Telegram?', message: 'Your chat gets no more notifications. You can link it again any time.', confirmLabel: 'Unlink', danger: true }))) return;
-    try {
-      state = await ctx.api.del('/api/me/telegram');
-      toast('Telegram unlinked.', { kind: 'ok' });
-      render();
-    } catch (error) {
-      errorToast(error, 'Couldn’t unlink Telegram');
-    }
+    if (await act(null, async () => { state = await ctx.api.del('/api/me/telegram'); }, { ok: 'Telegram unlinked.', fail: 'Couldn’t unlink Telegram' })) render();
   }
 
-  // SPEC-512 TGI-001: replies and new tasks from the chat, off by default, with the project a
+  // Replies and new tasks from the chat, off by default, with the project a
   // new message starts its task in (one the person may work in).
   async function saveIntake(enabled, sandboxId, revert) {
-    try {
-      state = await ctx.api.put('/api/me/telegram/intake', { enabled, sandbox_id: sandboxId || null });
-      toast(enabled ? 'Your Telegram chat now answers tasks and starts new ones.' : 'Your Telegram chat only gets notifications now.', { kind: 'ok' });
-      render();
-    } catch (error) {
-      revert();
-      errorToast(error, 'Couldn’t save Telegram intake');
-    }
+    const saved = await act(null, async () => { state = await ctx.api.put('/api/me/telegram/intake', { enabled, sandbox_id: sandboxId || null }); }, {
+      ok: enabled ? 'Your Telegram chat now answers tasks and starts new ones.' : 'Your Telegram chat only gets notifications now.',
+      fail: 'Couldn’t save Telegram intake',
+    });
+    if (saved) render();
+    else revert();
   }
 
   function intakeFieldset() {
@@ -213,12 +193,7 @@ export function telegramLink(ctx) {
 
   async function choose(key, checked, input) {
     const choices = { ...state.choices, [key]: checked };
-    try {
-      state = await ctx.api.put('/api/me/telegram/choices', choices);
-    } catch (error) {
-      input.checked = !checked;
-      errorToast(error, 'Couldn’t save your choice');
-    }
+    if (!(await act(null, async () => { state = await ctx.api.put('/api/me/telegram/choices', choices); }, { fail: 'Couldn’t save your choice' }))) input.checked = !checked;
   }
 
   function render() {

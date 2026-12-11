@@ -64,7 +64,7 @@ const ICONS = {
   globe: [['circle', { cx: 12, cy: 12, r: 9 }], ['ellipse', { cx: 12, cy: 12, rx: 4, ry: 9 }], ['path', { d: 'M3 12h18' }]],
   code: [['path', { d: 'M8 6l-6 6 6 6M16 6l6 6-6 6' }]],
   terminal: [['rect', { x: 2.5, y: 4, width: 19, height: 16, rx: 2 }], ['path', { d: 'M6.5 9l3.5 3-3.5 3M12 15.5h5' }]],
-  // The Agent (SPEC-035): a four-point spark and a small one beside it.
+  // The Agent: a four-point spark and a small one beside it.
   spark: [['path', { d: 'M10 3.5l1.9 5.1 5.1 1.9-5.1 1.9L10 17.5l-1.9-5.1L3 10.5l5.1-1.9z' }], ['path', { d: 'M18 15v5M15.5 17.5h5' }]],
   info: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 11v5.5' }], ['circle', { cx: 12, cy: 7.8, r: 1.1, fill: 'currentColor' }]],
   note: [['rect', { x: 4.5, y: 3, width: 15, height: 18, rx: 2 }], ['path', { d: 'M8 8h8M8 12h8M8 16h5' }]],
@@ -92,12 +92,12 @@ const ICONS = {
   'st-crashed': [['path', { d: 'M12 4l9 15.5H3z' }], ['path', { d: 'M12 10v4.2' }], ['circle', { cx: 12, cy: 17, r: 1, fill: 'currentColor', stroke: 'none' }]],
   'st-failed': [['circle', { cx: 12, cy: 12, r: 8.5 }], ['path', { d: 'M9 9l6 6M15 9l-6 6' }]],
   'st-closed': [['circle', { cx: 12, cy: 12, r: 8.5 }], ['path', { d: 'M8.5 12.2l2.4 2.4 4.6-5' }]],
-  // Waiting states (#147): in line for a slot (an hourglass), starting (a ring being drawn), paused
+  // Waiting states: in line for a slot (an hourglass), starting (a ring being drawn), paused
   // for capacity (pause bars) and queued after another task (a chain link).
   'st-queued': [['path', { d: 'M7 3.5h10M7 20.5h10M8.2 3.5c0 4.6 3.8 5.4 3.8 8.5s-3.8 3.9-3.8 8.5M15.8 3.5c0 4.6-3.8 5.4-3.8 8.5s3.8 3.9 3.8 8.5' }]],
   'st-starting': [['circle', { cx: 12, cy: 12, r: 8.5, 'stroke-dasharray': '2.6 3.1' }], ['circle', { cx: 12, cy: 12, r: 2, fill: 'currentColor', stroke: 'none' }]],
   'st-paused': [['circle', { cx: 12, cy: 12, r: 8.5 }], ['path', { d: 'M10 9v6M14 9v6' }]],
-  // A tray: the task is written and waits to be sent (SPEC-105).
+  // A tray: the task is written and waits to be sent.
   'st-prepared': [['path', { d: 'M4 13h4l1.5 2.5h5L16 13h4M4 13l2.5-7h11L20 13v5H4z' }]],
   'st-chained': [['path', { d: 'M9.5 14.5l5-5M11 7.6l1.7-1.7a3.6 3.6 0 0 1 5.1 5.1l-1.7 1.7M13 16.4l-1.7 1.7a3.6 3.6 0 0 1-5.1-5.1l1.7-1.7' }]],
   trash: [['path', { d: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2' }]],
@@ -124,7 +124,7 @@ const ICONS = {
   contrast: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 3a9 9 0 0 0 0 18z', fill: 'currentColor', stroke: 'none' }]],
   target: [['circle', { cx: 12, cy: 12, r: 8 }], ['circle', { cx: 12, cy: 12, r: 3.5 }]],
   search: [['circle', { cx: 11, cy: 11, r: 6.5 }], ['path', { d: 'M16 16l4.5 4.5' }]],
-  // Sessions (SES-002): a speech bubble with lines of a transcript.
+  // Sessions: a speech bubble with lines of a transcript.
   chat: [['path', { d: 'M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4V16A2.5 2.5 0 0 1 4 13.5z' }], ['path', { d: 'M8 8.5h8M8 12h5' }]],
   workflow: [['circle', { cx: 6, cy: 6, r: 2.5 }], ['circle', { cx: 18, cy: 18, r: 2.5 }], ['path', { d: 'M8.5 6H14a3 3 0 0 1 3 3v6.5' }]],
   up: [['path', { d: 'M12 19V5M6 11l6-6 6 6' }]],
@@ -144,17 +144,18 @@ const ICONS = {
   grid: [[4, 4], [13.5, 4], [4, 13.5], [13.5, 13.5]].map(([x, y]) => ['rect', { x, y, width: 6.5, height: 6.5, rx: 1.6 }]),
   // The composer's Preview (the prompt formatted).
   eye: [['path', { d: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' }], ['circle', { cx: 12, cy: 12, r: 3 }]],
-  // A secret value shown (SPEC-114): the eye struck through hides it again.
+  // A secret value shown: the eye struck through hides it again.
   'eye-off': [['path', { d: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' }], ['circle', { cx: 12, cy: 12, r: 3 }], ['path', { d: 'M4 4l16 16' }]],
   // Copy to the clipboard: two sheets.
   pencil: [['path', { d: 'M4 20h4l10.5-10.5a2.12 2.12 0 0 0-4-4L4 16v4z' }], ['path', { d: 'M13.5 6.5l4 4' }]],
+  pin: [['path', { d: 'M12 17v5' }], ['path', { d: 'M9 3h6l-1 6 3 4H7l3-4z' }], ['path', { d: 'M7 13v4h10v-4' }]],
   copy: [['rect', { x: 8.5, y: 8.5, width: 11, height: 11, rx: 2 }], ['path', { d: 'M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2' }]],
 };
 
 /** Every icon name (the /design page shows them all). */
 export const ICON_NAMES = Object.keys(ICONS);
 
-/** What a tab that can be dragged says under the pointer, next to its `grip` (SPEC-136, SPEC-167):
+/** What a tab that can be dragged says under the pointer, next to its `grip`:
  *  the Notes tabs and the sandbox tabs say the same words. */
 export const DRAG_TAB_HINT = 'Click to open, drag to reorder';
 
@@ -244,7 +245,7 @@ export function svgEl(tag, attrs, ...children) {
  */
 export function closableTabKeys(event, { select, close }) {
   const tab = event.currentTarget;
-  // A held key repeats: it must not close one tab after another or type into what follows (#80).
+  // A held key repeats: it must not close one tab after another or type into what follows.
   if (event.repeat && ['Enter', ' ', 'Delete', 'Backspace'].includes(event.key)) {
     event.preventDefault();
     return;
@@ -282,7 +283,7 @@ const MAX_TOASTS = 5;
 
 /**
  * The topmost open modal dialog, or null. While one is open everything outside it is inert and
- * below it in the browser's top layer: toasts and menus are mounted in it (ADR-0473).
+ * below it in the browser's top layer: toasts and menus are mounted in it.
  */
 function topModal() {
   return [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).pop() || null;
@@ -298,7 +299,7 @@ function toastHost() {
   if (!host) {
     host = h('div', { id: 'toasts', class: 'toasts', role: 'status', 'aria-live': 'polite' });
     document.addEventListener('focusin', () => keepClear(host));
-    // The phone layout pins the toasts at the top, over a dialog's Close (#640).
+    // The phone layout pins the toasts at the top, over a dialog's Close.
     window.addEventListener('resize', () => keepClear(host));
   }
   const parent = topModal() || document.body;
@@ -332,7 +333,7 @@ function keepClear(host) {
 /**
  * Show a transient message. kind: info | ok | warn | error. A toast with an action (Undo) stays
  * at least 10 s, and no toast disappears while the pointer or keyboard focus is on it (WCAG 2.2.1):
- * a pointer that moved onto it, not one it appeared under (ADR-0237).
+ * a pointer that moved onto it, not one it appeared under.
  */
 export function toast(message, { kind = 'info', action, timeout = 5000, detail } = {}) {
   const host = toastHost();
@@ -350,7 +351,7 @@ export function toast(message, { kind = 'info', action, timeout = 5000, detail }
     let timer = setTimeout(close, wait);
     // Pointed at: the pointer moved onto it. Not `pointerenter` or `:hover`: Chromium gives both,
     // with no move, to a toast that appears or flips under a resting pointer, which would keep it
-    // open for good over what it covers (#954).
+    // open for good over what it covers.
     let pointed = false;
     const pause = () => clearTimeout(timer);
     const resume = () => { if (!pointed && !el.contains(document.activeElement)) { clearTimeout(timer); timer = setTimeout(close, Math.min(wait, 4000)); } };
@@ -383,8 +384,8 @@ export function errorToast(error, prefix) {
  */
 export function openModal({ title, body, actions = [], wide = false, full = false, onClose, dismissible = true, className }) {
   // Focus returns where it was when the dialog opened (WCAG 2.4.3): to that control, or, when
-  // the page drew it again meanwhile, to the control with its `data-focus-key` (SPEC-463,
-  // #1758); else to the main heading.
+  // the page drew it again meanwhile, to the control with its `data-focus-key`;
+  // else to the main heading.
   const returnTo = document.activeElement;
   const returnKey = returnTo instanceof HTMLElement ? returnTo.getAttribute('data-focus-key') : null;
   let resolve;
@@ -472,7 +473,7 @@ export function openModal({ title, body, actions = [], wide = false, full = fals
           button.classList.remove('busy');
         }
         // The disabled button lost the keyboard: after a failure it comes back to this button,
-        // never left on the page body (#1714). Focus still in the dialog (Enter in a field, a
+        // never left on the page body. Focus still in the dialog (Enter in a field, a
         // click into one while the action ran) stays where it is.
         const lost = !document.activeElement || document.activeElement === document.body || !dialog.contains(document.activeElement);
         if (failed && !closed && button.isConnected && lost) button.focus({ preventScroll: true });
@@ -538,10 +539,10 @@ export function closeMenu() {
   }
 }
 
-/** A menu with this many items to choose from gets a filter box (SPEC-038 MNU-003). */
+/** A menu with this many items to choose from gets a filter box. */
 export const MENU_FILTER_MIN = 8;
 
-/** A group shows this many rows and scrolls the rest (SPEC-102 MSG-001). */
+/** A group shows this many rows and scrolls the rest. */
 export const MENU_GROUP_ROWS = 5;
 
 /**
@@ -564,7 +565,7 @@ let menuIds = 0;
  * `description` adds a second line, shown whole; `checked` (true/false) makes the item a choice with a check mark;
  * `keepOpen` keeps the menu open after selecting (multi-select filters), flipping the check in place.
  * `{header, items}` is a group: the header, then its items in a box that shows MENU_GROUP_ROWS of
- * them and scrolls the rest, saying so with fading edges and a "N more" line (SPEC-102).
+ * them and scrolls the rest, saying so with fading edges and a "N more" line.
  * A menu of MENU_FILTER_MIN items or more opens with a filter box above them.
  */
 export function openMenu(anchor, items, { align = 'start' } = {}) {
@@ -654,7 +655,7 @@ export function openMenu(anchor, items, { align = 'start' } = {}) {
   }
   /**
    * Shows whether a capped group has rows out of sight: its edges fade where it continues, and the
-   * line under it counts the rows below (SPEC-102 MSG-002). The line stays, blank, at the end; it
+   * line under it counts the rows below. The line stays, blank, at the end; it
    * hides only while a filter leaves no rows to scroll.
    */
   function cue(group) {
@@ -685,10 +686,10 @@ export function openMenu(anchor, items, { align = 'start' } = {}) {
   };
   if (filter) filter.addEventListener('input', applyFilter);
   // Over a modal dialog the menu is mounted in it: in <body> it would be inert and below the
-  // dialog (#1735). It stays position: fixed against the window, so it is placed the same way.
+  // dialog. It stays position: fixed against the window, so it is placed the same way.
   (topModal() || document.body).append(menu);
-  // A capped group is as tall as its first rows as drawn, whatever their height (SPEC-102 MSG-001),
-  // and opens with its checked row in the middle of it (MSG-003).
+  // A capped group is as tall as its first rows as drawn, whatever their height,
+  // and opens with its checked row in the middle of it.
   for (const { box, els } of groups) {
     const first = els[0].getBoundingClientRect();
     const last = els[MENU_GROUP_ROWS - 1].getBoundingClientRect();
@@ -701,11 +702,11 @@ export function openMenu(anchor, items, { align = 'start' } = {}) {
   }
   /**
    * Below the anchor, or above it when it fits only there or has more room; never past a window
-   * edge, the items scroll instead (SPEC-038 MNU-001). Run again when the window gets shorter.
+   * edge, the items scroll instead. Run again when the window gets shorter.
    */
   const place = () => {
     // Placing again keeps the list where the person scrolled it; only the filter scrolls it back
-    // to the top (SPEC-056 WUI-104).
+    // to the top.
     const scroll = list.scrollTop;
     const groupScrolls = groups.map((group) => group.box.scrollTop);
     menu.classList.remove('menu-from-top');
@@ -759,7 +760,7 @@ export function openMenu(anchor, items, { align = 'start' } = {}) {
     if (event.isComposing || event.keyCode === 229) return;
     // Focus goes back to the button before the menu closes (a button shown only while its menu is
     // open would hide first and could not take focus).
-    // Escape first clears a filter with text (SPEC-038 MNU-005).
+    // Escape first clears a filter with text.
     if (event.key === 'Escape' && filter && filter.value) { event.preventDefault(); event.stopPropagation(); filter.value = ''; applyFilter(); filter.focus(); return; }
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); giveBack(); closeMenu(); return; }
     // APG menu: arrows wrap, Home/End jump, a letter moves to the next item starting with it,
@@ -826,7 +827,7 @@ export function openMenu(anchor, items, { align = 'start' } = {}) {
   const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   let first = (!coarse && filter) || menu.querySelector('.menu-item:not([aria-disabled="true"])') || menu.querySelector('.menu-item');
   // A first row inside a capped group may be scrolled away for the checked one: that one takes the
-  // focus, so the focused row is in view and Enter keeps the choice (SPEC-102 MSG-003).
+  // focus, so the focused row is in view and Enter keeps the choice.
   const firstGroup = first && groups.find((group) => group.box.contains(first));
   const checkedRow = firstGroup && firstGroup.els.find((el) => el.getAttribute('aria-checked') === 'true');
   if (checkedRow) first = checkedRow;
@@ -912,9 +913,9 @@ export function popoverFocus(panel, trigger, close) {
 /**
  * Rebuild `container` with `rebuild()` and put focus back on the same control, if it had it: the
  * control with the same `data-focus-key` when it has one (what it belongs to and which control
- * it is, so a row that was renamed and moved keeps the keyboard, SPEC-463), else the control of
+ * it is, so a row that was renamed and moved keeps the keyboard), else the control of
  * the same `aria-label` when that label is unique before and after (a card may gain controls
- * before it, SPEC-197), else the one at the same place. A caller may supply a focus target
+ * before it), else the one at the same place. A caller may supply a focus target
  * for a keyed control that disappears, so a different action cannot inherit its focus.
  */
 export function keepFocus(container, rebuild, missingKeyTarget = null) {
@@ -936,7 +937,7 @@ export function keepFocus(container, rebuild, missingKeyTarget = null) {
   target.focus({ preventScroll: true });
 }
 
-// ---------------------------------------------------------------- keyboard moves (SPEC-641)
+// ---------------------------------------------------------------- keyboard moves
 
 let keyboardMoves = 0;
 let lastFocused = null;
@@ -958,7 +959,7 @@ if (typeof document !== 'undefined') {
  * How often the keyboard moved to another control so far; two reads differ once it moved. Read
  * while the control focused last has already left the page and the keyboard is on the page (the
  * prompt that opened a task, gone with the composer), the next focus counts: nothing is being
- * re-rendered in its place any more (SPEC-641).
+ * re-rendered in its place any more.
  */
 export function keyboardMoveCount() {
   const active = document.activeElement;
@@ -1011,13 +1012,13 @@ export function itemCard({ iconName, iconEl, title, badges = [], description, ex
     h('div', { class: 'item-controls' }, controls, onOpen ? h('span', { class: 'item-chevron', 'aria-hidden': 'true' }, icon('right', { size: 16 })) : null));
 }
 
-/** True while polling would be wasted: the tab is hidden or the browser is offline (PERF-12). */
+/** True while polling would be wasted: the tab is hidden or the browser is offline. */
 export function pollPaused() {
   return document.hidden || navigator.onLine === false;
 }
 
 /**
- * Coalesces repaints driven by live events (PERF-02): any number of calls before the next frame
+ * Coalesces repaints driven by live events: any number of calls before the next frame
  * run `fn` once, and runs are at least `minInterval` ms apart, so a burst of task events repaints a
  * long list a few times a second instead of once per event. A hidden tab (no frames) still runs it
  * after a short timer. `cancel()` drops a pending run (call it when the view goes away).
@@ -1060,6 +1061,28 @@ export function singleFlight(fn) {
 }
 
 /**
+ * Runs a request a control asked for: `controls` (an element, an array of them, or null) are
+ * disabled until it ends; on success `ok` shows as a toast (a function gets what `work` returned
+ * and may give nothing), on failure the error shows after `fail`. True when it went through, so
+ * the caller reloads or rolls back.
+ */
+export async function act(controls, work, { ok, fail } = {}) {
+  const list = [controls].flat().filter(Boolean);
+  for (const control of list) control.disabled = true;
+  try {
+    const result = await work();
+    const message = typeof ok === 'function' ? ok(result) : ok;
+    if (message) toast(message, { kind: 'ok' });
+    return true;
+  } catch (error) {
+    errorToast(error, fail);
+    return false;
+  } finally {
+    for (const control of list) control.disabled = false;
+  }
+}
+
+/**
  * The one empty state (Primer blankslate): an icon, a title, one line of what this is for, and the
  * action that fills it. Used wherever a list is empty, so every empty page looks and reads alike.
  */
@@ -1082,10 +1105,10 @@ export function statusMark(info, size = 14) {
   return h('span', { class: ['glyph', `tone-${info.tone}`], role: 'img', 'aria-label': info.label, title: info.label }, icon(info.icon, { size }));
 }
 
-/** Why "checks unknown" (#111): unreadable checks never count as passed. */
+/** Why "checks unknown": unreadable checks never count as passed. */
 const UNKNOWN_CHECKS = `${BRAND.name} can’t read this pull request’s checks, so they don’t count as passed: merges that require checks wait.`;
 
-/** What a pull request's checks say: the one table of every chip and line (SPEC-483 slice 28). */
+/** What a pull request's checks say: the one table of every chip and line. */
 const CHECKS = {
   success: { icon: 'check', tone: 'ok', text: 'checks passed' },
   failure: { icon: 'x', tone: 'danger', text: 'checks failing' },
@@ -1107,7 +1130,7 @@ export function prChecks(pr) {
 /**
  * A pull request chip: "PR #N" and checks. A link to GitHub, or (`link: false`) a plain chip that
  * can sit inside another link, such as a sidebar row, or (`onClick`) a button. The word, not an
- * icon, tells it from a task's bare #N (SPEC-122).
+ * icon, tells it from a task's bare #N.
  */
 export function prChip(pr, { link = true, onClick = null, suffix = '' } = {}) {
   const merged = pr.state === 'merged';
@@ -1129,9 +1152,9 @@ export function badge(text, tone = '', title) {
 }
 
 /**
- * Empty / error placeholders. A `loading` one is the skeleton (SPEC-092): shimmering fields with
+ * Empty / error placeholders. A `loading` one is the skeleton: shimmering fields with
  * `text` said to assistive technology, padded like the placeholder it stands for, or drawn in the
- * `shape` of what loads (SPEC-120, see loadingShape).
+ * `shape` of what loads (see loadingShape).
  */
 export function placeholder(text, kind = 'empty', shape = 'lines') {
   if (kind === 'loading') return shape === 'lines' ? skeleton(text, 3, { block: true }) : loadingShape(text, shape);
@@ -1139,7 +1162,7 @@ export function placeholder(text, kind = 'empty', shape = 'lines') {
 }
 
 /**
- * A shimmering bar as tall as a line of text where it stands (SPEC-120): `size` is a percentage of
+ * A shimmering bar as tall as a line of text where it stands: `size` is a percentage of
  * the line (a number) or a length from the CSS scale ('xs', 'sm', 'md', 'lg', 'xl': 1 to 10 em).
  */
 export function bar(size = 60) {
@@ -1152,7 +1175,7 @@ export function bar(size = 60) {
 const editorSections = (count = 3) => h('div', { class: 'wf-main' }, Array.from({ length: count }, () => h('div', { class: 'wf-section' },
   h('div', { class: 'wf-section-title' }, bar('md')), h('div', { class: 'skeleton-field' }))));
 
-// Loading shapes (SPEC-120): the final layout's own boxes (item cards, a table, cards, fields) with
+// Loading shapes: the final layout's own boxes (item cards, a table, cards, fields) with
 // bars where its text goes, so the page's CSS sizes both and the content lands where they were.
 const SHAPES = {
   items: (count = 3) => h('div', { class: 'item-list' }, Array.from({ length: count }, (_, i) => h('div', { class: 'item-card' },
@@ -1180,7 +1203,7 @@ const SHAPES = {
 };
 
 /**
- * The skeleton in the shape of what loads (SPEC-120): `shape` is a name of SHAPES ('items',
+ * The skeleton in the shape of what loads: `shape` is a name of SHAPES ('items',
  * 'item-section', 'rows', 'table', 'cards', 'form', 'editor'), [name, ...its sizes] such as ['table', 6] for
  * six columns, or a function drawing a page's own layout. An unknown name draws lines.
  */
@@ -1205,7 +1228,7 @@ export function skeletonOf(label, drawn) {
 }
 
 /**
- * The one loading state (F 2026-10-10, SPEC-092): shimmering bars where the content will appear,
+ * The one loading state: shimmering bars where the content will appear,
  * announced as `label`, never a spinner with "Loading…". `block` pads it as a placeholder for a
  * page, a panel or a dialog body. `announce: false` draws the bars alone, for a container that
  * says it is busy itself (a tree, whose children may only be its items).
@@ -1232,7 +1255,7 @@ export function meter(percent, { label, detail } = {}) {
 }
 
 /** Whether `uri` points at the VM itself (localhost, loopback): such links open in the sandbox
- *  browser, every other link in a new tab of the user's browser (UI-018). */
+ *  browser, every other link in a new tab of the user's browser. */
 export function isLocalUrl(uri) {
   try {
     const host = new URL(uri).hostname.toLowerCase().replace(/^\[|\]$/g, '');

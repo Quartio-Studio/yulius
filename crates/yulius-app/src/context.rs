@@ -80,6 +80,9 @@ pub struct AppConfig {
     /// ([`crate::supervisor::GOAL_READY_TIMEOUT`]; a TUI without hooks gets half). Tests of the
     /// hookless path shorten it.
     pub goal_ready_ms: u64,
+    /// When a goal pause after API errors asks the provider whether it answers again (SPEC-712
+    /// PWT-002, [`crate::provider_wait::WaitTimes`]). Tests shorten it.
+    pub provider_wait: crate::provider_wait::WaitTimes,
     /// How long a person gets to answer Claude Code's folder-trust prompt before the task is
     /// flagged ([`crate::supervisor::TRUST_ANSWER_TIMEOUT`], SPEC-106 OTR-002). Tests shorten it.
     pub trust_answer_ms: u64,
@@ -120,6 +123,10 @@ pub struct AppConfig {
     /// A minute of a brokered command's `approval_minutes` (SPEC-626 BRK-014): 60 000; tests
     /// shorten it.
     pub command_minute_ms: u64,
+    /// How long a start waits for its new task's English name (SPEC-709 ENG-003).
+    pub naming_wait_ms: u64,
+    /// How long a naming waits for a namer run before it is "no name" (SPEC-709).
+    pub naming_queue_ms: u64,
     /// Extra host paths visible read-only inside containment (for example agent CLI install
     /// directories outside `/usr` and `/opt`).
     pub contained_readonly: Vec<PathBuf>,
@@ -187,6 +194,7 @@ impl AppConfig {
                 .unwrap_or(10_000),
             goal_ready_ms: u64::try_from(crate::supervisor::GOAL_READY_TIMEOUT.as_millis())
                 .unwrap_or(90_000),
+            provider_wait: crate::provider_wait::WaitTimes::default(),
             compact_hold_ms: u64::try_from(crate::context_full::COMPACT_DRAFT_HOLD.as_millis())
                 .unwrap_or(600_000),
             trust_answer_ms: u64::try_from(crate::supervisor::TRUST_ANSWER_TIMEOUT.as_millis())
@@ -202,6 +210,8 @@ impl AppConfig {
             command_wait_ms: u64::try_from(crate::commands_run::RUN_WAIT.as_millis())
                 .unwrap_or(240_000),
             command_minute_ms: 60_000,
+            naming_wait_ms: u64::try_from(crate::naming::NAMING_WAIT.as_millis()).unwrap_or(45_000),
+            naming_queue_ms: 15_000,
             agent_cpus: None,
             contained_readonly: Vec::new(),
             allowed_origins: Vec::new(),

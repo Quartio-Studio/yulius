@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, mock } from './support.ts';
+import { axeViolations, failOnPageErrors, mock, openEditor, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -96,8 +96,7 @@ test('a home card, the editor tree and a notepad load as shimmering fields', asy
 
   // The editor's file tree, while a folder is listed.
   await app.open(mock('/s/studio/t/12', '&hold=/api/sandboxes/sb_studio/files'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   const tree = screen.getByRole('tree', 'Files');
   // A tree's children may only be its items: the row's bars are decoration and the tree is busy.
   await expect(browser.locator('.ed-tree[aria-busy="true"] .ed-row-loading .skeleton')).toBeVisible();
@@ -114,7 +113,7 @@ test('a home card, the editor tree and a notepad load as shimmering fields', asy
   await browser.evaluate(() => localStorage.clear());
   await browser.reload();
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Notes').click();
+  await openTool(screen, 'Notes');
   const pad = browser.locator('.notes-pane:not([hidden]) .skeleton[role="status"]');
   await expect(pad).toHaveText('Loading the notes…');
   expect(await visibleLoadingText(browser, 'body')).toEqual([]);

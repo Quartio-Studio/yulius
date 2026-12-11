@@ -5749,7 +5749,15 @@ async fn a_needs_you_card_never_sends_its_owner_to_a_disabled_deploy() -> TestRe
     assert_eq!(action("dev")?["why"], "Nothing to deploy yet");
     let ask = |text: &'static str| {
         let f = &f;
-        async move { support::mcp_tool(&f.h, &token("t1"), "needs_you", json!({"action": text})).await }
+        async move {
+            support::mcp_tool(
+                &f.h,
+                &token("t1"),
+                "needs_you",
+                json!({"kind": "external", "action": text}),
+            )
+            .await
+        }
     };
     // Each refusal says why and the advice for that reason (review round 1 of PR 3).
     for (text, says, works) in [
@@ -5798,7 +5806,7 @@ async fn a_needs_you_card_never_sends_its_owner_to_a_disabled_deploy() -> TestRe
         &f.h,
         &token("t1"),
         "needs_you",
-        json!({"action": "Read the run", "happened": "Deploy dev has nothing to deploy yet"}),
+        json!({"kind": "external", "action": "Read the run", "happened": "Deploy dev has nothing to deploy yet"}),
     )
     .await?;
     assert_eq!(told["isError"], false, "{told}");
@@ -5808,7 +5816,7 @@ async fn a_needs_you_card_never_sends_its_owner_to_a_disabled_deploy() -> TestRe
         &f.h,
         &token("t1"),
         "needs_you",
-        json!({"action": "Deploy production on the CD page", "who": ["bob"]}),
+        json!({"kind": "production", "action": "Deploy production on the CD page", "who": ["bob"]}),
     )
     .await?;
     assert_eq!(named["isError"], true, "{named}");
@@ -5829,7 +5837,7 @@ async fn a_needs_you_card_never_sends_its_owner_to_a_disabled_deploy() -> TestRe
         &f.h,
         &token("t2"),
         "needs_you",
-        json!({"action": "Press Deploy production on the CD page"}),
+        json!({"kind": "production", "action": "Press Deploy production on the CD page"}),
     )
     .await?;
     assert_eq!(admin["isError"], true, "{admin}");
@@ -5862,7 +5870,7 @@ async fn a_needs_you_card_may_ask_a_named_person_who_can_press_the_deploy() -> T
                 &f.h,
                 &token("t1"),
                 "needs_you",
-                json!({"action": "Press Deploy production on the CD page", "who": who}),
+                json!({"kind": "production", "action": "Press Deploy production on the CD page", "who": who}),
             )
             .await
         }

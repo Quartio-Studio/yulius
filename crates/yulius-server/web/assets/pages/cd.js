@@ -1,17 +1,17 @@
-// CD tab of the CI/CD page (SPEC-134, SPEC-151, SPEC-257, ADR-0109/0110/0195): the project's environments as
+// CD tab of the CI/CD page: the project's environments as
 // yulius.toml defines them on their protected branches ([cd.dev] and the other dev-stage tables from
 // the integration branch, [cd.prod] and the other production-stage ones from what production
 // deploys), what each runs, the secrets it needs, what is deployed, and the runs with their output.
 // A dev-stage environment deploys after a confirmation (people with write access; agents use
 // cd_deploy); a production-stage one only by an administrator who types the project's slug. The
-// merge-first staging target's Deploy asks its queue for the integration head (SPEC-650).
-// A run opens in place of the environments and runs at `?section=cd&run=<id>` (SPEC-238: a view,
+// merge-first staging target's Deploy asks its queue for the integration head.
+// A run opens in place of the environments and runs at `?section=cd&run=<id>` (a view,
 // not a dialog). A confirmed deploy shows that view at once, saying what starts, while the server
-// checks and promotes (SPEC-189); the same view then shows the run.
+// checks and promotes; the same view then shows the run.
 // "Set up CD with an agent" starts an Infra bootstrap task, so CD is configured through the harness.
 
 import { enc } from '../api.js';
-import { h, badge, itemCard, emptyState, setChildren, placeholder, openModal, toast, errorToast, confirmDialog, pollPaused, icon, bar, drawShape } from '../dom.js';
+import { h, badge, itemCard, emptyState, setChildren, placeholder, openModal, toast, errorToast, confirmDialog, pollPaused, icon, bar, drawShape, act } from '../dom.js';
 import { relLong, dateTime, shortSha } from '../format.js';
 import { allows } from '../status.js';
 import { replaceQuietly, href } from '../router.js';
@@ -38,10 +38,10 @@ const SECRET_STATE = {
   not_allowed: { label: 'waiting for a person to allow it', tone: 'warn' },
   missing: { label: 'not in Secrets yet', tone: 'danger' },
   production: { label: 'a production secret: dev never gets it', tone: 'danger' },
-  // Nobody can allow it: the Secrets page offers no Allow for a secret agents use (SPEC-237).
+  // Nobody can allow it: the Secrets page offers no Allow for a secret agents use.
   agents_use: { label: 'agents use it: production never gets it', tone: 'danger' },
 };
-// A merge-first staging request's state (SPEC-575, ADR-0411, ADR-0480).
+// A merge-first staging request's state.
 const STAGING_STATE = {
   testing: { label: 'full gate running', tone: 'warn' },
   ready: { label: 'waiting its turn', tone: '' },
@@ -55,33 +55,33 @@ const STAGING_STATE = {
 };
 const POLL_ACTIVE_MS = 3000;
 const POLL_IDLE_MS = 30000;
-/** How many kept releases a part shows before the older ones fold (SPEC-419). */
+/** How many kept releases a part shows before the older ones fold. */
 const SHOWN_RELEASES = 3;
 
 /** A deploy's state in words, tone and icon. */
 export const stateOf = (state) => STATE[state] || { label: state || 'Unknown', tone: '', icon: 'clock' };
-/** A release id short enough for a button or a toast: past 16 characters, its first 12 and "…" (SPEC-419). */
+/** A release id short enough for a button or a toast: past 16 characters, its first 12 and "…". */
 const shortRelease = (id) => (String(id).length > 16 ? `${String(id).slice(0, 12)}…` : String(id));
-/** Whether an environment or a run is of the production stage (SPEC-257). */
+/** Whether an environment or a run is of the production stage. */
 const isProd = (e) => (e.stage ? e.stage === 'prod' : (e.environment || e.name) === 'prod');
-/** The integration branch: the dev-stage environments' branch (SPEC-152). */
+/** The integration branch: the dev-stage environments' branch. */
 const integrationOf = (overview) => ((overview && overview.environments) || []).find((e) => !isProd(e));
 /** An environment's name in a sentence: `production` for `prod`, else its name. */
 const word = (name) => (name === 'prod' ? 'production' : name);
 /** An environment's name as a title: Dev, Production, Platform. */
 const titleOf = (name) => word(name).charAt(0).toUpperCase() + word(name).slice(1);
 const title = (env) => titleOf(env.name);
-/** What a run did, in a few words: deploy, rollback or rollback drill (SPEC-415). */
+/** What a run did, in a few words: deploy, rollback or rollback drill. */
 const kindWord = (run) => (run.kind === 'rollback' ? 'rollback' : run.kind === 'drill' ? 'rollback drill' : 'deploy');
 /** A rollback's or a drill's releases: `v1`, or `engine 1.4.1 then engine 1.4.2`. */
 const stepsText = (run) => (run.steps || []).map((s) => (s.part ? `${s.part} ${s.release}` : s.release)).join(' then ');
 /** What a run's card's open button is called. */
 const openLabel = (run) => `Open the ${word(run.environment)} ${kindWord(run)} at ${shortSha(run.commit)}`;
 // The deploy whose view was left last, per sandbox: the list it goes back to puts the keyboard on
-// its card (SPEC-238 review round 1).
+// its card.
 const leftRun = new Map();
 
-// A deploy or rollback the server answered after the CD page that asked for it went (#1171): the
+// A deploy or rollback the server answered after the CD page that asked for it went: the
 // CD page shown now for that sandbox reads again at once instead of at its next idle poll, which
 // could show the earlier run for half a minute. Detail: the sandbox id.
 const deployAnswered = new EventTarget();
@@ -140,7 +140,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     return drawn;
   }, { shape: loadingLayout });
 
-  /** The page while it loads (SPEC-120): two environment cards, the Runs heading, run cards. */
+  /** The page while it loads: two environment cards, the Runs heading, run cards. */
   function loadingLayout() {
     const card = () => h('div', { class: 'card card-pad stack-sm' }, h('div', { class: 'card-title' }, bar('lg')), bar(70), bar(50), bar(40));
     return h('div', { class: 'stack' }, h('div', { class: 'cd-envs' }, card(), card()), h('div', { class: 'ci-heading' }, bar('md')), drawShape('items'));
@@ -181,14 +181,14 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     }
     const facts = [];
     if (env.promote) {
-      // What a deploy promotes (SPEC-152): the integration branch is the dev environment's branch.
+      // What a deploy promotes: the integration branch is the dev environment's branch.
       const integration = integrationOf(overview);
       facts.push(['Promotes', [integration ? h('code', null, integration.branch) : 'the integration branch',
         env.promotes_from ? h('span', { class: 'muted' }, ` at ${shortSha(env.promotes_from)}`) : null, ` into ${env.branch}`]]);
     }
     if (env.deploy) facts.push(['Deploy', h('code', null, env.deploy)]);
     if (env.verify) facts.push(['Verify', h('code', null, env.verify)]);
-    // Agent states the run restores before its deploy and saves after it (SPEC-278).
+    // Agent states the run restores before its deploy and saves after it.
     if ((env.states || []).length) {
       facts.push(['States', env.states.map((st, i) => [i ? ', ' : null, h('code', null, st.name),
         h('span', { class: 'muted' }, st.version == null ? ' · missing' : ` · v${st.version}${st.held_by ? ` · held by ${st.held_by}` : ''}`)])]);
@@ -219,27 +219,27 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     const prod = isProd(env);
     const ready = env.state === 'ready';
     const waiting = prod && env.rollback ? env.rollback.waiting : null;
-    // The server decides whether Deploy works for this person and why not (SPEC-650 PST-007):
+    // The server decides whether Deploy works for this person and why not:
     // the same decision `needs_you` checks guidance against.
     const action = env.deploy_action || { label: prod ? `Deploy ${word(env.name)}…` : `Deploy ${word(env.name)}`, enabled: false, why: 'Reload the page' };
     const why = action.enabled ? null : action.why || 'Reload the page';
     // Dev's deploy is the card's main action only when it can run; production's colour is a warning.
     const deploy = h('button', { type: 'button', class: ['btn', prod ? 'btn-danger' : !why && 'btn-primary'], disabled: Boolean(why), title: why, onClick: () => (prod ? deployProd(env, overview) : env.staging ? askStaging(env) : deployDev(env)) },
       icon('upload', { size: 16 }), action.label);
-    // A disabled button says why in words, not only on hover (SPEC-650 PST-005); the badge says
+    // A disabled button says why in words, not only on hover; the badge says
     // "Nothing to deploy yet" already.
     if (why && ready && why !== waiting) rows.push(h('p', { class: 'small muted' }, `Deploy ${word(env.name)} unavailable: ${why}.`));
-    // A named environment says which stage's rules it follows (ADR-0195).
+    // A named environment says which stage's rules it follows.
     const stage = env.name === 'dev' || env.name === 'prod' ? null : badge(prod ? 'production stage' : 'dev stage', '');
     return h('section', { class: 'card card-pad stack-sm cd-env', 'aria-label': `${title(env)} environment` },
-      // The title and its badge wrap beside the button, which stays top right (SPEC-152).
+      // The title and its badge wrap beside the button, which stays top right.
       h('div', { class: 'cd-env-head' }, h('div', { class: 'row-wrap cd-env-name' }, h('h2', { class: 'card-title' }, title(env)), stage, badge(st.label, st.tone)), deploy),
       rows,
       prod ? h('p', { class: 'small muted' }, `${env.name === 'prod' ? 'Production' : `${title(env)}, a production environment,`} is always deployed by a person. Agents never promote or deploy it; they ask with “Needs you”.`) : null);
   }
 
   /**
-   * A merge-first staging target's queue (SPEC-575, ADR-0411): the revision it serves, then each
+   * A merge-first staging target's queue: the revision it serves, then each
    * request with its task, revision, state and the CI and CD runs that decided it.
    */
   function stagingSection(env) {
@@ -250,7 +250,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
       h('p', { class: 'small' }, staging.verified
         ? ['Serves ', h('code', null, shortSha(staging.verified)), ', its last verified revision. A failing candidate leaves it there.']
         : 'Nothing verified yet. A merged revision deploys once its full gate passed.'),
-      // What a person's or the schedule's request waits for, in the server's words (SPEC-650).
+      // What a person's or the schedule's request waits for, in the server's words.
       staging.waiting ? h('div', { class: 'banner banner-info', role: 'status' }, icon('refresh', { size: 16 }), h('span', { class: 'banner-text' }, `${staging.waiting}.`)) : null,
       h('p', { class: 'small muted' }, `Deploy ${word(env.name)} asks for the integration head: it deploys once its full gate passed, or the next green revision if it is red.`),
       requests.length === 0 ? null : h('ul', { class: 'cd-secrets' }, requests.map((r) => {
@@ -265,15 +265,14 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
   }
 
   /**
-   * An environment's rollback (SPEC-415): whether it is configured and proven, the migrations
+   * An environment's rollback: whether it is configured and proven, the migrations
    * line, and per part the kept releases with "Roll back to previous" and "Roll back to this".
    */
   function rollbackSection(env, overview) {
     const rb = env.rollback || {};
     const prod = isProd(env);
     const drill = rb.drill || null;
-    // An environment that runs no deploy command has nothing to redeploy; the server says why
-    // (SPEC-418, ADR-0264).
+    // An environment that runs no deploy command has nothing to redeploy; the server says why.
     if (rb.not_needed) {
       return h('section', { class: 'stack-sm cd-rollback', 'aria-label': `${title(env)} rollback` },
         h('div', { class: 'cd-rollback-head' }, h('h3', null, 'Rollback'), badge('Not needed', '')),
@@ -287,7 +286,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     const rows = [h('div', { class: 'cd-rollback-head' }, h('h3', null, 'Rollback'), status)];
     if (!rb.command) {
       if (!env.deploy && !env.problem) {
-        // A deploying production drills its rollback here (review M1 of SPEC-418).
+        // A deploying production drills its rollback here.
         rows.push(h('p', { class: 'small muted' }, `Production deploys wait for a rollback drill here: add deploy, rollback and migrations to [cd.${env.name}].`));
       } else if (env.state === 'ready') {
         rows.push(h('p', { class: 'small muted' }, `Add rollback (a command that redeploys the kept release in $YULIUS_CD_RELEASE, never building) and migrations (how data changes stay compatible) to [cd.${env.name}] in yulius.toml.`));
@@ -301,7 +300,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
       ? [`${stateOf(drill.state).label.toLowerCase()} `, h('a', { href: href(`${page}&run=${encodeURIComponent(drill.run_id)}`), dataset: { route: `${page}&run=${encodeURIComponent(drill.run_id)}` } }, `at ${shortSha(drill.commit)}`), h('span', { class: 'muted' }, ` · ${relLong(drill.started_at)}${prod ? ` on ${word(rb.drill_environment)}` : ''}`)]
       : h('span', { class: 'muted' }, prod ? `none yet on ${word(rb.drill_environment)}` : 'none yet: it follows a deploy that has an earlier release')]);
     rows.push(h('dl', { class: 'cd-rollback-facts' }, facts.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])));
-    // A production deploy that proves its rollback on dev first waits for that drill (SPEC-438).
+    // A production deploy that proves its rollback on dev first waits for that drill.
     if (prod && rb.waiting) rows.push(h('div', { class: 'banner banner-info', role: 'status' }, icon('upload', { size: 16 }), h('span', { class: 'banner-text' }, `${rb.waiting}.`)));
     else if (prod && rb.blocked) rows.push(h('div', { class: 'banner banner-warn', role: 'status' }, icon('warn', { size: 16 }), h('span', { class: 'banner-text' }, `Production deploys wait: ${rb.blocked}`)));
     const allowed = prod ? overview.can_deploy_prod : overview.can_deploy_dev;
@@ -311,7 +310,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     for (const part of rb.parts || []) {
       const where = part.name ? `${title(env)} ${part.name}` : title(env);
       const releases = part.releases || [];
-      // One action per release (SPEC-419): the previous one's is the one-click default.
+      // One action per release: the previous one's is the one-click default.
       const currentIndex = releases.findIndex((release) => release.current);
       const action = (r) => {
         if (r.current) return badge('Deployed now', 'ok');
@@ -331,7 +330,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
           h('span', { class: 'muted small' }, `${shortSha(r.commit)} · `, h('span', { title: dateTime(r.deployed_at) }, relLong(r.deployed_at)), ` · ${r.requested_by}`, r.barrier ? ` · no rollback past it: ${r.barrier}` : ''),
           r.blocked ? h('span', { class: 'small muted' }, `Blocked: ${r.blocked}`) : null),
         action(r));
-      // The newest releases, down to the one deployed now and the previous one; the rest fold (SPEC-419).
+      // The newest releases, down to the one deployed now and the previous one; the rest fold.
       const shown = Math.max(SHOWN_RELEASES, ...releases.map((r, i) => (r.current || r.release === part.previous ? i + 1 : 0)));
       const older = releases.slice(shown);
       const list = releases.length
@@ -347,7 +346,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     return h('section', { class: 'stack-sm cd-rollback', 'aria-label': `${title(env)} rollback` }, rows);
   }
 
-  /** Rolls a part back (or forward) to a kept release after a confirmation (SPEC-415). */
+  /** Rolls a part back (or forward) to a kept release after a confirmation. */
   async function rollBack(env, part, release, overview, direction) {
     const prod = isProd(env);
     const where = part.name ? `${word(env.name)} ${part.name}` : word(env.name);
@@ -355,7 +354,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     const opened = performance.now();
     const ok = await confirmDialog({
       title: `Roll ${direction} ${where}?`,
-      // The message names the whole id, wrapped anywhere (SPEC-419).
+      // The message names the whole id, wrapped anywhere.
       message: h('p', { class: 'cd-wrap' }, `Redeploys ${release.release} (from ${shortSha(release.commit)}, deployed ${relLong(release.deployed_at)} by ${release.requested_by}) with the rollback command of ${env.branch}, then runs the verify command. Nothing is rebuilt.`),
       details: h('dl', { class: 'cd-rollback-facts' }, h('dt', null, 'Data'), h('dd', null, rb.migrations || 'not described'), h('dt', null, 'Rollback'), h('dd', null, h('code', null, rb.command || ''))),
       confirmLabel: `Roll ${direction} to ${shortRelease(release.release)}`,
@@ -410,7 +409,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     if (ok) await start(env, null, null, env.head);
   }
 
-  /** A person's request for the merge-first staging target (SPEC-650 PST-001): no run starts now. */
+  /** A person's request for the merge-first staging target: no run starts now. */
   let asking = false;
   async function askStaging(env) {
     if (asking) return;
@@ -420,7 +419,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
       const request = await ctx.api.post(`${base}/cd/${enc(env.name)}/staging`, {});
       if (destroyed) return;
       reload({ quiet: true });
-      // The server words the wait (SPEC-650 PST-005); a request already served says so.
+      // The server words the wait; a request already served says so.
       const said = request.waiting || (request.state === 'verified' || request.state === 'included' ? `${shortSha(request.revision)} is on ${what} already` : request.note || request.state);
       toast(`Asked ${what} for the integration head. ${String(said).replace(/\.$/, '')}.`, { kind: 'ok' });
     } catch (error) {
@@ -436,7 +435,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     if (env.promote) steps.push(`Promote the integration branch${env.promotes_from ? ` at ${shortSha(env.promotes_from)}` : ''} into ${env.branch} (with the project’s promotion method, as you).`);
     if (env.deploy) steps.push(`Run the deploy command at the new ${env.branch} head: ${env.deploy}`);
     if (env.verify) steps.push(`Then verify: ${env.verify}`);
-    // How long the person kept the confirmation open is the run's confirmation wait (SPEC-137).
+    // How long the person kept the confirmation open is the run's confirmation wait.
     const opened = performance.now();
     const ok = await confirmDialog({
       title: `Deploy ${word(env.name)}?`,
@@ -451,7 +450,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
 
   async function start(env, overview, confirm, expect, confirmMs) {
     const what = word(env.name);
-    // The server answers after its checks and the promotion, seconds to a minute (SPEC-189).
+    // The server answers after its checks and the promotion, seconds to a minute.
     const starting = startingDialog(env, overview);
     try {
       // The commit the person saw: the server refuses if the branch moved since.
@@ -468,7 +467,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
         return;
       }
       reload({ quiet: true });
-      // Production that proves its rollback on dev first answers with dev's deploy (SPEC-438).
+      // Production that proves its rollback on dev first answers with dev's deploy.
       const proving = run.environment !== env.name;
       if (proving) toast(`Deploying ${word(run.environment)} first to prove the rollback: ${what} deploys by itself once its rollback drill passes.`, { kind: 'ok', action: { label: 'Open', run: () => openLater(run.run_id) } });
       // Still watched, the view becomes the run; left for the list meanwhile, a toast says it went out.
@@ -483,7 +482,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
   }
 
   /**
-   * The Deploy view before its run exists (SPEC-189): what starts, what the server does now (the
+   * The Deploy view before its run exists: what starts, what the server does now (the
    * checks, and production's promotion, as the confirmation listed them) and the time it has taken.
    */
   function startingDialog(env, overview) {
@@ -533,13 +532,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
 
   async function cancel(run) {
     if (!(await confirmDialog({ title: 'Cancel this deploy?', message: 'Its commands are stopped where they are; the environment may be half deployed until the next deploy.', confirmLabel: 'Cancel deploy', danger: true }))) return;
-    try {
-      await ctx.api.post(`${base}/cd/runs/${enc(run.run_id)}/cancel`);
-      toast('Deploy cancelled.', { kind: 'ok' });
-      reload({ quiet: true });
-    } catch (error) {
-      errorToast(error, 'Couldn’t cancel the deploy');
-    }
+    if (await act(null, () => ctx.api.post(`${base}/cd/runs/${enc(run.run_id)}/cancel`), { ok: 'Deploy cancelled.', fail: 'Couldn’t cancel the deploy' })) reload({ quiet: true });
   }
 
   /** A run, from its card or a toast: its own address, which Back and Forward come back to. */
@@ -558,7 +551,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     return view;
   }
 
-  /** A run's output in place of the list, refreshed while it runs; `into` is its starting view (SPEC-189). */
+  /** A run's output in place of the list, refreshed while it runs; `into` is its starting view. */
   function showRun(id, into) {
     if (destroyed) return;
     const view = into && into === shown ? into : deployView();
@@ -567,7 +560,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     view.stop = () => { clearTimeout(poll); view.dispose(); };
     const head = view.head;
     const output = h('pre', { class: 'code-view run-output', 'aria-live': 'polite', tabindex: '0' }, '');
-    // Its stages (SPEC-137): checks, promotion, deploy, verify and what their output names.
+    // Its stages: checks, promotion, deploy, verify and what their output names.
     const stages = h('div', { class: 'run-stages' });
     setChildren(view.body, stages, output);
     if (into) { replaceQuietly(`${page}&run=${encodeURIComponent(id)}`); view.linkBack(); }
@@ -583,7 +576,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
           h('span', { class: 'muted small' }, `${run.branch} · by ${run.requested_by}${run.reason ? ` · ${run.reason}` : ''}`),
           h('span', { class: 'spacer' }),
           h('a', { class: 'btn btn-sm', href: href(pipelineHref(sandbox, `cd_run:${id}`)), dataset: { route: pipelineHref(sandbox, `cd_run:${id}`) } }, icon('clock', { size: 14 }), 'In Pipeline'));
-        // The summary (SPEC-238 CRV-003): how long and the stage running now; drawn before the
+        // The summary: how long and the stage running now; drawn before the
         // stages load, so it keeps its height, and again with what runs now.
         const running = run.state === 'running';
         const took = run.ended_at ? Date.parse(run.ended_at) - Date.parse(run.started_at) : NaN;
@@ -605,7 +598,7 @@ export function mountCdSection(ctx, sandbox, route, section, actions) {
     load();
   }
 
-  /** Starts an Infra bootstrap task with a CD prompt the person completes (CDT-005). */
+  /** Starts an Infra bootstrap task with a CD prompt the person completes. */
   function setUp() {
     const text = h('textarea', { class: 'input cd-setup', rows: 14, 'aria-label': 'What the agent should do', autofocus: true }, SETUP_PROMPT);
     openModal({

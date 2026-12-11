@@ -178,7 +178,7 @@ impl App {
     /// the owner; `Conflict` once the task has started, or when its request changed since it
     /// was read.
     pub async fn edit_task(
-        &self,
+        self: &Arc<Self>,
         ctx: &AuthContext,
         id: &str,
         req: &EditTask,
@@ -246,6 +246,10 @@ impl App {
         }
         self.publish_task(&task.id).await;
         let task = store.task(&task.id).await?.ok_or(AppError::NotFound)?;
+        // A new request gets a new English brief; the title stays (SPEC-709 ENG-007).
+        if previous_prompt.is_some() {
+            self.begin_naming(&task, false);
+        }
         Ok(EditedTask {
             task,
             previous_prompt,

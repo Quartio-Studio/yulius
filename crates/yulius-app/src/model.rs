@@ -480,7 +480,7 @@ impl TaskRecord {
     /// shared Stop gate for unfinished declared work (SPEC-589).
     #[must_use]
     pub fn follows_goal(&self) -> bool {
-        self.mode == TaskMode::Goal && self.harness == yulius_domain::harness::Harness::ClaudeCode
+        self.mode == TaskMode::Goal && self.harness.has_goal_mode()
     }
 }
 
@@ -884,6 +884,9 @@ pub struct StepRecord {
     pub updated_at: Option<Timestamp>,
     /// Declared effort, 1 to [`yulius_domain::steps::MAX_EFFORT`] (STP-006).
     pub effort: u8,
+    /// A blocked step a person decided to leave undone (SPEC-702 FB-001): still open and shown,
+    /// but no work left for a person. Any later update of the step clears it.
+    pub decided: bool,
 }
 
 /// When a step last started and finished, from its event history (STP-007).

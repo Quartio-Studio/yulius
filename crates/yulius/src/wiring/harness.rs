@@ -1,6 +1,5 @@
 //! [`HarnessPort`] over `yulius-harness` (Claude Code 2.1.292 and Codex 0.169.0 structures).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,23 +8,20 @@ use yulius_app::error::{AppError, AppResult};
 use yulius_app::memory_guard;
 use yulius_app::ports::harness::{
     CockpitLaunch, HarnessLaunch, HarnessPlan, HarnessPort, McpAttachment, Observation,
-    OutputMasker, ProvideFuture, ProvidedCli, SessionMode, SkillsRefresh, TranscriptWatch,
-    UsageSnapshot, WatchFrom,
+    OutputMasker, ProvideFuture, ProvidedCli, SkillsRefresh, TranscriptWatch, UsageSnapshot,
+    WatchFrom,
 };
-use yulius_app::ports::session::{Containment, LaunchPlan, PlannedFile};
+use yulius_app::ports::session::{Containment, LaunchPlan};
 use yulius_domain::harness::Harness;
 
 use yulius_domain::time::Timestamp;
 use yulius_domain::usage::{LimitScope, ModelFamily};
-use yulius_harness::launch::{
-    self, Credential, LaunchMode, LaunchRequest, McpServerSpec, McpTransport,
-};
+use yulius_harness::launch::{self, Credential, LaunchRequest, McpServerSpec, McpTransport};
 use yulius_harness::observe::{Observed, UsageAccumulator};
 use yulius_harness::secret::Secret as HSecret;
 use yulius_harness::subagents::{LinesSince, SubagentTails};
-use yulius_harness::{
-    antigravity, claude, codex, codex_children, login, paths, recount, skills, tail,
-};
+use yulius_harness::workflow_agents::{WorkflowAgents, subagent_id};
+use yulius_harness::{claude, cli, codex, codex_children, login, paths, skills, tail};
 
 /// Harness adapter.
 pub struct HarnessAdapter {
@@ -200,69 +196,45 @@ fn language_server_plugins(config_dir: &Path, sandbox_dir: &Path, worktree: &Pat
 }
 
 impl HarnessPort for HarnessAdapter {
-    fn provide_codex(&self, install: bool) -> ProvideFuture<'_> {
-        Box::pin(provide(
-            self.codex_cli.as_ref(),
-            install,
-            self.host_codex.as_ref(),
-            (
-                "Codex",
-                "a",
-                launch::CODEX_PROGRAM,
-                yulius_domain::agent_cli::codex::VERSION,
-            ),
-        ))
-    }
-
-    fn provide_antigravity(&self, install: bool) -> ProvideFuture<'_> {
-        Box::pin(provide(
-            self.antigravity_cli.as_ref(),
-            install,
-            self.host_antigravity.as_ref(),
-            (
-                "Antigravity",
-                "an",
-                launch::ANTIGRAVITY_PROGRAM,
-                yulius_domain::agent_cli::antigravity::VERSION,
-            ),
-        ))
+    fn provide_cli(&self, harness: Harness, install: bool) -> ProvideFuture<'_> {
+        match harness {
+            Harness::ClaudeCode => Box::pin(async { Ok(None) }),
+            Harness::Codex => Box::pin(provide(
+                self.codex_cli.as_ref(),
+                install,
+                self.host_codex.as_ref(),
+                (
+                    "Codex",
+                    "a",
+                    launch::CODEX_PROGRAM,
+                    yulius_domain::agent_cli::codex::VERSION,
+                ),
+            )),
+            Harness::Antigravity => Box::pin(provide(
+                self.antigravity_cli.as_ref(),
+                install,
+                self.host_antigravity.as_ref(),
+                (
+                    "Antigravity",
+                    "an",
+                    launch::ANTIGRAVITY_PROGRAM,
+                    yulius_domain::agent_cli::antigravity::VERSION,
+                ),
+            )),
+        }
     }
 
     fn plan(&self, l: &HarnessLaunch) -> AppResult<HarnessPlan> {
         let (mcp_servers, extra_secrets) = mcp_specs(&l.mcp);
-        let credential = match l.harness {
-            Harness::ClaudeCode => {
-                Credential::ClaudeOauthToken(HSecret::new(l.credential.expose().to_owned()))
-            }
-            Harness::Codex => {
-                Credential::CodexAuthJson(HSecret::bytes(l.credential.expose().as_bytes().to_vec()))
-            }
-            Harness::Antigravity => {
-                Credential::Antigravity(HSecret::bytes(l.credential.expose().as_bytes().to_vec()))
-            }
-        };
-        let mode = match &l.mode {
-            SessionMode::New { session_id, prompt } => LaunchMode::New {
-                session_id: session_id.clone(),
-                prompt: prompt.clone(),
-            },
-            SessionMode::Resume {
-                session_id,
-                prompt,
-                continue_interrupted,
-                fork,
-            } => LaunchMode::Resume {
-                session_id: session_id.clone(),
-                prompt: prompt.clone(),
-                continue_interrupted: *continue_interrupted,
-                fork: fork.as_ref().map(|f| launch::ForkSession {
-                    session_id: f.session_id.clone(),
-                }),
-            },
+        // A run without an account's credential is an Asari model's, keyed by the project's vault
+        // secret (SPEC-704 ASR-002); `plan_launch` refuses any other pairing.
+        let credential = match &l.credential {
+            Some(secret) => cli::adapter(l.harness).credential(secret.expose()),
+            None => Credential::AsariKey,
         };
         let request = LaunchRequest {
             harness: l.harness,
-            mode,
+            mode: l.mode.clone(),
             worktree: l.worktree.clone(),
             sandbox_home: l.sandbox_home.clone(),
             run_dir: l.run_dir.clone(),
@@ -311,6 +283,21 @@ impl HarnessPort for HarnessAdapter {
             .map_err(|e| {
                 AppError::Upstream(format!("cannot prepare the Claude Code config: {e}"))
             })?;
+            // An API key the run names (an Asari run's placeholder) is approved beforehand, so
+            // Claude Code does not stop at its question whether to use it (SPEC-704 ASR-003).
+            if let Some((_, key)) = plan
+                .env
+                .iter()
+                .find(|(name, _)| name == "ANTHROPIC_API_KEY")
+            {
+                yulius_harness::claude_config::approve_custom_api_key(
+                    &l.sandbox_home.join(".claude"),
+                    key,
+                )
+                .map_err(|e| {
+                    AppError::Upstream(format!("cannot prepare the Claude Code config: {e}"))
+                })?;
+            }
         }
         let mut secret_env = plan.secret_env;
         secret_env.extend(extra_secrets);
@@ -320,15 +307,7 @@ impl HarnessPort for HarnessAdapter {
                 cwd: plan.cwd,
                 env: plan.env,
                 secret_env,
-                files: plan
-                    .files
-                    .into_iter()
-                    .map(|f| PlannedFile {
-                        path: f.path,
-                        contents: f.contents,
-                        mode: f.mode,
-                    })
-                    .collect(),
+                files: plan.files,
                 containment: Containment::None,
             },
             session_id: plan.session_id,
@@ -464,16 +443,22 @@ impl HarnessPort for HarnessAdapter {
         (written >= to_system(since)).then_some(id)
     }
 
-    fn antigravity_api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
-        login::antigravity_api_key_credential(key)
+    fn api_key_credential(&self, harness: Harness, key: &str) -> Option<Vec<u8>> {
+        cli::adapter(harness).api_key_credential(key)
     }
 
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
         login::antigravity_sign_in_credential(token_file)
     }
 
-    fn antigravity_refreshed_credential(&self, fresh: &[u8], stored: &[u8]) -> Option<Vec<u8>> {
-        login::antigravity_refreshed_credential(fresh, stored)
+    fn refreshed_credential(
+        &self,
+        harness: Harness,
+        fresh: &[u8],
+        held: &[u8],
+        now: Timestamp,
+    ) -> Option<Vec<u8>> {
+        cli::adapter(harness).refreshed_credential(fresh, held, now)
     }
 
     fn find_codex_rollout(
@@ -540,14 +525,6 @@ impl HarnessPort for HarnessAdapter {
             .map(|e| e.to_string())
     }
 
-    fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>> {
-        login::valid_openai_api_key(api_key).then(|| login::codex_api_key_auth(api_key))
-    }
-
-    fn codex_auth_replaces(&self, fresh: &[u8], stored: &[u8], now: Timestamp) -> bool {
-        login::codex_auth_replaces(fresh, stored, now)
-    }
-
     fn codex_login_config(&self) -> Vec<u8> {
         login::CODEX_FILE_STORE_CONFIG.as_bytes().to_vec()
     }
@@ -562,6 +539,10 @@ impl HarnessPort for HarnessAdapter {
         Ok(paths::newest_claude_session(&dir, to_system(since))
             .map_err(io)?
             .map(|s| (s.session_id, s.path)))
+    }
+
+    fn claude_project_slug(&self, cwd: &Path) -> String {
+        paths::claude_project_slug(cwd)
     }
 
     fn watch(
@@ -582,7 +563,8 @@ impl HarnessPort for HarnessAdapter {
             // Codex keeps no sub-agent transcripts beside its rollout: for one, the tails find none.
             subagents: SubagentTails::new(path, since),
             // Its subagents have rollouts of their own (SPEC-619).
-            children: (harness == Harness::Codex)
+            children: cli::adapter(harness)
+                .has_child_rollouts()
                 .then(|| codex_children::CodexChildren::between(path, since, None)),
             children_warned: false,
             children_bounded: false,
@@ -611,35 +593,14 @@ impl HarnessPort for HarnessAdapter {
             WatchFrom::Start => None,
             WatchFrom::Since(at) => Some(at),
         };
-        let counted = match harness {
-            Harness::ClaudeCode => {
-                let path = self.claude_transcript(sandbox_home, worktree, session_id);
-                recount::count_run(&path, since, until).map_err(io)?
-            }
-            Harness::Codex => {
-                let sessions = codex_sessions_of(sandbox_home);
-                match paths::find_codex_rollout(&sessions, session_id).map_err(io)? {
-                    Some(path) => recount::count_codex_run(&path, since, until).map_err(io)?,
-                    None => None,
-                }
-            }
-            Harness::Antigravity => {
-                let path = paths::antigravity_transcript_path(
-                    &antigravity_brain_of(sandbox_home),
-                    session_id,
-                );
-                recount::count_antigravity_run(&path, since, until).map_err(io)?
-            }
-        };
+        let counted = cli::adapter(harness)
+            .recount(sandbox_home, worktree, session_id, since, until)
+            .map_err(io)?;
         Ok(counted.map(|acc| snapshot(&acc)))
     }
 
     fn login_argv(&self, harness: Harness) -> Vec<String> {
-        match harness {
-            Harness::ClaudeCode => login::claude_setup_token_argv(),
-            Harness::Codex => login::codex_device_login_argv(),
-            Harness::Antigravity => login::antigravity_sign_in_argv(),
-        }
+        cli::adapter(harness).login_argv()
     }
 
     fn extract_claude_token(&self, output: &str) -> Option<String> {
@@ -685,28 +646,6 @@ fn skill_dirs(skills: &[(String, PathBuf)]) -> Vec<skills::SkillDir> {
             path: path.clone(),
         })
         .collect()
-}
-
-/// The sandbox's shared Codex sessions directory, `<sandbox>/codex/sessions`, from its home
-/// `<sandbox>/home` (SPEC-503 CDX-003).
-#[must_use]
-pub fn codex_sessions_of(sandbox_home: &Path) -> PathBuf {
-    sandbox_home
-        .parent()
-        .unwrap_or(sandbox_home)
-        .join("codex")
-        .join("sessions")
-}
-
-/// The sandbox's Antigravity conversations from its home: `<sandbox>/antigravity/shared/brain`,
-/// shared by its Antigravity homes (SPEC-505 AGY-003).
-pub fn antigravity_brain_of(sandbox_home: &Path) -> PathBuf {
-    sandbox_home
-        .parent()
-        .unwrap_or(sandbox_home)
-        .join("antigravity")
-        .join("shared")
-        .join("brain")
 }
 
 /// A run's figures as the transcript's lines give them (SPEC-087).
@@ -860,117 +799,6 @@ impl WorkflowLimits {
     }
 }
 
-/// Longest `agent-<id>.meta.json` read.
-const AGENT_META_BYTES: u64 = 64 * 1024;
-
-/// What an agent's `agent-<id>.meta.json` says of the model it runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct AgentMeta {
-    /// The model the workflow's script gave the agent (`model`, an id or an alias).
-    model: Option<String>,
-    /// The agent is of the workflow's default type (`agentType: "workflow-subagent"`), which
-    /// has no model of its own; another agent type may name one in its definition, which the
-    /// meta file does not repeat.
-    default_type: bool,
-}
-
-/// The meta file beside the workflow agent's transcript `agent`; `None` when it cannot be read
-/// as one (the folder is the agent's to write: a link is not followed).
-fn read_agent_meta(agent: &Path) -> Option<AgentMeta> {
-    let file = tail::open_regular(&agent.with_extension("meta.json")).ok()?;
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut std::io::Read::take(file, AGENT_META_BYTES), &mut text)
-        .ok()?;
-    let meta: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let model = match meta.get("model") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(model) => Some(model.as_str()?.to_owned()),
-    };
-    Some(AgentMeta {
-        model,
-        default_type: meta.get("agentType").and_then(serde_json::Value::as_str)
-            == Some("workflow-subagent"),
-    })
-}
-
-/// The models a session's workflow agents run, as far as their files say (SPEC-486 WFL-002).
-/// A limit of "the model that runs" (`LimitScope::Model(None)`, a model's usage credits) met by
-/// a workflow's agent is of that agent's model, which is not always the session's: the script
-/// may give an agent a model, an agent type may have one, and the environment may give every
-/// workflow agent one (`CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL`). Claude Code 2.1.323 writes the
-/// first to the agent's meta file and none of the others anywhere but in the records the model
-/// answered. Bounded by the workflow agents' files followed.
-#[derive(Debug, Default)]
-struct WorkflowAgents {
-    /// Each agent's meta file, read once.
-    metas: BTreeMap<PathBuf, Option<AgentMeta>>,
-    /// The model each agent's own answered records name.
-    answered: BTreeMap<PathBuf, String>,
-    /// For each run's folder, the model an agent of the default type with no model of its own
-    /// was answered by: what such an agent of that run runs.
-    defaults: BTreeMap<PathBuf, String>,
-}
-
-impl WorkflowAgents {
-    fn meta(&mut self, agent: &Path) -> Option<AgentMeta> {
-        self.metas
-            .entry(agent.to_path_buf())
-            .or_insert_with(|| read_agent_meta(agent))
-            .clone()
-    }
-
-    /// A record of `agent`'s transcript says `model` answered it.
-    fn answered(&mut self, agent: &Path, model: &str) {
-        if self.answered.get(agent).map(String::as_str) == Some(model) {
-            return;
-        }
-        self.answered.insert(agent.to_path_buf(), model.to_owned());
-        let plain = self
-            .meta(agent)
-            .is_some_and(|meta| meta.default_type && meta.model.is_none());
-        if let (true, Some(run)) = (plain, agent.parent()) {
-            self.defaults.insert(run.to_path_buf(), model.to_owned());
-        }
-    }
-
-    /// What a limit of scope `scope`, met by the workflow agent whose transcript is `agent`,
-    /// binds. A limit of the subscription or of a named family is what it says. A limit of
-    /// "the model that runs" is of the family of the agent's model: the one its script gave
-    /// it, else the one that answered it before, else, for an agent of the default type, the
-    /// one that answered such agents of its run. With none of these such an agent runs the
-    /// session's model (`Model(None)`). `None` when the model cannot be told (no meta file, an
-    /// agent type of its own that was never answered) or is of no family with a limit of its
-    /// own: such a limit is not reported.
-    fn scope(&mut self, agent: &Path, scope: LimitScope) -> Option<LimitScope> {
-        if scope != LimitScope::Model(None) {
-            return Some(scope);
-        }
-        let meta = self.meta(agent)?;
-        let known = meta
-            .model
-            .as_ref()
-            .or_else(|| self.answered.get(agent))
-            .or_else(|| {
-                let run = agent.parent().filter(|_| meta.default_type)?;
-                self.defaults.get(run)
-            });
-        match known {
-            Some(model) => match ModelFamily::of(Some(model)) {
-                ModelFamily::Any => None,
-                family => Some(LimitScope::Model(Some(family))),
-            },
-            None => meta.default_type.then_some(LimitScope::Model(None)),
-        }
-    }
-}
-
-/// The id of the subagent whose transcript is `file` (`agent-<id>.jsonl`).
-fn subagent_id(file: &Path) -> Option<String> {
-    let name = file.file_name()?.to_str()?;
-    let id = name.strip_prefix("agent-")?.strip_suffix(".jsonl")?;
-    yulius_domain::harness::valid_session_id(id).then(|| id.to_owned())
-}
-
 impl Watch {
     /// What a line of the subagent `id`'s transcript says of it (SPEC-493 REV-004): the model of
     /// each answer with its time, or that a usage limit cut it off. Only the store knows
@@ -1011,6 +839,18 @@ impl Watch {
                     scope,
                 })
             }
+            // Whose it is (a run on Asari AI or on a subscription) is the application's to read
+            // (SPEC-704 ASR-005).
+            Observed::ApiRefused {
+                status,
+                message,
+                at,
+            } => Some(Observation::SubagentApiRefused {
+                agent_id: id.to_owned(),
+                status: *status,
+                message: message.clone(),
+                at: *at,
+            }),
             _ => None,
         }
     }
@@ -1110,22 +950,15 @@ impl TranscriptWatch for Watch {
             }
         }
         let mut heard = 0;
+        let adapter = cli::adapter(self.harness);
         for line in lines {
             if !self.since.keep(&line) {
                 continue;
             }
-            let (observed, version) = match self.harness {
-                Harness::ClaudeCode => {
-                    if let Some(model) = claude::requested_model(&line) {
-                        self.requested = Some(model);
-                    }
-                    claude::observe_versioned(&line)
-                }
-                // A rollout's `session_meta` names its Codex CLI, which is not a Claude Code
-                // version (SPEC-503).
-                Harness::Codex => (codex::observe_line(&line), None),
-                Harness::Antigravity => (antigravity::observe_line(&line), None),
-            };
+            if let Some(model) = adapter.requested_model(&line) {
+                self.requested = Some(model);
+            }
+            let (observed, version) = adapter.observe(&line);
             // Every record of the run's own thread names its Claude Code (SPEC-461 CCM-011).
             if let Some(version) = version {
                 self.acc.note_cli_version(&version);
@@ -1199,6 +1032,15 @@ impl TranscriptWatch for Watch {
                     Observed::AccessLost { message, at } => {
                         out.push(Observation::AccessLost { message, at });
                     }
+                    Observed::ApiRefused {
+                        status,
+                        message,
+                        at,
+                    } => out.push(Observation::ApiRefused {
+                        status,
+                        message,
+                        at,
+                    }),
                     Observed::RateLimits(usage) => out.push(Observation::RateLimits(usage)),
                     Observed::AssistantMessage { .. }
                     | Observed::TurnContext { .. }
@@ -1226,6 +1068,7 @@ impl TranscriptWatch for Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yulius_harness::recount;
 
     /// SPEC-505 AGY-005: a run whose SessionStart named nothing takes the CLI's last
     /// conversation of its worktree, only when its transcript was written since the run began.
@@ -1989,7 +1832,7 @@ mod tests {
         );
         let request = launch::LaunchRequest {
             harness: Harness::ClaudeCode,
-            mode: LaunchMode::New {
+            mode: launch::SessionMode::New {
                 session_id: None,
                 prompt: None,
             },
@@ -2071,7 +1914,7 @@ mod tests {
         repository(&home.join(".claude"), &worktree)?;
         let planned = adapter.plan(&HarnessLaunch {
             harness: Harness::ClaudeCode,
-            mode: SessionMode::New {
+            mode: launch::SessionMode::New {
                 session_id: None,
                 prompt: None,
             },
@@ -2082,7 +1925,7 @@ mod tests {
             effort: None,
             contained: false,
             mcp: Vec::new(),
-            credential: Secret::new("token".into()),
+            credential: Some(Secret::new("token".into())),
             codex_home: None,
             codex_program: None,
             antigravity_home: None,
@@ -2215,7 +2058,7 @@ mod tests {
         let home = dir.path().join("home");
         adapter.plan(&HarnessLaunch {
             harness: Harness::ClaudeCode,
-            mode: SessionMode::New {
+            mode: launch::SessionMode::New {
                 session_id: None,
                 prompt: None,
             },
@@ -2226,7 +2069,7 @@ mod tests {
             effort: None,
             contained: false,
             mcp: Vec::new(),
-            credential: Secret::new("token".into()),
+            credential: Some(Secret::new("token".into())),
             codex_home: None,
             codex_program: None,
             antigravity_home: None,
@@ -2251,6 +2094,60 @@ mod tests {
             memory_base: PathBuf::from("/data/sandboxes/s1/repo"),
         })?;
         assert_eq!(style(&config)?, "Concise");
+        Ok(())
+    }
+
+    /// SPEC-704 ASR-002/003: a run without an account's credential on an Asari model is planned
+    /// with Asari's key placeholder, which the agent's Claude config approves, so Claude Code never
+    /// asks whether to use it; an account's credential never goes to Asari, and a run of another
+    /// model needs one.
+    #[test]
+    fn an_asari_run_is_planned_without_an_account_and_its_key_is_approved()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use yulius_app::model::Secret;
+        let dir = tempfile::tempdir()?;
+        let adapter = HarnessAdapter::new(PathBuf::from("/bin/yulius"), "http://127.0.0.1:1");
+        let home = dir.path().join("home");
+        let launch = |model: &str, credential: Option<Secret>| HarnessLaunch {
+            harness: Harness::ClaudeCode,
+            mode: launch::SessionMode::New {
+                session_id: None,
+                prompt: Some("Say hello".into()),
+            },
+            worktree: dir.path().to_path_buf(),
+            sandbox_home: home.clone(),
+            run_dir: dir.path().join("run"),
+            model: Some(model.into()),
+            effort: None,
+            contained: false,
+            mcp: Vec::new(),
+            credential,
+            codex_home: None,
+            codex_program: None,
+            antigravity_home: None,
+            antigravity_program: None,
+        };
+        let planned = adapter.plan(&launch("deepseek-v4.1-flash-1017", None))?;
+        assert!(planned.plan.env.contains(&(
+            "ANTHROPIC_API_KEY".to_owned(),
+            "yulius-secret-ASARI_API_KEY".to_owned()
+        )));
+        assert!(planned.plan.secret_env.is_empty());
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+            home.join(".claude").join(".claude.json"),
+        )?)?;
+        assert_eq!(
+            config["customApiKeyResponses"]["approved"],
+            serde_json::json!(["secret-ASARI_API_KEY"])
+        );
+        let token = || Some(Secret::new("token".into()));
+        assert!(
+            adapter
+                .plan(&launch("deepseek-v4.1-flash-1017", token()))
+                .is_err()
+        );
+        assert!(adapter.plan(&launch("claude-opus-5-5", None)).is_err());
+        assert!(adapter.plan(&launch("claude-opus-5-5", token())).is_ok());
         Ok(())
     }
 
@@ -2381,7 +2278,7 @@ mod tests {
         const OTHER: &str = "01a1f700-0000-7000-8000-000000000003";
         let dir = tempfile::tempdir()?;
         let home = dir.path().join("home");
-        let day = codex_sessions_of(&home).join("2026/11/21");
+        let day = paths::codex_sessions_of(&home).join("2026/11/21");
         let rollout = |time: &str, thread: &str| day.join(format!("rollout-{time}-{thread}.jsonl"));
         let root = rollout("2026-11-21T09-00-00", ROOT);
         let adapter = HarnessAdapter::new(PathBuf::from("/bin/yulius"), "http://127.0.0.1:1");
@@ -2492,7 +2389,7 @@ mod tests {
         const CHILD: &str = "01a1f900-0000-7000-8000-000000000001";
         let dir = tempfile::tempdir()?;
         let home = dir.path().join("home");
-        let day = codex_sessions_of(&home).join("2026/11/21");
+        let day = paths::codex_sessions_of(&home).join("2026/11/21");
         let root = day.join(format!("rollout-2026-11-21T09-00-00-{ROOT}.jsonl"));
         let child = day.join(format!("rollout-2026-11-21T09-01-00-{CHILD}.jsonl"));
         append(

@@ -18,6 +18,7 @@ use yulius::wiring::pinned_cli::PinnedCli;
 use yulius_app::error::AppError;
 use yulius_app::ports::harness::HarnessPort;
 use yulius_domain::agent_cli::antigravity::{self, Platform};
+use yulius_domain::harness::Harness;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -241,12 +242,12 @@ async fn antigravity_runs_get_the_provided_cli_or_a_reason() -> TestResult {
     let tarball = release()?;
     let s = setup(tarball.clone()).await?;
     let plain = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1");
-    assert_eq!(plain.provide_antigravity(true).await?, None);
+    assert_eq!(plain.provide_cli(Harness::Antigravity, true).await?, None);
 
     let mut adapter = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1")
         .with_antigravity_cli(Arc::new(cli(&s, pinned(&tarball)?)?));
     adapter.host_antigravity = None;
-    match adapter.provide_antigravity(false).await {
+    match adapter.provide_cli(Harness::Antigravity, false).await {
         Err(AppError::Upstream(reason)) => {
             assert!(
                 reason.contains("not installed yet; an Antigravity start installs it"),
@@ -255,13 +256,19 @@ async fn antigravity_runs_get_the_provided_cli_or_a_reason() -> TestResult {
         }
         other => return Err(format!("expected a reason, got {other:?}").into()),
     }
-    let provided = adapter.provide_antigravity(true).await?.ok_or("provided")?;
+    let provided = adapter
+        .provide_cli(Harness::Antigravity, true)
+        .await?
+        .ok_or("provided")?;
     assert_eq!(
         provided.program,
         s.root.join("1.5.12-linux-x64/antigravity")
     );
     assert_eq!(
-        adapter.provide_antigravity(false).await?.map(|c| c.program),
+        adapter
+            .provide_cli(Harness::Antigravity, false)
+            .await?
+            .map(|c| c.program),
         Some(provided.program)
     );
 
@@ -269,7 +276,7 @@ async fn antigravity_runs_get_the_provided_cli_or_a_reason() -> TestResult {
     let mut failing = HarnessAdapter::new("/bin/yulius".into(), "http://127.0.0.1:1")
         .with_antigravity_cli(Arc::new(cli(&broken, pinned(&tarball)?)?));
     failing.host_antigravity = None;
-    match failing.provide_antigravity(true).await {
+    match failing.provide_cli(Harness::Antigravity, true).await {
         Err(AppError::Upstream(reason)) => {
             assert!(reason.contains("could not be installed"), "{reason}");
             assert!(reason.contains(antigravity::VERSION), "{reason}");
@@ -279,7 +286,7 @@ async fn antigravity_runs_get_the_provided_cli_or_a_reason() -> TestResult {
     }
     failing.host_antigravity = Some("/usr/local/bin/agy".into());
     assert_eq!(
-        failing.provide_antigravity(true).await?,
+        failing.provide_cli(Harness::Antigravity, true).await?,
         None,
         "the host's agy"
     );

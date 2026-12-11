@@ -58,6 +58,13 @@ pub fn progress_view(records: &[StepRecord], first: Option<u32>) -> StepProgress
         percent: p.percent(),
         active_percent: p.active_percent(),
         first_total: first.filter(|first| *first > 0 && *first < total),
+        decided: u32::try_from(
+            records
+                .iter()
+                .filter(|r| r.decided && r.status == "blocked")
+                .count(),
+        )
+        .unwrap_or(u32::MAX),
     }
 }
 
@@ -301,6 +308,7 @@ mod tests {
             updated_by: None,
             updated_at: None,
             effort,
+            decided: false,
         })
     }
 

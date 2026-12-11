@@ -17,7 +17,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use yulius_domain::agent_cli::{IdleFacts, kept_idle};
-use yulius_domain::harness::Harness;
 use yulius_domain::ids::{AccountId, TaskId};
 use yulius_domain::notice::{NoticeKey, NoticeTone};
 use yulius_domain::notify::NoticeKind;
@@ -270,16 +269,21 @@ impl App {
             store.task(&task.id).await,
             Ok(Some(t)) if t.status == TaskStatus::Running
         );
-        let on_target = matches!(
-            store.live_attempt(&task.id).await,
-            Ok(Some(live)) if live.account_id.as_ref() == Some(&account)
-        );
-        if !(running && on_target) {
+        let live = store.live_attempt(&task.id).await.ok().flatten();
+        // A task its person set to Asari AI lands there, on no subscription (SPEC-704 ASR-005):
+        // a move all the same, and the target keeps its room for the rest of the pass.
+        let on_asari = live.as_ref().is_some_and(crate::supervisor::on_asari);
+        let on_target = live.is_some_and(|live| live.account_id.as_ref() == Some(&account));
+        if !(running && (on_target || on_asari)) {
             failed.insert(account);
             return kept(&task.id, "the move did not leave it running on the target");
         }
         self.end_no_room(&task.id);
-        let to = self.account_label(&account).await;
+        let to = if on_asari {
+            yulius_domain::asari::NAME.to_owned()
+        } else {
+            self.account_label(&account).await
+        };
         self.tell_moved(task, (&label, &to), &from).await;
         Looked::Moved
     }
@@ -319,11 +323,12 @@ impl App {
     }
 
     /// Why a restart of `task`'s idle session would open with a turn, as `switch_from` decides
-    /// an idle rest: a goal session of Claude Code or Antigravity gets its goal typed again, and
-    /// a session with an unfinished workflow or a cut-off reviewer is told to resume it; `None`
-    /// when it opens at its prompt with nothing typed.
+    /// an idle rest: a goal session of Claude Code gets its goal typed again (one of Antigravity
+    /// is treated alike although nothing is typed), and a session with an unfinished workflow or
+    /// a cut-off reviewer is told to resume it; `None` when it opens at its prompt with nothing
+    /// typed.
     async fn restart_starts_a_turn(&self, task: &TaskRecord) -> Option<&'static str> {
-        if task.mode != TaskMode::Prompt && task.harness != Harness::Codex {
+        if task.mode != TaskMode::Prompt && task.harness.goal_restart_opens_with_turn() {
             return Some("a restart would type its goal again");
         }
         let runtime = self.runtime(&task.id);

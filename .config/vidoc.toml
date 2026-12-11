@@ -5,14 +5,14 @@
 # `function` and `line` of the accepted code, which match a reworded repeat there; SPEC-273) are
 # reviewed like code.
 enabled = true
-# mock.js is the web UI's in-browser fake backend for the e2e tests (`?mock=1`, loaded only by
-# `import('./mock.js')` then): its "missing authorization" holds fake data in the viewer's own
-# browser and guards nothing. The real API's checks are in yulius-app and are scanned. (Its first
+# mock.js and its parts in mock/ are the web UI's in-browser fake backend for the e2e tests
+# (`?mock=1`, loaded only by `import('./mock.js')` then): its "missing authorization" holds fake
+# data in the viewer's own browser and guards nothing. The real API's checks are in yulius-app and are scanned. (Its first
 # scan, PR #600, reported 3 high findings of that kind there.) A real instance does not ship it
 # (ADR-0206: not embedded, `?mock=1` redirected away). Keep it free of DOM sinks (innerHTML, eval,
 # document.write, location assignment) anyway: rendering stays in scanned code. Remove the
 # exclusion if it gains one.
-exclude = ["crates/yulius-server/web/assets/mock.js"]
+exclude = ["crates/yulius-server/web/assets/mock.js", "crates/yulius-server/web/assets/mock/**"]
 
 # `yulius gh-token` holds no credential: it asks `/internal/git-credential` (loopback) with the
 # caller's own bearer (`YULIUS_TASK_TOKEN`, a shell's workspace token), and the server decides what
@@ -234,9 +234,10 @@ title = "Unencoded URL path"
 reason = "endpoint() appends segments with url's PathSegmentsMut::extend, which percent-encodes / ? # and drops . and .. (http.rs tests)"
 
 [[ignore]]
-path = "crates/yulius-server/web/assets/taskview.js"
+path = "crates/yulius-server/web/assets/taskview/attention.js"
 title = "agent-supplied link rendered as href"
 reason = "needs_you accepts only links under the instance public_url (needs_you.rs; tests/cd.rs)"
+function = "openLink"
 
 [[ignore]]
 path = "crates/yulius-store/src/sessions.rs"
@@ -828,9 +829,10 @@ reason = "the server builds repo.url as https://github.com/{owner}/{name}, a fix
 # #701: needs_you refuses a link that is not public_url or a page below it, so no javascript: link
 # is stored. Pinned by cd.rs a_needs_you_request_reads_what_happened_problem_and_to_do.
 [[ignore]]
-path = "crates/yulius-server/web/assets/taskview.js"
+path = "crates/yulius-server/web/assets/taskview/attention.js"
 title = "Unvalidated external link in href"
 reason = "needs_you stores only links to this instance's public_url and below; javascript: and other origins are refused, tested in cd.rs (SPEC-399, #701)"
+function = "openLink"
 
 # #683: the server passes a SandboxId, which only SandboxId::parse makes ([A-Za-z0-9_-], at most
 # 64); below it, state_dir and sysroot join path_name(sandbox), which maps any name that is not a
@@ -1088,11 +1090,11 @@ reason = "uncontained is the documented development mode: agents and shells alre
 # when it starts with `data:image/` (drafts.js `restore`). No server or draft-sync response sets it,
 # and `imageOf` otherwise returns this view's own blob: URL.
 [[ignore]]
-path = "crates/yulius-server/web/assets/taskview.js"
+path = "crates/yulius-server/web/assets/composer.js"
 title = "Image source taken from untrusted attachment data"
 reason = "thumb is a data:image/ URL drawn by this page from the person's own file, restored from localStorage only when it starts with data:image/; no server value reaches it (SPEC-409, #817)"
 function = "mountComposer"
-line = 992
+line = 72
 
 # #816: a shell has one kind of viewer, its creator with Work access who owns the shell's task
 # (shell_open). Every socket that reaches pump may write and controls its own shell until the

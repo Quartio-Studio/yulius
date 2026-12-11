@@ -1,8 +1,8 @@
-// Settings (SPEC-001 ACC-010 as changed by F 2026-10-08 UI): one page for the signed-in user's
+// Settings: one page for the signed-in user's
 // account, this browser's preferences and the way into instance administration. It gathers what
 // exists; the administration pages themselves are unchanged.
 
-import { h, icon, toggle, openMenu, toast, errorToast } from '../dom.js';
+import { h, icon, toggle, openMenu, toast, act } from '../dom.js';
 import { href } from '../router.js';
 import { readJson, writeJson } from '../store.js';
 import { initials } from '../layout.js';
@@ -43,7 +43,10 @@ export function mountSettingsPage(ctx) {
   const open = (path, what) => h('a', { class: 'btn btn-sm', href: href(path), dataset: { route: path }, 'aria-label': `Open ${what}` }, 'Open');
 
   // Preferences: the composer's defaults, the tools rail and the notification history.
-  const picks = modelPreferences();
+  // Asari AI's model is offered when one of the person's sandboxes has its key (SPEC-704); the
+  // composer of a sandbox without it starts on the default instead.
+  const place = () => ({ asari: ctx.store.state.sandboxes.some((sandbox) => sandbox.asari) });
+  const picks = modelPreferences(place());
   const modelButton = h('button', { type: 'button', class: 'chip-btn', 'aria-haspopup': 'menu' });
   const effortButton = h('button', { type: 'button', class: 'chip-btn', 'aria-haspopup': 'menu' });
   const effortRow = row('pulse', 'Default effort for new tasks', 'How hard the agent thinks by default', effortButton);
@@ -54,7 +57,7 @@ export function mountSettingsPage(ctx) {
     const effort = findEffort(picks.effort);
     effortButton.replaceChildren(h('span', { class: 'sr-only' }, 'Effort for new tasks: '), h('span', { class: 'chip-label' }, effort ? effort.name : 'Default effort'), icon('down', { size: 12 }));
   };
-  modelButton.addEventListener('click', () => openMenu(modelButton, modelMenuItems(picks.model, (id) => { picks.setModel(id); renderPicks(); })));
+  modelButton.addEventListener('click', () => openMenu(modelButton, modelMenuItems(picks.model, (id) => { picks.setModel(id); renderPicks(); }, place())));
   effortButton.addEventListener('click', () => openMenu(effortButton, effortMenuItems(picks.model, picks.effort, (id) => { picks.setEffort(id); renderPicks(); })));
   renderPicks();
 
@@ -100,21 +103,19 @@ export function mountSettingsPage(ctx) {
     },
   });
 
-  // Whether teammates take control of the user's tasks or ask first (SPEC-510 TKC-003): kept on
+  // Whether teammates take control of the user's tasks or ask first: kept on
   // the server, since it is what other people's pages offer. A guest has no say in it.
   const askFirstToggle = toggle({
     checked: user.control_ask_first === true,
     label: 'Ask me before taking control of my tasks',
     onChange: async (checked, input) => {
-      try {
+      const changed = await act(null, async () => {
         const saved = await ctx.api.put('/api/me/control', { ask_first: checked });
         user.control_ask_first = saved.ask_first;
         input.checked = saved.ask_first;
-        toast(saved.ask_first ? 'Teammates now ask you for control of your tasks.' : 'Teammates now take control of your tasks at once.', { kind: 'ok' });
-      } catch (err) {
-        input.checked = !checked;
-        errorToast(err, 'Could not save it');
-      }
+        return saved.ask_first;
+      }, { ok: (askFirst) => (askFirst ? 'Teammates now ask you for control of your tasks.' : 'Teammates now take control of your tasks at once.'), fail: 'Could not save it' });
+      if (!changed) input.checked = !checked;
     },
   });
 
@@ -140,7 +141,7 @@ export function mountSettingsPage(ctx) {
     section('bell', 'Notifications', null,
       row('bell', 'Desktop notifications', h('span', null, desktopNote, ' · kept in this browser'), desktopToggle),
       row('clock', 'Notification history', h('span', null, notifCount, ' · kept in this browser'), clearButton),
-      // The personal Telegram channel (SPEC-498 TGC-010): sent by the server, so no tab is needed.
+      // The personal Telegram channel: sent by the server, so no tab is needed.
       h('div', { class: 'settings-row telegram-row' },
         h('span', { class: 'settings-row-icon' }, icon('bell', { size: 16 })),
         h('div', { class: 'settings-row-text' }, h('div', null, 'Telegram'), h('div', { class: 'muted xs' }, 'Sent by this server to your own chat'), telegramLink(ctx)))),
@@ -165,11 +166,11 @@ export function mountSettingsPage(ctx) {
         superadmin ? tile('download', 'Instance', 'Version, updates, the Jev and Vidoc keys', '/admin/instance') : null,
         tile('plug', 'MCP for every sandbox', 'Tool servers attached in every sandbox', slug ? `/s/${slug}/mcp?scope=instance` : null),
         tile('book', 'Skills for every sandbox', 'Skills available in every sandbox', slug ? `/s/${slug}/skills?source=instance` : null))),
-      // The instance's Telegram bot (SPEC-498 TGC-001).
+      // The instance's Telegram bot.
       telegramBotCard(ctx),
-      // The end-of-day digest (SPEC-512 DIG-001).
+      // The end-of-day digest.
       digestSettingCard(ctx),
-      // Tasks hand work to another sandbox (SPEC-512 HOF-001).
+      // Tasks hand work to another sandbox.
       handoffSettingCard(ctx));
   }
 

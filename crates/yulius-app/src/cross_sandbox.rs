@@ -75,6 +75,8 @@ struct CrossTaskArgs {
     start_at: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    /// How the new task's result is accepted (SPEC-702 DEL-001).
+    done_when: Option<String>,
 }
 
 /// What `sandbox_task_get` and `sandbox_task_stop` take: the sandbox and the task.
@@ -118,6 +120,9 @@ struct CrossMessageArgs {
 #[serde(deny_unknown_fields)]
 struct AskArgs {
     question: String,
+    /// The action only the person can take (SPEC-702 ZC-002).
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// What `sandbox_request_amend` and `sandbox_request_withdraw` name: a waiting request.
@@ -736,6 +741,7 @@ impl App {
                 if parsed.question.trim().is_empty() {
                     return Err(AppError::Invalid("the question is empty".into()));
                 }
+                crate::needs_you::human_kind(parsed.kind.as_deref())?;
                 if parsed.question.len() > MAX_QUESTION_BYTES {
                     return Err(AppError::Invalid(format!(
                         "the question is longer than {MAX_QUESTION_BYTES} bytes"
@@ -772,6 +778,15 @@ impl App {
             self.cross_target(caller, &reference, action.own_tool())
                 .await?
         };
+        // A Superagent briefs the task as any agent does, checked before the person is asked
+        // (SPEC-702 DEL-001, DEL-004).
+        if action == CrossAction::Create {
+            let prompt = args
+                .get("prompt")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            crate::manage::child_request(prompt, true, args)?;
+        }
         let mut task_args = without_sandbox(args);
         // A secret's card says whose it is: the default scope named (review of slice 10a, M2).
         if action == CrossAction::SecretValue
@@ -902,11 +917,21 @@ impl App {
                         .collect();
                     // A message's text, and a question, are read as a prompt is (XST-006).
                     let text = match w.action {
-                        CrossAction::Message => w.args.get("text"),
-                        CrossAction::Ask => w.args.get("question"),
-                        CrossAction::Onboard => w.args.get("notes"),
-                        CrossAction::SecretValue => w.args.get("description"),
-                        _ => w.args.get("prompt"),
+                        CrossAction::Message => w.args.get("text").cloned(),
+                        CrossAction::Ask => w.args.get("question").cloned(),
+                        CrossAction::Onboard => w.args.get("notes").cloned(),
+                        CrossAction::SecretValue => w.args.get("description").cloned(),
+                        // The request as it will be created, its acceptance criterion included
+                        // (SPEC-702 DEL-002): the person approves what they read.
+                        CrossAction::Create => w.args.get("prompt").and_then(Value::as_str).map(
+                            |prompt| {
+                                json!(
+                                    crate::manage::child_request(prompt, false, &w.args)
+                                        .unwrap_or_else(|_| prompt.to_owned())
+                                )
+                            },
+                        ),
+                        _ => w.args.get("prompt").cloned(),
                     };
                     let view = json!({
                         "id": id,
@@ -1183,7 +1208,7 @@ impl App {
         let args = &request.args;
         let (done, note) = match request.action {
             CrossAction::Create => (
-                self.tool_task_create(caller, args).await?,
+                self.approved_task_create(caller, args).await?,
                 format!("The person approved: the task is on the Tasks page of {slug}."),
             ),
             CrossAction::Update => (
@@ -1570,6 +1595,8 @@ impl App {
                         "the prompt must be 1 byte to {MAX_PROMPT_BYTES} bytes"
                     )));
                 }
+                // The amended brief follows the same rule (SPEC-702 DEL-001, DEL-004).
+                crate::manage::child_request(&parsed.prompt, true, &new_args)?;
             }
             CrossAction::Message => {
                 let text = new_args.get("text").and_then(Value::as_str).unwrap_or("");
@@ -1587,6 +1614,7 @@ impl App {
                         "the question must be 1 byte to {MAX_QUESTION_BYTES} bytes"
                     )));
                 }
+                crate::needs_you::human_kind(parsed.kind.as_deref())?;
             }
             CrossAction::Deploy
             | CrossAction::Rollback

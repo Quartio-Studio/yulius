@@ -116,6 +116,9 @@ const WAITING_ON_YULIUS = { glyph: '⧗', icon: 'branch', tone: 'queued', label:
 /** What a merge held by the integration branch's red gate waits for, in words (SPEC-688 GHW-004). */
 export const GATE_WAIT_LINE = 'Its merge stays armed and merges by itself once the gate is green';
 
+/** What a task waiting for its provider waits for, in words (SPEC-712). */
+export const PROVIDER_WAIT_LINE = `The provider did not answer; ${BRAND.name} resumes the task once it does`;
+
 /**
  * "Waiting for the gate repair by #450": the tasks the red gate's failures are attributed to
  * (SPEC-688 GHW-004); without them when Yulius names none.
@@ -155,10 +158,17 @@ export function planGrowth(steps) {
   return { text: `${first} at first`, title: `The plan had ${first} step${first === 1 ? '' : 's'} when its first step was finished; ${added} ${added === 1 ? 'was' : 'were'} added since.` };
 }
 
-/** Whether the task's plan has steps not done or skipped yet (STP-001, STP-005). */
+/** Whether the task's plan has steps not done or skipped yet (STP-001, STP-005); a blocked step
+ * a person decided to leave undone is no work left (SPEC-702 FB-001). */
 export function planOpen(task) {
   const steps = task.steps || {};
-  return Boolean(steps.total) && (steps.done || 0) < steps.total;
+  return Boolean(steps.total) && (steps.done || 0) + (steps.decided || 0) < steps.total;
+}
+
+/** "N left by a decision" for a plan with steps a person decided to leave undone, else "". */
+export function decidedLabel(steps) {
+  const n = (steps && steps.decided) || 0;
+  return n ? `${n} left by a decision` : '';
 }
 
 /**
@@ -207,6 +217,11 @@ export function statusInfo(task) {
     // GHW-004): nobody is asked, and Yulius merges it once the gate is green.
     if (task.gate_wait && (activity === 'waiting' || activity === 'done')) {
       return { ...WAITING_ON_YULIUS, label: gateWaitLabel(task.gate_wait), detail: task.gate_wait.text || GATE_WAIT_LINE, gate: true };
+    }
+    // Claude Code stopped retrying its goal after API errors: Yulius asks the provider and
+    // resumes the task once it answers, and nobody is asked (SPEC-712).
+    if (task.provider_wait && activity === 'waiting') {
+      return { ...WAITING_ON_YULIUS, label: 'Waiting for the provider', detail: task.provider_wait.text || PROVIDER_WAIT_LINE, provider: true };
     }
     if (activity === 'done') {
       const shells = backgroundShells(task);
@@ -281,7 +296,7 @@ export function statusInfo(task) {
 
 /** A parked task as the idle running task it was, with no live overlay (SPEC-512 PRK-004). */
 function asIdleRun(task) {
-  return { ...task, status: 'running', staging_wait: null, gate_wait: null, background_shells: 0, yulius_wait: false, merge_armed: false, candidate_pending: false, pause: null };
+  return { ...task, status: 'running', staging_wait: null, gate_wait: null, provider_wait: null, background_shells: 0, yulius_wait: false, merge_armed: false, candidate_pending: false, pause: null };
 }
 
 // Keep the more specific reason already shown for a person's decision or failing PR.
@@ -350,6 +365,7 @@ export function activityLine(task, info = statusInfo(task)) {
   }
   if (info.staging && info.group === 'working' && !info.paused) return task.staging_wait;
   if (info.gate && info.group === 'working' && !info.paused) return GATE_WAIT_LINE;
+  if (info.provider && info.group === 'working' && !info.paused) return PROVIDER_WAIT_LINE;
   if (task.status === 'parked') return PARKED_LINE;
   if (info.paused) return pauseLine(info.paused);
   if (info.request) return info.request.reason || 'Do something in the sandbox browser';
@@ -486,6 +502,8 @@ function taskInfoOf(task, actionRequests, pr) {
   // A merge the red gate holds waits for the gate's repair, whatever its own checks say
   // (SPEC-688 GHW-004).
   if (finished && info.gate) return { ...info, pr };
+  // So does a wait for the provider (SPEC-712): its checks are told once the task is woken.
+  if (finished && info.provider) return { ...info, pr };
   // Yulius settles an achieved goal's integration failure first, whatever its checks say, as
   // `AttentionFacts::group` does (SPEC-621 FIN-004).
   if (finished && task.activity === 'done' && task.candidate_pending === true) return { ...info, pr };

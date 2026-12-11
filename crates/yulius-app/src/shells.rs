@@ -101,9 +101,12 @@ const MAX_ORPHANS: usize = 1024;
 const SHELL_FILE: &str = "shell.json";
 /// Version of [`ShellFile`].
 const SHELL_FILE_VERSION: u32 = 1;
-/// A Global Superagent's record (SPEC-427): a Yulius from before it ends and removes the record
-/// it cannot read, instead of adopting it as its host sandbox's Superagent (review round 1).
-const GLOBAL_SHELL_FILE_VERSION: u32 = 2;
+/// A Superagent chat's record (SPEC-708 CHT-003), naming its chat: a Yulius from before chats
+/// ends and removes the record it cannot read, instead of adopting it as the Global Superagent.
+const GLOBAL_SHELL_FILE_VERSION: u32 = 3;
+/// A Global Superagent's record from before chats (SPEC-427): adopted as its person's Global
+/// Superagent chat (SPEC-708 CHT-006).
+const PRE_CHAT_GLOBAL_SHELL_FILE_VERSION: u32 = 2;
 /// Time allowed to reattach to one surviving shell at startup.
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -170,8 +173,14 @@ pub struct ShellRuntime {
     /// [`crate::cockpit::REFRESH_NONE`], `REFRESH_DUE`, `REFRESH_WAITING` (for its turn) or
     /// `REFRESH_HELD` (by its person's draft, SPEC-487 SES-002).
     pub(crate) refresh: AtomicU8,
-    /// A Cockpit that is its person's Global Superagent (SPEC-427): `sandbox` only hosts it.
+    /// A Cockpit that is one of its person's Superagent chats (SPEC-427, SPEC-708): `sandbox`
+    /// only hosts it.
     pub(crate) global: bool,
+    /// That chat's id (SPEC-708); `None` for every other shell.
+    pub(crate) chat: Option<String>,
+    /// Whether a Cockpit may be in a turn: `false` only once its watch read its conversation
+    /// and found no turn or background work open (SPEC-708 CHT-004).
+    pub(crate) turn_open: AtomicBool,
     sandbox: SandboxId,
     creator: UserId,
     task: Option<TaskId>,
@@ -281,6 +290,9 @@ struct ShellFile {
     /// A Global Superagent's record (absent for every other shell, SPEC-427).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     global: bool,
+    /// Its chat (SPEC-708 CHT-003; absent before chats and for every other shell).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat: Option<String>,
     /// A Cockpit started to redo the turn its predecessor was cut in (SPEC-688 SCF-001).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     redoes: bool,
@@ -288,7 +300,77 @@ struct ShellFile {
     token: String,
 }
 
+/// What sets one shell apart from another when it is built; the rest of a [`ShellRuntime`]
+/// starts empty.
+struct ShellSeed {
+    id: String,
+    kind: ShellKind,
+    /// A Superagent chat's id (SPEC-708): the shell is a Global Superagent session.
+    chat: Option<String>,
+    sandbox: SandboxId,
+    creator: UserId,
+    task: Option<TaskId>,
+    folder: PathBuf,
+    name: String,
+    created_at: Timestamp,
+    seq: u64,
+    run_dir: PathBuf,
+    token: [u8; 32],
+}
+
 impl ShellRuntime {
+    /// A shell's runtime before it is attached: no viewers since `now`, no writer, no Cockpit
+    /// state.
+    fn new(seed: ShellSeed, now: Timestamp) -> Self {
+        Self {
+            id: seed.id,
+            kind: seed.kind,
+            resumed: OnceLock::new(),
+            redoes: AtomicBool::new(false),
+            account: OnceLock::new(),
+            model: OnceLock::new(),
+            switching: AtomicBool::new(false),
+            limit_handled_ms: AtomicI64::new(0),
+            launch: OnceLock::new(),
+            refresh: AtomicU8::new(crate::cockpit::REFRESH_NONE),
+            global: seed.chat.is_some(),
+            chat: seed.chat,
+            turn_open: AtomicBool::new(true),
+            sandbox: seed.sandbox,
+            creator: seed.creator,
+            task: seed.task,
+            folder: seed.folder,
+            name: Mutex::new(seed.name),
+            created_at: seed.created_at,
+            seq: seed.seq,
+            run_dir: seed.run_dir,
+            token: seed.token,
+            hub: Hub::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1),
+            scrub: crate::vault::TerminalScrub::default(),
+            writer: tokio::sync::Mutex::new(None),
+            ended: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+            ended_tx: watch::channel(false).0,
+            idle_since_ms: AtomicI64::new(now.0),
+            key_seq: AtomicU64::new(0),
+            typed_seq: AtomicU64::new(0),
+            typed_ms: AtomicI64::new(0),
+            emptied_seq: AtomicU64::new(0),
+            key_state: Mutex::new(crate::cockpit::KeyState::default()),
+            last_key_ms: AtomicI64::new(0),
+            draft_saved_ms: AtomicI64::new(0),
+            check_typed_ms: AtomicI64::new(0),
+            let_go: AtomicBool::new(false),
+            pump: Mutex::new(None),
+            watch: Mutex::new(None),
+            child_pid: AtomicU32::new(0),
+            strays_seen: Mutex::new(HashMap::new()),
+            link: AtomicU8::new(crate::cockpit::LINK_UNKNOWN),
+            link_lost_ms: AtomicI64::new(0),
+            link_failures: AtomicU32::new(0),
+        }
+    }
+
     /// The first sighting the Cockpit kept for this process identity (SPEC-355).
     #[cfg(feature = "test-support")]
     #[must_use]
@@ -318,10 +400,10 @@ impl ShellRuntime {
         self.kind == ShellKind::Cockpit && self.global
     }
 
-    /// Where a Cockpit sits: its sandbox, or its person's global seat (SPEC-427).
+    /// Where a Cockpit sits: its sandbox, or its chat (SPEC-708).
     pub(crate) fn seat(&self) -> Seat {
-        if self.global {
-            Seat::Global
+        if let Some(chat) = &self.chat {
+            Seat::Chat(chat.clone())
         } else {
             Seat::Sandbox(self.sandbox.clone())
         }
@@ -469,6 +551,11 @@ fn is_executable(path: &Path) -> bool {
 
 fn shell_dir_root(data_dir: &Path) -> PathBuf {
     data_dir.join("shells")
+}
+
+/// A viewer's terminal size, kept within what a PTY is given: 10 to 1000 columns, 5 to 1000 rows.
+fn shell_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(10, 1000), rows.clamp(5, 1000))
 }
 
 pub(crate) fn hex_decode(text: &str) -> Option<Vec<u8>> {
@@ -758,7 +845,7 @@ impl App {
                 task_id,
                 &cwd,
                 name,
-                false,
+                None,
             );
             map.insert(id.clone(), Arc::clone(&runtime));
             runtime
@@ -901,6 +988,7 @@ impl App {
             )
             .then(|| runtime.typed_ms.load(Ordering::SeqCst)),
             global: runtime.global,
+            chat: runtime.chat.clone(),
             redoes: runtime.redoes.load(Ordering::SeqCst),
             token: hex_token(&sealed.0),
         };
@@ -924,53 +1012,25 @@ impl App {
         task: Option<TaskId>,
         cwd: &Path,
         name: String,
-        global: bool,
+        chat: Option<String>,
     ) -> Arc<ShellRuntime> {
-        Arc::new(ShellRuntime {
-            id: id.to_owned(),
-            kind,
-            resumed: OnceLock::new(),
-            redoes: AtomicBool::new(false),
-            account: OnceLock::new(),
-            model: OnceLock::new(),
-            switching: AtomicBool::new(false),
-            limit_handled_ms: AtomicI64::new(0),
-            launch: OnceLock::new(),
-            refresh: AtomicU8::new(crate::cockpit::REFRESH_NONE),
-            global,
-            sandbox: sandbox.clone(),
-            creator: creator.clone(),
-            task,
-            folder: named_folder(&self.sandbox_dir(sandbox), cwd),
-            name: Mutex::new(name),
-            created_at: self.now(),
-            seq: self.shells.next_seq.fetch_add(1, Ordering::SeqCst),
-            run_dir: shell_dir_root(&self.config.data_dir).join(id),
-            token: self.deps.crypto.random_bytes(),
-            hub: Hub::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1),
-            scrub: crate::vault::TerminalScrub::default(),
-            writer: tokio::sync::Mutex::new(None),
-            ended: AtomicBool::new(false),
-            closing: AtomicBool::new(false),
-            ended_tx: watch::channel(false).0,
-            idle_since_ms: AtomicI64::new(self.now().0),
-            key_seq: AtomicU64::new(0),
-            typed_seq: AtomicU64::new(0),
-            typed_ms: AtomicI64::new(0),
-            emptied_seq: AtomicU64::new(0),
-            key_state: Mutex::new(crate::cockpit::KeyState::default()),
-            last_key_ms: AtomicI64::new(0),
-            draft_saved_ms: AtomicI64::new(0),
-            check_typed_ms: AtomicI64::new(0),
-            let_go: AtomicBool::new(false),
-            pump: Mutex::new(None),
-            watch: Mutex::new(None),
-            child_pid: AtomicU32::new(0),
-            strays_seen: Mutex::new(HashMap::new()),
-            link: AtomicU8::new(crate::cockpit::LINK_UNKNOWN),
-            link_lost_ms: AtomicI64::new(0),
-            link_failures: AtomicU32::new(0),
-        })
+        Arc::new(ShellRuntime::new(
+            ShellSeed {
+                id: id.to_owned(),
+                kind,
+                chat,
+                sandbox: sandbox.clone(),
+                creator: creator.clone(),
+                task,
+                folder: named_folder(&self.sandbox_dir(sandbox), cwd),
+                name,
+                created_at: self.now(),
+                seq: self.shells.next_seq.fetch_add(1, Ordering::SeqCst),
+                run_dir: shell_dir_root(&self.config.data_dir).join(id),
+                token: self.deps.crypto.random_bytes(),
+            },
+            self.now(),
+        ))
     }
 
     /// Registers a started shell (a Cockpit; terminals register under the creation check).
@@ -1271,6 +1331,8 @@ impl App {
             .ok_or(AppError::NotFound)?;
         self.require_for(ctx, &runtime.sandbox, Action::Work)
             .await?;
+        // A chat's session: its chat not archived, its origin still in sight (SPEC-708 CHT-005).
+        self.runtime_chat(&ctx.user, &runtime).await?;
         if !self.owns_shell_task(ctx, &runtime).await {
             return Err(AppError::Forbidden(
                 "the shell's task now belongs to someone else (SPEC-070)".into(),
@@ -1325,6 +1387,7 @@ impl App {
                 .require_for(ctx, &runtime.sandbox, Action::Work)
                 .await
                 .is_ok()
+            && self.runtime_chat(&ctx.user, runtime).await.is_ok()
             && self.owns_shell_task(ctx, runtime).await
     }
 
@@ -1403,7 +1466,7 @@ impl App {
     }
 
     async fn resize_shell(runtime: &ShellRuntime, cols: u16, rows: u16) -> AppResult<()> {
-        let (cols, rows) = (cols.clamp(10, 1000), rows.clamp(5, 500));
+        let (cols, rows) = shell_size(cols, rows);
         if runtime.hub.size() == (cols, rows) {
             return Ok(());
         }
@@ -1495,7 +1558,7 @@ impl App {
 
     /// The folder an adopted shell started in: its task's worktree, else the repository, with only
     /// the sandbox directory resolved ([`named_folder`]).
-    async fn shell_folder(&self, sandbox: &SandboxId, task: Option<&TaskId>) -> PathBuf {
+    pub(crate) async fn shell_folder(&self, sandbox: &SandboxId, task: Option<&TaskId>) -> PathBuf {
         let worktree = match task {
             Some(task) => self
                 .deps
@@ -1516,7 +1579,8 @@ impl App {
         let bytes = std::fs::read(run_dir.join(SHELL_FILE)).map_err(AppError::internal)?;
         let file: ShellFile = serde_json::from_slice(&bytes).map_err(AppError::internal)?;
         let known = if file.global {
-            file.version == GLOBAL_SHELL_FILE_VERSION
+            (file.version == GLOBAL_SHELL_FILE_VERSION && file.chat.is_some())
+                || (file.version == PRE_CHAT_GLOBAL_SHELL_FILE_VERSION && file.chat.is_none())
         } else {
             file.version == SHELL_FILE_VERSION
         };
@@ -1545,23 +1609,18 @@ impl App {
             .map_err(|_| AppError::NotFound)?;
         let creator = UserId::parse(&file.creator).map_err(|_| AppError::NotFound)?;
         let global = file.global && file.kind == ShellKind::Cockpit;
-        let folder = if global {
-            named_folder(
-                &self.sandbox_dir(&sandbox),
-                &self.global_superagent_work(&creator),
-            )
+        // A chat's folder is its own; one from before chats is its person's Global Superagent
+        // chat (SPEC-708 CHT-006). A chat gone or archived meanwhile is not adopted.
+        let chat = if global {
+            Some(self.adopted_chat(&creator, file.chat.as_deref()).await?)
+        } else {
+            None
+        };
+        let folder = if let Some(chat) = &chat {
+            named_folder(&self.sandbox_dir(&sandbox), &self.chat_work(&creator, chat))
         } else {
             self.shell_folder(&sandbox, task.as_ref()).await
         };
-        let account = OnceLock::new();
-        if let Some(id) = file
-            .account
-            .as_deref()
-            .and_then(|a| AccountId::parse(a).ok())
-        {
-            let _ = account.set(id);
-        }
-        let launch = OnceLock::new();
         // A Cockpit started with another launch than this Yulius serves (an update, or a record
         // from before the digest) starts again once idle (SPEC-186 SAV-006).
         let refresh = if file.kind == ShellKind::Cockpit
@@ -1571,55 +1630,46 @@ impl App {
         } else {
             crate::cockpit::REFRESH_NONE
         };
-        if let Some(digest) = file.launch.clone() {
-            let _ = launch.set(digest);
+        let mut runtime = ShellRuntime::new(
+            ShellSeed {
+                id: file.id.clone(),
+                kind: file.kind,
+                chat: chat.map(|chat| chat.id),
+                sandbox,
+                creator,
+                task,
+                folder,
+                name: clean_name(&file.name).unwrap_or_else(|_| "Terminal".into()),
+                created_at: Timestamp(file.created_at),
+                seq: file.seq,
+                run_dir: run_dir.to_path_buf(),
+                token,
+            },
+            self.now(),
+        );
+        if let Some(id) = file
+            .account
+            .as_deref()
+            .and_then(|a| AccountId::parse(a).ok())
+        {
+            let _ = runtime.account.set(id);
         }
-        let runtime = Arc::new(ShellRuntime {
-            id: file.id.clone(),
-            kind: file.kind,
-            resumed: OnceLock::new(),
-            redoes: AtomicBool::new(file.redoes),
-            account,
-            model: file.model.clone().map(OnceLock::from).unwrap_or_default(),
-            switching: AtomicBool::new(false),
-            limit_handled_ms: AtomicI64::new(file.limit_handled_at.unwrap_or(0)),
-            launch,
-            refresh: AtomicU8::new(refresh),
-            global,
-            sandbox,
-            creator,
-            task,
-            folder,
-            name: Mutex::new(clean_name(&file.name).unwrap_or_else(|_| "Terminal".into())),
-            created_at: Timestamp(file.created_at),
-            seq: file.seq,
-            run_dir: run_dir.to_path_buf(),
-            token,
-            hub: Hub::new(DEFAULT_SIZE.0, DEFAULT_SIZE.1),
-            scrub: crate::vault::TerminalScrub::default(),
-            writer: tokio::sync::Mutex::new(None),
-            ended: AtomicBool::new(false),
-            closing: AtomicBool::new(false),
-            ended_tx: watch::channel(false).0,
-            idle_since_ms: AtomicI64::new(self.now().0),
-            // A draft kept with its record (review of slice 9a, F1).
-            key_seq: AtomicU64::new(u64::from(file.draft_typed_at.is_some())),
-            typed_seq: AtomicU64::new(u64::from(file.draft_typed_at.is_some())),
-            typed_ms: AtomicI64::new(file.draft_typed_at.unwrap_or(0)),
-            emptied_seq: AtomicU64::new(0),
-            key_state: Mutex::new(crate::cockpit::KeyState::default()),
-            last_key_ms: AtomicI64::new(0),
-            draft_saved_ms: AtomicI64::new(0),
-            check_typed_ms: AtomicI64::new(0),
-            let_go: AtomicBool::new(false),
-            pump: Mutex::new(None),
-            watch: Mutex::new(None),
-            child_pid: AtomicU32::new(0),
-            strays_seen: Mutex::new(HashMap::new()),
-            link: AtomicU8::new(crate::cockpit::LINK_UNKNOWN),
-            link_lost_ms: AtomicI64::new(0),
-            link_failures: AtomicU32::new(0),
-        });
+        if let Some(model) = file.model.clone() {
+            let _ = runtime.model.set(model);
+        }
+        if let Some(digest) = file.launch.clone() {
+            let _ = runtime.launch.set(digest);
+        }
+        *runtime.redoes.get_mut() = file.redoes;
+        *runtime.limit_handled_ms.get_mut() = file.limit_handled_at.unwrap_or(0);
+        *runtime.refresh.get_mut() = refresh;
+        // A draft kept with its record.
+        if let Some(typed_at) = file.draft_typed_at {
+            *runtime.key_seq.get_mut() = 1;
+            *runtime.typed_seq.get_mut() = 1;
+            *runtime.typed_ms.get_mut() = typed_at;
+        }
+        let runtime = Arc::new(runtime);
         let reader = self.attach_shell(&runtime).await?;
         self.shells
             .next_seq
@@ -1731,4 +1781,17 @@ fn named_folder(sandbox_dir: &Path, cwd: &Path) -> PathBuf {
         return resolved();
     }
     real.join(rest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shell takes the same sizes as a task's terminal: up to 1000 rows, not 500.
+    #[test]
+    fn a_shell_takes_the_task_terminals_sizes() {
+        assert_eq!(shell_size(1, 1), (10, 5));
+        assert_eq!(shell_size(200, 800), (200, 800));
+        assert_eq!(shell_size(5000, 5000), (1000, 1000));
+    }
 }

@@ -2,7 +2,8 @@
 // Topics: sandboxes, tasks (sid), task (TaskSummary), task-removed (tid), steps (tid),
 // message ({task_id, message}), browser-action (event), automation-run (event),
 // account (Account), update ({phase}), resync, events-status (status), pulls (sandbox id),
-// secrets ({sandbox_id}: an agent asked about an agent secret, SPEC-209).
+// secrets ({sandbox_id}: an agent asked about an agent secret, SPEC-209), backlog ({sandbox_id}: a
+// sandbox's Backlog changed, SPEC-703).
 //
 // The server sends `resync` (not `sandbox.updated`) after sandbox changes, and sandbox
 // counters (running / needs you / queued) are not pushed at all: task events and a changed
@@ -12,6 +13,8 @@ import { enc } from './api.js';
 import { ReconnectingSocket } from './termsocket.js';
 
 const ORDER_KEY = 'yulius.sandboxOrder';
+/** `yulius.hiddenSandboxes.<user id>`: the sandboxes this person hid from the tab row (SPEC-703). */
+const HIDDEN_PREFIX = 'yulius.hiddenSandboxes.';
 /** `yulius.pulls.<user id>.<sandbox id>`: the pull requests the last Git overview read said (SPEC-104). */
 const PULLS_PREFIX = 'yulius.pulls.';
 /** Delay before task events refresh the sandbox counters (one reload per burst). */
@@ -105,8 +108,27 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
     }
     state.sandboxesError = null;
     state.sandboxes = orderedSandboxes(Array.isArray(list) ? list : []);
+    // A hidden sandbox that is gone (removed, or no longer visible to this person) is forgotten.
+    const known = new Set(state.sandboxes.map((s) => s.id));
+    const hidden = hiddenSandboxIds();
+    if (hidden.some((id) => !known.has(id))) writeHidden(hidden.filter((id) => known.has(id)));
     emit('sandboxes');
     return state.sandboxes;
+  }
+
+  const hiddenKey = () => `${HIDDEN_PREFIX}${(state.me && state.me.user && state.me.user.id) || 'anonymous'}`;
+  const writeHidden = (ids) => { if (ids.length) writeJson(hiddenKey(), ids); else { try { window.localStorage.removeItem(hiddenKey()); } catch { /* storage unavailable */ } } };
+
+  /** The ids of the sandboxes this person hid from the tab row, in this browser (SPEC-703 HID-003). */
+  function hiddenSandboxIds() {
+    return readJson(hiddenKey(), []).filter((id) => typeof id === 'string');
+  }
+
+  /** Hides a sandbox's tab from the row, or shows it again; `null` shows every one. */
+  function setSandboxHidden(id, hide) {
+    const rest = id === null ? [] : hiddenSandboxIds().filter((other) => other !== id);
+    writeHidden(hide && id !== null ? [...rest, id] : rest);
+    emit('sandboxes');
   }
 
   /** Persist a user-defined tab order (drag and drop in the sandbox tab row). */
@@ -365,7 +387,7 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
       'state_since', 'working_since', 'account_label', 'mode', 'resumes_at', 'waits_for_account',
       'background_shells', 'background_shells_since', 'yulius_wait', 'merge_armed', 'after', 'next', 'attention',
       'auto', 'supertask', 'held_by', 'queue_reason', 'start_at', 'not_started', 'awaits_start_onboarding',
-      'pause', 'pr_stalled', 'overlaps', 'gate_wait']) {
+      'pause', 'pr_stalled', 'overlaps', 'gate_wait', 'provider_wait']) {
       if (key in detail) summary[key] = detail[key];
       else if (key in prior) summary[key] = prior[key];
     }
@@ -579,13 +601,14 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
       case 'watches.updated': emit('watches', event); break;
       case 'connections.updated': emit('connections', event); break;
       case 'note.updated': emit('note', event); break;
+      case 'backlog.changed': emit('backlog', event); break;
       case 'note.presence': emit('note-presence', event); break;
       case 'file.presence': emit('file-presence', event); break;
       case 'file.live': emit('file-live', event); break;
       case 'pulls.updated': pullsChanged(event.sandbox_id); break;
-      case 'secrets.updated': emit('secrets', event); break;
+      // A sandbox's offered models follow its agent secrets (SPEC-704): read them again.
+      case 'secrets.updated': emit('secrets', event); scheduleCountsRefresh(); break;
       case 'superagent.requests': emit('superagent-requests', event); break;
-      case 'superagent.link': emit('superagent-link', event); break;
       case 'resync': emit('resync'); break;
       default: break;
     }
@@ -835,6 +858,8 @@ export function createStore(api, { pullGapMs = 3000, clock = REAL_CLOCK } = {}) 
     emit,
     loadSandboxes,
     setSandboxOrder,
+    hiddenSandboxIds,
+    setSandboxHidden,
     upsertSandbox,
     removeSandbox,
     loadTasks,

@@ -1,8 +1,8 @@
-// Administration (ACC-004, ACC-009, ROT-001/002/009/013, ACC-006): users, the Claude
+// Administration: users, the Claude
 // subscription pool with the login terminal, and the GitHub App connection (manifest flow).
 
 import { enc } from '../api.js';
-import { h, icon, iconButton, badge, openModal, field, invalid, toast, confirmDialog, errorToast, toggle, setChildren, emptyState, skeleton, bar, pollPaused } from '../dom.js';
+import { h, icon, iconButton, badge, openModal, field, invalid, toast, confirmDialog, errorToast, toggle, setChildren, emptyState, skeleton, bar, pollPaused, act } from '../dom.js';
 import { href } from '../router.js';
 import { openSandboxDialog } from '../actions.js';
 import { claudeConnected, CONNECT_PATH } from '../claude.js';
@@ -30,7 +30,7 @@ const TWO_FACTOR = { on: ['On', 'ok'], pending: ['Being set up', 'warn'], missin
 
 /**
  * Users. The superadmin admits users by GitHub login, disables them and marks instance admins;
- * instance admins see the list. Both reset a person's lost two-factor (SPEC-061), after their own
+ * instance admins see the list. Both reset a person's lost two-factor, after their own
  * two-factor code.
  */
 export function mountUsersPage(ctx) {
@@ -42,18 +42,9 @@ export function mountUsersPage(ctx) {
   if (superadmin) frame.body.append(recoveryCard(ctx));
   frame.body.append(host);
 
-  const patch = async (user, body, message) => {
-    try {
-      await ctx.api.patch(`/api/admin/users/${enc(user.id)}`, body);
-      toast(message, { kind: 'ok' });
-      return true;
-    } catch (error) {
-      errorToast(error, 'Couldn’t update user');
-      return false;
-    }
-  };
+  const patch = (user, body, message) => act(null, () => ctx.api.patch(`/api/admin/users/${enc(user.id)}`, body), { ok: message, fail: 'Couldn’t update user' });
 
-  // A lost authenticator (SPEC-061): confirm, then the administrator's own code when the vault is
+  // A lost authenticator: confirm, then the administrator's own code when the vault is
   // locked; the person sets two-factor up again on their next reveal.
   const resetTwoFactor = async (u) => {
     if (!(await confirmDialog({ title: `Reset two-factor of @${u.github_login}?`, message: `Their authenticator stops opening the secrets and their unlocks end. They set two-factor up again, after a recent sign-in, the next time they reveal a secret. The reset is recorded in the secrets activity.`, confirmLabel: 'Reset', danger: true }))) return;
@@ -132,7 +123,7 @@ function tokenTotals(account) {
   return rows.length ? h('div', { class: 'stack-sm token-totals' }, h('div', { class: 'muted xs' }, `Observed by ${BRAND.name}`), rows) : null;
 }
 
-// ---------------------------------------------------------------- billing (SPEC-651)
+// ---------------------------------------------------------------- billing
 
 /** A `YYYY-MM-DD` date as a `Date` at its UTC midnight. */
 const utcDay = (iso) => {
@@ -154,12 +145,12 @@ function chargeIn(iso, now = new Date(Date.now())) {
   if (days <= 0) return 'today';
   return days === 1 ? 'tomorrow' : `in ${days} days`;
 }
-/** How a cycle repeats (BIL-006): "Every month on the 24th", "Every year on 24 Nov". */
+/** How a cycle repeats: "Every month on the 24th", "Every year on 24 Nov". */
 function chargeRepeats(billing) {
   const anchor = utcDay(billing.anchor);
   const dayMonth = (date) => date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
   if (billing.period === 'year') {
-    // A 29 February is charged on 28 February in other years (BIL-002).
+    // A 29 February is charged on 28 February in other years.
     const leapDay = anchor.getUTCMonth() === 1 && anchor.getUTCDate() === 29;
     return `Every year on ${dayMonth(anchor)}${leapDay ? `, or ${dayMonth(new Date(Date.UTC(2027, 1, 28)))} in other years` : ''}`;
   }
@@ -168,9 +159,9 @@ function chargeRepeats(billing) {
 }
 
 /**
- * When the subscription charges its card (SPEC-651 BIL-006): the next charge, how far it is and
- * how it repeats, or "Not set"; its button opens the dialog (BIL-007). The person gives the date:
- * no provider tells Yulius when it bills (ADR-0478).
+ * When the subscription charges its card: the next charge, how far it is and
+ * how it repeats, or "Not set"; its button opens the dialog. The person gives the date:
+ * no provider tells Yulius when it bills.
  */
 function billingLine(ctx, account, onSaved) {
   const billing = account.billing;
@@ -188,7 +179,7 @@ function billingLine(ctx, account, onSaved) {
     billing ? h('span', { class: 'muted xs' }, chargeRepeats(billing)) : null);
 }
 
-/** The dialog that sets or removes a subscription's charge date (SPEC-651 BIL-007). */
+/** The dialog that sets or removes a subscription's charge date. */
 function chargeDateDialog(ctx, account, onSaved) {
   const billing = account.billing;
   const date = h('input', { class: 'input', type: 'date', min: '2000-01-01', max: '2100-12-31', value: billing ? billing.anchor : '' });
@@ -223,7 +214,7 @@ function chargeDateDialog(ctx, account, onSaved) {
   });
 }
 
-/** Superadmin recovery code (ACC-011): status and a password-confirmed regeneration. */
+/** Superadmin recovery code: status and a password-confirmed regeneration. */
 export function recoveryCard(ctx) {
   const state = h('div', { class: 'text-2' }, skeleton('Checking the recovery code…', 1));
   const generate = h('button', { type: 'button', class: 'btn btn-sm' }, 'Generate new code…');
@@ -245,14 +236,12 @@ export function recoveryCard(ctx) {
     });
     setTimeout(() => password.focus(), 30);
     if ((await modal.result) !== 'go') return;
-    try {
+    await act(null, async () => {
       const result = await ctx.api.post('/api/admin/recovery-code', { password: password.value });
       const shown = openModal({ title: 'New recovery code', body: h('div'), actions: [], dismissible: false });
       shown.body.replaceChildren(recoveryCodeCard(result.recovery_code, { title: 'Your new recovery code', continueLabel: 'Done', onContinue: () => shown.close(true) }));
       refresh();
-    } catch (error) {
-      errorToast(error, 'Couldn’t generate a recovery code');
-    }
+    }, { fail: 'Couldn’t generate a recovery code' });
   });
   refresh();
   return card;
@@ -266,7 +255,7 @@ const SIGN_IN_RUNNING = 'Finish Claude’s sign-in in the terminal below: open t
 const AUTH_JSON_MAX = 1024 * 1024;
 
 /**
- * The auth.json of a `codex login` made elsewhere (SPEC-503 CDX-011), pasted or read from a file.
+ * The auth.json of a `codex login` made elsewhere, pasted or read from a file.
  * A chosen file is kept here, never shown; the text is sent once and cleared.
  */
 function authJsonInput() {
@@ -310,13 +299,13 @@ function authJsonInput() {
   };
 }
 
-/** What it says while Codex's device sign-in runs (SPEC-503). */
+/** What it says while Codex's device sign-in runs. */
 const CODEX_SIGN_IN_RUNNING = 'Finish Codex’s sign-in: open the link in the terminal below, sign in with ChatGPT and enter the one-time code it shows. This window closes by itself once the subscription is connected.';
-/** What it says while the Antigravity CLI's Google sign-in runs (SPEC-505 AGY-008). */
+/** What it says while the Antigravity CLI's Google sign-in runs. */
 const ANTIGRAVITY_SIGN_IN_RUNNING = 'Finish Antigravity’s sign-in: choose Google in the terminal below, open the link it shows and sign in with Google.';
 /**
  * What it says once the Antigravity CLI holds its sign-in: its setup goes on in the terminal
- * (the data-use choice and more), so the window stays open until Done (SPEC-515).
+ * (the data-use choice and more), so the window stays open until Done.
  */
 const ANTIGRAVITY_SIGNED_IN = 'Antigravity is signed in. Finish the rest of its setup in the terminal below, such as its data-use choices, then press Done to connect the subscription.';
 
@@ -324,12 +313,12 @@ const ANTIGRAVITY_SIGNED_IN = 'Antigravity is signed in. Finish the rest of its 
 const sentence = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
- * Account login terminal modal (ROT-002, SPEC-243): Claude's own sign-in over the terminal
+ * Account login terminal modal: Claude's own sign-in over the terminal
  * protocol. Success closes the dialog by itself and a toast names the subscription (with its
  * email once the account reports one); a failed, cancelled or lost sign-in says so with Try
  * again; closing a sign-in that still runs cancels it on the server. An Antigravity sign-in
  * whose terminal says `signed_in` runs on for the CLI's setup: Done (or closing) ends it, and
- * the server seals the sign-in it holds (SPEC-515).
+ * the server seals the sign-in it holds.
  */
 export function openLoginTerminal(ctx, { loginId, account, onFinish }) {
   let terminal = null;
@@ -365,7 +354,7 @@ export function openLoginTerminal(ctx, { loginId, account, onFinish }) {
 
   /**
    * The account once an update reports its email: the server reads it from Claude right after
-   * the sign-in ended (SPEC-244 SUB-003). Resolves null after `ms`.
+   * the sign-in ended. Resolves null after `ms`.
    */
   function emailUpdate(ms) {
     let off = () => {};
@@ -378,9 +367,9 @@ export function openLoginTerminal(ctx, { loginId, account, onFinish }) {
   }
 
   /**
-   * The success toast, naming the subscription and its email (LGN-003), waiting at most 5 s for
+   * The success toast, naming the subscription and its email, waiting at most 5 s for
    * it. Only an email Claude gave is named: one an administrator typed is not Claude's word for
-   * this sign-in (SPEC-463 EML-006).
+   * this sign-in.
    */
   async function connectedToast() {
     const update = emailUpdate(5000);
@@ -391,7 +380,7 @@ export function openLoginTerminal(ctx, { loginId, account, onFinish }) {
     toast(`${account.label} is connected${email}. ${agent.provider === 'anthropic' ? 'Tasks' : `${agent.name} tasks`} can use it now.`, { kind: 'ok', timeout: 8000 });
   }
 
-  /** Cancels sign-in `id` and says how it ended, from the server's answer (LGN-006). */
+  /** Cancels sign-in `id` and says how it ended, from the server's answer. */
   async function cancel(id) {
     phase = 'cancelled';
     let ended = null;
@@ -416,7 +405,7 @@ export function openLoginTerminal(ctx, { loginId, account, onFinish }) {
     connectedToast();
   }
 
-  /** Shows why the sign-in ended without a credential, with Try again (LGN-004, LGN-007). */
+  /** Shows why the sign-in ended without a credential, with Try again. */
   function ended(title, text, retry = true) {
     status.hidden = true;
     setChildren(outcome, icon('warn', { size: 16 }), h('div', { class: 'banner-text' }, h('strong', null, title), text ? h('div', { class: 'small' }, text) : null));
@@ -442,7 +431,7 @@ export function openLoginTerminal(ctx, { loginId, account, onFinish }) {
     ended('This sign-in was cancelled', 'The subscription was removed.', false);
   }
 
-  /** Try again: a new sign-in of the same subscription in this dialog (LGN-005). */
+  /** Try again: a new sign-in of the same subscription in this dialog. */
   async function again() {
     const result = await ctx.api.post(`/api/admin/accounts/${enc(account.id)}/relogin`);
     // Closed while the new sign-in was starting: nobody watches it, so it is cancelled.
@@ -513,11 +502,11 @@ export function openLoginTerminal(ctx, { loginId, account, onFinish }) {
   return modal;
 }
 
-/** The shape `claude setup-token` prints (SPEC-502 TKP-003); the server checks it again. */
+/** The shape `claude setup-token` prints; the server checks it again. */
 const TOKEN_SHAPE = /^sk-ant-oat01-[A-Za-z0-9_-]{20,}$/;
 
 /**
- * The Token field of a paste (SPEC-502 TKP-008): masked and not autofilled, with one hint on how
+ * The Token field of a paste: masked and not autofilled, with one hint on how
  * to make a token and not to send it in clear text.
  */
 function tokenField() {
@@ -545,7 +534,7 @@ async function sendToken(input, send) {
   }
 }
 
-/** Paste a new token into a subscription (SPEC-502 TKP-009): it is signed in again at once. */
+/** Paste a new token into a subscription: it is signed in again at once. */
 function pasteNewToken(ctx, account, onDone) {
   const token = tokenField();
   token.input.setAttribute('autofocus', '');
@@ -557,7 +546,7 @@ function pasteNewToken(ctx, account, onDone) {
       { label: 'Save token', kind: 'primary', run: async () => {
         const fresh = await sendToken(token.input, (value) => ctx.api.put(`/api/admin/accounts/${enc(account.id)}/token`, { token: value }));
         if (fresh === false) return false;
-        // Only an email Claude gave is named: a typed one was never confirmed (SPEC-463 EML-006).
+        // Only an email Claude gave is named: a typed one was never confirmed.
         toast(`New token saved: ${account.label} is connected${fresh && fresh.email && !fresh.email_typed ? ` (${fresh.email})` : ''}. Tasks can use it now.`, { kind: 'ok' });
         onDone();
         return true;
@@ -567,14 +556,14 @@ function pasteNewToken(ctx, account, onDone) {
 }
 
 /**
- * Instance admin: the Claude subscriptions as one pool (ROT-009, ROT-013, F 2026-10-10). Add a
- * subscription (Claude's own sign-in, or a pasted token, SPEC-502), see its usage, remove it — nothing else to manage: Yulius
+ * Instance admin: the Claude subscriptions as one pool. Add a
+ * subscription (Claude's own sign-in, or a pasted token), see its usage, remove it — nothing else to manage: Yulius
  * places, switches and pauses tasks by itself. The capacity panel on top says whether to buy more.
  */
 export function mountAccountsPage(ctx, route) {
   if (!ctx.isInstanceAdmin()) return forbidden(ctx, 'Subscriptions');
-  // One name for one thing (#147): a Claude "subscription" (the API's account).
-  // Reads every signed-in subscription again (SPEC-473 RFR-014). Off, without losing the
+  // One name for one thing: a Claude "subscription" (the API's account).
+  // Reads every signed-in subscription again. Off, without losing the
   // keyboard, while it runs and when none is signed in.
   const refreshAllButton = h('button', { type: 'button', class: 'btn refresh-all', onClick: () => refreshAll() }, icon('refresh', { size: 14 }), h('span', null, 'Refresh all'));
   const sub = `Claude, Codex and Antigravity subscriptions, each agent in its own pool: ${BRAND.name} places, switches and pauses tasks by itself`;
@@ -595,7 +584,7 @@ export function mountAccountsPage(ctx, route) {
 
   // The list is not drawn again while a name or an email is being edited, whoever asked for
   // the read: an update, a read that was on its way when the field opened, or the page's own
-  // read after a removal (SPEC-463 EML-001). A redraw would take the field away, and the field
+  // read after a removal. A redraw would take the field away, and the field
   // would save what was half typed. Such a refresh waits (the list says so,
   // `data-refresh="waiting"`) and is read once no field is open; the reload keeps focus on the
   // same control.
@@ -639,7 +628,7 @@ export function mountAccountsPage(ctx, route) {
   host.addEventListener('yulius:edit-closed', flush);
   host.addEventListener('yulius:edit-set-aside', () => { if (pendingOwnRead) flush(); });
 
-  // Every reading the page asks for goes through one queue (SPEC-473 RFR-015): three
+  // Every reading the page asks for goes through one queue: three
   // subscriptions at a time and one request per subscription at a time, so a second ask joins
   // the first. What it knows survives a redraw of the list (the cards ask it when they are
   // drawn) and is dropped with the page.
@@ -655,7 +644,7 @@ export function mountAccountsPage(ctx, route) {
   const queued = [];
   let reading = 0;
   let readingAll = false;
-  /** What the card says when a reading asked for came back without one (SPEC-473, SPEC-503). */
+  /** What the card says when a reading asked for came back without one. */
   const noNewReading = (account) => (account && account.provider !== 'anthropic'
     ? `${agentOfProvider(account.provider).name} gave no new usage reading: this subscription’s usage comes from its running tasks.`
     : 'Claude gave no new usage reading: it shares this subscription’s usage only with its running tasks.');
@@ -725,7 +714,7 @@ export function mountAccountsPage(ctx, route) {
     startReads();
     return entry.promise;
   };
-  /** Refresh on one card (RFR-013): what came of it is a toast, and the card says the rest. */
+  /** Refresh on one card: what came of it is a toast, and the card says the rest. */
   const refreshOne = async (account) => {
     const outcome = await read(account.id, true);
     if (gone) return;
@@ -763,7 +752,7 @@ export function mountAccountsPage(ctx, route) {
   }
 
   // Capacity is read beside the subscriptions, so the panel above them is in place before they
-  // land (SPEC-120). Each later render (after an add or a removal) reads it again, and so does
+  // land. Each later render (after an add or a removal) reads it again, and so does
   // the first one when that read failed.
   const firstCapacity = loadCapacity();
   let rendered = false;
@@ -783,26 +772,26 @@ export function mountAccountsPage(ctx, route) {
       return emptyState({ iconName: 'user', title: 'No subscriptions yet', text, action: createButton('Add subscription', () => add()) });
     }
     return h('div', { class: 'grid-2' }, accounts.map((account) => {
-      // The name is edited in place (SPEC-244 SUB-001); the server trims and validates it.
+      // The name is edited in place; the server trims and validates it.
       const rename = async (label) => {
         const fresh = await ctx.api.patch(`/api/admin/accounts/${enc(account.id)}`, { label });
         Object.assign(account, fresh);
         toast(`Subscription renamed to ${account.label}.`, { kind: 'ok' });
       };
-      // So is the email under it (SPEC-463 EML-001); an empty one removes it.
+      // So is the email under it; an empty one removes it.
       const setEmail = async (email) => {
         const fresh = await ctx.api.patch(`/api/admin/accounts/${enc(account.id)}`, { email });
         Object.assign(account, fresh);
         toast(account.email ? `Email of ${account.label} is now ${account.email}.` : `Email of ${account.label} removed.`, { kind: 'ok' });
       };
-      // Provider windows (refreshed in the background) and what Yulius observed (ROT-009). The
+      // Provider windows (refreshed in the background) and what Yulius observed. The
       // card asks the queue whether it is being read and what the last refresh came to, so
       // both survive a redraw of the list; an answer draws only what the card says about its
-      // usage, so a name or an email being typed stays (SPEC-463, SPEC-473).
+      // usage, so a name or an email being typed stays.
       // A subscription that works can be read; one that needs a sign-in offers that instead.
       const refreshing = works(account) ? { busy: () => reads.has(account.id), run: () => refreshOne(account) } : null;
       // A reading that may be out of date, or none yet: the page reads it by itself, once per
-      // visit, however often the list is drawn (RFR-015). Asked for before the card is drawn,
+      // visit, however often the list is drawn. Asked for before the card is drawn,
       // so the card says "Reading…" from its first look.
       const { stale } = limitsNow(account);
       if (works(account) && (stale || !(account.usage && account.usage.observed_at)) && !readByItself.has(account.id)) {
@@ -810,7 +799,7 @@ export function mountAccountsPage(ctx, route) {
         read(account.id, false).then((outcome) => { if (!gone && outcome.fresh) loadCapacity(); });
       }
       const usageHost = h('div', { dataset: { account: account.id } }, accountUsage(account, { rename, setEmail, showEmail: true, refresh: refreshing, note: () => notes.get(account.id) || null }), tokenTotals(account));
-      // When it charges the card (SPEC-651): drawn again with the list once it changes.
+      // When it charges the card: drawn again with the list once it changes.
       const charges = billingLine(ctx, account, reload);
       const broken = needsSignIn(account);
       return h('div', { class: 'card card-pad stack' },
@@ -820,35 +809,27 @@ export function mountAccountsPage(ctx, route) {
           h('span', { class: 'spacer' }),
           // A broken credential is repaired with Claude's sign-in; there is nothing else to set.
           // Like the pencils, the card's buttons say whose they are (`data-focus-key`): a list
-          // drawn again after a rename keeps the keyboard on this subscription (SPEC-463).
+          // drawn again after a rename keeps the keyboard on this subscription.
           broken ? h('button', { type: 'button', class: 'btn btn-sm btn-primary', dataset: { focusKey: `account:${account.id}:signin` }, onClick: async () => {
-            try {
+            await act(null, async () => {
               const result = await ctx.api.post(`/api/admin/accounts/${enc(account.id)}/relogin`);
               openLoginTerminal(ctx, { loginId: result.login_id, account, onFinish: reload });
-            } catch (error) {
-              errorToast(error, 'Couldn’t start the sign-in');
-            }
+            }, { fail: 'Couldn’t start the sign-in' });
           } }, 'Sign in again') : null,
-          // Or a token made with `claude setup-token` elsewhere (SPEC-502 TKP-009); a Codex
-          // subscription takes a new auth.json from a `codex login` elsewhere (SPEC-503 CDX-011).
+          // Or a token made with `claude setup-token` elsewhere; a Codex
+          // subscription takes a new auth.json from a `codex login` elsewhere.
           // An Antigravity subscription signs in again with Google or takes a new key: neither
-          // is pasted here (SPEC-505).
+          // is pasted here.
           account.provider === 'openai'
             ? h('button', { type: 'button', class: 'btn btn-sm', dataset: { focusKey: `account:${account.id}:import` }, onClick: () => importInto(account) }, 'Import auth.json')
             : account.provider === 'anthropic'
               ? h('button', { type: 'button', class: 'btn btn-sm', dataset: { focusKey: `account:${account.id}:token` }, onClick: () => pasteNewToken(ctx, account, reload) }, 'Paste a new token')
               : null,
-          // Removal always works: the tasks on it move to another subscription (SPEC-447 MOV-003).
+          // Removal always works: the tasks on it move to another subscription.
           h('button', { type: 'button', class: 'btn btn-sm btn-quiet-danger', dataset: { focusKey: `account:${account.id}:remove` }, title: account.in_use_by > 0 ? `${account.in_use_by} live task${account.in_use_by === 1 ? '' : 's'} on this subscription move to another one` : null, onClick: async () => {
             const moving = account.in_use_by > 0 ? ` ${account.in_use_by === 1 ? 'The task' : `The ${account.in_use_by} tasks`} on it ${account.in_use_by === 1 ? 'moves' : 'move'} to another subscription in the same session, or ${account.in_use_by === 1 ? 'waits' : 'wait'} for one.` : '';
             if (!(await confirmDialog({ title: `Remove ${account.label}?`, message: `Its stored credential is deleted and a running sign-in is cancelled.${moving} Done tasks on it are closed (Continue starts them on another subscription), and nothing runs on it again.`, confirmLabel: 'Remove', danger: true }))) return;
-            try {
-              await ctx.api.del(`/api/admin/accounts/${enc(account.id)}`);
-              toast(`Subscription ${account.label} removed.`, { kind: 'ok' });
-              reload();
-            } catch (error) {
-              errorToast(error, 'Couldn’t remove the subscription');
-            }
+            if (await act(null, () => ctx.api.del(`/api/admin/accounts/${enc(account.id)}`), { ok: `Subscription ${account.label} removed.`, fail: 'Couldn’t remove the subscription' })) reload();
           } }, 'Remove')));
     }));
   }, { shape: 'cards', hold: held });
@@ -860,12 +841,12 @@ export function mountAccountsPage(ctx, route) {
     return readList();
   };
 
-  // The agent first, then its way in (SPEC-502 TKP-008, SPEC-503 CDX-015). Claude: its own
+  // The agent first, then its way in. Claude: its own
   // sign-in in a terminal here (the default), or a token made with `claude setup-token` on any
   // computer. Codex: ChatGPT's device sign-in in a terminal here (the default), the auth.json of a
   // `codex login` made elsewhere, or an OpenAI API key; the last two need no sign-in here.
   // Antigravity: the Antigravity CLI's Google sign-in in a terminal here (the default), or a Gemini
-  // API key, which needs none (SPEC-505 AGY-008).
+  // API key, which needs none.
   function add(initial = 'anthropic') {
     const label = h('input', { class: 'input', placeholder: 'Claude #3', maxlength: 80, autofocus: true });
     const token = tokenField();
@@ -975,7 +956,7 @@ export function mountAccountsPage(ctx, route) {
     show();
   }
 
-  /** A new sign-in of a Codex subscription from an imported auth.json (SPEC-503 CDX-011). */
+  /** A new sign-in of a Codex subscription from an imported auth.json. */
   function importInto(account) {
     const importer = authJsonInput();
     openModal({
@@ -1004,8 +985,8 @@ export function mountAccountsPage(ctx, route) {
     for (const { done } of queued.splice(0)) done({});
     off();
   };
-  // Settings → "Add subscription" lands here with ?add=1 (?add=codex for a Codex one, SPEC-503;
-  // ?add=antigravity for an Antigravity one, SPEC-505): open the dialog right away.
+  // Settings → "Add subscription" lands here with ?add=1 (?add=codex for a Codex one;
+  // ?add=antigravity for an Antigravity one): open the dialog right away.
   const adding = route && route.query ? route.query.get('add') : null;
   const ADDING = { 1: 'anthropic', codex: 'openai', antigravity: 'google' };
   if (Object.hasOwn(ADDING, adding)) {
@@ -1017,7 +998,7 @@ export function mountAccountsPage(ctx, route) {
 
 // ---------------------------------------------------------------- GitHub
 
-/** Superadmin: GitHub App connection via the manifest flow (J1 step 3, ACC-006). */
+/** Superadmin: GitHub App connection via the manifest flow. */
 export function mountGithubPage(ctx) {
   if (!ctx.isSuperadmin()) return forbidden(ctx, 'GitHub connection');
   const frame = pageFrame({ title: 'GitHub connection', sub: 'the GitHub organization or account this instance is bound to' });
@@ -1029,7 +1010,7 @@ export function mountGithubPage(ctx) {
     frame.body.prepend(h('div', { class: 'banner banner-danger', role: 'alert' }, badge('Setup failed', 'danger'),
       h('span', { class: 'banner-text' }, 'Creating the GitHub App did not finish. Start again below; the server log has the details.')));
   }
-  // While the App is created in the other tab (SPEC-283 ONB-002), this one reads the connection
+  // While the App is created in the other tab, this one reads the connection
   // when it comes back into view and every few seconds, for a bounded time.
   let waiting = null;
   // Bumped by Start again and when the page goes away: a read on its way then changes nothing.
@@ -1121,7 +1102,7 @@ function githubWaiting(onRestart, onCheck, { expired = false } = {}) {
       h('span', { class: 'muted small' }, 'Closed the tab, or chose the wrong owner?')));
 }
 
-/** The connected App, and what comes next (SPEC-283 ONB-003). */
+/** The connected App, and what comes next. */
 function githubConnected(ctx, config) {
   const ready = claudeConnected(ctx.store.state.me);
   const step = (title, text, ...actions) => h('li', { class: 'next-step' },
@@ -1146,7 +1127,7 @@ function githubConnected(ctx, config) {
 }
 
 /**
- * The connection while it loads (SPEC-120, #449), drawn as the connected card most instances
+ * The connection while it loads, drawn as the connected card most instances
  * show: its state line, the App and owner, the next step.
  */
 function githubLoading() {
@@ -1186,8 +1167,8 @@ function manifestForm(ctx, onOpened) {
   submit.addEventListener('click', async () => {
     const ownerLogin = owner.value.trim();
     if (!/^[A-Za-z0-9-]{1,39}$/.test(ownerLogin)) { invalid(owner, 'Enter the GitHub organization or user name.'); return; }
-    // GitHub opens in a new tab, opened now, inside the click, so pop-up blockers allow it
-    // (SPEC-283 ONB-001, ADR-0211): this tab stays on Yulius and follows the creation.
+    // GitHub opens in a new tab, opened now, inside the click, so pop-up blockers allow it:
+    // this tab stays on Yulius and follows the creation.
     const tab = window.open('', '_blank');
     if (!tab) {
       toast('Your browser blocked the new tab for GitHub. Allow pop-ups for this site, then press Create GitHub App on GitHub again.', { kind: 'danger', timeout: 10000 });
@@ -1218,7 +1199,7 @@ function manifestForm(ctx, onOpened) {
     h('div', { class: 'row' }, badge('Not connected', 'warn')),
     h('p', { class: 'text-2' }, `${BRAND.name} creates a GitHub App for this instance using GitHub’s manifest flow. You confirm the app on GitHub, then install it on the repositories ${BRAND.name} may manage. GitHub opens in a new tab; this one waits and then shows what comes next.`),
     field('Owner (organization or user)', owner),
-    // Its own width, not the card's (SPEC-283 ONB-007).
+    // Its own width, not the card's.
     h('div', { class: 'seg seg-fit', role: 'radiogroup', 'aria-label': 'Owner kind' }, kindInputs.map((k) => h('label', null, k.input, k.label))),
     h('div', null, submit));
 }

@@ -93,6 +93,9 @@ struct SessionReading {
 #[derive(Default)]
 pub struct CapacityState {
     wake: Notify,
+    /// How often the resume loop was woken, for tests that a change wakes it.
+    #[cfg(feature = "test-support")]
+    wakes: std::sync::atomic::AtomicU64,
     /// The last session reading stored per subscription (ADR-17: usage from the sessions).
     sessions: Mutex<HashMap<AccountId, SessionReading>>,
     /// When each subscription's usage may be asked for again (ROT-009 back-off), shared by the
@@ -215,15 +218,13 @@ pub(crate) fn run_family(launched: Option<&str>, task_model: Option<&str>) -> Mo
     model_family(launched.or(task_model))
 }
 
-/// The model `task` runs: its own, else its agent's default (SPEC-511, SPEC-505), or `None` for
-/// Claude Code's, which [`model_family`] reads as the default model.
+/// The model `task` runs: its own, else its agent's default (SPEC-511, SPEC-505).
 pub(crate) fn task_model(task: &TaskRecord) -> Option<&str> {
-    use yulius_domain::harness::{DEFAULT_ANTIGRAVITY_MODEL, DEFAULT_CODEX_MODEL, Harness};
-    task.model.as_deref().or(match task.harness {
-        Harness::Codex => Some(DEFAULT_CODEX_MODEL),
-        Harness::Antigravity => Some(DEFAULT_ANTIGRAVITY_MODEL),
-        Harness::ClaudeCode => None,
-    })
+    Some(
+        task.model
+            .as_deref()
+            .unwrap_or(task.harness.default_model()),
+    )
 }
 
 /// The result of accepting a resting owner's Continue in the store.
@@ -318,7 +319,20 @@ impl ContinuationAdmission {
 impl App {
     /// Wakes the resume loop: usage changed, an account was added or removed, a task paused.
     pub fn capacity_changed(&self) {
+        #[cfg(feature = "test-support")]
+        self.capacity
+            .wakes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.capacity.wake.notify_one();
+    }
+
+    /// How often the resume loop was woken ([`App::capacity_changed`]).
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn capacity_wakes(&self) -> u64 {
+        self.capacity
+            .wakes
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The policy input for `task` (its provider, its model family and its fallback's) with
@@ -853,6 +867,12 @@ impl App {
     async fn paused_decision(&self, task: &TaskRecord) -> AppResult<(Decision, String, bool)> {
         let live = self.deps.store.live_attempt(&task.id).await?;
         let has_process = live.is_some();
+        // A task set to an Asari AI model with no run waits for no subscription: it starts on
+        // Asari now (SPEC-704 ASR-005). A held run stays as the pool decides until its person's
+        // Switch moves it: ending it here would lose a prompt waiting in Claude Code's queue.
+        if !has_process && crate::account_gate::task_on_asari(task) {
+            return Ok((Decision::Stay, "Asari".into(), false));
+        }
         let current = live.and_then(|a| a.account_id);
         let trigger = if has_process {
             Trigger::Proactive

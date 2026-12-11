@@ -1337,6 +1337,19 @@ mod tests {
         Ok(())
     }
 
+    /// SPEC-702 ZC-004: whether to fix a defect met while answering is the agent's reversible
+    /// choice: the skill says to start a Fix task, never to ask the person.
+    #[test]
+    fn answer_or_fix_is_decided_not_asked() -> TestResult {
+        let skill = normal_file("catalog/skills/yulius/delivery-pipeline/SKILL.md")?;
+        assert!(
+            skill.contains("answers and starts a fix task for it"),
+            "{skill}"
+        );
+        assert!(!skill.contains("asks the person whether to fix"), "{skill}");
+        Ok(())
+    }
+
     /// SPEC-493 SCO-003 (AC-12): what to do on an overlapping claim, the same where claims are
     /// described; the briefing, which has a budget, says its short form.
     #[test]
@@ -1462,8 +1475,10 @@ mod tests {
         for (rel, uses) in [
             ("crates/yulius-app/src/pr_watch.rs", 4),
             ("crates/yulius-app/src/merge_train.rs", 2),
-            ("crates/yulius-app/src/agent_wait.rs", 2),
-            ("crates/yulius/src/wait_cli.rs", 2),
+            // The wait's own lines (`settled`) live with its state, shared by `yulius wait`;
+            // what stays in the CLI is still read for the phrases.
+            ("crates/yulius-app/src/agent_wait.rs", 4),
+            ("crates/yulius/src/wait_cli.rs", 0),
         ] {
             let text = fs::read_to_string(root.join(rel))?;
             let source = match text.find("#[cfg(test)]\nmod tests") {

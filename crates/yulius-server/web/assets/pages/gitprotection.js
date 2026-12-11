@@ -1,5 +1,5 @@
-// The Git page's Production protection card (SPEC-423 PPR-005, ADR-0267): whether the production
-// branch must be protected from agents with a GitHub ruleset (ADR-0114). A sandbox admin switches
+// The Git page's Production protection card: whether the production
+// branch must be protected from agents with a GitHub ruleset. A sandbox admin switches
 // the requirement off when the GitHub plan has no rulesets (a private repository without GitHub
 // Pro, Team or Enterprise), accepting that agents could write the branch; onboarding then stops
 // asking for the ruleset. The switch is `profile.protect_production`, changed with the sandbox
@@ -7,7 +7,7 @@
 // (`?show=production-protection`, a query: in-app links and the sign-in redirect keep it).
 
 import { enc } from '../api.js';
-import { h, icon, toggle, toast, errorToast } from '../dom.js';
+import { h, icon, toggle, act } from '../dom.js';
 import { allows } from '../status.js';
 import { BRAND } from '../brand.js';
 
@@ -52,15 +52,15 @@ export function productionProtectionCard(ctx, sandbox) {
       const focused = document.activeElement === input;
       pending.set(sandbox.id, { on });
       input.disabled = true;
-      try {
+      const changed = await act(null, async () => {
         const updated = await ctx.api.patch(`/api/sandboxes/${enc(sandbox.id)}`, { protect_production: on });
         pending.delete(sandbox.id);
         ctx.store.upsertSandbox(updated);
-        toast(on ? `${BRAND.name} asks for a ruleset on ${branch} again.` : `Production protection is off: ${BRAND.name} no longer asks for a ruleset on ${branch}.`, { kind: 'ok' });
-      } catch (error) {
-        pending.delete(sandbox.id);
-        errorToast(error, 'Couldn’t change the production protection');
-      }
+      }, {
+        ok: on ? `${BRAND.name} asks for a ruleset on ${branch} again.` : `Production protection is off: ${BRAND.name} no longer asks for a ruleset on ${branch}.`,
+        fail: 'Couldn’t change the production protection',
+      });
+      if (!changed) pending.delete(sandbox.id);
       for (const redraw of [...(redraws.get(sandbox.id) || [])]) redraw();
       const now = document.querySelector(`#${PROTECTION_ID} input[role="switch"]`);
       const lost = !document.activeElement || document.activeElement === document.body;

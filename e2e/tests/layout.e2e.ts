@@ -1,6 +1,6 @@
 import { test, type Browser } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, drag, failOnPageErrors, mock } from './support.ts';
+import { axeViolations, drag, failOnPageErrors, mock, openEditor, openTool } from './support.ts';
 
 failOnPageErrors();
 
@@ -47,8 +47,7 @@ test('the sidebar resizes by its edge and by keyboard, keeps its width after a r
 
 test('the editor explorer and the tool panel resize by their edges and keep their widths after a reload', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
-  await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Editor').click();
+  await openEditor(screen);
   await expect(screen.getByRole('tree', 'Files')).toBeVisible();
   const explorer = await width(browser, '.ed-side');
   const panel = await width(browser, '.panel');
@@ -61,7 +60,7 @@ test('the editor explorer and the tool panel resize by their edges and keep thei
   await expect.poll(() => width(browser, '.ed-side')).toBe(explorer + 60);
 
   await browser.reload();
-  await screen.getByRole('button', 'Editor').click();
+  await openTool(screen, 'Editor');
   await expect(screen.getByRole('tree', 'Files')).toBeVisible();
   await expect.poll(() => width(browser, '.panel')).toBe(panel - 40);
   await expect.poll(() => width(browser, '.ed-side')).toBe(explorer + 60);
@@ -77,7 +76,7 @@ test('the editor explorer and the tool panel resize by their edges and keep thei
 test('in a 1024 px window with a panel open the sidebar gives way, so the centre keeps 360 px', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12'));
   await screen.getByRole('button', /^Show tools/).click();
-  await screen.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
 
   await browser.setViewport({ width: 1024, height: 768 });

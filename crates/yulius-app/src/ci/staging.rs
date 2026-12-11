@@ -1906,6 +1906,10 @@ impl App {
                 let _ = store.mark_staging_told(&request).await;
                 continue;
             }
+            // A task waiting for its provider hears it after its wake (SPEC-712 PWT-004).
+            if self.provider_waiting(task_id) {
+                continue;
+            }
             let finished = task.status == TaskStatus::Running
                 && matches!(self.accepts_machine_notice(task_id).await, Ok(false));
             // A finished task is decided once its turn is over and nothing holds it (a hold

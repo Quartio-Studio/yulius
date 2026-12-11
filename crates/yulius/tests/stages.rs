@@ -129,6 +129,7 @@ async fn lifecycle(f: &Fixture) -> TestResult {
         updated_by: None,
         updated_at: None,
         effort: 1,
+        decided: false,
     };
     store
         .replace_steps(&task, &[step], "task:#7", Timestamp(OCT1 + 26 * MIN))

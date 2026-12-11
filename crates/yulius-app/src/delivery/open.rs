@@ -967,7 +967,8 @@ impl App {
         if task.activity == Some(yulius_domain::task::Activity::NeedsAttention)
             || steps
                 .iter()
-                .any(|s| StepStatus::parse(&s.status) == Some(StepStatus::Blocked))
+                // A step a person decided to leave undone waits for nobody (SPEC-702 FB-001).
+                .any(|s| StepStatus::parse(&s.status) == Some(StepStatus::Blocked) && !s.decided)
         {
             return true;
         }

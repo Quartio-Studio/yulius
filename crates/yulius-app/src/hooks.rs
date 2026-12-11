@@ -1,7 +1,6 @@
-//! Agent hook events (SPEC-002 §7.5, §7.6): briefing, the Stop discipline gate,
-//! activity tracking, and the turn boundary where the subscription pool switches or pauses a
-//! task (SPEC-002 ADR-17). A pause holds the hook ([`HookReply::Hold`]): the agent waits at its
-//! boundary and is never told anything.
+//! Agent hook events: briefing, the Stop discipline gate, activity tracking, and the turn boundary
+//! where the subscription pool switches or pauses a task. A pause holds the hook
+//! ([`HookReply::Hold`]): the agent waits at its boundary and is never told anything.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,7 +28,7 @@ use crate::model::{PauseKind, TaskMode, TaskRecord};
 use crate::ports::store::TaskFieldUpdate;
 use crate::supervisor::{BoxFuture, RunStart};
 
-/// Consecutive Stop-hook blocks per turn before the task needs attention (AC-DSC-3).
+/// Consecutive Stop-hook blocks per turn before the task needs attention.
 pub const MAX_GATE_BLOCKS: u32 = 3;
 
 tokio::task_local! {
@@ -87,10 +86,13 @@ enum StopGate {
     /// Observe the current plan and budget together after the live probes and before acting.
     Declared(StopPull),
     Continue(String),
+    /// The task waits for one change Yulius tells it of once (SPEC-706 AWK-002): its turn ends,
+    /// whatever another hook says.
+    Await(crate::agent_wait::Awaited),
 }
 
-/// What a Codex goal's own pull request leaves to do at Stop (SPEC-558 PKR-003): its Yulius
-/// CI run at the head the agent is on failed.
+/// What a Codex goal's own pull request leaves to do at Stop: its Yulius CI run at the head the
+/// agent is on failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StopPull {
     Settled,
@@ -111,12 +113,12 @@ fn repo_path(root: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// Reads `root/relative` as a document of the repository: a regular file (not a link) whose
-/// resolved path stays under `root`. Directories linked out of the repository are not followed,
-/// and on Linux the opened file's real path is checked again, so a link swapped in after the
-/// check cannot lead outside either (#70). These files are agent-written and read by the server
-/// outside containment for the briefing, `project_context`, the Stop gate and the repository's
-/// `.mcp.json` (SPEC-095). The file is opened without blocking, so a FIFO swapped in after the
-/// check cannot hang the server, and read only when it is still a regular file.
+/// resolved path stays under `root`. Directories linked out of the repository are not followed, and
+/// on Linux the opened file's real path is checked again, so a link swapped in after the check
+/// cannot lead outside either. These files are agent-written and read by the server outside
+/// containment for the briefing, `project_context`, the Stop gate and the repository's `.mcp.json`.
+/// The file is opened without blocking, so a FIFO swapped in after the check cannot hang the
+/// server, and read only when it is still a regular file.
 pub(crate) fn read_repo_doc(root: &Path, relative: &str) -> Option<String> {
     use std::io::Read;
     let path = repo_path(root, relative)?;
@@ -175,9 +177,9 @@ fn repo_doc_exists(root: &Path, relative: &str) -> bool {
 }
 
 /// Whether the `resolved` path (see [`resolved_in_repo`]) still is a regular file under `root`:
-/// asked of the opened file, whose real path must still be under `root`, so a folder swapped for
-/// a link after resolving is not followed (SPEC-262 VTR-004). A file the server cannot open is
-/// absent, as [`read_repo_doc`] cannot read it either.
+/// asked of the opened file, whose real path must still be under `root`, so a folder swapped for a
+/// link after resolving is not followed. A file the server cannot open is absent, as
+/// [`read_repo_doc`] cannot read it either.
 fn doc_present(root: &Path, resolved: &Path) -> bool {
     crate::files::open_inside(root, resolved, nix::fcntl::OFlag::O_RDONLY)
         .ok()
@@ -204,9 +206,8 @@ fn hold() -> HookReply {
     }
 }
 
-/// 256-colour text for the status line (the colours the web mock shows, HRN-005), without the
-/// control characters of `text` (C0, DEL, C1), so a name cannot print escapes of its own
-/// (SPEC-262 VTR-003).
+/// 256-colour text for the status line (the colours the web mock shows), without the control
+/// characters of `text` (C0, DEL, C1), so a name cannot print escapes of its own.
 fn colour(code: u8, text: &str) -> String {
     let text: String = text.chars().filter(|c| !c.is_control()).collect();
     format!("\x1b[38;5;{code}m{text}\x1b[39m")
@@ -231,8 +232,7 @@ impl App {
         input: &HookInput,
         sent_ms: Option<i64>,
     ) -> AppResult<HookReply> {
-        // Claude Code's, Codex's and Antigravity's hooks (SPEC-503 CDX-007); each from a run of its
-        // own harness.
+        // Claude Code's, Codex's and Antigravity's hooks; each from a run of its own harness.
         let Ok(harness) = yulius_domain::harness::Harness::parse(harness) else {
             return Err(AppError::NotFound);
         };
@@ -242,10 +242,10 @@ impl App {
                 &Path::new(session).join(event),
             );
         }
-        // Capture the ordering boundary before the token lookup yields to a viewer key.
-        // The client stamps the host's wall clock (loopback only), read on this server's clock:
-        // a hook that arrives late keeps its send time (SPEC-636). Never later than now: a time
-        // from the future would order nothing. One not after the epoch is none (SPEC-346 LPH-001).
+        // Capture the ordering boundary before the token lookup yields to a viewer key. The client
+        // stamps the host's wall clock (loopback only), read on this server's clock: a hook that
+        // arrives late keeps its send time. Never later than now: a time from the future would
+        // order nothing. One not after the epoch is none.
         let now = self.now().0;
         let sent = sent_ms.filter(|sent| *sent > 0).map_or(now, |sent| {
             let wall = yulius_domain::time::Timestamp(sent);
@@ -282,7 +282,7 @@ impl App {
         if event != events::STOP {
             return self.answer_hook(&ctx, event, input, sent, sequence).await;
         }
-        // The agent sent this Stop after every prompt of its turn (SPEC-346 LPH-002).
+        // The agent sent this Stop after every prompt of its turn.
         {
             let _order = runtime.turn_order.lock().await;
             runtime.turn_end_ms.fetch_max(sent, Ordering::SeqCst);
@@ -312,7 +312,7 @@ impl App {
             })
             .await;
         // Only the live run's answers count: a late one of a run a switch ended is not this
-        // session's (SPEC-290 GDW-001).
+        // session's.
         let live = matches!(
             self.deps.store.live_attempt(&ctx.task.id).await,
             Ok(Some(attempt)) if attempt.id == ctx.attempt.id
@@ -328,7 +328,7 @@ impl App {
         }
         if reply.is_ok() && live {
             // An answered Stop, whatever Yulius decided. Also kept in the run directory: after a
-            // restart, a turn whose Stop was answered is not woken (SPEC-358 MSB-007).
+            // restart, a turn whose Stop was answered is not woken.
             runtime.stop_answered_ms.store(now, Ordering::SeqCst);
             crate::outage::mark_stop_answered(std::path::Path::new(&ctx.attempt.run_dir), now);
         } else if reply.is_err()
@@ -436,13 +436,12 @@ impl App {
                 .answer_event(ctx, event, input, sent, SubmitOrigin::Unmarked, false)
                 .await;
         }
-        // A prompt submitted from the session's prompt box empties it: what was typed before
-        // it is no draft any more (SPEC-468 CCF-010). Claude Code runs this hook at the Enter,
-        // also for a prompt entered while a turn runs (seen with 2.1.322), so the hook's time
-        // is when the box was emptied. Once per submit, as of its first request: a prompt that
-        // is held (an update, a pause, no subscription with room) is sent again every few
-        // seconds, stamped anew, until it goes on, and what a person types meanwhile is a
-        // draft.
+        // A prompt submitted from the session's prompt box empties it: what was typed before it is
+        // no draft any more. Claude Code runs this hook at the Enter, also for a prompt entered
+        // while a turn runs (seen with 2.1.322), so the hook's time is when the box was emptied.
+        // Once per submit, as of its first request: a prompt that is held (an update, a pause, no
+        // subscription with room) is sent again every few seconds, stamped anew, until it goes on,
+        // and what a person types meanwhile is a draft.
         let runtime = self.runtime(&ctx.task.id);
         let box_text = crate::finish::from_prompt_box(input.prompt.as_deref());
         let origin = if box_text {
@@ -491,8 +490,8 @@ impl App {
             self.keep_held_owner(&ctx.task.id, id, (at, sequence));
         }
         // The box is taken as emptied once the prompt goes on, not while it is held: a prompt
-        // Yulius blocks in the end (its scope check held it, TSK-013) never reaches the agent,
-        // and Claude Code puts its text back into the box, so that submit emptied nothing.
+        // Yulius blocks in the end (its scope check held it) never reaches the agent, and Claude
+        // Code puts its text back into the box, so that submit emptied nothing.
         let blocked = matches!(
             &reply,
             Ok(HookReply::Output(output))
@@ -519,15 +518,14 @@ impl App {
             && !blocked
         {
             let run_dir = Path::new(&ctx.attempt.run_dir);
-            // The owner's message typed behind their draft went on with it (SPEC-487
-            // TCT-006): this prompt is known to follow the draft, whatever this server saw.
+            // The owner's message typed behind their draft went on with it: this prompt is known to
+            // follow the draft, whatever this server saw.
             let past_draft = runtime.sent_past_draft.swap(false, Ordering::SeqCst);
-            // A draft this server knows from its mark alone (typed before it started, no key
-            // seen since) may sit behind this very prompt: one held across the restart is
-            // asked about again and reads as a new submit here. Such a draft stays one until
-            // a prompt follows a key this server saw (SPEC-480 DRF-009). Read from the file,
-            // not from what recovery kept: this hook may be served before the run is
-            // reattached.
+            // A draft this server knows from its mark alone (typed before it started, no key seen
+            // since) may sit behind this very prompt: one held across the restart is asked about
+            // again and reads as a new submit here. Such a draft stays one until a prompt follows a
+            // key this server saw. Read from the file, not from what recovery kept: this hook may
+            // be served before the run is reattached.
             let mut mark = runtime.draft_mark.lock().await;
             let inherited = if past_draft || runtime.typed_seq.load(Ordering::SeqCst) != 0 {
                 0
@@ -548,11 +546,11 @@ impl App {
                 if emptied >= runtime.box_emptied_ms.fetch_max(emptied, Ordering::SeqCst) {
                     runtime.emptied_seq.fetch_max(keys, Ordering::SeqCst);
                 }
-                // With the box empty no person's draft holds a typed message any more
-                // (DRF-007, DRF-009): its mark leaves the run's folder, whatever this server
-                // remembers of having written it, and a flag that said a message of Yulius's
-                // own waits for it ends, also after a prompt that starts no turn. A key typed
-                // after this submit is a draft of its own, and both stay.
+                // With the box empty no person's draft holds a typed message any more: its mark
+                // leaves the run's folder, whatever this server remembers of having written it, and
+                // a flag that said a message of Yulius's own waits for it ends, also after a prompt
+                // that starts no turn. A key typed after this submit is a draft of its own, and
+                // both stay.
                 if !self.persons_draft_holds(&ctx.task.id) {
                     crate::race::reached(crate::race::Point::DraftMarkCleanup, run_dir);
                     mark.written = false;
@@ -563,9 +561,8 @@ impl App {
             }
         }
         if box_text && !held && !blocked {
-            // It goes on to Claude Code now, which writes where it went (a turn of its own,
-            // or its queue) only after this answer: until that record is read, a turn's end
-            // cannot tell (SPEC-471 CCQ-004).
+            // It goes on to Claude Code now, which writes where it went (a turn of its own, or its
+            // queue) only after this answer: until that record is read, a turn's end cannot tell.
             runtime
                 .prompt_passed_ms
                 .store(self.now().0, Ordering::SeqCst);
@@ -590,19 +587,19 @@ impl App {
         self.runtime(&ctx.task.id)
             .hooks_seen
             .store(true, Ordering::SeqCst);
-        // The session's first message Yulius types (SPEC-068): its submit reached Yulius, even if
-        // held below; any Stop means the session took a prompt, so nothing of it is pending.
+        // The session's first message Yulius types: its submit reached Yulius, even if held below;
+        // any Stop means the session took a prompt, so nothing of it is pending.
         match event {
             events::USER_PROMPT_SUBMIT => crate::supervisor::opening_entered(&ctx.attempt.run_dir),
             events::STOP => crate::supervisor::opening_sent(&ctx.attempt.run_dir),
             _ => {}
         }
-        // An instance update pauses every task at its turn boundary, as a capacity pause does:
-        // the agent waits here and is never told (SPEC-002 ADR-18).
+        // An instance update pauses every task at its turn boundary, as a capacity pause does: the
+        // agent waits here and is never told.
         if matches!(event, events::STOP | events::USER_PROMPT_SUBMIT)
             && let Some(newly) = self.hold_for_update(&ctx.task.id)
         {
-            // Its pause took hold: the lists say so (SPEC-191 PAU-002).
+            // Its pause took hold: the lists say so.
             if newly {
                 self.publish_task(&ctx.task.id).await;
             }
@@ -610,8 +607,8 @@ impl App {
                 retry_after_secs: crate::updates::HOLD_RETRY_SECS,
             });
         }
-        // A person paused a run that could not be frozen: it waits here, after the update's
-        // hold (the drain sees its pause point) and before any rotation (SPEC-191 PER-001).
+        // A person paused a run that could not be frozen: it waits here, after the update's hold
+        // (the drain sees its pause point) and before any rotation.
         if matches!(event, events::STOP | events::USER_PROMPT_SUBMIT)
             && let Some(newly) = self.hold_for_person(&ctx.task, &ctx.attempt.id).await
         {
@@ -647,12 +644,11 @@ impl App {
                 Ok(HookReply::Output(HookOutput::default()))
             }
             events::NOTIFICATION => {
-                // Only a notice that asks a person to act needs one: Claude Code's reminder that
-                // it waits for input ("idle", about a minute after a turn ended) keeps a finished
-                // task waiting or done, so chains and onboarding see it as finished
-                // (F 2026-10-11).
+                // Only a notice that asks a person to act needs one: Claude Code's reminder that it
+                // waits for input ("idle", about a minute after a turn ended) keeps a finished task
+                // waiting or done, so chains and onboarding see it as finished.
                 if notification_needs_a_person(input) {
-                    // The flag records the question's words and what can answer it (SPEC-472).
+                    // The flag records the question's words and what can answer it.
                     self.flag_attention(
                         &ctx.task.id,
                         crate::attention::AttentionRecord::terminal(input.message.as_deref())
@@ -670,8 +666,8 @@ impl App {
         }
     }
 
-    /// A held hook answer for `task`, remembering when the hold was last asked about: a hold
-    /// nobody asks about any more was given up by the CLI (ADR-17, [`Self::resume_round`]).
+    /// A held hook answer for `task`, remembering when the hold was last asked about: a hold nobody
+    /// asks about any more was given up by the CLI ([`Self::resume_round`]).
     fn hold_for(&self, task: &yulius_domain::ids::TaskId) -> HookReply {
         self.runtime(task)
             .hold_polled_ms
@@ -679,11 +675,11 @@ impl App {
         hold()
     }
 
-    /// `SessionEnd` (F 2026-10-10: the task follows its session): Claude Code says why the
-    /// session ends before its process exits. Leaving it (`/exit`, Ctrl+C twice, `/logout`)
-    /// makes the coming exit a normal close whatever its code; `/clear` keeps the process with
-    /// a new conversation, so an achieved goal no longer counts (its `SessionStart` names the new
-    /// session, which the supervisor adopts into the lineage).
+    /// `SessionEnd` (the task follows its session): Claude Code says why the session ends before
+    /// its process exits. Leaving it (`/exit`, Ctrl+C twice, `/logout`) makes the coming exit a
+    /// normal close whatever its code; `/clear` keeps the process with a new conversation, so an
+    /// achieved goal no longer counts (its `SessionStart` names the new session, which the
+    /// supervisor adopts into the lineage).
     fn session_ending(&self, ctx: &AgentContext, reason: Option<&str>) {
         let runtime = self.runtime(&ctx.task.id);
         let reason = reason
@@ -699,10 +695,10 @@ impl App {
         }
     }
 
-    /// Claude Code's status line of a run (`yulius hook claude StatusLine`): the repository and
-    /// the task's branch, "→ studio git:(feat/12-checkout)" (HRN-005); and the subscription's
-    /// plan usage it carries — read by Claude Code from its own API responses, the only usage a
-    /// `claude setup-token` sign-in can see (ADR-17).
+    /// Claude Code's status line of a run (`yulius hook claude StatusLine`): the repository and the
+    /// task's branch, "→ studio git:(feat/12-checkout)"; and the subscription's plan usage it
+    /// carries — read by Claude Code from its own API responses, the only usage a `claude
+    /// setup-token` sign-in can see.
     ///
     /// # Errors
     /// `NotFound` for another harness, `Unauthenticated` for unknown or finished runs.
@@ -732,10 +728,10 @@ impl App {
         ))
     }
 
-    /// Sets a running task's activity and publishes it. `NeedsAttention` is raised from the task
-    /// as it is now, not as `task` says ([`Self::flag_needs_attention`]), and without a reason:
-    /// for a flag whose own request says it (a goal pause, a host move: `needs_you`). Every
-    /// other flag gives its reason ([`Self::flag_attention`], SPEC-472).
+    /// Sets a running task's activity and publishes it. `NeedsAttention` is raised from the task as
+    /// it is now, not as `task` says ([`Self::flag_needs_attention`]), and without a reason: for a
+    /// flag whose own request says it (a goal pause, a host move: `needs_you`). Every other flag
+    /// gives its reason ([`Self::flag_attention`]).
     pub(crate) async fn set_task_activity(
         &self,
         task: &TaskRecord,
@@ -746,8 +742,8 @@ impl App {
             .map(|_| ())
     }
 
-    /// [`Self::set_task_activity`]; whether the flag of a run that could not be ended held the
-    /// task as it was ([`Self::write_session_activity`], SPEC-635).
+    /// [`Self::set_task_activity`]; whether the flag of a run that could not be ended held the task
+    /// as it was ([`Self::write_session_activity`]).
     pub(crate) async fn set_task_activity_unless_held(
         &self,
         task: &TaskRecord,
@@ -768,8 +764,8 @@ impl App {
         if !self.write_session_activity(&task.id, activity).await? {
             return Ok(true);
         }
-        // The turn settled: its screen is kept, so a run lost later (a reboot) still shows how
-        // its last turn ended (SPEC-229 RBT-002).
+        // The turn settled: its screen is kept, so a run lost later (a reboot) still shows how its
+        // last turn ended.
         if activity.is_idle()
             && let Ok(Some(attempt)) = self.deps.store.live_attempt(&task.id).await
         {
@@ -782,10 +778,9 @@ impl App {
         Ok(false)
     }
 
-    /// Flags a running task under its attention lock (SPEC-213, SPEC-472). The current
-    /// matter can take over a secret request's flag, and a new terminal question can take
-    /// over a flag answered by work. The replacement reason and its answer time survive
-    /// a server restart.
+    /// Flags a running task under its attention lock. The current matter can take over a secret
+    /// request's flag, and a new terminal question can take over a flag answered by work. The
+    /// replacement reason and its answer time survive a server restart.
     pub(crate) async fn flag_needs_attention(
         &self,
         task_id: &TaskId,
@@ -857,9 +852,9 @@ impl App {
     ) -> AppResult<HookOutput> {
         // The TUI's session, named by the TUI itself: at its start, and again after `/clear` or
         // `/resume` (`source: clear`, `resume`). Only this run's Claude Code runs this hook, so a
-        // `claude` the agent starts in the worktree never becomes the task's session. It goes
-        // into the lineage at once (a restart before the supervisor's next drift check must not
-        // lose it); the supervisor follows the attempt (SPEC-281 SSN-001).
+        // `claude` the agent starts in the worktree never becomes the task's session. It goes into
+        // the lineage at once (a restart before the supervisor's next drift check must not lose
+        // it); the supervisor follows the attempt.
         if let Some(session) = input.session_id.as_deref()
             && yulius_domain::harness::valid_session_id(session)
             && ctx.attempt.provider_session_id.as_deref() != Some(session)
@@ -875,13 +870,13 @@ impl App {
         if let Err(err) = self.sync_steps_from_spec(&ctx.task).await {
             tracing::warn!(error = %err, task = %ctx.task.id, "step sync from the spec failed");
         }
-        // The prompt box reads input from now on: the goal can be typed (TSK-010). A restarted
-        // server reads it from the run's marker (SPEC-230).
+        // The prompt box reads input from now on: the goal can be typed. A restarted server reads
+        // it from the run's marker.
         self.runtime(&ctx.task.id)
             .session_started
             .store(true, Ordering::SeqCst);
         crate::supervisor::mark_session_started(Path::new(&ctx.attempt.run_dir));
-        // A session restarted on a newer Claude Code that got here runs on it (SPEC-461).
+        // A session restarted on a newer Claude Code that got here runs on it.
         self.claude_code_run_started(&ctx.task.id, &ctx.attempt.id);
         let briefing = self.briefing(&ctx.task, ctx.attempt.harness).await?;
         Ok(HookOutput::additional_context(
@@ -891,7 +886,7 @@ impl App {
     }
 
     /// Whether `session` is in the lineage of another task of the sandbox: the sandbox's tasks
-    /// share one Claude directory, so an agent can name a session it did not run (HRN-004).
+    /// share one Claude directory, so an agent can name a session it did not run.
     async fn another_tasks_session(&self, ctx: &AgentContext, session: &str) -> AppResult<bool> {
         let store = &self.deps.store;
         let harness = ctx.attempt.harness.as_str();
@@ -905,7 +900,7 @@ impl App {
         Ok(!own.iter().any(|entry| entry.session_id == session))
     }
 
-    /// The session briefing for a task (SPEC-002 §7.6, COM-004, DSC-009).
+    /// The session briefing for a task.
     ///
     /// # Errors
     /// Store failures.
@@ -941,7 +936,7 @@ impl App {
         recent.sort_by_key(|t| std::cmp::Reverse(t.closed_at));
         let mut recent_changes = Vec::new();
         for t in recent.into_iter().take(MAX_RECENT_CHANGES) {
-            // A personal task's request stays with tasks holding the same secrets (SPEC-625).
+            // A personal task's request stays with tasks holding the same secrets.
             let summary = if self.withholds_text(task, t).await? {
                 String::new()
             } else {
@@ -961,7 +956,7 @@ impl App {
         }
         let parallel_tasks = all
             .iter()
-            // A parked task's work goes on when it resumes (SPEC-512 PRK-001).
+            // A parked task's work goes on when it resumes.
             .filter(|t| t.id != task.id && t.status.holds_claims())
             .map(|t| ParallelTask {
                 number: t.number,
@@ -977,7 +972,7 @@ impl App {
             })
             .collect();
         let decisions = repo.decision_files();
-        // This sandbox's holder, not the setting: one without an engine is told so (SPEC-187).
+        // This sandbox's holder, not the setting: one without an engine is told so.
         let docker = match self.isolation.get() {
             Some(isolation) => isolation.docker(&self.sandbox_ref(&sandbox)).await,
             None => false,
@@ -994,6 +989,7 @@ impl App {
                 number: task.number,
                 title: task.title.clone(),
                 goal: task.prompt.clone(),
+                brief: self.deps.store.task_brief(&task.id).await.ok().flatten(),
                 spec_path: task.spec_path.clone().unwrap_or_default(),
                 steps,
                 branch: task.branch.clone().unwrap_or_default(),
@@ -1056,7 +1052,7 @@ impl App {
             && crate::finish::is_typed_prompt(input.prompt.as_deref());
         let store = &self.deps.store;
         // A person wrote to the task (they typed it, even a prompt held below): what its agent
-        // asked a person is answered (SPEC-134 CDT-004). Prompts Yulius types do not count.
+        // asked a person is answered. Prompts Yulius types do not count.
         if typed
             && (ctx.task.mode == TaskMode::Prompt || viewer_input)
             && self.typed_recently(&ctx.task.id).is_some()
@@ -1082,22 +1078,25 @@ impl App {
             }
             None => ctx,
         };
-        // Scope discipline (TSK-013): a held prompt never reaches the agent, so nothing below
-        // (capacity, activity) happens for it. A prompt typed into a task held
-        // at its turn end (paused for capacity) is checked like any other.
+        // Scope discipline: a held prompt never reaches the agent, so nothing below (capacity,
+        // activity) happens for it. A prompt typed into a task held at its turn end (paused for
+        // capacity) is checked like any other.
         if origin != SubmitOrigin::Scheduled
             && let Some(held) = self.screen_prompt(ctx, input).await?
         {
             return Ok(HookReply::Output(held));
         }
         // The start of a turn: with no subscription below the threshold, the prompt waits here
-        // until capacity returns (ROT-010). A prompt too long to carry to another account runs;
-        // a limit the CLI reports pauses it then.
+        // until capacity returns. A prompt too long to carry to another account runs; a limit the
+        // CLI reports pauses it then.
         let carried = input
             .prompt
             .as_deref()
             .filter(|p| !p.trim().is_empty() && p.len() <= CONTINUATION_MAX);
-        if carried.is_some() || input.prompt.is_none() {
+        // A run on Asari AI waits for no subscription (SPEC-704 ASR-005).
+        if (carried.is_some() || input.prompt.is_none())
+            && !crate::supervisor::on_asari(&ctx.attempt)
+        {
             let current = ctx.attempt.account_id.clone();
             let pool = self.rotation_input(&ctx.task, current.clone()).await?;
             if let (Decision::Wait { .. }, _) = rotation::decide(&pool, Trigger::Proactive) {
@@ -1120,14 +1119,13 @@ impl App {
                 return Ok(self.hold_for(&ctx.task.id));
             }
         }
-        // The session took its first prompt: a first message Yulius typed is no longer pending
-        // (SPEC-068).
+        // The session took its first prompt: a first message Yulius typed is no longer pending.
         crate::supervisor::opening_sent(&ctx.attempt.run_dir);
         let runtime = self.runtime(&ctx.task.id);
-        // Answered after a Stop or goal verdict that came after it (its client gave up waiting
-        // and the agent went on, ADR-0115): its turn is over, and what that turn's end decided
-        // stands. The transcript still shows the turn. Held until Working is set, so a turn end
-        // arriving meanwhile settles after it (SPEC-346 LPH-002).
+        // Answered after a Stop or goal verdict that came after it (its client gave up waiting and
+        // the agent went on, ADR-0115): its turn is over, and what that turn's end decided stands.
+        // The transcript still shows the turn. Held until Working is set, so a turn end arriving
+        // meanwhile settles after it.
         let _order = runtime.turn_order.lock().await;
         if sent < runtime.turn_end_ms.load(Ordering::SeqCst) {
             tracing::info!(task = %ctx.task.id, "a prompt answered after its turn ended changes nothing");
@@ -1137,13 +1135,12 @@ impl App {
             crate::race::Point::PromptTurnChecked,
             std::path::Path::new(ctx.task.id.as_str()),
         );
-        // A typed prompt starts new work: an achieved goal no longer makes the task done
-        // (TSK-014). Claude Code's own wake-ups (a background shell ended) keep it.
+        // A typed prompt starts new work: an achieved goal no longer makes the task done. Claude
+        // Code's own wake-ups (a background shell ended) keep it.
         if typed {
             self.prompt_submitted(&ctx.task.id);
         }
-        // `/compact` runs no turn and no Stop hook ends it: the task stays as it was (SPEC-085
-        // STT-005).
+        // `/compact` runs no turn and no Stop hook ends it: the task stays as it was.
         if origin != SubmitOrigin::Scheduled
             && !crate::finish::prompt_starts_work(input.prompt.as_deref())
         {
@@ -1158,6 +1155,8 @@ impl App {
         runtime.background_agents.store(0, Ordering::SeqCst);
         // The retry's prompt (or a person's) starts the turn an armed retry waited for.
         runtime.goal_retry_armed.store(false, Ordering::SeqCst);
+        // A prompt moves the session: a wait for the provider ends (SPEC-712 PWT-004).
+        self.provider_wait_ended(&ctx.task.id);
         runtime.turn_began_ms.store(self.now().0, Ordering::SeqCst);
         // Claude Code's own wake-up goes on with the stretch; a typed prompt starts a new one.
         let stretch = if typed {
@@ -1166,17 +1165,17 @@ impl App {
             self.continue_working_stretch(&ctx.task.id).await
         };
         self.set_task_activity(&task, Activity::Working).await?;
-        // Only now, with the task gone from idle to Working by a prompt sent after the pull
-        // request watch typed: the turn of that news has begun (SPEC-487 CHN-002). Not for a
-        // task that already worked: the prompt hook of news typed while a turn runs comes at
-        // the Enter, and that news starts its own turn only after the running one.
+        // Only now, with the task gone from idle to Working by a prompt sent after the pull request
+        // watch typed: the turn of that news has begun. Not for a task that already worked: the
+        // prompt hook of news typed while a turn runs comes at the Enter, and that news starts its
+        // own turn only after the running one.
         if task.activity != Some(Activity::Working) {
             self.pr_news_turn_began(&task.id, Some(sent));
         }
         self.keep_working_stretch(&task.id, stretch).await;
         // A workflow of the session is paused at a usage limit: at a prompt a person or Yulius
-        // typed, its agent is told to resume it, not to start it again (SPEC-486 WFL-006).
-        // Claude Code's own wake-ups say what ended; they get nothing added.
+        // typed, its agent is told to resume it, not to start it again. Claude Code's own wake-ups
+        // say what ended; they get nothing added.
         let now = self.now();
         if typed
             && let Some(runs) =
@@ -1228,29 +1227,34 @@ impl App {
         // confirmed work owns a wake. An unavailable probe can safely continue this same
         // turn; the separate rotation decision still requires proof before moving a run.
         let budget = std::time::Duration::from_millis(750);
-        let (background, delivery, browser, pull) = tokio::join!(
+        let (background, delivery, browser, pull, awaited) = tokio::join!(
             tokio::time::timeout(budget, self.background_or_wait_now(&task.id)),
             tokio::time::timeout(budget, self.pr_news_due(task)),
             tokio::time::timeout(budget, self.browser_tab_requests(&task.sandbox_id)),
             // Local reads only; a slow store or Git ends this turn as on a settled PR.
-            tokio::time::timeout(budget, self.stop_pull(task))
+            tokio::time::timeout(budget, self.stop_pull(task)),
+            // Local reads only; one that does not finish awaits nothing (AWK-001).
+            tokio::time::timeout(budget, self.awaited_event(task))
         );
         Ok(
             if matches!(background, Ok(Some(true)))
-                || delivery.unwrap_or(false)
                 || browser.is_ok_and(|tasks| tasks.contains(task.id.as_str()))
             {
                 StopGate::Handoff
+            } else if let Ok(Some(awaited)) = awaited {
+                StopGate::Await(awaited)
+            } else if delivery.unwrap_or(false) {
+                StopGate::Await(crate::agent_wait::Awaited::News)
             } else {
                 StopGate::Declared(pull.unwrap_or(StopPull::Settled))
             },
         )
     }
 
-    /// A Codex goal has no native goal check: its own pull request failing Yulius CI at the
-    /// head its worktree is on is work left (SPEC-558 PKR-003). The evidence is local: an
-    /// action never rests on a display read of GitHub (ADR-0447), and a head the agent has
-    /// moved past, pushed or not, is not charged to the retry budget.
+    /// A Codex goal has no native goal check: its own pull request failing Yulius CI at the head
+    /// its worktree is on is work left. The evidence is local: an action never rests on a display
+    /// read of GitHub (ADR-0447), and a head the agent has moved past, pushed or not, is not
+    /// charged to the retry budget.
     async fn stop_pull(&self, task: &TaskRecord) -> StopPull {
         if task.harness != Harness::Codex || task.mode != TaskMode::Goal {
             return StopPull::Settled;
@@ -1286,8 +1290,8 @@ impl App {
         let Some(run) = runs.into_iter().find(|run| run.reference == reference) else {
             return StopPull::Settled;
         };
-        // Untold, the failure is the watch's to paste in first (SPEC-578). A newer run of the
-        // pull request, or a pushed head past this commit, supersedes it as the watch says.
+        // Untold, the failure is the watch's to paste in first. A newer run of the pull request, or
+        // a pushed head past this commit, supersedes it as the watch says.
         if run.state != yulius_domain::ci::RunState::Failed
             || !self.run_failure_told(&task.id, pr, &run.id)
         {
@@ -1318,7 +1322,6 @@ impl App {
         let store = &self.deps.store;
         Ok(task.activity == Some(Activity::NeedsAttention)
             || self.active_waits_of(&task.id) > 0
-            || store.task_staging_wait(&task.id).await?.is_some()
             || store.task_needs_you(&task.id).await?.is_some()
             || store.pending_hold(&task.id).await?.is_some()
             || self.is_paused(task).await)
@@ -1333,6 +1336,9 @@ impl App {
     ) -> AppResult<StopGate> {
         if self.turn_handoff_pending(task).await? {
             return Ok(StopGate::Handoff);
+        }
+        if self.deps.store.task_staging_wait(&task.id).await?.is_some() {
+            return Ok(StopGate::Await(crate::agent_wait::Awaited::Staging));
         }
         // A held opening turn still owns its instruction. Claude gets its native goal
         // after that turn ends, even if the goal marker already exists for recovery.
@@ -1402,9 +1408,11 @@ impl App {
         };
         match gate {
             StopGate::Continue(reason) => Some(reason),
-            StopGate::Pass | StopGate::Handoff | StopGate::NativeGoal | StopGate::Declared(_) => {
-                None
-            }
+            StopGate::Pass
+            | StopGate::Handoff
+            | StopGate::NativeGoal
+            | StopGate::Declared(_)
+            | StopGate::Await(_) => None,
         }
     }
 
@@ -1415,8 +1423,8 @@ impl App {
     ) -> AppResult<HookReply> {
         let store = &self.deps.store;
         let mut task = &ctx.task;
-        // A turn its model API failed ends for good: its CLI goes on with nothing Yulius says,
-        // so no gate, nudge or goal holds it (SPEC-505 AGY-006).
+        // A turn its model API failed ends for good: its CLI goes on with nothing Yulius says, so
+        // no gate, nudge or goal holds it.
         let antigravity = ctx.attempt.harness == Harness::Antigravity;
         let failed = antigravity && input.error.is_some();
         let reported_background = antigravity && !failed && input.fully_idle == Some(false);
@@ -1425,7 +1433,7 @@ impl App {
         // Yulius), observable non-wait PTY/child shells (which `probe_idle_shells` clears as soon
         // as the process exits), and in-process background work such as subagents or an
         // unreadable probe (which stays tracked in `background_agents` until `fullyIdle: true` or
-        // the next prompt; SPEC-580 AWM-001, review F2).
+        // the next prompt).
         let (agy_process_shells, agy_inprocess_background, agy_probe_waits) = if reported_background
         {
             let active_waits = self.active_waits_of(&task.id);
@@ -1458,9 +1466,8 @@ impl App {
                 task = &refreshed;
             }
         }
-        // The opening turn of a resumed goal session (its continuation prompt) ended, not held:
-        // it stops as it is, without gates or rotation, so the goal is typed next (SPEC-025,
-        // SPEC-117).
+        // The opening turn of a resumed goal session (its continuation prompt) ended, not held: it
+        // stops as it is, without gates or rotation, so the goal is typed next.
         let opening = self
             .runtime(&task.id)
             .opening_turn
@@ -1498,16 +1505,21 @@ impl App {
         } else {
             None
         };
-        // The turn boundary: stay, move to another subscription, or pause (ROT-003, ROT-010).
+        // The turn boundary: stay, move to another subscription, or pause.
         self.runtime(&task.id)
             .proactive_switch
             .store(false, Ordering::SeqCst);
         let current = ctx.attempt.account_id.clone();
         let pool = self.rotation_input(task, current.clone()).await?;
-        let decision = rotation::decide(&pool, Trigger::Proactive);
+        // A run on Asari AI is on no subscription and has none to move to (SPEC-704 ASR-005).
+        let decision = if crate::supervisor::on_asari(&ctx.attempt) {
+            (Decision::Stay, rotation::DecisionReason::CurrentUsable)
+        } else {
+            rotation::decide(&pool, Trigger::Proactive)
+        };
         // A Stop a hook blocks writes no closing record: what such Stops leave in Claude Code's
         // queue is told at each Stop, after the turn's lines were read when a move may be made
-        // here (SPEC-493 DEF-001).
+        // here.
         let read = (matches!(decision.0, Decision::Switch { .. })
             && !self.switch_cooling(&task.id))
             || self.runtime(&task.id).reviewer_move.load(Ordering::SeqCst);
@@ -1517,9 +1529,9 @@ impl App {
         let now = self.now();
         self.runtime(&task.id)
             .with_queue(|queue| queue.stop_seen(now, read));
-        // A reviewer a usage limit cut off moves the session to a subscription that can run
-        // its model, at this turn's end, as a switch the pool decides would (SPEC-493 RLM-002).
-        // While a round is open its cut-off may be in this turn's lines: they are read first.
+        // A reviewer a usage limit cut off moves the session to a subscription that can run its
+        // model, at this turn's end, as a switch the pool decides would. While a round is open its
+        // cut-off may be in this turn's lines: they are read first.
         if matches!(decision.0, Decision::Stay) && self.review_round_open(&task.id).await {
             self.await_transcript_read(&task.id).await;
         }
@@ -1556,15 +1568,14 @@ impl App {
             }
         }
         // A switch restarts the session and ends its background shells, agents and monitors: a
-        // build, gate or review the agent left running would be lost (tasks #3 and #5, F
-        // 2026-10-11/12, #271). An agent launched in this turn is known only from the lines
-        // written before this Stop: they are read first (SPEC-079 BGW-004). It also ends what
-        // Claude Code holds in its queue for the session, which a resumed session does not get
-        // back: a prompt entered while this turn ran, by its person or by Yulius for one. While
-        // one waits the session stays, is answered as on a subscription that stays, and moves
-        // at a later turn's end (SPEC-479 SWQ-001). Asked after the same read. A look at the
-        // background work that gives no answer counts as work running, as for everyone who
-        // asks before a session is ended (SPEC-483 SWT-001).
+        // build, gate or review the agent left running would be lost. An agent launched in this
+        // turn is known only from the lines written
+        // before this Stop: they are read first. It also ends what Claude Code holds in its queue
+        // for the session, which a resumed session does not get back: a prompt entered while this
+        // turn ran, by its person or by Yulius for one. While one waits the session stays, is
+        // answered as on a subscription that stays, and moves at a later turn's end. Asked after
+        // the same read. A look at the background work that gives no answer counts as work running,
+        // as for everyone who asks before a session is ended.
         let (busy, prompt_waits) = if matches!(decision.0, Decision::Switch { .. })
             && !self.switch_cooling(&task.id)
         {
@@ -1596,18 +1607,19 @@ impl App {
         } else {
             self.stop_gate(task, reported_background).await?
         };
-        // A session that works on after this boundary (a gate's block, its goal) and runs an
-        // older Claude Code than runs get now restarts on the newer one here, as a move to
-        // another subscription does (SPEC-461 CCM-013): the resumed session gets the gate's
-        // reasons, and its goal again. An idle session moves once its turn has settled.
-        // A goal that is achieved, or not set, is not typed again for it: such a session waits
-        // for its next start. Nor while a goal its person set in a prompt-mode session is open,
-        // which Yulius could not follow across the restart: that session stays, and the gate
-        // blocks as usual (SPEC-468 CCF-001). A goal known by now saves the look at the session;
-        // one set in this very turn may not be read yet, so it is asked again after the look,
-        // which reads the turn's lines.
+        // A session that works on after this boundary (a gate's block, its goal) and runs an older
+        // Claude Code than runs get now restarts on the newer one here, as a move to another
+        // subscription does: the resumed session gets the gate's reasons, and its goal again. An
+        // idle session moves once its turn has settled. A goal that is achieved, or not set, is not
+        // typed again for it: such a session waits for its next start. Nor while a goal its person
+        // set in a prompt-mode session is open, which Yulius could not follow across the restart:
+        // that session stays, and the gate blocks as usual. A goal known by now saves the look at
+        // the session; one set in this very turn may not be read yet, so it is asked again after
+        // the look, which reads the turn's lines.
+        // A turn that ends to wait for one change does not work on: it moves once it settled.
         let version = if matches!(decision.0, Decision::Stay)
             && move_reviewer.is_none()
+            && !matches!(gate, StopGate::Await(_))
             && !self.keeps_own_goal(task)
             && ((matches!(gate, StopGate::Continue(_) | StopGate::Declared(_))
                 && (task.mode == TaskMode::Goal || task.gate_blocks < MAX_GATE_BLOCKS))
@@ -1644,11 +1656,17 @@ impl App {
         let can_nudge =
             matches!(gate, StopGate::Pass) || (declared && matches!(gate, StopGate::Continue(_)));
         let pending_goal = matches!(gate, StopGate::NativeGoal);
+        let awaited = match &gate {
+            StopGate::Await(awaited) => Some(awaited.clone()),
+            _ => None,
+        };
         let mut reason = match gate {
             StopGate::Continue(reason) => Some(reason),
-            StopGate::Pass | StopGate::Handoff | StopGate::NativeGoal | StopGate::Declared(_) => {
-                None
-            }
+            StopGate::Pass
+            | StopGate::Handoff
+            | StopGate::NativeGoal
+            | StopGate::Declared(_)
+            | StopGate::Await(_) => None,
         };
         if task.mode == TaskMode::Goal
             && let Some(reason) = &reason
@@ -1664,7 +1682,7 @@ impl App {
             .as_ref()
             .filter(|_| task.gate_blocks < MAX_GATE_BLOCKS);
         let gate_continues = continuation.is_some();
-        let continues = gate_continues || (task.follows_goal() && !failed);
+        let continues = gate_continues || (task.follows_goal() && !failed && awaited.is_none());
         if let Some(account) = move_reviewer {
             let start = RunStart::Resume {
                 prompt: continuation.cloned(),
@@ -1678,7 +1696,7 @@ impl App {
                     .await
                 {
                     tracing::warn!(error = %err, task = %task_id, "the move for a cut-off reviewer failed");
-                    // Due again at a later turn's end (review round 1 of fix 7).
+                    // Due again at a later turn's end.
                     app.runtime(&task_id)
                         .reviewer_move
                         .store(true, Ordering::SeqCst);
@@ -1750,8 +1768,8 @@ impl App {
             (Decision::Wait { .. }, _) => false,
         };
 
-        // A clean turn end on the same subscription may carry one gentle step nudge (STP-008).
-        // It is not a gate block: it is given once and never escalates to "needs attention".
+        // A clean turn end on the same subscription may carry one gentle step nudge. It is not a
+        // gate block: it is given once and never escalates to "needs attention".
         if can_nudge && stays && !reported_background {
             match self.take_turn_end_nudge(task).await {
                 Ok(Some(text)) => match &mut reason {
@@ -1775,17 +1793,18 @@ impl App {
                 store.update_task(&task.id, &update, self.now()).await?;
             }
             // Every clean Antigravity Stop ends the model turn (`Activity::Waiting`): non-wait
-            // background work stays tracked in `background_agents`/`background_shells` (preserving
-            // SPEC-528 without leaving `activity = Working`), while wait-only stops clear
-            // `background_shells` and record `background_waits` so the merge queue proceeds
-            // immediately (SPEC-580 AWM-001, AWM-002).
+            // background work stays tracked in `background_agents`/`background_shells` (so the task
+            // is not shown as needing its person while that work runs, without leaving
+            // `activity = Working`), while
+            // wait-only stops clear `background_shells` and record `background_waits` so the merge
+            // queue proceeds immediately.
             if antigravity {
                 let runtime = self.runtime(&task.id);
                 let now_ms = self.now().0;
                 if agy_process_shells > 0 {
                     // Process-table shells are tracked directly (not pinned in `background_agents`)
                     // so `probe_idle_shells` clears `background_shells` back to 0 as soon as the
-                    // command exits, even without another Stop hook (SPEC-580 review F2).
+                    // command exits, even without another Stop hook.
                     runtime.background_agents.store(0, Ordering::SeqCst);
                     let previous = runtime
                         .background_shells
@@ -1800,7 +1819,7 @@ impl App {
                     }
                 } else if agy_inprocess_background {
                     // In-process background work (e.g. subagent, or probe unavailable): pin
-                    // `background_agents = 1` so SPEC-528 never flickers Needs You until
+                    // `background_agents = 1` so the task's Needs You never flickers until
                     // `fullyIdle: true` or the next user prompt arrives.
                     runtime.background_agents.store(1, Ordering::SeqCst);
                     if runtime.background_shells.load(Ordering::SeqCst) <= 0 {
@@ -1818,8 +1837,20 @@ impl App {
                     }
                 }
             }
-            // Done when the goal is achieved, waiting otherwise (TSK-014), once the goal verdict
-            // came while a goal is open (SPEC-079 BGW-005).
+            if let Some(awaited) = awaited {
+                // It rests until its event (SPEC-706 AWK-002, AWK-003). Claude Code's goal judge,
+                // a Stop hook of its own, is told no turn follows, whatever it decides.
+                self.park_stop(task, &ctx.attempt.id).await?;
+                return Ok(HookReply::Output(
+                    if ctx.attempt.harness == Harness::ClaudeCode {
+                        HookOutput::end_turn(awaited.stop_reason())
+                    } else {
+                        HookOutput::default()
+                    },
+                ));
+            }
+            // Done when the goal is achieved, waiting otherwise, once the goal verdict came while a
+            // goal is open.
             self.clean_stop(task, &ctx.attempt.id, pending_goal).await?;
             return Ok(HookReply::Output(HookOutput::default()));
         };
@@ -1874,8 +1905,8 @@ impl App {
                 "Tell it how to go on, in the terminal.",
             )
         };
-        // Said by the task itself, for whoever opens it later (SPEC-472), and in its
-        // terminal for the viewers there now.
+        // Said by the task itself, for whoever opens it later, and in its terminal for the viewers
+        // there now.
         self.flag_attention(
             &task.id,
             crate::attention::AttentionRecord::yulius(&format!("The agent {stopped}"), action),
@@ -1888,7 +1919,7 @@ impl App {
     }
 
     /// A turn of a run without hooks ended (seen in its transcript): run a pending proactive
-    /// rotation at this boundary (SPEC-002 §6.3).
+    /// rotation at this boundary.
     pub(crate) fn turn_ended(
         self: &Arc<Self>,
         task_id: &yulius_domain::ids::TaskId,
@@ -1904,9 +1935,9 @@ impl App {
         }
     }
 
-    /// The discipline gate on the task spec: `Some(reason)` when the worktree has changes, the
-    /// task needs a spec (its workflow, or a change beyond documentation, DSC-013) and the spec
-    /// is missing or invalid.
+    /// The discipline gate on the task spec: `Some(reason)` when the worktree has changes, the task
+    /// needs a spec (its workflow, or a change beyond documentation) and the spec is missing or
+    /// invalid.
     async fn spec_gate(&self, task: &TaskRecord) -> AppResult<Option<String>> {
         let Some(worktree) = task.worktree_path.as_ref() else {
             return Ok(None);
@@ -1915,9 +1946,9 @@ impl App {
         if !self.branch_changed(task).await? || !self.spec_required(task).await? {
             return Ok(None);
         }
-        // A required spec that does not exist yet blocks the turn here, not only the pull
-        // request later (F 2026-10-11: features finished without one, and nothing opened); a
-        // renamed spec is followed by its frontmatter.
+        // A required spec that does not exist yet blocks the turn here, not only the pull request
+        // later (features finished without one, and nothing opened); a renamed spec is followed by
+        // its frontmatter.
         let spec_path = match self.task_spec_path(task, &worktree).await {
             Ok(path) => path,
             Err(dir) => {
@@ -1990,15 +2021,15 @@ fn resolved_through_links(path: &Path) -> Option<PathBuf> {
 }
 
 impl App {
-    /// `PreToolUse`: the edit gate's answer. It never gives up (SPEC-426 EDG-005): the spec is
-    /// documentation, so the way through stays open, and an agent that loops meets the Stop
-    /// gate. A failure to decide lets the edit go ahead (the Stop gate still checks).
+    /// `PreToolUse`: the edit gate's answer. It never gives up: the spec is documentation, so the
+    /// way through stays open, and an agent that loops meets the Stop gate. A failure to decide
+    /// lets the edit go ahead (the Stop gate still checks).
     async fn hook_pre_tool_use(
         self: &Arc<Self>,
         ctx: &AgentContext,
         input: &HookInput,
     ) -> HookOutput {
-        // A subagent's start: a review round's reviewer (SPEC-493 REV-002).
+        // A subagent's start: a review round's reviewer.
         if input.tool_name.as_deref().is_some_and(agent_tool) {
             return self.review_gate(ctx, input).await;
         }
@@ -2012,9 +2043,9 @@ impl App {
         }
     }
 
-    /// The discipline gate before a code edit (SPEC-426 EDG-002): `Some(reason)` when an edit
-    /// tool is about to change a file of the task's worktree that is not documentation, the task
-    /// needs a spec for such a change, and its spec does not exist or has no Plan item yet.
+    /// The discipline gate before a code edit: `Some(reason)` when an edit tool is about to change
+    /// a file of the task's worktree that is not documentation, the task needs a spec for such a
+    /// change, and its spec does not exist or has no Plan item yet.
     async fn edit_gate(&self, task: &TaskRecord, input: &HookInput) -> AppResult<Option<String>> {
         let Some(field) = input
             .tool_name
@@ -2100,14 +2131,13 @@ impl App {
 }
 
 impl App {
-    /// Keeps the task's steps in sync with the Plan checklist of its spec (STP-004): the
-    /// top-level plan items (at most [`crate::coordination::MAX_STEPS`]) become the steps in
-    /// order; checked items are `done`; unchecked items keep the status and effort of the
-    /// existing step with the same title (agents may mark them `in_progress` before ticking the
-    /// box), so unticking never reopens a finished step; new items start `pending`. Writes only
-    /// on change. Returns whether the steps changed. It also keeps the spec's `status` with the
-    /// task (SPEC-491 DON-004). It runs at a session start, at a turn end and every few seconds
-    /// of a live run (SPEC-341 LSS-001), under the task's steps lock.
+    /// Keeps the task's steps in sync with the Plan checklist of its spec: the top-level plan items
+    /// (at most [`crate::coordination::MAX_STEPS`]) become the steps in order; checked items are
+    /// `done`; unchecked items keep the status and effort of the existing step with the same title
+    /// (agents may mark them `in_progress` before ticking the box), so unticking never reopens a
+    /// finished step; new items start `pending`. Writes only on change. Returns whether the steps
+    /// changed. It also keeps the spec's `status` with the task. It runs at a session start, at a
+    /// turn end and every few seconds of a live run, under the task's steps lock.
     ///
     /// # Errors
     /// Store failures.
@@ -2123,15 +2153,14 @@ impl App {
             return Ok(false);
         };
         // Locked before the spec is read: a sync that read an older spec never writes it over a
-        // newer one written meanwhile (SPEC-341 LSS-002).
+        // newer one written meanwhile.
         let runtime = self.runtime(&task.id);
         let _steps = runtime.steps_lock.lock().await;
         let root = PathBuf::from(worktree);
         // A spec moved or deleted since it was registered: found again where it is now, or, with
-        // none left, its kept status goes (review of SPEC-491, m2). Only while a status is kept:
-        // every task is given a path at its start, and a task that never wrote its spec has
-        // nothing stale to clear, so it is not made to read the specs folder at every sync
-        // (review round 2).
+        // none left, its kept status goes. Only while a status is kept: every task is given a path
+        // at its start, and a task that never wrote its spec has nothing stale to clear, so it is
+        // not made to read the specs folder at every sync.
         let rel = if root.join(spec_path).is_file() {
             spec_path.clone()
         } else if root.is_dir()
@@ -2154,7 +2183,7 @@ impl App {
             }
             Err(_) => return Ok(false),
         };
-        // What the spec says of the task's work decides Done with the steps (SPEC-491 DON-004).
+        // What the spec says of the task's work decides Done with the steps.
         self.note_spec_status(&task.id, report.status).await;
         let items: Vec<_> = report
             .plan
@@ -2204,6 +2233,9 @@ impl App {
                     Some(now)
                 },
                 effort: previous.map_or(1, |p| p.effort),
+                // A person's decision on a kept step stays; the store drops it unless the step
+                // is still blocked (SPEC-702 FB-001).
+                decided: previous.is_some_and(|p| p.decided),
             });
         }
         let same = steps.len() == existing.len()
@@ -2231,12 +2263,12 @@ pub struct GitCredential {
 }
 
 impl App {
-    /// Issues the run's GitHub token (SPEC-002 §8, R-06): the App's agent token, restricted to
-    /// the run's repository and to the agent permissions, never a person's token (ADR-0114), so
-    /// GitHub refuses it on the protected production branch and it cannot loosen that protection.
-    /// Commits stay authored by the task's owner; Yulius's own push, pull request and merge for
-    /// the task use the owner's token on the server. `gh` in the run asks the same way (`yulius
-    /// gh-token`, SPEC-004). Requests for any other host or repository are refused.
+    /// Issues the run's GitHub token: the App's agent token, restricted to the run's
+    /// repository and to the agent permissions, never a person's token (ADR-0114), so GitHub
+    /// refuses it on the protected production branch and it cannot loosen that protection. Commits
+    /// stay authored by the task's owner; Yulius's own push, pull request and merge for the task
+    /// use the owner's token on the server. `gh` in the run asks the same way (`yulius gh-token`).
+    /// Requests for any other host or repository are refused.
     ///
     /// The run gets it only while the task's owner is enabled and may work in the project
     /// (`git_credential_holder`, ADR-0481).
@@ -2258,7 +2290,7 @@ impl App {
             ));
         }
         // Only while the task's owner is enabled and may still work in the project, as for a
-        // person's own git (SPEC-675 L4Q3-001, ADR-0481). The terminal says why, once per
+        // person's own git (ADR-0481). The terminal says why, once per
         // refusal episode: a credential issued again ends it.
         let (_, sandbox) = match self
             .git_credential_holder(&ctx.task.owner, &ctx.task.sandbox_id)
@@ -2288,7 +2320,7 @@ impl App {
                 return Err(err);
             }
         };
-        // A playground has no GitHub repository: nothing is issued (SPEC-099 PLY-002).
+        // A playground has no GitHub repository: nothing is issued.
         if sandbox.is_playground() {
             return Err(AppError::Forbidden(
                 "this sandbox is a playground: its Git stays on this server and needs no GitHub \
@@ -2344,7 +2376,7 @@ impl App {
     }
 
     /// An installation token restricted to `sandbox`'s repository (agents' Git, and the
-    /// superadmin's shells, ACC-012).
+    /// superadmin's shells).
     ///
     /// # Errors
     /// `Conflict` when the App is not installed; GitHub failures.
@@ -2367,8 +2399,8 @@ struct RepoDocs {
     layout: yulius_domain::spec_format::DocsLayout,
     product: Option<String>,
     architecture_present: bool,
-    /// The newest part of the changes log, and whether it is the log's end; of a changes
-    /// folder, its newest notes (SPEC-363).
+    /// The newest part of the changes log, and whether it is the log's end; of a changes folder,
+    /// its newest notes.
     changes: Option<(String, bool)>,
     decision_file: Option<String>,
     decision_dir: Vec<(String, String)>,
@@ -2393,9 +2425,8 @@ fn workflow_count(root: &Path, dir: &Path) -> usize {
         .count()
 }
 
-/// The names in the `resolved` folder (see [`resolved_in_repo`]) under `root`, at most about
-/// `max` entries, listed through the opened folder, whose real path must still be under `root`
-/// (SPEC-262 VTR-004).
+/// The names in the `resolved` folder (see [`resolved_in_repo`]) under `root`, at most about `max`
+/// entries, listed through the opened folder, whose real path must still be under `root`.
 fn folder_names(root: &Path, dir: &Path, max: usize) -> Vec<String> {
     use nix::fcntl::OFlag;
     let Some(mut listing) =
@@ -2415,12 +2446,12 @@ fn folder_names(root: &Path, dir: &Path, max: usize) -> Vec<String> {
         .collect()
 }
 
-/// Most entries of a changes folder listed (SPEC-363), in directory order before the newest are
-/// picked: a folder of more notes may lose some of its newest from the briefing.
+/// Most entries of a changes folder listed, in directory order before the newest are picked: a
+/// folder of more notes may lose some of its newest from the briefing.
 const MAX_CHANGE_NOTE_ENTRIES: usize = 10_000;
 
-/// The newest notes of the changes `folder` as the briefing quotes them (SPEC-363 CHN-003), or
-/// `None` without any: a real directory inside the repository, each note read like a document.
+/// The newest notes of the changes `folder` as the briefing quotes them, or `None` without any: a
+/// real directory inside the repository, each note read like a document.
 fn change_notes(root: &Path, folder: &str) -> Option<(String, bool)> {
     use yulius_domain::briefing::{
         MAX_CHANGE_NOTES, change_notes_excerpt, change_notes_newest_first,
@@ -2439,7 +2470,7 @@ fn change_notes(root: &Path, folder: &str) -> Option<(String, bool)> {
     (!excerpt.is_empty()).then_some((excerpt, false))
 }
 
-/// The project's foundations as the briefing reports them (DSC-014).
+/// The project's foundations as the briefing reports them.
 fn foundations(root: &Path, toml: Option<&str>) -> Foundations {
     let commands = toml.and_then(|text| {
         yulius_domain::spec_format::parse_yulius_toml(text)
@@ -2494,7 +2525,7 @@ impl RepoDocs {
         match &layout.decisions {
             DecisionsLocation::File(rel) => decision_file = doc(rel.as_str()),
             DecisionsLocation::Directory(rel) => {
-                // The directory itself must be a real one inside the repository (#70).
+                // The directory itself must be a real one inside the repository.
                 if let Some(dir) = repo_path(root, rel.as_str())
                     && std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
                     && std::fs::canonicalize(root)
@@ -2552,11 +2583,10 @@ impl RepoDocs {
 }
 
 /// The `notification_type`s of Claude Code 2.1.292 that ask a person to act: a permission prompt
-/// (also of a worker), a question for the user (also a URL to open) and an agent that needs
-/// input. The others report something (the idle reminder, a sign-in, a background agent that
-/// finished, a push notification, a quota resume, a refusal fallback) and ask nobody: they are
-/// frequent and arrive while the agent works, so a type this list does not know is not one
-/// either (STA-002, SPEC-032).
+/// (also of a worker), a question for the user (also a URL to open) and an agent that needs input.
+/// The others report something (the idle reminder, a sign-in, a background agent that finished, a
+/// push notification, a quota resume, a refusal fallback) and ask nobody: they are frequent and
+/// arrive while the agent works, so a type this list does not know is not one either.
 const NOTICES_ASKING_A_PERSON: [&str; 5] = [
     "permission_prompt",
     "worker_permission_prompt",
@@ -2618,8 +2648,7 @@ mod tests {
         }
     }
 
-    /// STA-002, STA-003 (SPEC-032): the allow-list, and which notices the session's own work
-    /// answers.
+    /// The allow-list, and which notices the session's own work answers.
     #[test]
     fn only_notices_that_ask_a_person_flag_the_task() {
         for kind in [
@@ -2674,8 +2703,8 @@ mod tests {
         )));
     }
 
-    /// SPEC-363 CHN-001/003: a changes folder, named with a trailing `/` or existing as a
-    /// directory, is read as its newest notes; one through a link out of the repository is not.
+    /// A changes folder, named with a trailing `/` or existing as a directory, is read as its
+    /// newest notes; one through a link out of the repository is not.
     #[test]
     fn repo_docs_read_a_changes_folder_as_its_newest_notes()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -2733,8 +2762,8 @@ mod tests {
         Ok(())
     }
 
-    /// #70: a document path through a linked directory never leaves the repository (the
-    /// briefing and `project_context` would hand the agent a host file otherwise).
+    /// A document path through a linked directory never leaves the repository (the briefing and
+    /// `project_context` would hand the agent a host file otherwise).
     #[test]
     fn repo_docs_never_follow_linked_directories_out_of_the_repository()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -2777,8 +2806,8 @@ mod tests {
         Ok(())
     }
 
-    /// DSC-014: the briefing knows which foundations a project lacks, without following links
-    /// out of the repository.
+    /// The briefing knows which foundations a project lacks, without following links out of the
+    /// repository.
     #[test]
     fn foundations_are_read_from_the_repository() -> Result<(), Box<dyn std::error::Error>> {
         let tmp = tempfile::tempdir()?;
@@ -2808,9 +2837,8 @@ mod tests {
         Ok(())
     }
 
-    /// #70: a document that is itself a link (a file in the repository root linked to a host
-    /// file, or even to a file of the repository) is never read, nor counted as present; a
-    /// regular file is.
+    /// A document that is itself a link (a file in the repository root linked to a host file, or
+    /// even to a file of the repository) is never read, nor counted as present; a regular file is.
     #[test]
     fn linked_documents_are_not_read() -> Result<(), Box<dyn std::error::Error>> {
         let host = tempfile::tempdir()?;
@@ -2832,8 +2860,8 @@ mod tests {
         Ok(())
     }
 
-    /// SPEC-262 VTR-003 (#688): a repository or branch name with control characters (an
-    /// imported branch, say) cannot end the colour and print escapes of its own.
+    /// A repository or branch name with control characters (an imported branch, say) cannot end the
+    /// colour and print escapes of its own.
     #[test]
     fn status_line_text_carries_no_control_characters() {
         assert_eq!(
@@ -2843,9 +2871,9 @@ mod tests {
         assert_eq!(colour(80, "studio"), "\x1b[38;5;80mstudio\x1b[39m");
     }
 
-    /// SPEC-262 VTR-004 (#697): a folder on the way swapped for a link to a host folder after
-    /// the path was resolved is not followed: the host file is not reported as a document, nor
-    /// the host folder's workflow files counted.
+    /// A folder on the way swapped for a link to a host folder after the path was resolved is not
+    /// followed: the host file is not reported as a document, nor the host folder's workflow files
+    /// counted.
     #[test]
     fn a_folder_swapped_for_a_link_after_resolving_is_not_followed()
     -> Result<(), Box<dyn std::error::Error>> {

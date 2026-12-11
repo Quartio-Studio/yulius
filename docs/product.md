@@ -16,7 +16,8 @@ Yulius.
 A small team of about 2-5 people who trust each other's agents, works in many repositories and
 wants agents to deliver on their own while people watch, steer and unblock them. The instance runs
 on one server, the founders are its superadmins, and GitHub decides who may do what in a project.
-The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscriptions.
+The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscriptions, and a
+project may add an Asari AI key for Asari's open-weight models.
 
 ## What it does
 
@@ -58,6 +59,14 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   by provider, each with its effort levels, and remember the person's choice. Codex defaults to
   GPT-6.2 Astra at High effort (Ultrafast on ChatGPT Pro 500); Antigravity to Gemini 4 Neon at
   High effort.
+- **Asari AI.** Where a project's agent secret `ASARI_API_KEY` (or a global one switched on for
+  it) is bound to `api.asari.ai`, the
+  composer also offers Asari AI's DeepSeek V4.1 Flash (no effort levels). Such a task runs Claude
+  Code against Asari on that key, never on a subscription: no Claude subscription is needed, the
+  pool never moves it, and when Asari refuses the key, limits it or wants its balance paid, the
+  task keeps its session and asks a person in Asari's words. Without the key the start is
+  refused with what to add where. Asari lists no "DeepSeek Fast" model, so none is offered
+  ([decision 0489](decisions/0489-asari-ai-models-run-in-claude-code-on-the-projects-vault-key.md)).
 - **Attachments.** Images and files pasted or dropped into a prompt sit in the text as placeholders
   (`Image 1`) and reach the agent at that place; a file can be up to 1 GB, so a screen recording
   fits (the agent extracts frames with `ffmpeg`). A person keeps several **drafts** per sandbox,
@@ -72,6 +81,10 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 - **Intake** (Jev, with the optional instance key) splits mixed requests, holds scope changes and
   chains dependent tasks; broad work started another way is stopped and offered as a supertask.
   Agents claim the paths they work on (`scope_claim`), and an overlap names the holding task.
+- **English names.** Whatever language a request is in, a new task gets a concise English title
+  and brief from a small Claude model on a subscription of the pool, so its branch and spec are
+  named in English too; a title the person or an agent gave stays. The request stays as written:
+  the agent gets it, and the task overview shows it under the brief.
 - **Waiting and parking.** A queued task says what it waits for, on its page and in `tasks_list`
   and `task_get`: a free session ("8 of 8 in use"), an update, or the supertask it is queued
   after, with what that task is doing and what clears the wait; when nothing holds it and the
@@ -91,7 +104,13 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   control. They can **take control** after a confirmation naming the owner, who can take it back;
   a person can ask to be asked first, and then control is requested and handed over.
 - **Needs your action** says why on the task: what is wrong, what to do and where. An agent's
-  `needs_you` can name the people who should answer.
+  `needs_you` can name the people who should answer; asking the same thing again while it is open
+  notifies nobody a second time. It is only for what a person must do (a credential, an access
+  change, a payment, production, something outside Yulius); a reversible choice is the agent's.
+  One owner's tasks asking the same access change show one card, and one answer answers them
+  all; the others hear it. A step a person decided to leave undone stays on the plan ("1 left by
+  a decision") without asking again, and a task whose fix another task's merged pull request
+  delivered says so, so its unmet goal asks nobody.
 - **Handoffs** (off by default; an administrator picks Ask or Automatic): a task hands the part of
   its work that belongs elsewhere to another sandbox its owner can work in. Sandboxes can opt out.
 - Deleting a task keeps attachments other tasks still use and holds the rest in a 7-day trash.
@@ -148,8 +167,11 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   [Delivery and the merge queue](architecture.md#delivery-and-the-merge-queue)
 - **Pull request notices.** Yulius types what happens to a task's open pull request into its
   session with the next step: a red run (failing jobs and tests), a conflict, a dropped or refused
-  merge, the merge, why a green head is not merging. A quiet session gets a check-in, and a stalled
-  pull request is shown as stalled; an armed, green pull request that nothing merges asks its
+  merge, the merge, why a green head is not merging, each once. A task that waits for its run, its
+  armed merge or its staging request ends its turn and rests, with no model turns, until that
+  outcome is typed; a merge candidate holding its merge is shown on the task list, not typed, and a
+  merge its `yulius wait` reported is not typed again. A quiet session with no run pending gets a
+  check-in, and a stalled pull request is shown as stalled; an armed, green pull request that nothing merges asks its
   person after 20 minutes, except while the red gate holds it. Agents wait with `yulius wait` and
   read `ci_status` and `delivery_status`; merging by hand is refused with the reason.
 - **After the merge**, a task's delivery links the CI verdicts and deployments of its landed commit,
@@ -246,10 +268,14 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
 
 ### The Superagents
 
-- **Superagent**: each person's own Claude Code session per sandbox, in the panel beside any page,
-  for quick work (questions, automations, steering tasks); code belongs in a task. `/clear` starts
-  over, and it keeps its conversation across restarts. It has the project's MCP servers, the
-  vault's placeholders and the sandbox browser, as a task does.
+- **Superagent**: each person's own Claude Code session per sandbox, in the sandbox's containment.
+  Since its panel tab gave way to the person's chats (below, SPEC-708) nobody types into it from the
+  web UI: the scheduled checks set earlier keep being typed into it when due (starting it if
+  needed), and the requests it leaves show above the chat in its sandbox. Setting, listing or
+  deleting a check, and the merge, deploy and vault tools a chat withholds, are no longer offered
+  in the panel; merges and deploys stay on the project's pages. It keeps its conversation across
+  restarts and has the project's MCP servers, the vault's placeholders and the sandbox browser, as
+  a task does.
 - It does what its person may do on the project's pages, with their rights and audited as theirs:
   create, continue, pause, reorder, rename, stop, archive and delete tasks; edit a waiting task's
   request; message tasks; answer or dismiss their questions; read deliveries, CI runs and failing
@@ -266,14 +292,22 @@ The team brings its own Claude, Codex (OpenAI) and Antigravity (Google) subscrip
   Superagent when due, starting it if needed; a check a script can decide is a script watch. A
   check waits only for an open turn or its person's text in the prompt box, says what it waits
   for and how many runs it missed, and tells its person once when it is overdue by more than
-  its interval.
-- **Global Superagent** (the panel's All sandboxes tab, or `/superagent`): one per person across
-  every sandbox they can see, turning "tell every running task to merge dev" into tasks, pull
+  its interval. A check on task changes ("tell me when a task finishes") is typed only when a
+  task of the project changed state, with what changed, and never while nothing did.
+- **Superagent chats** (the Superagent panel, the same in every sandbox and page, or
+  `/superagent`): a person's independent conversations, each working in every sandbox they can
+  access with their rights at each call. They start, name, pin, switch, archive and restore
+  chats from the chat bar; a chat keeps its history across reloads, restarts and usage-limit
+  moves, and up to three run at once. The Global Superagent's conversation and each sandbox
+  Superagent's became chats; one from a sandbox the person no longer sees does not open. A chat is
+  a Global Superagent session, turning "tell every running task to merge dev" into tasks, pull
   requests and messages in each, as the person. It works only through Yulius's tools; deploying,
   secrets, variables and adding projects stay the person's.
 - **Task agents** can create, chain, schedule, stop, archive and delete tasks and automations for
   their owner (not their own task) and read where other tasks stand (`tasks_list`, `task_get`), so
-  they look before overlapping; they do not message or steer other tasks.
+  they look before overlapping; they do not message or steer other tasks. A task an agent or a
+  Superagent creates is briefed in a few sentences (at most 400 characters, details linked rather
+  than copied) and says how its result is accepted (`done_when`, added as "Done when: …").
 
 ### MCP servers
 
@@ -316,11 +350,19 @@ agent secret's placeholder; Test does not run such a server's command until a pe
 - **Editor**: Monaco over the sandbox's files for writers, shared live (teammates see each other's
   keystrokes before saving), saving by itself, following what agents write to disk, and offering
   Keep mine or Take disk version over unsaved text. It opens the sandbox repository or any task's
-  worktree; another person's opens read-only.
+  worktree; another person's opens read-only. A Markdown file opens formatted (headings, lists,
+  bold text), its source one switch away.
 - **Browser panel**: the sandbox's real Chrome streamed as video, so people pass captchas and
   sign-ins for the agent, which hands them a tab with a link. Pastes arrive as real pastes, and
   text a page copies can be copied to the person's own clipboard. Agents and Superagents drive it
   with `browser_*` tools and sign in with agent secrets they never see, only on their hosts.
+- **A simpler workspace** (SPEC-703): a person hides sandboxes they do not use now from the top
+  tab row (the tab's menu, Hide from tab row) and brings them back from the row's Hidden (N) list;
+  the choice is theirs, in their browser. The tools rail shows the Superagent, the Browser and the
+  Backlog at the top, and Editor, Shell and Notes under More at its foot.
+- **Backlog**: each sandbox's list of things to do later, shared by its people. A writer adds an
+  item without starting anything and removes it when done; Start task opens the composer in a new
+  draft holding its text.
 - The web UI also holds terminals, the Git view, the Sessions, Workflows and Skills pages, and the
   Dashboard (Overview, Pipeline and Harnesses tabs). Yulius's own skills are packaged primitives
   deployed to every harness; onboarding codifies a project's conventions the same way.

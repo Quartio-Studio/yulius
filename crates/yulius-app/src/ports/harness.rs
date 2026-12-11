@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use yulius_domain::harness::{Harness, Provider};
+use yulius_domain::harness::Harness;
+pub use yulius_domain::launch::{SessionFork, SessionMode};
 use yulius_domain::task::GoalOutcome;
 use yulius_domain::time::Timestamp;
 use yulius_domain::usage::{AccountUsage, LimitScope, ModelTokens, TokenUsage};
@@ -11,39 +12,6 @@ use yulius_domain::usage::{AccountUsage, LimitScope, ModelTokens, TokenUsage};
 use crate::error::AppResult;
 use crate::model::Secret;
 use crate::ports::session::LaunchPlan;
-
-/// New session or native resume.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SessionMode {
-    /// New session.
-    New {
-        /// Session id to assign.
-        session_id: Option<String>,
-        /// Initial prompt.
-        prompt: Option<String>,
-    },
-    /// Resume an existing provider session.
-    Resume {
-        /// Provider session id.
-        session_id: String,
-        /// Continuation prompt.
-        prompt: Option<String>,
-        /// The run continues the turn a usage limit cut (SPEC-034): the transcript steps back
-        /// over the limit and the agent redoes the lost turn by itself; no prompt is sent.
-        continue_interrupted: bool,
-        /// Continue a copy of the session under a new id instead: a forked task's first launch
-        /// (SPEC-628 FRK-006). The original session is never written.
-        fork: Option<SessionFork>,
-    },
-}
-
-/// A forked resume (SPEC-628 FRK-006).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionFork {
-    /// The new session's id where the harness lets Yulius name it (Claude Code); `None`: the CLI
-    /// names it (Codex) and Yulius learns it from the hook or rollout.
-    pub session_id: Option<String>,
-}
 
 /// An MCP server to attach.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,8 +59,10 @@ pub struct HarnessLaunch {
     pub contained: bool,
     /// Extra MCP servers.
     pub mcp: Vec<McpAttachment>,
-    /// Provider credential (the Claude OAuth token, or the Codex `auth.json` text).
-    pub credential: Secret,
+    /// The account's provider credential (the Claude OAuth token, or the Codex `auth.json` text);
+    /// `None` for a run without an account, of an Asari model, whose key is the project's vault
+    /// secret (SPEC-704 ASR-002).
+    pub credential: Option<Secret>,
     /// Codex home of the (sandbox, account) pair; required for Codex (SPEC-503 CDX-003).
     pub codex_home: Option<PathBuf>,
     /// The Codex CLI Yulius provides, started by its absolute path (SPEC-503 CLI-002); `None`:
@@ -329,6 +299,30 @@ pub enum Observation {
         /// When the CLI recorded it, if known.
         at: Option<Timestamp>,
     },
+    /// The API refused a request with a rate limit (429) or an unpaid balance (402) that is no
+    /// Claude usage limit: the limit of a run on Asari AI, nothing for one on a subscription
+    /// (SPEC-704 ASR-005). Read for the run as soon as it is seen
+    /// (`supervisor::of_the_run`), so nothing else meets it.
+    ApiRefused {
+        /// The HTTP status.
+        status: u16,
+        /// Provider text.
+        message: String,
+        /// When the CLI recorded it, if known.
+        at: Option<Timestamp>,
+    },
+    /// [`Observation::ApiRefused`] in a subagent's own transcript: the cut-off of a subagent
+    /// of a run on Asari AI, nothing for one on a subscription (SPEC-704 ASR-005).
+    SubagentApiRefused {
+        /// Claude Code's id of the subagent.
+        agent_id: String,
+        /// The HTTP status.
+        status: u16,
+        /// Provider text.
+        message: String,
+        /// When the CLI recorded it, if known.
+        at: Option<Timestamp>,
+    },
 }
 
 impl Observation {
@@ -423,6 +417,26 @@ impl Observation {
                 at: map(at),
             },
             Self::AccessLost { message, at } => Self::AccessLost {
+                message,
+                at: map(at),
+            },
+            Self::ApiRefused {
+                status,
+                message,
+                at,
+            } => Self::ApiRefused {
+                status,
+                message,
+                at: map(at),
+            },
+            Self::SubagentApiRefused {
+                agent_id,
+                status,
+                message,
+                at,
+            } => Self::SubagentApiRefused {
+                agent_id,
+                status,
                 message,
                 at: map(at),
             },
@@ -549,45 +563,24 @@ pub struct ProvidedCli {
     pub dir: PathBuf,
 }
 
-/// What [`HarnessPort::provide_codex`] and [`HarnessPort::provide_antigravity`] return.
+/// What [`HarnessPort::provide_cli`] returns.
 pub type ProvideFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = AppResult<Option<ProvidedCli>>> + Send + 'a>,
 >;
 
 /// Harness operations.
 pub trait HarnessPort: Send + Sync {
-    /// The Codex CLI Codex runs and sign-ins start (SPEC-503 CLI-002), installed first when
-    /// `install` (else only what is ready: a caller holding a lock never waits for a download);
-    /// `None`: the `codex` on the run's `PATH`.
+    /// The CLI Codex and Antigravity runs and sign-ins start (SPEC-503 CLI-002, SPEC-505
+    /// AGY-007), installed first when `install` (else only what is ready: a caller holding a lock
+    /// never waits for a download); `None`: the `codex` or `agy` on the run's `PATH`, and always
+    /// for Claude Code.
     ///
     /// # Errors
     /// `Upstream` when the pinned CLI cannot be installed (or, without `install`, is not
-    /// installed yet) and the host has no `codex` either.
-    fn provide_codex(&self, install: bool) -> ProvideFuture<'_> {
-        let _ = install;
+    /// installed yet) and the host has no `codex` or `agy` either.
+    fn provide_cli(&self, harness: Harness, install: bool) -> ProvideFuture<'_> {
+        let _ = (harness, install);
         Box::pin(async { Ok(None) })
-    }
-    /// The Antigravity CLI Antigravity runs and sign-ins start (SPEC-505 AGY-007), installed
-    /// first when `install` (else only what is ready); `None`: the `agy` on the run's `PATH`.
-    ///
-    /// # Errors
-    /// `Upstream` when the pinned CLI cannot be installed (or, without `install`, is not
-    /// installed yet) and the host has no `agy` either.
-    fn provide_antigravity(&self, install: bool) -> ProvideFuture<'_> {
-        let _ = install;
-        Box::pin(async { Ok(None) })
-    }
-    /// The CLI Yulius provides for `provider`'s harness, as [`Self::provide_codex`] and
-    /// [`Self::provide_antigravity`] say; `None` for Claude Code, which is on the run's `PATH`.
-    ///
-    /// # Errors
-    /// As theirs.
-    fn provide_cli(&self, provider: Provider, install: bool) -> ProvideFuture<'_> {
-        match provider {
-            Provider::OpenAi => self.provide_codex(install),
-            Provider::Google => self.provide_antigravity(install),
-            Provider::Anthropic => Box::pin(async { Ok(None) }),
-        }
     }
     /// Plans a launch.
     ///
@@ -642,6 +635,9 @@ pub trait HarnessPort: Send + Sync {
         worktree: &Path,
         since: Timestamp,
     ) -> AppResult<Option<(String, PathBuf)>>;
+    /// The folder name Claude Code gives the conversations of working folder `cwd` below its
+    /// config's `projects` (SPEC-708 CHT-007).
+    fn claude_project_slug(&self, cwd: &Path) -> String;
     /// Opens a transcript observer.
     ///
     /// # Errors
@@ -686,18 +682,22 @@ pub trait HarnessPort: Send + Sync {
         let _ = (gemini_dir, brain, worktree, since);
         None
     }
-    /// The credential to keep after an Antigravity run of a Google sign-in left `fresh` as its
-    /// token file, `stored` being the account's (SPEC-505 AGY-008); `None` keeps the stored one.
-    fn antigravity_refreshed_credential(&self, fresh: &[u8], stored: &[u8]) -> Option<Vec<u8>> {
-        let _ = (fresh, stored);
-        None
-    }
-    /// The credential of an Antigravity account made of a Gemini API key, `None` for text that
-    /// cannot be one (SPEC-505 AGY-008).
-    fn antigravity_api_key_credential(&self, key: &str) -> Option<Vec<u8>> {
-        let _ = key;
-        None
-    }
+    /// The credential to store after a run of `harness` left `fresh` (its credential file,
+    /// written where the agent can write) in place of `held`: `None` keeps `held`. Codex takes a
+    /// genuine refresh of the same sign-in, dated at most a few minutes' skew after `now`, as is
+    /// (SPEC-503 CDX-006); Antigravity takes a changed Google sign-in token file in a new
+    /// envelope (SPEC-505 AGY-008).
+    fn refreshed_credential(
+        &self,
+        harness: Harness,
+        fresh: &[u8],
+        held: &[u8],
+        now: Timestamp,
+    ) -> Option<Vec<u8>>;
+    /// The credential of an account of `harness` made of an API key, `None` for text that cannot
+    /// be one: Codex's `auth.json` of an OpenAI key, Antigravity's envelope of a Gemini key
+    /// (SPEC-505 AGY-008); none for Claude Code.
+    fn api_key_credential(&self, harness: Harness, key: &str) -> Option<Vec<u8>>;
     /// The credential of an Antigravity account made of the token file its Google sign-in wrote,
     /// `None` for an empty or oversized one (SPEC-505 AGY-008).
     fn antigravity_sign_in_credential(&self, token_file: &[u8]) -> Option<Vec<u8>> {
@@ -729,12 +729,6 @@ pub trait HarnessPort: Send + Sync {
     /// Why an imported `auth.json` is not a full ChatGPT sign-in of Codex, `None` when it is
     /// (SPEC-503 CDX-011). The reason never quotes the file.
     fn codex_import_problem(&self, auth_json: &[u8]) -> Option<String>;
-    /// The `auth.json` of an OpenAI API key, `None` when the key is not one.
-    fn codex_api_key_auth(&self, api_key: &str) -> Option<Vec<u8>>;
-    /// Whether the `auth.json` a Codex run left (`fresh`, written where the agent can write)
-    /// replaces the account's `stored` one: a genuine refresh of the same sign-in, not dated after
-    /// `now` (SPEC-503 CDX-006).
-    fn codex_auth_replaces(&self, fresh: &[u8], stored: &[u8], now: Timestamp) -> bool;
     /// The `config.toml` of a Codex home Yulius prepares for a sign-in: credentials in a file.
     fn codex_login_config(&self) -> Vec<u8>;
     /// Login command for a provider account.

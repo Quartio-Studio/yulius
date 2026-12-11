@@ -1,15 +1,15 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { axeViolations, failOnPageErrors, firstShown, mock, openSuperagent } from './support.ts';
+import { axeViolations, failOnPageErrors, firstShown, mock, openSuperagent, openTool } from './support.ts';
 
 failOnPageErrors();
 
-// The Superagent (SPEC-074 SUP-007; the Agent of SPEC-035, formerly the Cockpit of SPEC-021): every
-// user's own plain Claude Code session per sandbox, in the right tool panel beside the page, for
-// quick work that should not become a task.
+// The Superagent (SPEC-074 SUP-007; the Agent of SPEC-035, formerly the Cockpit of SPEC-021): the
+// person's chats (SPEC-708), each a plain Claude Code session that works in every sandbox they can
+// access, in the right tool panel beside the page.
 
-// The shown Superagent: another sandbox's stays alive, hidden, after a switch (SPEC-113).
-const agentTerminal = '.panel-view:not([hidden]) .superagent-pane:not([hidden]) > .agent .xterm-rows';
+// The shown Superagent chat's terminal (SPEC-708): one chats view serves the page.
+const agentTerminal = '.panel-view:not([hidden]) .chat-body .agent .xterm-rows';
 
 // SPEC-132 NSB-001: the Superagent sits first in the tools rail, right under the tools toggle, so
 // the top bar has no button of its own for it, on a desktop or a phone.
@@ -42,10 +42,10 @@ test('the Superagent opens on the right beside the page, says what it is for and
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText('#12 Checkout API');
   await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'true');
 
-  // The notice: quick work here, anything bigger (writing code) in a task.
-  const note = screen.getByRole('note', 'About the Superagent');
-  await expect(note).toHaveText(/quick work.*automations.*quick question/i);
-  await expect(note).toHaveText(/writing code.*task/i);
+  // The note: it works in every sandbox, code work belongs in a task.
+  const note = screen.getByRole('note', 'About Superagent chats');
+  await expect(note).toHaveText(/Works in every sandbox you can access/);
+  await expect(note).toHaveText(/Code work belongs in a task in its sandbox/);
 
   const terminal = browser.locator(agentTerminal);
   await expect(terminal).toHaveText(/Welcome to Claude Code/);
@@ -68,14 +68,6 @@ test('the Superagent opens on the right beside the page, says what it is for and
   await screen.getByRole('navigation', 'Sandbox').getByRole('link', 'Tasks').click();
   await railAgent.click();
   await expect(terminal).toHaveText(/Good question/);
-});
-
-test('the Superagent notice opens a new task for bigger work', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/studio/tasks'));
-  await openSuperagent(browser, screen);
-  await screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task').click();
-  await expect(browser).toHaveURL(/#\/s\/studio$/);
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
 });
 
 test('the Superagent is not in the left navigation', async ({ app, browser, screen }) => {
@@ -121,35 +113,6 @@ test('a Superagent that cannot start says why and offers to try again', async ({
   await expect(screen.getByRole('button', 'Try again')).toBeVisible();
 });
 
-test('read access explains why the Superagent is not available', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/sandbox-3/agent'));
-  await expect(screen.getByText('The Superagent needs write access to this sandbox.')).toBeVisible();
-  await expect(browser.locator(agentTerminal)).toBeHidden();
-});
-
-// Review round 1: New task from a task page hands the keyboard to the composer, not the Superagent.
-test('New task from the Superagent beside a task focuses the composer', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/studio/t/12'));
-  // Task #12's page first: a tool opened before the page has its sandbox waits for it (SPEC-450).
-  await firstShown(screen.getByRole('heading', { level: 1 }), '#12 Checkout API');
-  await openSuperagent(browser, screen);
-  await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-  await screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task').click();
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
-  // Typed text must become a task, never a message to the Superagent.
-  await expect.poll(() => browser.evaluate(() => Boolean(document.activeElement?.closest('.agent-term')))).toBe(false);
-  await expect(screen.getByRole('textbox', 'Task prompt')).toBeFocused();
-});
-
-test('on a phone, New task closes the Superagent so the composer shows', async ({ app, browser, screen }) => {
-  await browser.setViewport({ width: 390, height: 844 });
-  await app.open(mock('/s/studio/agent'));
-  await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-  await screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task').click();
-  await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
-});
-
 test('the Superagent opens from the rail and keeps its session across tools', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/tasks'));
   await screen.getByRole('button', /^Show tools/).click();
@@ -163,7 +126,7 @@ test('the Superagent opens from the rail and keeps its session across tools', as
   await expect(terminal).toHaveText(/Good question/);
 
   // Another tool in the panel: the button is released; back to the Superagent, the same session.
-  await rail.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect(rail.getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'false');
   await rail.getByRole('button', 'Superagent').click();
   await expect(terminal).toHaveText(/Good question/);
@@ -180,30 +143,9 @@ test('a Superagent link does not leave the tools rail on for good', async ({ app
   await expect(screen.getByRole('navigation', 'Tools')).toBeHidden();
 });
 
-test('switching sandbox with the Superagent open shows that sandbox’s Superagent', async ({ app, screen }) => {
-  await app.open(mock('/s/studio/agent'));
-  await expect(screen.getByRole('navigation', 'Tools').getByRole('button', 'Superagent')).toHaveAttribute('aria-pressed', 'true');
-  await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^sandbox-3\b/).click();
-  await expect(screen.getByText('The Superagent needs write access to this sandbox.')).toBeVisible();
-  // Read users get no New task link they cannot use.
-  await expect(screen.getByRole('note', 'About the Superagent').getByRole('link', 'New task')).toBeHidden();
-});
-
-// Review round 2: the new sandbox's Superagent starts beside the page without taking the keyboard.
-test('switching to a sandbox whose Superagent starts keeps the keyboard on the page', async ({ app, browser, screen }) => {
-  await app.open(mock('/s/studio/t/12'));
-  await openSuperagent(browser, screen);
-  await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-  await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^product\b/).click();
-  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
-  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*product/);
-  await expect(screen.getByRole('textbox', 'Task prompt')).toBeFocused();
-});
-
 // SPEC-450 (the e2e job of #1113's pull request): chosen while the sandbox's page still loads, the
-// Superagent was the Global one, which then stayed in front in the sandbox and the next one
-// (SPEC-428 SAT-005). It waits for its sandbox and is that sandbox's own.
-test('the Superagent chosen while its sandbox’s page loads is that sandbox’s own', async ({ app, browser, screen }) => {
+// Superagent waits for its sandbox, then shows the person's chat there and in the next sandbox.
+test('the Superagent chosen while its sandbox’s page loads shows once the page is there', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/t/12', '&hold=/api/sandboxes/sb_studio/tasks'));
   await expect(screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^studio\b/)).toHaveAttribute('aria-current', 'page');
   // Not `openSuperagent`: it waits for the page, and this one is chosen before the page is there.
@@ -213,10 +155,11 @@ test('the Superagent chosen while its sandbox’s page loads is that sandbox’s
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
 
   await browser.evaluate(() => (window as unknown as { __yuliusMock: { release: () => void } }).__yuliusMock.release());
-  await expect(screen.getByRole('tab', 'This sandbox')).toHaveAttribute('aria-selected', 'true');
-  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*studio/);
+  await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
+  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*superagent\/chats\//);
   await screen.getByRole('navigation', 'Sandboxes').getByRole('link', /^product\b/).click();
-  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*product/);
+  await expect(screen.getByRole('heading', { level: 1 })).toHaveText('New task');
+  await expect(browser.locator(agentTerminal)).toHaveText(/cwd: .*superagent\/chats\//);
 });
 
 // Review of SPEC-450 SSC-007: the page ended outside a sandbox, so the Superagent that waited for
@@ -246,8 +189,8 @@ test('a tool picked from the rail after a Superagent link keeps the rail', async
   await app.open(mock('/s/studio/agent'));
   await expect(screen.getByRole('region', 'Tool panel')).toBeVisible();
   const rail = screen.getByRole('navigation', 'Tools');
-  await rail.getByRole('button', 'Shell').click();
-  await rail.getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
+  await openTool(screen, 'Shell');
   await expect(screen.getByRole('region', 'Tool panel')).toBeHidden();
   await expect(rail).toBeVisible();
 });
@@ -300,9 +243,9 @@ test('a Superagent recovered long after it was opened leaves the keyboard on the
   await browser.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 
   await browser.evaluate(() => (window as unknown as Holding).__yuliusMock.rebootCockpits());
-  // A new session (the old conversation's output is gone from the screen), shown.
-  await expect(terminal).not.toHaveText(/Good question/);
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
+  // A new session, resuming the chat's conversation, shown.
+  await expect.poll(() => browser.evaluate(() => (window as unknown as { __yuliusMock: { chatStarts?: number } }).__yuliusMock.chatStarts ?? 0)).toBe(2);
+  await expect(terminal).toHaveText(/resumed your last/);
   await expect(terminal).toBeVisible();
   await expect.poll(() => browser.evaluate(() => Boolean(document.activeElement?.closest('.agent-term')))).toBe(false);
 });
@@ -410,7 +353,7 @@ test('a hidden Superagent or Shell terminal keeps its session’s size', async (
     w.__yuliusHoldShell = new Promise<void>((done) => { w.__releaseShell = done; });
     return true;
   });
-  await screen.getByRole('navigation', 'Tools').getByRole('button', 'Shell').click();
+  await openTool(screen, 'Shell');
   await expect.poll(() => browser.evaluate(() => {
     type Shells = { __yuliusMock: { shells: Map<string, { cockpit?: boolean; session?: object }> } };
     return [...(window as unknown as Shells).__yuliusMock.shells.values()].some((s) => !s.cockpit && s.session);
@@ -462,8 +405,8 @@ test('a page reloads, retrying nothing, when another person signed in in another
     // The reload starts the mock afresh: what the old page sent is kept for the test as it goes.
     window.addEventListener('pagehide', () => {
       // Counted as sent, before the mock's latency: a retry on its way when the page goes counts too.
-      const cockpit = (db as unknown as { sent?: Record<string, number> }).sent?.['POST /api/sandboxes/sb_studio/cockpit'] ?? 0;
-      sessionStorage.setItem('csrf-test', JSON.stringify({ refusals: db.csrfRefusals ?? 0, cockpit }));
+      const chats = (db as unknown as { sent?: Record<string, number> }).sent?.['POST /api/superagent/chats'] ?? 0;
+      sessionStorage.setItem('csrf-test', JSON.stringify({ refusals: db.csrfRefusals ?? 0, chats }));
     });
     return null;
   });
@@ -473,7 +416,7 @@ test('a page reloads, retrying nothing, when another person signed in in another
   await expect.poll(() => browser.evaluate(() => sessionStorage.getItem('csrf-test')), { timeout: 15_000 }).not.toBeNull();
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText('#12 Checkout API');
   // The write was sent once, refused, and not sent again as them.
-  expect(await browser.evaluate(() => JSON.parse(sessionStorage.getItem('csrf-test') ?? 'null'))).toEqual({ refusals: 1, cockpit: 1 });
+  expect(await browser.evaluate(() => JSON.parse(sessionStorage.getItem('csrf-test') ?? 'null'))).toEqual({ refusals: 1, chats: 1 });
 });
 
 test('a write refused again after its retry says so, once per attempt', async ({ app, browser, screen }) => {
@@ -482,8 +425,9 @@ test('a write refused again after its retry says so, once per attempt', async ({
   await browser.evaluate(() => { (window as unknown as CsrfMock).__yuliusMock.refuseCsrf = true; return null; });
 
   await openSuperagent(browser, screen);
-  const error = browser.locator('.agent .load-error');
-  await expect(error).toHaveText(/Couldn’t start the Superagent: missing or invalid CSRF token/);
+  // The first write starts the person's first chat.
+  const error = browser.locator('.chats .load-error');
+  await expect(error).toHaveText(/Couldn’t start a chat: missing or invalid CSRF token/);
   // The first try and its one retry; no loop.
   expect(await browser.evaluate(() => (window as unknown as CsrfMock).__yuliusMock.csrfRefusals ?? 0)).toBe(2);
 
@@ -491,193 +435,6 @@ test('a write refused again after its retry says so, once per attempt', async ({
   await browser.evaluate(() => { (window as unknown as CsrfMock).__yuliusMock.refuseCsrf = false; return null; });
   await screen.getByRole('button', 'Try again').click();
   await expect(browser.locator(agentTerminal)).toHaveText(/Welcome to Claude Code/);
-});
-
-// The API client's side of SPEC-337 (unit, in the page, with a stand-in transport): who asks for
-// the new token, how often, and when nothing is sent again.
-test('the API client rereads a stale CSRF token once for concurrent refusals and retries each write once (unit, in the page)', async ({ app, browser }) => {
-  await app.open(mock('/s/studio'));
-  const result = await browser.evaluate(async () => {
-    const url = '/assets/api.js';
-    const { createApi } = await import(url);
-    let server = 'new';
-    const sent: string[] = [];
-    let answerLate: (() => void) | null = null;
-    const late = new Promise<void>((resolve) => { answerLate = resolve; });
-    const transport = {
-      async fetch(path: string, init: { headers: Record<string, string> }) {
-        const token = init.headers['X-Yulius-CSRF'];
-        sent.push(`${path}:${token}`);
-        if (path === '/late' && token === 'old') await late;
-        const ok = token === server;
-        return new Response(JSON.stringify(ok ? { ok: path } : { error: { code: 'csrf_invalid', message: 'missing or invalid CSRF token' } }), { status: ok ? 200 : 403 });
-      },
-    };
-    let rereads = 0;
-    let giveToken: ((token: string) => void) | null = null;
-    const api = createApi(transport, { onCsrfStale: () => { rereads += 1; return new Promise((resolve) => { giveToken = resolve; }); } });
-    api.setCsrf('old');
-    // Two writes refused together wait on one reread; a third, answered after it, uses its token.
-    const writes = [api.post('/a'), api.post('/b'), api.post('/late')];
-    while (sent.filter((s) => s.endsWith(':old')).length < 3 || !giveToken) await new Promise((r) => setTimeout(r, 10));
-    giveToken!('new');
-    await Promise.all(writes.slice(0, 2));
-    answerLate!();
-    const answers = await Promise.all(writes);
-    // Refused again with the reread token: one retry, then the refusal.
-    server = 'newer';
-    const second = rereads;
-    const refused = api.post('/c').then(() => 'sent', (error: { code: string }) => error.code);
-    while (!giveToken || rereads === second) await new Promise((r) => setTimeout(r, 10));
-    giveToken!('still-wrong');
-    return { answers, rereads, refused: await refused, cSends: sent.filter((s) => s.startsWith('/c:')) };
-  });
-  expect(result.answers).toEqual([{ ok: '/a' }, { ok: '/b' }, { ok: '/late' }]);
-  expect(result.rereads).toBe(2);
-  expect(result.refused).toBe('csrf_invalid');
-  expect(result.cSends).toEqual(['/c:new', '/c:still-wrong']);
-});
-
-test('the API client retries nothing after the page signed in again meanwhile, nor a cancelled write (unit, in the page)', async ({ app, browser }) => {
-  await app.open(mock('/s/studio'));
-  const result = await browser.evaluate(async () => {
-    const url = '/assets/api.js';
-    const { createApi } = await import(url);
-    const sent: string[] = [];
-    let valid = 'none';
-    let thirdRead = false;
-    let answer: (() => void) | null = null;
-    const transport = {
-      async fetch(path: string, init: { headers: Record<string, string> }) {
-        const token = init.headers['X-Yulius-CSRF'];
-        sent.push(`${path}:${token}`);
-        if (path === '/held') await new Promise<void>((resolve) => { answer = resolve; });
-        const ok = token === valid;
-        if (path === '/third' && !ok) {
-          // Read by the client: once it is, the refusal is waiting on a reread.
-          const text = JSON.stringify({ error: { code: 'csrf_invalid', message: 'missing or invalid CSRF token' } });
-          return { ok: false, status: 403, text: async () => { thirdRead = true; return text; } };
-        }
-        return new Response(JSON.stringify(ok ? { ok: path } : { error: { code: 'csrf_invalid', message: 'missing or invalid CSRF token' } }), { status: ok ? 200 : 403 });
-      },
-    };
-    let rereads = 0;
-    let giveToken: ((token: string) => void) | null = null;
-    // Each reread is told whether it still serves the page's current sign-in (`isCurrent`).
-    const current: (() => boolean)[] = [];
-    const api = createApi(transport, { onCsrfStale: (isCurrent: () => boolean) => { rereads += 1; current.push(isCurrent); return new Promise((resolve) => { giveToken = resolve; }); } });
-    api.setCsrf('token-of-the-first-person');
-    // Sent as the first person; this page signs in as someone else before it is answered.
-    const held = api.post('/held').then(() => 'sent', (error: { code: string }) => error.code);
-    while (!answer) await new Promise((r) => setTimeout(r, 10));
-    api.setCsrf('token-of-the-second-person');
-    answer!();
-    const heldResult = await held;
-    const rereadsAfterHeld = rereads;
-
-    // A reread under way when the page signs in again leaves the new sign-in's token.
-    const during = api.post('/during').then(() => 'sent', (error: { code: string }) => error.code);
-    while (!giveToken) await new Promise((r) => setTimeout(r, 10));
-    api.setCsrf('token-of-a-third-sign-in');
-    giveToken!('reread-token');
-    const duringResult = await during;
-    valid = 'token-of-a-third-sign-in';
-    const after = await api.post('/after');
-    valid = 'none';
-
-    // A refusal after the page signed in again does not wait on a reread asked before it.
-    giveToken = null;
-    const rereadsBefore = rereads;
-    const before = api.post('/before').then(() => 'sent', (error: { code: string }) => error.code);
-    while (!giveToken) await new Promise((r) => setTimeout(r, 10));
-    const answerBefore = giveToken as (token: string) => void;
-    giveToken = null;
-    api.setCsrf('token-of-a-fourth-sign-in');
-    const afterSignIn = api.post('/after-sign-in').then((answer: unknown) => answer, (error: { code: string }) => error.code);
-    while (!giveToken) await new Promise((r) => setTimeout(r, 10));
-    const answerAfter = giveToken as (token: string) => void;
-    // The older reread no longer serves the page; the newer one does.
-    const stillCurrent = current.slice(-2).map((isCurrent) => isCurrent());
-    // The older reread answers first; a third refusal still waits on the newer one, not a new read.
-    answerBefore('reread-for-an-old-sign-in');
-    const beforeResult = await before;
-    const third = api.post('/third').then((answer: unknown) => answer, (error: { code: string }) => error.code);
-    while (!thirdRead) await new Promise((r) => setTimeout(r, 10));
-    await new Promise((r) => setTimeout(r, 0));
-    valid = 'reread-for-the-fourth';
-    answerAfter('reread-for-the-fourth');
-    const ownReread = { before: beforeResult, afterSignIn: await afterSignIn, third: await third, rereads: rereads - rereadsBefore, stillCurrent };
-    valid = 'none';
-
-    // Cancelled while the token is reread: cancelled at once, not refused, and not sent again, even
-    // while the reread has no answer yet.
-    giveToken = null;
-    const controller = new AbortController();
-    const cancelled = api.post('/cancelled', undefined, { signal: controller.signal }).then(() => 'sent', (error: { code: string }) => error.code);
-    while (!giveToken) await new Promise((r) => setTimeout(r, 10));
-    controller.abort();
-    const cancelledResult = await cancelled;
-    giveToken!('reread-for-the-fourth');
-    return { heldResult, rereadsAfterHeld, duringResult, after, ownReread, cancelled: cancelledResult, sent };
-  });
-  expect(result.heldResult).toBe('csrf_invalid');
-  expect(result.rereadsAfterHeld).toBe(0);
-  expect(result.duringResult).toBe('csrf_invalid');
-  expect(result.ownReread).toEqual({ before: 'csrf_invalid', afterSignIn: { ok: '/after-sign-in' }, third: { ok: '/third' }, rereads: 2, stillCurrent: [false, true] });
-  expect(result.cancelled).toBe('aborted');
-  expect(result.sent.filter((s: string) => s.startsWith('/held:'))).toEqual(['/held:token-of-the-first-person']);
-  expect(result.sent.filter((s: string) => s.startsWith('/during:'))).toEqual(['/during:token-of-the-second-person']);
-  // The page's own sign-in keeps its token: the reread answering after it is dropped.
-  expect(result.after).toEqual({ ok: '/after' });
-  expect(result.sent.filter((s: string) => s.startsWith('/after:'))).toEqual(['/after:token-of-a-third-sign-in']);
-  expect(result.sent.filter((s: string) => s.startsWith('/cancelled:'))).toEqual(['/cancelled:reread-for-the-fourth']);
-});
-
-type Linking = Window & { __yuliusMock: { setCockpitLink(sid: string, state: string, lostAt?: number | null): void; cockpitRestartFails?: boolean } };
-
-// SPEC-355 SLR-006 (2026-10-31: the Superagent's sandbox could not reach Yulius, its Yulius tools
-// stayed disconnected, and the person could only close it, losing their place): the panel says so
-// and Restart Superagent starts it again in place, resuming its conversation.
-test('a Superagent that lost Yulius says so and restarts in place, keeping its conversation', async ({ app, browser, screen }) => {
-  await browser.setViewport({ width: 1920, height: 1000 });
-  await app.open(mock('/s/studio'));
-  await openSuperagent(browser, screen);
-  const terminal = browser.locator(agentTerminal);
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
-  await expect(browser.locator('.agent-link')).toBeHidden();
-
-  await browser.evaluate(() => (window as unknown as Linking).__yuliusMock.setCockpitLink('sb_studio', 'lost', Date.now()));
-  const status = browser.locator('.agent-link [role="status"]');
-  await expect(status).toHaveText(/can’t reach Yulius from this sandbox/);
-  await browser.evaluate(() => (window as unknown as Linking).__yuliusMock.setCockpitLink('sb_studio', 'recovered', Date.now()));
-  await expect(status).toHaveText(/lost its connection to Yulius at .*Restarting keeps its conversation/);
-  expect(await axeViolations(browser)).toEqual([]);
-
-  await screen.getByRole('button', 'Restart Superagent').click();
-  await expect(terminal).toHaveText(/resumed your last conversation/);
-  await expect(browser.locator('.agent-link')).toBeHidden();
-  await expect(screen.getByRole('button', 'Start again')).toBeHidden();
-  await browser.keyboard.type('why?');
-  await browser.keyboard.press('Enter');
-  await expect(terminal).toHaveText(/Good question/);
-});
-
-// SPEC-355 SLR-006: a restart that cannot end the old process says why, and the Superagent goes on.
-test('a Superagent restart that fails says why and keeps the session', async ({ app, browser, screen }) => {
-  await browser.setViewport({ width: 1920, height: 1000 });
-  await app.open(mock('/s/studio'));
-  await openSuperagent(browser, screen);
-  const terminal = browser.locator(agentTerminal);
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
-  await browser.evaluate(() => {
-    const mock = (window as unknown as Linking).__yuliusMock;
-    mock.cockpitRestartFails = true;
-    mock.setCockpitLink('sb_studio', 'lost', Date.now());
-  });
-  await screen.getByRole('button', 'Restart Superagent').click();
-  await expect(screen.getByText(/Couldn’t restart the Superagent/)).toBeVisible();
-  await expect(terminal).toHaveText(/Welcome to Claude Code/);
-  await expect(screen.getByRole('button', 'Restart Superagent')).toBeEnabled();
 });
 
 // SPEC-487 SES-001 (wall 8: "one real person message was swallowed by a restart"): what the

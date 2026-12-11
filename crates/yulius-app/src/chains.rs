@@ -589,7 +589,7 @@ impl App {
             )));
         }
         // A person starts it: refused at once without a usable account (SPEC-246 CLA-002).
-        self.ensure_agent_account(task.harness.provider()).await?;
+        self.ensure_task_agent(&task).await?;
         if task.status == TaskStatus::Prepared {
             self.start_prepared_now(&task).await?;
         } else if !self.release_chained(&task, None, Vec::new()).await? {

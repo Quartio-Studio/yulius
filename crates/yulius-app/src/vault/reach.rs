@@ -26,10 +26,16 @@ impl<'a> Holder<'a> {
     /// automation's prompt, so its tasks never hold a person's credential.
     #[must_use]
     pub fn of_task(task: &'a TaskRecord) -> Self {
-        if task.origin == TaskOrigin::Automation {
+        Self::of_new_task(&task.owner, task.origin)
+    }
+
+    /// The holder of a task `user` creates from `origin`, before it exists ([`Self::of_task`]).
+    #[must_use]
+    pub(crate) fn of_new_task(user: &'a UserId, origin: TaskOrigin) -> Self {
+        if origin == TaskOrigin::Automation {
             Self::Nobody
         } else {
-            Self::Person(&task.owner)
+            Self::Person(user)
         }
     }
 

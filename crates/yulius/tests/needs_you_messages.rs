@@ -67,6 +67,7 @@ fn make_step(
         title: title.to_owned(),
         status: status.to_owned(),
         effort: 1,
+        decided: false,
         note: None,
         updated_by: Some("agent".into()),
         updated_at: Some(Timestamp(1_000)),
@@ -554,7 +555,7 @@ async fn secrets_in_needs_you_are_redacted_across_projections_and_history() -> T
         &h,
         TOKEN,
         "needs_you",
-        json!({
+        json!({"kind": "credential",
             "happened": format!("Auth failed with {fake_token}"),
             "action": format!("Rotate token {fake_token} in Settings")
         }),

@@ -525,7 +525,14 @@ sntrup761 by default from 8.9 (after the ECDH curves), prefer it from 9.0 and pr
 10.0. An 8.5–8.9 client can add `KexAlgorithms ^sntrup761x25519-sha512@openssh.com` to
 `~/.ssh/config`, also for an [instance copy](#copy-or-move-the-whole-instance) over your own `ssh`. Check with `ssh -v root@host true 2>&1 | grep 'kex: algorithm'`.
 
-The host's `sshd_config` is yours, and Yulius never writes it. sshd knows sntrup761 from OpenSSH
+The host's `sshd_config` is yours, and Yulius never writes it. `yulius doctor` reads what the
+running sshd on 127.0.0.1:22 offers (its KEXINIT, before any sign-in): `ok  sshd key exchange
+… offers mlkem768x25519-sha256 …`; `warn` when it offers none of the hybrids (or only hybrids), or
+when its answer cannot be read, with what sshd said; never a failure. sshd logs each run as
+`Connection closed by 127.0.0.1 … [preauth]`, and OpenSSH 9.8+ counts it as one connection
+without authentication (`PerSourcePenalties`): about 17 runs in a row made OpenSSH 10.2
+refuse 127.0.0.1 for 16 s, which matters only where people reach sshd through a local
+tunnel. sshd knows sntrup761 from OpenSSH
 8.5 and offers it by default from 8.9, ML-KEM from 9.9. OpenSSH 8.2
 (Ubuntu 20.04) has neither, and only an OS upgrade adds them. A hardening line may have removed
 them. **Keep a root session open** while you change it, until a new session has signed in after
@@ -1166,7 +1173,9 @@ Yulius's own repository deploys `dev` to a staging VM: `[cd.dev]` in its `yulius
 **A deploy** (`scripts/cd/deploy.sh dev`, run by Yulius CD) builds the commit in the sandbox's
 Docker (`scripts/cd/build.sh`, `deploy/build/Dockerfile`: Ubuntu 24.04, pinned toolchain,
 `YULIUS_BUILD_COMMIT`; kept in the CD cache), connects as `root@$STAGING_VM_HOST` with
-`STAGING_VM_SSH_KEY` and the host key in `scripts/cd/known_hosts`, uploads to
+`STAGING_VM_SSH_KEY` (Ed25519) and the host key in `scripts/cd/known_hosts`, offering the
+hybrid post-quantum key exchanges its `ssh -Q kex` knows first and every default after them (the
+log's `key exchange:` line; a classical-only sshd still agrees on `curve25519-sha256`), uploads to
 `/var/lib/yulius-releases/<commit>/yulius` (SHA-256 checked), migrates a copy of the live store
 (`yulius store-migrate`; lost rows other than a migration's own `DELETE FROM`,
 `scripts/cd/migration_deletes.py`, fail it with nothing changed), stops **only** `yulius.service`,
@@ -1568,8 +1577,10 @@ Yulius handles them:
   journal, `holder.log` and `docker-front.log` in `<data>/runtime/sandboxes/<sandbox-id>/`. A
   *connection trouble* (`connection trouble began`) notifies, naming the task whose run holds most;
   `GET /api/connections` lists them.
-- A Superagent that cannot reach Yulius twice in a row (`the Superagent's sandbox cannot reach
-  Yulius`) offers **Restart Superagent**, which resumes its conversation.
+- A sandbox Superagent that cannot reach Yulius twice in a row (`the Superagent's sandbox cannot
+  reach Yulius`) is restarted in place, resuming its conversation, by its person's
+  `POST /api/sandboxes/{sid}/cockpit/restart`; the web UI no longer shows it (SPEC-708), so no
+  button offers that.
 - **Restarts** need nothing from tasks: `yulius mcp` holds tool calls while Yulius is down, idle tasks
   get "Yulius is back; continue" (`<data>/alive-at`, `<data>/outage-pending`). "MCP server yulius is
   not connected" after a restart: `/mcp` in the terminal, or continue the task.
@@ -1604,11 +1615,12 @@ Stopping the task (or closing the Superagent) also ends its session's leftovers 
 
 #### A saturated sandbox relay
 
-Signs: a Superagent panel that cannot reach Yulius; `the Superagent's sandbox cannot reach Yulius` or
+Signs: a sandbox Superagent that cannot reach Yulius; `the Superagent's sandbox cannot reach Yulius` or
 `sandbox relay: a connection was dropped at the limit` in the journal or `holder.log`; agents' calls
 to `127.0.0.1:8081` reset. About 256 connections in the `nsenter … ss` count above means the relay is
-full. End the leftover processes that hold them (the `kill` recipe above), then press **Restart
-Superagent** if its tools stay disconnected. A Yulius restart does not free the relay: the holder
+full. End the leftover processes that hold them (the `kill` recipe above), then restart the sandbox
+Superagent (`POST /api/sandboxes/{sid}/cockpit/restart`, as its person) if its tools stay
+disconnected. A Yulius restart does not free the relay: the holder
 keeps running. A holder older than the relay that gives way (`ps -o lstart= -p "$H"` against the
 update's time) still refuses when full: end every process in the sandbox and the holder stops after
 `YULIUS_SANDBOX_IDLE_MINUTES`; the next run starts a new one.
@@ -1624,7 +1636,8 @@ hour after a rate limit). Superadmins get a banner, "Update available: …". Not
 a superadmin chooses **Update now** and confirms. Then:
 
 1. **Build** (tasks keep working): the root helper fetches `main`, checks the commit is on it and not
-   older than the last one installed, and runs `cargo build --release --locked -p yulius` with
+   older than the last one installed, checks its release signature
+   ([Release signatures](#release-signatures)), and runs `cargo build --release --locked -p yulius` with
    `YULIUS_BUILD_COMMIT`. Running deploys are waited for and new ones refused until the install
    ends; one past the longest a deploy can last (70 minutes by default) cancels the update.
 2. **Pause tasks**: agents are frozen with the cgroup v2 freezer (into
@@ -1703,6 +1716,8 @@ Environment=YULIUS_UPDATE_HEALTH=http://127.0.0.1:8081/internal/version
 Environment=YULIUS_UPDATE_BINARY=/usr/local/bin/yulius
 Environment=YULIUS_UPDATE_SERVICE=yulius.service
 Environment=YULIUS_UPDATE_STATE=/var/lib/yulius-update
+# Refuse a commit without a verified release signature (Release signatures, below): off.
+#Environment=YULIUS_UPDATE_REQUIRE_SIGNATURE=1
 Environment=HOME=/root
 Environment=PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 TimeoutStartSec=3h
@@ -1765,6 +1780,100 @@ and terminals keep running and are reattached (dead runs are marked stopped, nev
 queued tasks start when capacity allows.
 
 [details](archive/operations-until-2026-11-26.md#updates-from-main-the-update-helper)
+
+### Release signatures
+
+Production CD signs each commit it promotes to `main` with a hybrid key, Ed25519 and ML-DSA-65,
+and pushes the signature as the tag `yulius-signature/<commit>`
+([ADR-0488](decisions/0488-releases-carry-a-hybrid-signature-tag-checked-by-the-update-helper.md)).
+Before compiling, the update helper asks GitHub for that commit's tag alone, fetches that tag object
+by the id GitHub named only when it is an annotated tag of the commit, and checks it with the public keys pinned in its own binary (`crates/yulius-signing/release-keys/`). The release that brings the
+check is installed without it; every later build is checked.
+
+| Verdict | Means | Switch off (default) | Switch on |
+| --- | --- | --- | --- |
+| `verified` | both halves verify under one pinned key, over this commit and its content | built | built |
+| `unsigned` | no tag, or a half missing (an Ed25519-only signature) | built, warning | refused |
+| `invalid` | a half does not verify, a key not pinned, other content, a malformed tag | built, warning | refused |
+| `unchecked` | the tags could not be fetched or read | built, warning | refused |
+
+The verdict shows on the update run in **Settings → Instance**, and `yulius doctor` prints a
+`release signature` line for the installed release (`ok` when verified, `warn` otherwise, never
+`FAIL`; it says whether the switch was on at that release's build; `--update-state`, default `/var/lib/yulius-update`). The helper keeps it in
+`/var/lib/yulius-update/signature.json` (last build) and `installed-signature.json` (after a
+healthy install). By hand, with the tool built from the repository
+(`cargo build --release -p yulius-signing`):
+
+```sh
+c="$(git rev-parse origin/main)"
+git fetch origin "+refs/tags/yulius-signature/$c:refs/tags/yulius-signature/$c"
+target/release/yulius-release-signature verify --repo . --commit "$c"
+# exit 0: verified; 1: not verified (the reason is printed); 2: could not check
+```
+
+**Signing: production CD.** `[cd.prod]` promotes and then runs its verify,
+`scripts/cd/release_signature.sh sign` (no deploy command: production has nothing to deploy or
+roll back, [ADR-0264](decisions/0264-yulius-own-production-rolls-back-through-its-update-not-a-cd-command.md), and a deploy
+command would add the rollback drill gate). It builds `yulius-release-signature` from the
+promoted files (`deploy/build/Dockerfile` with `YULIUS_PACKAGE=yulius-signing`, kept per commit in
+the CD cache), fetches the promoted commit from GitHub over SSH (`git@github.com`, GitHub's host
+keys pinned in `scripts/cd/github_known_hosts`, the deploy key in an agent of the run's own) into a
+repository of the run's own, signs it with `RELEASE_SIGNING_KEY`, checks the new tag with the keys
+that release pins (a key that is not the pinned one pushes nothing), pushes it only over what it
+listed (`--force-with-lease`: a tag changed meanwhile is not overwritten) and reads it back from
+GitHub. A tag that already verifies is kept; any other tag of that name is replaced.
+
+- **Best effort: signing never stops a release.** Without the secrets, or when anything fails
+  (the signer's build, a key that is not the pinned one, GitHub, a refused push, the 20-minute
+  bound, 5 minutes per connection to GitHub), the run prints `cd: WARNING: release <commit> has no
+  confirmed signature (…)` after the reason and passes: the promotion stands, and instances
+  install the release with their own "unsigned" warning. The bound stops every process the
+  signing started (git, ssh, the agent holding the deploy key, docker's client).
+- The two secrets are optional (`[cd_optional_secrets]`, [API](api.md)), not `[cd.prod]`'s
+  `secrets`: a named secret that is not allowed refuses the whole run before it promotes, while an
+  optional one is left out with a line ("optional secrets left out of this run: …"). A release
+  that does not know the table ignores it. Until the owner allows both for production deploys (on
+  **Secrets**, each one's **Allow for production deploys**), every release is unsigned.
+- A release left unsigned is signed by a later production deploy of the same head (with nothing to
+  promote, it runs the verify again); a newer release is signed on its own. The Delivery page's
+  **Promote** promotes without running CD, so without signing.
+- The deploy key's public half goes on GitHub (repository → Settings → Deploy keys, **Allow write
+  access**): `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN0X8JdJajJzWySp7OoLa+YX9x0Zr/p8cL+PUjej2k+C`
+  (`SHA256:JtaOotKNt0bX5P9ueXGx0OnCkR1FarNKkFLhEjmZaKc`). A branch ruleset that limits pushes to
+  `main` does not apply to tags.
+- GitHub's host keys changed (a run warns after "Host key verification failed"): compare GitHub's
+  published fingerprints with `ssh-keyscan github.com`, and pin the new keys in a pull request.
+
+**The switch** `YULIUS_UPDATE_REQUIRE_SIGNATURE=1`, in the root unit only (a request cannot set
+it), makes any verdict but `verified` refuse the build before cargo runs; nothing is staged and the
+running version stays. A build staged before the switch was turned on is not installed either
+unless its verdict was `verified`. It is off by default (`yulius_signing::REQUIRE_BY_DEFAULT`). Turn it on for
+an instance only when all of these hold:
+
+1. production CD signs: the owner allowed `RELEASE_SIGNING_KEY` and `RELEASE_TAG_DEPLOY_KEY` for
+   production deploys, and the deploy key may push to the repository;
+2. the last few promotions each have a verified tag (`verify` above on each, exit 0), and whoever
+   deploys production reads its run for `WARNING: release … has no confirmed signature` (signing
+   is best effort and never fails the run; with the switch on, an unsigned head holds every
+   opted-in instance's updates until a production deploy signs it);
+3. the instance runs a release with the check, and its `yulius doctor` prints `ok  release
+   signature`;
+4. a GitHub tag ruleset lets only the signing deploy key create, change or delete
+   `yulius-signature/*` (otherwise anyone who may push could replace the head's tag and hold
+   every opted-in instance's updates);
+5. a person can reach the host if an update is refused (a refused build changes nothing, but no
+   newer release installs until a signed one is on `main`).
+
+To turn it on: `systemctl edit yulius-update.service`, add `Environment=YULIUS_UPDATE_REQUIRE_SIGNATURE=1`
+under `[Service]`, save. Turning it off again is removing that line. Making it the default for
+every instance is a later code change (`REQUIRE_BY_DEFAULT`) and the owner's decision.
+
+**Keys.** The private key is the production secret `RELEASE_SIGNING_KEY`, one line
+(`yulius-release-signing-key-v1:<Ed25519 seed>:<ML-DSA-65 seed>`), never in the repository. To
+rotate: `yulius-release-signature keygen --secret-out <file> --public-out <file>` (prints only the
+key id), add `<id>.pub` to `release-keys/` and `pinned.rs` beside the old key, ship that release,
+switch the secret once instances run it, and remove the old key only after every instance trusts
+the new one.
 
 ### The move helper (moves from Settings → Instance)
 

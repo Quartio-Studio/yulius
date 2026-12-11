@@ -7,7 +7,7 @@ failOnPageErrors();
 // F 2026-10-10 (#138): Yulius is the projects' only CI. The mock's studio sandbox has three jobs
 // (lint and a two-way test matrix) and four runs: dev running, PR #221 passed (its "test (2/2)"
 // skipped), PR #218 failed in "test (2/2)", and an older PR #218 head cancelled when superseded
-// (assets/mock.js, seedCi).
+// (assets/mock/routes/ci.js, seedCi).
 
 test('the CI page shows the jobs in force and opens a failed run at the failing job', async ({ app, browser, screen }) => {
   await app.open(mock('/s/studio/ci'));

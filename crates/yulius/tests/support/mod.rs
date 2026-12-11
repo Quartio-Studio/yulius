@@ -48,6 +48,8 @@ pub struct FakeGitHub {
     pub users_by_code: Mutex<HashMap<String, GhUser>>,
     pub perms: Mutex<HashMap<(String, String), GitHubPermissions>>,
     pub fail_permissions: std::sync::atomic::AtomicBool,
+    /// When set, permission lookups of this repository (`owner/name`) alone fail.
+    pub fail_repo: Mutex<Option<String>>,
     /// While set, permission lookups never answer (a GitHub that hangs; SPEC-118).
     pub hang_permissions: std::sync::atomic::AtomicBool,
     /// The callback URLs registered in the App; unset, GitHub gives no answer.
@@ -263,6 +265,17 @@ impl GitHubPort for FakeGitHub {
     }
     async fn repo_access(&self, token: &Secret, owner: &str, name: &str) -> AppResult<RepoAccess> {
         if self.fail_permissions.load(Ordering::SeqCst) {
+            return Err(AppError::Upstream("github down".into()));
+        }
+        let repo = format!("{owner}/{name}");
+        if self
+            .fail_repo
+            .lock()
+            .ok()
+            .and_then(|r| r.clone())
+            .as_deref()
+            == Some(repo.as_str())
+        {
             return Err(AppError::Upstream("github down".into()));
         }
         if self.hang_permissions.load(Ordering::SeqCst) {
@@ -1405,11 +1418,11 @@ pub async fn wait_stopped(app: &App, tasks: &[&yulius_domain::ids::TaskId]) -> T
 pub mod agents;
 /// The real ptyhost whose next attach a test can hold.
 pub mod gated;
+/// The product's timer held still until a test passes a deadline.
+pub mod held_timer;
 /// Process host and Git adapters whose every call fails.
 pub mod pending;
-/// The parked reads' time held still until a test passes a deadline (SPEC-687).
-pub mod read_clock;
-pub use read_clock::HeldReadClock;
+pub use held_timer::HeldTimer;
 /// Repository fixtures (real Git over local remotes) for project and import tests.
 pub mod repos;
 pub use repos::{git, git_stdout};
@@ -1796,8 +1809,8 @@ pub struct HarnessOptions {
     pub store: Option<SqliteStore>,
     /// Crypto (default: [`test_crypto`]).
     pub crypto: Option<Arc<dyn yulius_app::ports::Crypto>>,
-    /// The parked reads' time (default: tokio's clock, as in production).
-    pub read_clock: Option<Arc<HeldReadClock>>,
+    /// The product's timer (default: tokio's clock, as in production).
+    pub timer: Option<Arc<HeldTimer>>,
 }
 
 /// Why a task reads `needs_attention`, as its API view says it (`attention`): null
@@ -1921,10 +1934,10 @@ pub fn harness_with(options: HarnessOptions) -> Result<Harness, Box<dyn std::err
     let system = Arc::new(SettableSystem::default());
     let deps = Deps {
         store: Arc::new(store.clone()),
-        clock: match options.read_clock {
-            Some(reads) => Arc::new(read_clock::WithHeldReads {
+        clock: match options.timer {
+            Some(timer) => Arc::new(held_timer::WithHeldTimer {
                 wall: clock.clone(),
-                reads,
+                timer,
             }),
             None => clock.clone(),
         },
